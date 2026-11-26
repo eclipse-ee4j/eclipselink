@@ -13,15 +13,19 @@
 // Contributors:
 //     05/12/2026 - Jonathan S. Fisher
 //       - 2738: LockModeType.PESSIMISTIC_READ generates FOR UPDATE instead of FOR SHARE
+//     11/26/2026 - Jonathan S. Fisher
+//       - 2738: PESSIMISTIC_READ with a lock timeout keeps the NOWAIT and WAIT lock SQL
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -32,7 +36,9 @@ import org.eclipse.persistence.jpa.test.locking.model.LockingDog;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.platform.database.PostgreSQLPlatform;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -138,5 +144,77 @@ public class TestPessimisticReadSharedLock {
     public void testDefaultPlatformFallsBackToForUpdate() {
         DatabasePlatform base = new DatabasePlatform();
         Assert.assertEquals(base.getSelectForUpdateString(), base.getSelectForShareString());
+    }
+
+    @Test
+    public void testPessimisticReadWithoutTimeoutUsesSharedLock() {
+        String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, null);
+        Assert.assertTrue("PESSIMISTIC_READ without a timeout should use the shared lock. SQL: " + readSql,
+                readSql.contains(getPlatform().getSelectForShareString()));
+    }
+
+    @Test
+    public void testPessimisticReadWithZeroTimeoutUsesNoWait() {
+        String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, 0);
+        String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0);
+        Assert.assertEquals("PESSIMISTIC_READ with timeout 0 should use the same NOWAIT lock as PESSIMISTIC_WRITE", writeSql, readSql);
+        assertNoSharedLock(readSql);
+    }
+
+    @Test
+    public void testPessimisticReadWithTimeoutUsesWait() {
+        String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, 5);
+        String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, 5);
+        Assert.assertEquals("PESSIMISTIC_READ with a timeout should use the same WAIT lock as PESSIMISTIC_WRITE", writeSql, readSql);
+        Assert.assertTrue("SQL: " + readSql, readSql.contains(getPlatform().getSelectForUpdateWaitString(5)));
+        assertNoSharedLock(readSql);
+    }
+
+    @Test
+    public void testPessimisticReadUsesSessionDefaultTimeout() {
+        AbstractSession session = getSession();
+        Integer oldTimeout = session.getPessimisticLockTimeoutDefault();
+        TimeUnit oldTimeoutUnit = session.getPessimisticLockTimeoutUnitDefault();
+        try {
+            session.setPessimisticLockTimeoutDefault(0);
+            session.setPessimisticLockTimeoutUnitDefault(TimeUnit.SECONDS);
+            String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, null);
+            String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, null);
+            Assert.assertEquals("PESSIMISTIC_READ should use the session default timeout like PESSIMISTIC_WRITE", writeSql, readSql);
+            assertNoSharedLock(readSql);
+        } finally {
+            session.setPessimisticLockTimeoutDefault(oldTimeout);
+            session.setPessimisticLockTimeoutUnitDefault(oldTimeoutUnit);
+        }
+    }
+
+    private AbstractSession getSession() {
+        return emf.unwrap(JpaEntityManagerFactory.class).getDatabaseSession();
+    }
+
+    /**
+     * Prepares a LockingDog ReadAllQuery with the lock mode type and timeout (in seconds),
+     * and returns its SQL. The query is not executed.
+     */
+    private String prepareLockSql(String lockModeType, Integer waitTimeoutSeconds) {
+        AbstractSession session = getSession();
+        ReadAllQuery query = new ReadAllQuery(LockingDog.class);
+        query.setLockModeType(lockModeType, session);
+        if (waitTimeoutSeconds != null) {
+            query.setWaitTimeout(waitTimeoutSeconds);
+            query.setWaitTimeoutUnit(TimeUnit.SECONDS);
+        }
+        query.prepareCall(session, new DatabaseRecord());
+        return query.getSQLString();
+    }
+
+    /**
+     * On platforms with a shared lock, the SQL must not contain the shared lock string.
+     */
+    private void assertNoSharedLock(String sql) {
+        DatabasePlatform platform = getPlatform();
+        if (!platform.getSelectForShareString().equals(platform.getSelectForUpdateString())) {
+            Assert.assertFalse("SQL should not use the shared lock. SQL: " + sql, sql.contains(platform.getSelectForShareString()));
+        }
     }
 }

@@ -2177,17 +2177,16 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         if (this.lockModeType != null) {
             if (this.lockModeType.equals(NONE)) {
                 setLockMode(ObjectBuildingQuery.NO_LOCK);
-            } else if (this.lockModeType.equals(PESSIMISTIC_READ)) {
-                setLockMode(ObjectBuildingQuery.LOCK_SHARED);
             } else if (this.lockModeType.contains(PESSIMISTIC_)) {
-                // PESSIMISTIC_WRITE and PESSIMISTIC_FORCE_INCREMENT
                 // If no wait timeout was set from a query hint, grab the
                 // default one from the session if one is available.
                 Integer timeout = (this.waitTimeout == null) ? this.session.getPessimisticLockTimeoutDefault() : this.waitTimeout;
                 Long convertedTimeout =null;
                 TimeUnit timeoutUnit = (this.waitTimeoutUnit == null) ? this.session.getPessimisticLockTimeoutUnitDefault() : this.waitTimeoutUnit;
                 if (timeout == null) {
-                    setLockMode(ObjectBuildingQuery.LOCK);
+                    // PESSIMISTIC_READ uses the platform's shared lock. The shared lock clause has no
+                    // NOWAIT or WAIT form, so a PESSIMISTIC_READ with a timeout uses the exclusive lock below.
+                    setLockMode(this.lockModeType.equals(PESSIMISTIC_READ) ? ObjectBuildingQuery.LOCK_SHARED : ObjectBuildingQuery.LOCK);
                 } else {
                     if (timeout.intValue() == 0) {
                         setLockMode(ObjectBuildingQuery.LOCK_NOWAIT);
