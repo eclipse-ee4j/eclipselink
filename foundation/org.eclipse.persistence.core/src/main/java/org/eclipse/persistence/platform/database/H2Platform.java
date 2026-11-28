@@ -19,6 +19,9 @@
 //
 //     09/14/2011-2.3.1 Guy Pelletier
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
+//     11/28/2026-6.0 Doug Clarke
+//       - FOR UPDATE after LIMIT/OFFSET and LOCALTIMESTAMP server time,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -73,6 +76,7 @@ public class H2Platform extends DatabasePlatform {
         }
         if (max <= 0  || !(this.shouldUseRownumFiltering())) {
             super.printSQLSelectStatement(call, printer, statement);
+            statement.appendForUpdateClause(printer);
             return;
         }
         statement.setUseUniqueFieldAliases(true);
@@ -81,6 +85,8 @@ public class H2Platform extends DatabasePlatform {
         printer.printParameter(DatabaseCall.MAXROW_FIELD);
         printer.printString(" OFFSET ");
         printer.printParameter(DatabaseCall.FIRSTRESULT_FIELD);
+        // The locking clause must follow LIMIT/OFFSET, see shouldPrintForUpdateClause().
+        statement.appendForUpdateClause(printer);
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
     }
@@ -266,7 +272,10 @@ public class H2Platform extends DatabasePlatform {
     public ValueReadQuery getTimestampQuery() {
         if (timestampQuery == null) {
             timestampQuery = new ValueReadQuery();
-            timestampQuery.setSQLString("SELECT CURRENT_TIMESTAMP()");
+            // CURRENT_TIMESTAMP is TIMESTAMP WITH TIME ZONE (OffsetDateTime on H2 2.x, org.h2.api.TimestampWithTimeZone
+            // on 1.4.200), which cannot be converted to the java.sql.Timestamp a timestamp locking policy expects.
+            // LOCALTIMESTAMP returns a java.sql.Timestamp on all H2 versions.
+            timestampQuery.setSQLString("SELECT LOCALTIMESTAMP");
             timestampQuery.setAllowNativeSQLQuery(true);
         }
         return timestampQuery;
@@ -337,6 +346,17 @@ public class H2Platform extends DatabasePlatform {
     /** DISTINCT result rows cannot carry a FOR UPDATE locking clause. */
     @Override
     public boolean isForUpdateCompatibleWithDistinct() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * H2 only accepts FOR UPDATE as the last clause of a query, after LIMIT/OFFSET
+     * ({@code ... FOR UPDATE LIMIT ? OFFSET ?} is a syntax error on H2 1.4.200 through 2.5.252),
+     * so {@link #printSQLSelectStatement} appends it instead of the statement.
+     */
+    @Override
+    public boolean shouldPrintForUpdateClause() {
         return false;
     }
 
