@@ -21,6 +21,9 @@
 //      tware, David Mulligan - fix performance issue with releasing locks
 //     11/07/2017 - Dalia Abo Sheasha
 //       - 526957 : Split the logging and trace messages
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
