@@ -29,6 +29,8 @@
 //       - 538183: SETTING QUERYHINTS.CURSOR ON A NAMEDQUERY THROWS QUERYEXCEPTION
 //     01/29/2019-3.0 Sureshkumar Balakrishnan
 //       - 541873: ENTITYMANAGER.DETACH() TRIGGERS LAZY LOADING INTO THE PERSISTENCE CONTEXT
+//     11/28/2026-6.0 CMP3_ROOM.STATUS is numeric to match the ORDINAL Room.status enum,
+//       developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.models.jpa.advanced;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -2708,8 +2710,10 @@ public class AdvancedTableCreator extends TogglingFastTableCreator {
 
         FieldDefinition fieldSTATUS = new FieldDefinition();
         fieldSTATUS.setName("STATUS");
-        fieldSTATUS.setTypeName("VARCHAR");
-        fieldSTATUS.setSize(32);
+        // Room.status is an ORDINAL enum (no @Enumerated), so the column is numeric: PostgreSQL rejects the
+        // VARCHAR = INTEGER comparison that a VARCHAR column produces.
+        fieldSTATUS.setTypeName("NUMBER");
+        fieldSTATUS.setSize(10);
         fieldSTATUS.setIsPrimaryKey(false);
         fieldSTATUS.setIsIdentity(false);
         fieldSTATUS.setUnique(false);
