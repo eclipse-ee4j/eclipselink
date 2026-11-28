@@ -33,6 +33,9 @@
 //       - 456067: Added support for defining query timeout units
 //     05/26/2016-2.7 Tomas Kraus
 //       - 494610: Session Properties map should be Map<String, Object>
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.config.MergeManagerOperationMode;
