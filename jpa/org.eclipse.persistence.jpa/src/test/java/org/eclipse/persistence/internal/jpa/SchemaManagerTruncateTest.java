@@ -40,6 +40,34 @@ class SchemaManagerTruncateTest {
     }
 
     @Test
+    void readerLoadScriptReimportedAfterStartupImport() {
+        RecordingSession session = new RecordingSession();
+        StringReader reader = new StringReader("first statement\nsecond statement");
+        // Startup schema generation imports the script first and closes the Reader.
+        EntityManagerSetupImpl.executeSourceScript(reader, session, getClass().getClassLoader());
+        Assertions.assertEquals(List.of("first statement", "second statement"), session.sql);
+
+        SchemaManagerImpl schemaManager = new SchemaManagerImpl(session, Map.of(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, reader));
+        schemaManager.truncate();
+        Assertions.assertEquals(List.of("first statement", "second statement",
+                "first statement", "second statement"), session.sql);
+        schemaManager.truncate();
+        Assertions.assertEquals(List.of("first statement", "second statement",
+                "first statement", "second statement",
+                "first statement", "second statement"), session.sql);
+    }
+
+    @Test
+    void readerLoadScriptReimportedOnRepeatedTruncate() {
+        RecordingSession session = new RecordingSession();
+        SchemaManagerImpl schemaManager = new SchemaManagerImpl(session, Map.of(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                new StringReader("only statement")));
+        schemaManager.truncate();
+        schemaManager.truncate();
+        Assertions.assertEquals(List.of("only statement", "only statement"), session.sql);
+    }
+
+    @Test
     void truncateWithoutLoadScriptRunsNoScriptSql() {
         String old = System.getProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE);
         try {

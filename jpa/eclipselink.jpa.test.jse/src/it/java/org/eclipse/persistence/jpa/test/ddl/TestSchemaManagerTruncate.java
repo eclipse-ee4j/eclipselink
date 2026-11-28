@@ -16,11 +16,14 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import org.eclipse.persistence.jpa.test.ddl.model.PopulateRecord;
+import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
@@ -31,6 +34,8 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION;
+import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION;
 import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE;
 
 /**
@@ -54,6 +59,11 @@ public class TestSchemaManagerTruncate implements PUPropertiesProvider {
     @Emf(name = "TruncateNoSource", classes = {PopulateRecord.class})
     private EntityManagerFactory noSource;
 
+    // Jakarta schema generation instead of eclipselink.ddl-generation, so that startup imports
+    // (and closes) the Reader before the test calls truncate().
+    @Emf(name = "TruncateReader", classes = {PopulateRecord.class}, createTables = DDLGen.NONE)
+    private EntityManagerFactory reader;
+
     @Override
     public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
         Map<String, Object> properties = new HashMap<>();
@@ -61,6 +71,10 @@ public class TestSchemaManagerTruncate implements PUPropertiesProvider {
         switch (puName) {
             case "TruncateResource" -> properties.put(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, RESOURCE);
             case "TruncateUrl" -> properties.put(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, scriptUrl());
+            case "TruncateReader" -> {
+                properties.put(SCHEMA_GENERATION_DATABASE_ACTION, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
+                properties.put(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new StringReader(scriptText()));
+            }
             default -> { }
         }
         return properties;
@@ -68,7 +82,7 @@ public class TestSchemaManagerTruncate implements PUPropertiesProvider {
 
     @Before
     public void prepareRows() {
-        for (EntityManagerFactory factory : new EntityManagerFactory[] {resource, url, noSource}) {
+        for (EntityManagerFactory factory : new EntityManagerFactory[] {resource, url, noSource, reader}) {
             Assert.assertNotNull("The factory must be injected", factory);
             Assert.assertTrue("The factory must be open", factory.isOpen());
         }
@@ -126,6 +140,29 @@ public class TestSchemaManagerTruncate implements PUPropertiesProvider {
         // A second truncate empties the reloaded row again before re-importing, so no duplicate key.
         resource.getSchemaManager().truncate();
         assertOnlyScriptRow(resource);
+    }
+
+    @Test
+    public void readerTruncateReimportsLoadScriptAfterStartupImport() {
+        reader.getSchemaManager().truncate();
+        assertOnlyScriptRow(reader);
+    }
+
+    @Test
+    public void readerRepeatedTruncateReimportsEachTime() {
+        reader.getSchemaManager().truncate();
+        assertOnlyScriptRow(reader);
+        reader.getSchemaManager().truncate();
+        assertOnlyScriptRow(reader);
+    }
+
+    private static String scriptText() {
+        try (InputStream input = TestSchemaManagerTruncate.class.getClassLoader().getResourceAsStream(RESOURCE)) {
+            Assert.assertNotNull("Packaged populate script must exist", input);
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot prepare truncate Reader fixture", failure);
+        }
     }
 
     private static synchronized String scriptUrl() {
