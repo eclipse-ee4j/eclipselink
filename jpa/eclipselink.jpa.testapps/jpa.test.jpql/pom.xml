@@ -140,16 +140,4 @@
             </plugin>
         </plugins>
     </build>
-
-    <profiles>
-        <profile>
-            <id>pgsql</id>
-            <properties>
-                <surefire.excludes>
-                    org.eclipse.persistence.testing.tests.jpa.jpql.advanced.JUnitJPQLJakartaDataNoAliasTest,
-                    org.eclipse.persistence.testing.tests.jpa.jpql.advanced.JUnitJPQLModifyTest
-                </surefire.excludes>
-            </properties>
-        </profile>
-    </profiles>
 </project>
