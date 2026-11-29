@@ -20,6 +20,8 @@ import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -98,6 +100,15 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
      */
     public CollectionChangeRecord(ObjectChangeSet owner) {
         this.owner = owner;
+    }
+
+    /** Restore the derived removal order omitted by default serialization. */
+    private void readObject(ObjectInputStream stream) throws IOException, ClassNotFoundException {
+        stream.defaultReadObject();
+        if (this.orderedRemoveObjects != null) {
+            this.orderedRemoveObjectIndices = new ArrayList<>(this.orderedRemoveObjects.keySet());
+            this.orderedRemoveObjectIndices.sort(null);
+        }
     }
 
     /**
