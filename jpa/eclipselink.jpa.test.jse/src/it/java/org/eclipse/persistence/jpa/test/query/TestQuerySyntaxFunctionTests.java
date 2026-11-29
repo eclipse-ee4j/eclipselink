@@ -14,8 +14,9 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
-//     11/28/2026-6.0 - Add PostgreSQL expected SQL (||, STRPOS, LTRIM/RTRIM),
-//       developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     11/28/2026 - Doug Clarke
+//       - Add PostgreSQL expected SQL (||, STRPOS, LTRIM/RTRIM),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
