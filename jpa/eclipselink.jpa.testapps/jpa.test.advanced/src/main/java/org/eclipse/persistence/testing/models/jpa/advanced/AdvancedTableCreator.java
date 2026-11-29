@@ -29,8 +29,9 @@
 //       - 538183: SETTING QUERYHINTS.CURSOR ON A NAMEDQUERY THROWS QUERYEXCEPTION
 //     01/29/2019-3.0 Sureshkumar Balakrishnan
 //       - 541873: ENTITYMANAGER.DETACH() TRIGGERS LAZY LOADING INTO THE PERSISTENCE CONTEXT
-//     11/28/2026-6.0 CMP3_ROOM.STATUS is numeric to match the ORDINAL Room.status enum,
-//       developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     11/28/2026-6.0 Doug Clarke
+//       - CMP3_ROOM.STATUS is numeric to match the ORDINAL Room.status enum,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.models.jpa.advanced;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
