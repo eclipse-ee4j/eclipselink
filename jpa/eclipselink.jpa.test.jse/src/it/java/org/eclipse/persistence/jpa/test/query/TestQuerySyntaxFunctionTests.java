@@ -14,6 +14,8 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
+//     11/28/2026-6.0 - Add PostgreSQL expected SQL (||, STRPOS, LTRIM/RTRIM),
+//       developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -542,6 +544,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -553,6 +557,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -565,6 +571,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || STRVAL2))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql.remove(0));
             }
@@ -590,6 +598,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -607,6 +617,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -626,6 +638,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql.remove(0));
             }
@@ -658,6 +672,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -669,6 +685,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -681,6 +699,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || STRVAL2))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql2.remove(0));
             }
@@ -706,6 +726,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -723,6 +745,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -740,6 +764,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql2.remove(0));
             }
@@ -772,6 +798,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -783,6 +811,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -795,6 +825,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || STRVAL2))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql3.remove(0));
             }
@@ -820,6 +852,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -837,6 +871,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -854,6 +890,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ? || ? || STRVAL2)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql3.remove(0));
             }
@@ -882,6 +920,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -891,6 +931,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -901,6 +943,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -919,6 +963,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -933,6 +979,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -949,6 +997,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -977,6 +1027,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -986,6 +1038,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -996,6 +1050,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1014,6 +1070,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1028,6 +1086,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1044,6 +1104,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1072,6 +1134,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1081,6 +1145,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1091,6 +1157,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1109,6 +1177,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1123,6 +1193,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1139,6 +1211,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 || ? || ? FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -3226,6 +3300,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3241,6 +3317,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3257,6 +3335,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3284,6 +3364,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3305,6 +3387,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3328,6 +3412,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3363,6 +3449,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3378,6 +3466,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3394,6 +3484,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3421,6 +3513,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3442,6 +3536,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3465,6 +3561,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3500,6 +3598,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3515,6 +3615,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3531,6 +3633,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3558,6 +3662,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3579,6 +3685,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3602,6 +3710,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = STRPOS(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3638,6 +3748,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3653,6 +3765,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3669,6 +3783,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3698,6 +3814,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3719,6 +3837,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3744,6 +3864,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3780,6 +3902,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3795,6 +3919,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3811,6 +3937,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3840,6 +3968,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3861,6 +3991,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3886,6 +4018,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3922,6 +4056,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3937,6 +4073,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3953,6 +4091,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3982,6 +4122,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -4003,6 +4145,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -4028,6 +4172,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?, CODEUNITS32))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CASE STRPOS(SUBSTRING(? FROM ?), ?) WHEN 0 THEN 0 ELSE STRPOS(SUBSTRING(? FROM ?), ?) - 1 + ? END)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -4403,6 +4549,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4415,6 +4563,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
@@ -4441,6 +4591,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4459,6 +4611,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
@@ -4493,6 +4647,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4505,6 +4661,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
@@ -4531,6 +4689,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4549,6 +4709,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
@@ -4583,6 +4745,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4595,6 +4759,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
@@ -4621,6 +4787,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4639,6 +4807,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
@@ -4673,6 +4843,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4685,6 +4857,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
@@ -4699,6 +4873,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
@@ -4725,6 +4901,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4743,6 +4921,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
@@ -4764,6 +4944,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
@@ -4798,6 +4980,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4810,6 +4994,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
@@ -4824,6 +5010,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
@@ -4850,6 +5038,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4868,6 +5058,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
@@ -4889,6 +5081,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
@@ -4923,6 +5117,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4935,6 +5131,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
@@ -4949,6 +5147,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
@@ -4975,6 +5175,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4993,6 +5195,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
@@ -5014,6 +5218,8 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isPostgreSQL()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
