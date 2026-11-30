@@ -100,6 +100,27 @@ public class TestPessimisticReadSharedLock {
     }
 
     @Test
+    public void testPessimisticReadQueryGeneratesForShare() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            sql.clear();
+            LockingDog result = em.createQuery("SELECT d FROM LockingDog d WHERE d.id = :id", LockingDog.class)
+                    .setParameter("id", dogId)
+                    .setLockMode(LockModeType.PESSIMISTIC_READ)
+                    .getSingleResult();
+            Assert.assertNotNull(result);
+            assertSqlContains(getPlatform().getSelectForShareString());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(result));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
     public void testPessimisticWriteStillGeneratesForUpdate() {
         DatabasePlatform platform = getPlatform();
         if (!platform.isMySQL() && !(platform instanceof PostgreSQLPlatform)) {
@@ -332,6 +353,38 @@ public class TestPessimisticReadSharedLock {
                 readSql.indexOf("FOR UPDATE") > readSql.indexOf("ROWNUM"));
     }
 
+    @Test
+    public void testOraclePessimisticReadTimeouts() {
+        AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform());
+
+        String noWaitReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
+        String noWaitWriteSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0, TimeUnit.MILLISECONDS);
+        Assert.assertEquals(noWaitWriteSql, noWaitReadSql);
+        Assert.assertTrue("Oracle PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: " + noWaitReadSql,
+                noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+
+        String waitReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
+        String waitWriteSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 5000, TimeUnit.MILLISECONDS);
+        Assert.assertEquals(waitWriteSql, waitReadSql);
+        Assert.assertTrue("Oracle PESSIMISTIC_READ with 5000ms timeout should generate FOR UPDATE WAIT 6. SQL: " + waitReadSql,
+                waitReadSql.endsWith(" FOR UPDATE WAIT 6"));
+    }
+
+    @Test
+    public void testPostgreSQLPessimisticReadTimeouts() {
+        AbstractSession postgresSession = createSessionForPlatform(new PostgreSQLPlatform());
+
+        String sharedSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, null, null);
+        Assert.assertTrue("PostgreSQL PESSIMISTIC_READ without timeout should generate FOR SHARE. SQL: " + sharedSql,
+                sharedSql.endsWith(" FOR SHARE"));
+
+        String noWaitReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
+        String noWaitWriteSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0, TimeUnit.MILLISECONDS);
+        Assert.assertEquals(noWaitWriteSql, noWaitReadSql);
+        Assert.assertTrue("PostgreSQL PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: " + noWaitReadSql,
+                noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+    }
+
     private AbstractSession createSessionForPlatform(org.eclipse.persistence.platform.database.DatabasePlatform platform) {
         Project clonedProject = getSession().getProject().clone();
         clonedProject.setLogin(new DatabaseLogin(platform));
@@ -372,12 +425,17 @@ public class TestPessimisticReadSharedLock {
      * and returns its SQL. The query is not executed.
      */
     private String prepareLockSql(String lockModeType, Integer waitTimeoutSeconds) {
-        AbstractSession session = getSession();
+        return prepareLockSql(getSession(), lockModeType, waitTimeoutSeconds, TimeUnit.SECONDS);
+    }
+
+    private String prepareLockSql(AbstractSession session, String lockModeType, Integer waitTimeout, TimeUnit waitTimeoutUnit) {
         ReadAllQuery query = new ReadAllQuery(LockingDog.class);
         query.setLockModeType(lockModeType, session);
-        if (waitTimeoutSeconds != null) {
-            query.setWaitTimeout(waitTimeoutSeconds);
-            query.setWaitTimeoutUnit(TimeUnit.SECONDS);
+        if (waitTimeout != null) {
+            query.setWaitTimeout(waitTimeout);
+            if (waitTimeoutUnit != null) {
+                query.setWaitTimeoutUnit(waitTimeoutUnit);
+            }
         }
         query.prepareCall(session, new DatabaseRecord());
         return query.getSQLString();
