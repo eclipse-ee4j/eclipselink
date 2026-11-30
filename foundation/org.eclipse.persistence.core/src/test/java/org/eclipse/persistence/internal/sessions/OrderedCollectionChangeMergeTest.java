@@ -12,6 +12,10 @@
 
 package org.eclipse.persistence.internal.sessions;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -68,6 +72,55 @@ class OrderedCollectionChangeMergeTest {
         assertTrue(combined.orderHasBeenRepaired());
         combined.mergeRecord(delta("ABC", "ABC", source), destination, source);
         assertTrue(combined.orderHasBeenRepaired());
+    }
+
+    @Test
+    void transportPreservesComposedRemoveAndReadd() throws Exception {
+        UnitOfWorkChangeSet destination = new UnitOfWorkChangeSet(session);
+        UnitOfWorkChangeSet source = new UnitOfWorkChangeSet(session);
+        CollectionChangeRecord combined = delta("AB", "B", destination);
+        combined.mergeRecord(delta("B", "AB", source), destination, source);
+        for (CollectionChangeRecord transported : List.of(roundTrip(combined), roundTrip(roundTrip(combined)))) {
+            assertEquals(List.of(0), transported.getOrderedRemoveObjectIndices());
+            assertEquals("A", transported.getOrderedRemoveObjects().get(0).getId());
+            assertEquals(List.of("A"), transported.getOrderedAddObjects().stream().map(ObjectChangeSet::getId).toList());
+            assertEquals(0, transported.getOrderedAddObjectIndex(transported.getOrderedAddObjects().get(0)));
+            assertSame(transported.getOrderedRemoveObject(0), transported.getOrderedAddObjects().get(0));
+            assertTrue(transported.getAddObjectList().isEmpty());
+            assertTrue(transported.getRemoveObjectList().isEmpty());
+        }
+        assertEquals(List.of(0), combined.getOrderedRemoveObjectIndices());
+        assertSame(destination.getObjectChangeSetForClone("A"), combined.getOrderedRemoveObject(0));
+    }
+
+    @Test
+    void transportRestoresSortedIndicesWithoutChangingLiveAccessors() throws Exception {
+        UnitOfWorkChangeSet changes = new UnitOfWorkChangeSet(session);
+        CollectionChangeRecord record = new CollectionChangeRecord();
+        // Map-first construction must still leave the live index list for its caller to populate.
+        for (int index : List.of(32, 0, 16)) {
+            record.getOrderedRemoveObjects().put(index, identity("child" + index, changes));
+        }
+        assertTrue(record.getOrderedRemoveObjectIndices().isEmpty());
+        record.getOrderedRemoveObjectIndices().addAll(List.of(0, 16, 32));
+        for (CollectionChangeRecord transported : List.of(roundTrip(record), roundTrip(roundTrip(record)))) {
+            assertEquals(List.of(0, 16, 32), transported.getOrderedRemoveObjectIndices());
+            for (int index : transported.getOrderedRemoveObjectIndices()) {
+                assertEquals("child" + index, transported.getOrderedRemoveObjects().get(index).getId());
+            }
+        }
+        assertEquals(List.of(0, 16, 32), record.getOrderedRemoveObjectIndices());
+        assertTrue(roundTrip(new CollectionChangeRecord()).getOrderedRemoveObjectIndices().isEmpty());
+    }
+
+    private CollectionChangeRecord roundTrip(CollectionChangeRecord record) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream stream = new ObjectOutputStream(bytes)) {
+            stream.writeObject(record);
+        }
+        try (ObjectInputStream stream = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            return (CollectionChangeRecord) stream.readObject();
+        }
     }
 
     private void verify(List<String> states) {
