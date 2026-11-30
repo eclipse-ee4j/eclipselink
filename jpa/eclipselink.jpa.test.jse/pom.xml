@@ -329,12 +329,6 @@
             </properties>
         </profile>
         <profile>
-            <id>pgsql</id>
-            <properties>
-                <failsafe.excludes>**/TestQuerySyntaxFunctionTests*,**/TestQuerySyntaxComparisonTests*</failsafe.excludes>
-            </properties>
-        </profile>
-        <profile>
             <id>oracle</id>
             <dependencies>
                 <dependency>
