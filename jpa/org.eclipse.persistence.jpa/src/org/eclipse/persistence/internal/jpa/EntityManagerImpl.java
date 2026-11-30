@@ -2846,8 +2846,9 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                     // The entity is present in the map and its version is
                     // marked for increment.
                     // The lockMode can be OPTIMISTIC_FORCE_INCREMENT ||
-                    // PESSIMISTIC_FORCE_INCREMENT
-                    if (uowImpl.getPessimisticLockedObjects().get(entity) != null) {
+                    // PESSIMISTIC_FORCE_INCREMENT. A shared pessimistic lock is not
+                    // PESSIMISTIC_FORCE_INCREMENT, which needs an exclusive lock.
+                    if (uowImpl.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
                         lockMode = LockModeType.PESSIMISTIC_FORCE_INCREMENT;
                     } else {
                         lockMode = LockModeType.OPTIMISTIC_FORCE_INCREMENT;

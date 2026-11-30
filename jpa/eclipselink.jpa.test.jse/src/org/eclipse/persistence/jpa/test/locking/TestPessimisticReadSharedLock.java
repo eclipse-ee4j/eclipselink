@@ -15,8 +15,12 @@
 //       - 2738: LockModeType.PESSIMISTIC_READ generates FOR UPDATE instead of FOR SHARE
 //     11/26/2026 - Jonathan S. Fisher
 //       - 2738: PESSIMISTIC_READ with a lock timeout keeps the NOWAIT and WAIT lock SQL
+//     11/30/2026 - Jonathan S. Fisher
+//       - 2738: LOCK_SHARED in XML projects, and getLockMode with a shared lock and OPTIMISTIC_FORCE_INCREMENT
 package org.eclipse.persistence.jpa.test.locking;
 
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +28,8 @@ import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
@@ -43,6 +49,8 @@ import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.factories.XMLProjectReader;
+import org.eclipse.persistence.sessions.factories.XMLProjectWriter;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -306,8 +314,65 @@ public class TestPessimisticReadSharedLock {
             LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_WRITE);
             Assert.assertNotNull(dog);
             Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+            int versionBefore = getVersion(em);
 
+            sql.clear();
             em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
+
+            em.flush();
+            Assert.assertEquals("PESSIMISTIC_FORCE_INCREMENT should increment the version", versionBefore + 1, getVersion(em));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadEscalatesToWriteViaQuery() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            LockingDog upgraded = em.createQuery("SELECT d FROM LockingDog d WHERE d.id = :id", LockingDog.class)
+                    .setParameter("id", dogId)
+                    .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                    .getSingleResult();
+            Assert.assertSame(dog, upgraded);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testSharedLockWithOptimisticForceIncrementIsNotPessimisticForceIncrement() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+
+            em.lock(dog, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
+            Assert.assertEquals("A shared lock with OPTIMISTIC_FORCE_INCREMENT is not PESSIMISTIC_FORCE_INCREMENT",
+                    LockModeType.OPTIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
+
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
             Assert.assertEquals(LockModeType.PESSIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
         } finally {
             if (em.getTransaction().isActive()) {
@@ -315,6 +380,29 @@ public class TestPessimisticReadSharedLock {
             }
             em.close();
         }
+    }
+
+    @Test
+    public void testLockSharedReadQueryXmlRoundTrip() {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(LockingDog.class);
+        descriptor.setTableName("LOCKINGDOG");
+        descriptor.addPrimaryKeyFieldName("LOCKINGDOG.ID");
+        descriptor.addDirectMapping("id", "LOCKINGDOG.ID");
+        ReadAllQuery query = new ReadAllQuery(LockingDog.class);
+        query.setLockMode(ObjectBuildingQuery.LOCK_SHARED);
+        descriptor.getQueryManager().addQuery("findLockShared", query);
+        Project project = new Project();
+        project.addDescriptor(descriptor);
+
+        StringWriter xml = new StringWriter();
+        XMLProjectWriter.write(project, xml);
+        Assert.assertTrue("XML should contain the lock-shared lock mode. XML: " + xml, xml.toString().contains("lock-shared"));
+
+        Project readProject = XMLProjectReader.read(new StringReader(xml.toString()), LockingDog.class.getClassLoader());
+        ClassDescriptor readDescriptor = readProject.getOrderedDescriptors().get(0);
+        ObjectLevelReadQuery readQuery = (ObjectLevelReadQuery) readDescriptor.getQueryManager().getQuery("findLockShared");
+        Assert.assertEquals(ObjectBuildingQuery.LOCK_SHARED, readQuery.getLockMode());
     }
 
     @Test
@@ -414,6 +502,12 @@ public class TestPessimisticReadSharedLock {
         for (int i = 0; i < sql.size(); i++) {
             assertNoSharedLock(sql.get(i));
         }
+    }
+
+    private int getVersion(EntityManager em) {
+        return em.createQuery("SELECT d.version FROM LockingDog d WHERE d.id = :id", Integer.class)
+                .setParameter("id", dogId)
+                .getSingleResult();
     }
 
     private AbstractSession getSession() {
