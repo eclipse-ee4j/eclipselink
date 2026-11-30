@@ -139,6 +139,8 @@ import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
  */
 public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persistence.sessions.UnitOfWork {
 
+    private static final long serialVersionUID = -7335232228468352989L;
+
     //These constants and variables are used in extended thread logging to compare UnitOfWork creation thread and thread which registering object in UnitOfWork
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
     public final String CREATION_THREAD_NAME = String.copyValueOf(Thread.currentThread().getName().toCharArray());

@@ -26,6 +26,8 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
  *  @since   Oracle Toplink 10g AS
  */
 public class ForUpdateClause implements Serializable, Cloneable {
+    private static final long serialVersionUID = 525502117262875362L;
+
     protected static final ForUpdateClause NO_LOCK_CLAUSE = new ForUpdateClause();
     short lockMode;
     Integer waitTimeout;

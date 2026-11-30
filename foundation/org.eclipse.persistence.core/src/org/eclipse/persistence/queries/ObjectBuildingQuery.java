@@ -47,6 +47,8 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
  */
 public abstract class ObjectBuildingQuery extends ReadQuery {
 
+    private static final long serialVersionUID = 2001484599960771509L;
+
     /** The class of the target objects to be read from the database. */
     protected Class referenceClass;
     protected String referenceClassName;
