@@ -20,6 +20,9 @@
 //       - 458877 : Add national character support
 //     02/23/2015-2.6 Dalia Abo Sheasha
 //       - 460607: Change DatabasePlatform StoredProcedureTerminationToken to be configurable
+//     11/28/2026-6.0 Doug Clarke
+//       - 963: ORDER BY 1 for SELECT DISTINCT pagination without an ORDER BY,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1143,7 +1146,10 @@ public class SQLServerPlatform extends DatabasePlatform {
             statement.getFields().addAll(additionalFields);
             // OFFSET/FETCH requires ORDER BY even when the query has no requested ordering.
             if (shouldPrintOffsetFetch(statement) && orderBy.isEmpty()) {
-                orderBy.add(statement.getBuilder().literal("ROW_NUMBER() OVER (ORDER BY (SELECT null))"));
+                // With SELECT DISTINCT every ORDER BY item must appear in the select list (error 145), which
+                // ROW_NUMBER() OVER (...) and (SELECT NULL) do not, so order by the first select column position.
+                orderBy.add(statement.getBuilder().literal(statement.shouldDistinctBeUsed()
+                        ? "1" : "ROW_NUMBER() OVER (ORDER BY (SELECT null))"));
             }
             super.printSQLSelectStatement(call, printer, statement);
             int additionalFieldCount = statement.getFields().size() - originalFieldCount;
