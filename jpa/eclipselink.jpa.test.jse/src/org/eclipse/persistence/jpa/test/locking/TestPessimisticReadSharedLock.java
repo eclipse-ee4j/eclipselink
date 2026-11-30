@@ -26,6 +26,7 @@ import javax.persistence.LockModeType;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -34,11 +35,14 @@ import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.jpa.test.framework.SQLCallListener;
 import org.eclipse.persistence.jpa.test.locking.model.LockingDog;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
+import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.eclipse.persistence.platform.database.PostgreSQLPlatform;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseRecord;
+import org.eclipse.persistence.sessions.Project;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -313,6 +317,34 @@ public class TestPessimisticReadSharedLock {
             }
             em.close();
         }
+    }
+
+    @Test
+    public void testOraclePaginationPessimisticReadKeepsOuterLockingQuery() {
+        AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform());
+        String readSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 1, 5);
+        String writeSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 1, 5);
+
+        Assert.assertEquals("Paginated PESSIMISTIC_READ on Oracle should generate the same outer locking SQL as PESSIMISTIC_WRITE",
+                writeSql, readSql);
+        Assert.assertTrue("Expected outer FOR UPDATE clause. SQL: " + readSql, readSql.endsWith(" FOR UPDATE"));
+        Assert.assertTrue("FOR UPDATE must appear after ROWNUM subquery, not inside it. SQL: " + readSql,
+                readSql.indexOf("FOR UPDATE") > readSql.indexOf("ROWNUM"));
+    }
+
+    private AbstractSession createSessionForPlatform(org.eclipse.persistence.platform.database.DatabasePlatform platform) {
+        Project clonedProject = getSession().getProject().clone();
+        clonedProject.setLogin(new DatabaseLogin(platform));
+        return new DatabaseSessionImpl(clonedProject);
+    }
+
+    private String preparePaginatedLockSql(AbstractSession session, String lockModeType, int firstResult, int maxRows) {
+        ReadAllQuery query = new ReadAllQuery(LockingDog.class);
+        query.setLockModeType(lockModeType, session);
+        query.setFirstResult(firstResult);
+        query.setMaxRows(maxRows);
+        query.prepareCall(session, new DatabaseRecord());
+        return query.getSQLString();
     }
 
     private void assertSqlContains(String expected) {

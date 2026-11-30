@@ -996,8 +996,7 @@ public class OraclePlatform extends org.eclipse.persistence.platform.database.Da
         } else {
             statement.setUseUniqueFieldAliases(true);
             // Bug #453208 - Pessimistic locking with query row limits does not work on Oracle DB.
-            if (query.isObjectBuildingQuery() && (((ObjectBuildingQuery) query).getLockMode() == ObjectBuildingQuery.LOCK
-                    || ((ObjectBuildingQuery) query).getLockMode() == ObjectBuildingQuery.LOCK_NOWAIT)) {
+            if (query.isObjectBuildingQuery() && ((ObjectBuildingQuery) query).isLockQuery()) {
                 if (query.isReadAllQuery() || query.isReadObjectQuery()) {
                     // Workaround can exist for this specific case
                     Vector fields = new Vector();
