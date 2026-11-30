@@ -13,6 +13,9 @@
 //     IBM - Fix for issue 2905: ConversionException when entity @Version field is LocalDateTime
 //           and the database returns an OffsetDateTime
 // Additional boundary and compatibility tests generated with assistance from OpenAI Codex.
+//     11/28/2026-6.0 Doug Clarke
+//       - OffsetDateTime to java.sql.Timestamp tests (follow-up to issue 2905),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.helper;
 
 import java.sql.Timestamp;
@@ -106,6 +109,31 @@ public class ConversionManagerTest {
                 result);
     }
 
+    /**
+     * Follow-up to issue 2905: a timestamp version value (java.sql.Timestamp) read from a database that returns
+     * TIMESTAMP WITH TIME ZONE as OffsetDateTime keeps the same instant, including nanoseconds.
+     */
+    @Test
+    public void testConvertOffsetDateTimeToTimestamp() {
+        OffsetDateTime odt = OffsetDateTime.of(2026, 5, 14, 15, 58, 9, 122371000, ZoneOffset.ofHours(-5));
+
+        Timestamp result = cm.convertObject(odt, Timestamp.class);
+
+        Assert.assertEquals("OffsetDateTime should be converted to a Timestamp for the same instant",
+                odt.toInstant(), result.toInstant());
+        Assert.assertEquals(122371000, result.getNanos());
+    }
+
+    @Test
+    public void testConvertOffsetDateTimeAcrossDateLineToTimestamp() {
+        OffsetDateTime source = OffsetDateTime.of(2024, 1, 1, 0, 15, 30, 123456789, ZoneOffset.ofHours(14));
+
+        Timestamp result = cm.convertObject(source, Timestamp.class);
+
+        Assert.assertEquals(Instant.parse("2023-12-31T10:15:30.123456789Z"), result.toInstant());
+        Assert.assertEquals(123456789, result.getNanos());
+    }
+
     @Test
     public void testConvertPositiveOffsetAcrossPreviousYearWithNanoseconds() {
         OffsetDateTime source = OffsetDateTime.of(2024, 1, 1, 0, 15, 30, 123456789, ZoneOffset.ofHours(14));
@@ -181,5 +209,6 @@ public class ConversionManagerTest {
 
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Instant.class));
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, LocalDateTime.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Timestamp.class));
     }
 }

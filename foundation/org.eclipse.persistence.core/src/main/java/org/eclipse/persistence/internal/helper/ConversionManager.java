@@ -19,6 +19,9 @@
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
 //     13/01/2022-4.0.0 Tomas Kraus
 //       - 1391: JSON support in JPA
+//     11/28/2026-6.0 Doug Clarke
+//       - Convert OffsetDateTime to java.sql.Timestamp (follow-up to issue 2905),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import java.io.ByteArrayOutputStream;
@@ -830,7 +833,8 @@ public class ConversionManager extends CoreConversionManager implements Serializ
     /**
      * INTERNAL:
      * Build a valid instance of java.sql.Timestamp from the given source object.
-     * @param sourceObject    Valid object of class java.sql.Timestamp, String, java.util.Date, or Long
+     * @param sourceObject    Valid object of class java.sql.Timestamp, String, java.util.Date, Calendar,
+     *                        java.time.LocalDateTime, java.time.OffsetDateTime, or Long
      */
     protected java.sql.Timestamp convertObjectToTimestamp(Object sourceObject) throws ConversionException {
         java.sql.Timestamp timestamp = null;
@@ -849,6 +853,10 @@ public class ConversionManager extends CoreConversionManager implements Serializ
             timestamp = Helper.timestampFromLong((Long)sourceObject);
         } else if (sourceObject instanceof LocalDateTime) {
             timestamp = Timestamp.valueOf((LocalDateTime) sourceObject);
+        } else if (sourceObject instanceof OffsetDateTime odt) {
+            // A TIMESTAMP WITH TIME ZONE value read for a java.sql.Timestamp attribute or version value:
+            // keep the same instant, as convertObjectToInstant does (issue 2905).
+            timestamp = Timestamp.from(odt.toInstant());
         } else {
             throw ConversionException.couldNotBeConverted(sourceObject, ClassConstants.TIMESTAMP);
         }
