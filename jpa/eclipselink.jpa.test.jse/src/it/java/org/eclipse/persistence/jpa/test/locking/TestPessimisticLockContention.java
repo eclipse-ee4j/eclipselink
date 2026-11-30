@@ -208,7 +208,7 @@ public class TestPessimisticLockContention {
         Platform platform = getPlatform();
         // Oracle does not allow FOR UPDATE in a sub-select.
         Assume.assumeFalse("FOR UPDATE in a sub-select is not supported on " + platform, platform.isOracle());
-        // Known gaps, not covered by this test: MySQLPlatform and DB2Platform suppress FOR UPDATE for every
+        // Known gaps, not covered by this test (#3060): MySQLPlatform and DB2Platform suppress FOR UPDATE for every
         // statement (shouldPrintForUpdateClause() returns false) and append it only to the top-level query,
         // the pattern H2Platform briefly had, so a locking sub-select loses its lock there. Derby prints the
         // clause but does not hold the row.
