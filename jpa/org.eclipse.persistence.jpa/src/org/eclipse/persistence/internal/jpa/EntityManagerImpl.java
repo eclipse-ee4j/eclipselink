@@ -1025,8 +1025,13 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             // be a PessimisticLockException or a LockTimeoutException (if
             // the query was executed using a wait timeout value)
             if (lockMode != null && lockMode.name().contains(ObjectLevelReadQuery.PESSIMISTIC_)) {
-                // ask the platform if it is a lock timeout
-                if (query.getExecutionSession().getPlatform().isLockTimeoutException(e)) {
+                // ask the platform if it is a lock timeout. A query that is not an
+                // execution clone has no execution session after it was executed.
+                AbstractSession executionSession = query.getExecutionSession();
+                if (executionSession == null) {
+                    executionSession = session.getExecutionSession(query);
+                }
+                if (executionSession.getPlatform().isLockTimeoutException(e)) {
                     throw new LockTimeoutException(e);
                 } else {
                     throw new PessimisticLockException(e);
@@ -1049,11 +1054,20 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
      * changing the row since the entity was read with it.
      */
     private void upgradePessimisticLock(UnitOfWorkImpl uow, Object entity, LockModeType lockMode, Map<String, Object> properties) {
+        // Same validation as a new PESSIMISTIC_FORCE_INCREMENT lock (ObjectLevelReadQuery.setLockModeType).
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
+            OptimisticLockingPolicy lockingPolicy = uow.getDescriptor(entity).getOptimisticLockingPolicy();
+            if ((lockingPolicy == null) || !(lockingPolicy instanceof VersionLockingPolicy)) {
+                throw new PersistenceException(ExceptionLocalization.buildMessage("ejb30-wrong-lock_called_without_version_locking-index", null));
+            }
+        }
         if (!uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
             ClassDescriptor descriptor = uow.getDescriptor(entity);
             ReportQuery lockQuery = new ReportQuery(descriptor.getJavaClass(),
                     descriptor.getObjectBuilder().buildPrimaryKeyExpressionFromObject(entity, uow));
             lockQuery.retrievePrimaryKeys();
+            // Execute this query and not a clone, so that it keeps its execution session (as getReadObjectQuery does).
+            lockQuery.setIsExecutionClone(true);
             if (properties != null) {
                 Map<String, Object> lockHints = new HashMap<String, Object>();
                 for (String hint : new String[] { QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT }) {

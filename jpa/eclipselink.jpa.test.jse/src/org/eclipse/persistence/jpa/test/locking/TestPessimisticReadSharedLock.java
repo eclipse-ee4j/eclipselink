@@ -34,6 +34,9 @@ import java.util.concurrent.TimeUnit;
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
+import javax.persistence.LockTimeoutException;
+import javax.persistence.PersistenceException;
+import javax.persistence.PessimisticLockException;
 
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.CMPPolicy;
@@ -52,6 +55,7 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.jpa.test.framework.SQLCallListener;
 import org.eclipse.persistence.jpa.test.locking.model.LockingDog;
+import org.eclipse.persistence.jpa.test.locking.model.UnversionedDog;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.eclipse.persistence.platform.database.PostgreSQLPlatform;
@@ -65,13 +69,14 @@ import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.factories.XMLProjectReader;
 import org.eclipse.persistence.sessions.factories.XMLProjectWriter;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(EmfRunner.class)
 public class TestPessimisticReadSharedLock {
-    @Emf(createTables = DDLGen.DROP_CREATE, classes = { LockingDog.class }, properties = {
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = { LockingDog.class, UnversionedDog.class }, properties = {
             @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory emf;
 
@@ -924,6 +929,123 @@ public class TestPessimisticReadSharedLock {
             em.flush();
             Assert.assertEquals(message + ": the change must be written", "changed", getName(em));
             Assert.assertEquals(message + ": the version must be incremented once", versionBefore + 1, getVersion(em));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testFailedLockUpgradeThrowsLockException() {
+        // The upgrade can only fail while another transaction holds a shared lock on the same row.
+        Assume.assumeFalse("The platform has no shared lock",
+                getPlatform().getSelectForShareString().equals(getPlatform().getSelectForUpdateString()));
+        assertFailedLockUpgrade(false);
+        assertFailedLockUpgrade(true);
+    }
+
+    @Test
+    public void testForceIncrementUpgradeRequiresVersion() {
+        int unversionedId = persistUnversionedDog();
+        // A new PESSIMISTIC_FORCE_INCREMENT lock on an entity without a version field is rejected.
+        String expectedMessage = getForceIncrementFailure(unversionedId, null, false);
+        LockModeType[] firstLocks = { LockModeType.PESSIMISTIC_READ, LockModeType.PESSIMISTIC_WRITE };
+        for (LockModeType first : firstLocks) {
+            Assert.assertEquals(first + " then PESSIMISTIC_FORCE_INCREMENT with lock", expectedMessage,
+                    getForceIncrementFailure(unversionedId, first, false));
+            Assert.assertEquals(first + " then PESSIMISTIC_FORCE_INCREMENT with find", expectedMessage,
+                    getForceIncrementFailure(unversionedId, first, true));
+        }
+    }
+
+    /**
+     * Another transaction holds a shared lock on the dog. This transaction also gets a shared lock, then
+     * tries to upgrade it to PESSIMISTIC_WRITE with NOWAIT. The upgrade must fail with a JPA lock exception,
+     * set the transaction state for that exception, and keep the shared lock recorded.
+     */
+    private void assertFailedLockUpgrade(boolean useFind) {
+        String message = useFind ? "find" : "lock";
+        EntityManager em = emf.createEntityManager();
+        EntityManager other = emf.createEntityManager();
+        try {
+            other.getTransaction().begin();
+            Assert.assertNotNull(message, other.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ));
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(message, dog);
+
+            Map<String, Object> properties = new HashMap<String, Object>();
+            properties.put(QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 0);
+            try {
+                if (useFind) {
+                    em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_WRITE, properties);
+                } else {
+                    em.lock(dog, LockModeType.PESSIMISTIC_WRITE, properties);
+                }
+                Assert.fail(message + ": the upgrade should fail while another transaction holds a shared lock");
+            } catch (PessimisticLockException e) {
+                Assert.assertTrue(message + ": PessimisticLockException must mark the transaction for rollback",
+                        em.getTransaction().getRollbackOnly());
+            } catch (LockTimeoutException e) {
+                Assert.assertFalse(message + ": LockTimeoutException must not mark the transaction for rollback",
+                        em.getTransaction().getRollbackOnly());
+            }
+            Assert.assertTrue(message, em.getTransaction().isActive());
+            Assert.assertEquals(message + ": the failed upgrade must keep the shared lock", LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            if (other.getTransaction().isActive()) {
+                other.getTransaction().rollback();
+            }
+            em.close();
+            other.close();
+        }
+    }
+
+    /**
+     * Reads the unversioned dog with the first lock mode (or no lock if null), requests
+     * PESSIMISTIC_FORCE_INCREMENT with lock or find, and returns the message of the PersistenceException.
+     */
+    private String getForceIncrementFailure(int id, LockModeType first, boolean useFind) {
+        String message = first + " then PESSIMISTIC_FORCE_INCREMENT" + (useFind ? " with find" : " with lock");
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            UnversionedDog dog = (first == null) ? em.find(UnversionedDog.class, id) : em.find(UnversionedDog.class, id, first);
+            Assert.assertNotNull(message, dog);
+            try {
+                if (useFind) {
+                    em.find(UnversionedDog.class, id, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+                } else {
+                    em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+                }
+                Assert.fail(message + ": an entity without a version field must be rejected");
+                return null;
+            } catch (PersistenceException e) {
+                Assert.assertEquals(message, PersistenceException.class, e.getClass());
+                return e.getMessage();
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private int persistUnversionedDog() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            UnversionedDog dog = new UnversionedDog();
+            dog.setName("unversioned");
+            em.persist(dog);
+            em.getTransaction().commit();
+            return dog.getId();
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
