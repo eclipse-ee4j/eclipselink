@@ -76,16 +76,18 @@ public class H2Platform extends DatabasePlatform {
         }
         if (max <= 0  || !(this.shouldUseRownumFiltering())) {
             super.printSQLSelectStatement(call, printer, statement);
-            statement.appendForUpdateClause(printer);
             return;
         }
         statement.setUseUniqueFieldAliases(true);
-        call.setFields(statement.printSQL(printer));
+        // H2 only accepts FOR UPDATE as the last clause of a query, after LIMIT/OFFSET
+        // ("... FOR UPDATE LIMIT ? OFFSET ?" is a syntax error on H2 1.4.200 through 2.5.252),
+        // so this statement's locking clause is printed after the pagination. Sub-selects are printed
+        // by the statement itself and keep their own locking clause in place.
+        call.setFields(statement.printSQL(printer, false));
         printer.printString(" LIMIT ");
         printer.printParameter(DatabaseCall.MAXROW_FIELD);
         printer.printString(" OFFSET ");
         printer.printParameter(DatabaseCall.FIRSTRESULT_FIELD);
-        // The locking clause must follow LIMIT/OFFSET, see shouldPrintForUpdateClause().
         statement.appendForUpdateClause(printer);
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
@@ -346,17 +348,6 @@ public class H2Platform extends DatabasePlatform {
     /** DISTINCT result rows cannot carry a FOR UPDATE locking clause. */
     @Override
     public boolean isForUpdateCompatibleWithDistinct() {
-        return false;
-    }
-
-    /**
-     * INTERNAL:
-     * H2 only accepts FOR UPDATE as the last clause of a query, after LIMIT/OFFSET
-     * ({@code ... FOR UPDATE LIMIT ? OFFSET ?} is a syntax error on H2 1.4.200 through 2.5.252),
-     * so {@link #printSQLSelectStatement} appends it instead of the statement.
-     */
-    @Override
-    public boolean shouldPrintForUpdateClause() {
         return false;
     }
 
