@@ -188,6 +188,149 @@ public class TestPessimisticReadSharedLock {
         }
     }
 
+    @Test
+    public void testPessimisticReadGetLockMode() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            sql.clear();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            assertSqlContains(getPlatform().getSelectForShareString());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadEscalatesToWriteViaLock() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadEscalatesToWriteViaFind() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            LockingDog upgraded = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_WRITE);
+            Assert.assertSame(dog, upgraded);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadEscalatesToForceIncrement() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticWriteEscalatesToForceIncrement() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_WRITE);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+
+            em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticWriteDoesNotDowngradeToRead() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_WRITE);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_READ);
+            LockingDog sameDog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertSame(dog, sameDog);
+            Assert.assertTrue("Should not re-query when entity already holds PESSIMISTIC_WRITE. SQL: " + sql, sql.isEmpty());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private void assertSqlContains(String expected) {
+        Assert.assertFalse("Expected SQL to be captured", sql.isEmpty());
+        for (int i = 0; i < sql.size(); i++) {
+            if (sql.get(i).contains(expected)) {
+                return;
+            }
+        }
+        Assert.fail("Expected SQL containing [" + expected + "]. All SQL: " + sql);
+    }
+
+    private void assertSqlDoesNotContainSharedLock() {
+        for (int i = 0; i < sql.size(); i++) {
+            assertNoSharedLock(sql.get(i));
+        }
+    }
+
     private AbstractSession getSession() {
         return emf.unwrap(JpaEntityManagerFactory.class).getDatabaseSession();
     }
