@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -19,6 +19,7 @@ import org.eclipse.persistence.jaxb.JAXBContextFactory;
 import org.eclipse.persistence.jaxb.MarshallerProperties;
 import org.eclipse.persistence.testing.osgi.OSGITestHelper;
 import org.hibernate.validator.HibernateValidator;
+import org.hibernate.validator.HibernateValidatorFactory;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,6 +42,8 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -101,6 +104,27 @@ public class BeanValidationTest extends BaseBeanValidationTest {
         unmarshaler.setProperty(MarshallerProperties.BEAN_VALIDATION_FACTORY, getValidatorFactory());
         Customer testCustomer = (Customer)unmarshaler.unmarshal(xml);
         assertEquals(createValidCustomer(), testCustomer);
+    }
+
+    @Test
+    public void testDefaultAccessorValidatesFieldsAndGetters() {
+        try (ValidatorFactory factory = getValidatorFactory()) {
+            String implementation = factory.unwrap(HibernateValidatorFactory.class).getAccessorFactory().getClass().getName();
+            assertEquals(Runtime.version().feature() >= 24
+                    ? "org.hibernate.accessor.classfile.impl.ClassFileAccessorFactory"
+                    : "org.hibernate.accessor.reflection.impl.ReflectionAccessorFactory", implementation);
+            assertTrue(factory.getValidator().validate(createValidCustomer()).isEmpty());
+
+            Customer invalidField = createValidCustomer();
+            invalidField.setName("X");
+            assertEquals(Set.of("name"), factory.getValidator().validate(invalidField).stream()
+                    .map(violation -> violation.getPropertyPath().toString()).collect(Collectors.toSet()));
+
+            Customer invalidGetter = createValidCustomer();
+            invalidGetter.setId(null);
+            assertEquals(Set.of("id"), factory.getValidator().validate(invalidGetter).stream()
+                    .map(violation -> violation.getPropertyPath().toString()).collect(Collectors.toSet()));
+        }
     }
 
     private ValidatorFactory getValidatorFactory() {

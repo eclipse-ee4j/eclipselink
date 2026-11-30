@@ -87,7 +87,7 @@
         <gmbal.version>4.1.2</gmbal.version>
         <jmh.version>1.37</jmh.version>
         <springframework.version>7.0.10</springframework.version>
-        <hibernate.version>9.1.6.Final</hibernate.version>
+        <hibernate.version>9.2.0.Final</hibernate.version>
         <aspectj.version>1.9.27</aspectj.version>
         <exam.version>4.14.0</exam.version>
         <logback.version>1.6.7</logback.version>

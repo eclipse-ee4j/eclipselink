@@ -2,7 +2,7 @@
 <!--
 
     Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
-    Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
+    Copyright (c) 2020, 2026 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
     terms of the Eclipse Public License v. 2.0 which is available at
@@ -171,6 +171,13 @@
                 <artifactId>maven-dependency-plugin</artifactId>
                 <executions>
                     <execution>
+                        <id>resolved-test-artifacts</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                    <execution>
                         <id>stage</id>
                         <phase>generate-test-resources</phase>
                         <goals>
@@ -260,11 +267,9 @@
                         <artifactId>maven-antrun-plugin</artifactId>
                         <executions>
                             <!--
-                                Third-party bundles whose OSGi metadata predates Jakarta EE 12 refuse to
-                                resolve against the EE 12 APIs. Overwrite their manifests in the staged
-                                copy, the same way the GlassFish distribution does; the artifacts in the
-                                local repository are left untouched. Each directory under src/test/patches
-                                is overlaid onto the staged jar of the same name.
+                                Prepare Bean Validation test bundle metadata from the actual upstream
+                                manifests, retaining unrelated headers and multi-release contents.
+                                Only staged copies are updated; Maven repository artifacts stay intact.
                             -->
                             <execution>
                                 <id>patch-osgi-test-plugins</id>
@@ -273,10 +278,21 @@
                                     <goal>run</goal>
                                 </goals>
                                 <configuration>
+                                    <skip>${maven.test.skip}</skip>
                                     <target>
+                                        <java classname="org.eclipse.persistence.testing.osgi.BeanValidationManifestAdapter"
+                                              fork="true" failonerror="true">
+                                            <classpath path="${project.build.testOutputDirectory}"/>
+                                            <arg value="${project.build.directory}/${osgi.test.plugins.dir}"/>
+                                            <arg value="${project.build.directory}/osgi-test-manifests"/>
+                                            <arg value="${org.hibernate.accessor:hibernate-accessor:jar}"/>
+                                        </java>
                                         <zip update="true" whenempty="fail"
-                                             basedir="${project.basedir}/src/test/patches/hibernate-validator"
+                                             basedir="${project.build.directory}/osgi-test-manifests/hibernate-validator"
                                              destfile="${project.build.directory}/${osgi.test.plugins.dir}hibernate-validator.jar"/>
+                                        <zip update="true" whenempty="fail"
+                                             basedir="${project.build.directory}/osgi-test-manifests/hibernate-accessor"
+                                             destfile="${project.build.directory}/${osgi.test.plugins.dir}hibernate-accessor.jar"/>
                                     </target>
                                 </configuration>
                             </execution>
@@ -286,6 +302,23 @@
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <executions>
+                            <execution>
+                                <id>bean-validation-manifest-test</id>
+                                <phase>integration-test</phase>
+                                <goals>
+                                    <goal>integration-test</goal>
+                                </goals>
+                                <configuration>
+                                    <systemPropertyVariables>
+                                        <plugins.dir>${project.build.directory}/${osgi.test.plugins.dir}</plugins.dir>
+                                        <hibernate-validator.original>${org.hibernate.validator:hibernate-validator:jar}</hibernate-validator.original>
+                                        <hibernate-accessor.original>${org.hibernate.accessor:hibernate-accessor:jar}</hibernate-accessor.original>
+                                    </systemPropertyVariables>
+                                    <includes>
+                                        <include>org.eclipse.persistence.testing.osgi.BeanValidationManifestAdapterTest</include>
+                                    </includes>
+                                </configuration>
+                            </execution>
                             <execution>
                                 <id>osgi-test</id>
                                 <phase>integration-test</phase>

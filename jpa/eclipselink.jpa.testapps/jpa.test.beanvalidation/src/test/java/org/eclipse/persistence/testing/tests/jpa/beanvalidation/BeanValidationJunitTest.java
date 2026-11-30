@@ -15,6 +15,8 @@
 //      Marcel Valovy
 package org.eclipse.persistence.testing.tests.jpa.beanvalidation;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Vector;
 
 import jakarta.persistence.EntityManager;
@@ -23,6 +25,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
+import junit.framework.AssertionFailedError;
 import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.logging.SessionLog;
@@ -41,6 +44,8 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+
+import static org.junit.Assert.assertThrows;
 
 public class BeanValidationJunitTest extends JUnitTestCase {
 
@@ -71,6 +76,7 @@ public class BeanValidationJunitTest extends JUnitTestCase {
         suite.addTest(new BeanValidationJunitTest("testPessimisticLockWithInvalidData"));
         suite.addTest(new BeanValidationJunitTest("testPessimisticLockUpdateObjectWithInvalidData"));
         suite.addTest(new BeanValidationJunitTest("testPessimisticLockUpdateObjectWithValidData"));
+        suite.addTest(new BeanValidationJunitTest("testExactNumericComparison"));
         return suite;
     }
 
@@ -437,10 +443,10 @@ public class BeanValidationJunitTest extends JUnitTestCase {
             assertEquals(1, resultSet.size());
             
             final DatabaseRecord dr = resultSet.firstElement();
-            assertEquals(900L, dr.get("ID"));
-            assertEquals(2L, dr.get("VERSION")); // should be incremented by the pessimistic lock
+            assertNumericEquals(900L, dr.get("ID"));
+            assertNumericEquals(2L, dr.get("VERSION")); // should be incremented by the pessimistic lock
             assertNull(dr.get("NAME")); // should be unchanged
-            assertEquals(1L, dr.get("PRIORITY")); // should be unchanged
+            assertNumericEquals(1L, dr.get("PRIORITY")); // should be unchanged
             
         } catch (RuntimeException ex) {
             if (isTransactionActive(em)) {
@@ -510,10 +516,10 @@ public class BeanValidationJunitTest extends JUnitTestCase {
         assertEquals(1, resultSet.size());
         
         final DatabaseRecord dr = (DatabaseRecord) resultSet.firstElement();
-        assertEquals(901L, dr.get("ID"));
-        assertEquals(1L, dr.get("VERSION")); // should be unchanged
+        assertNumericEquals(901L, dr.get("ID"));
+        assertNumericEquals(1L, dr.get("VERSION")); // should be unchanged
         assertNull(dr.get("NAME")); // should be unchanged
-        assertEquals(1L, dr.get("PRIORITY")); // should be unchanged
+        assertNumericEquals(1L, dr.get("PRIORITY")); // should be unchanged
     }
 
     /**
@@ -560,13 +566,31 @@ public class BeanValidationJunitTest extends JUnitTestCase {
         assertEquals(1, resultSet.size());
         
         final DatabaseRecord dr = (DatabaseRecord) resultSet.firstElement();
-        assertEquals(902L, dr.get("ID"));
-        assertEquals(2L, dr.get("VERSION")); // should be incremented by the pessimistic lock
+        assertNumericEquals(902L, dr.get("ID"));
+        assertNumericEquals(2L, dr.get("VERSION")); // should be incremented by the pessimistic lock
         assertEquals("Do some work", dr.get("NAME")); // new value
-        assertEquals(2L, dr.get("PRIORITY")); // new value
+        assertNumericEquals(2L, dr.get("PRIORITY")); // new value
+    }
+
+    public void testExactNumericComparison() {
+        assertNumericEquals(900L, 900);
+        assertNumericEquals(900L, 900L);
+        assertNumericEquals(900L, BigInteger.valueOf(900));
+        assertNumericEquals(900L, new BigDecimal("900.00"));
+        assertThrows(AssertionFailedError.class, () -> assertNumericEquals(900L, null));
+        assertThrows(AssertionFailedError.class, () -> assertNumericEquals(900L, "900"));
+        assertThrows(AssertionFailedError.class, () -> assertNumericEquals(900L, 901));
+        assertThrows(AssertionFailedError.class, () -> assertNumericEquals(900L, new BigDecimal("900.1")));
+        assertThrows(AssertionFailedError.class, () -> assertNumericEquals(900L, new BigInteger("18446744073709552516")));
     }
 
     //--------------------Helper Methods ---------------//
+    private static void assertNumericEquals(long expected, Object actual) {
+        assertTrue("Expected a numeric JDBC value but got " + actual, actual instanceof Number);
+        assertEquals("Unexpected numeric JDBC value: " + actual, 0,
+                BigDecimal.valueOf(expected).compareTo(new BigDecimal(actual.toString())));
+    }
+
     private boolean isInstantiated(Object entityObject, String attributeName, org.eclipse.persistence.sessions.Project project) {
         ForeignReferenceMapping mapping = (ForeignReferenceMapping) project.getDescriptor(Employee.class).getObjectBuilder().getMappingForAttributeName(attributeName);
         Object attributeValue = mapping.getAttributeAccessor().getAttributeValueFromObject(entityObject);
