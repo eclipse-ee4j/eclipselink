@@ -47,6 +47,9 @@ updates:
       maven-plugins:
         patterns:
           - "*:*-plugin"
-      dependencies:
+      spring-framework:
         patterns:
-          - "*"
+          - "org.springframework:*"
+      logback:
+        patterns:
+          - "ch.qos.logback:*"
