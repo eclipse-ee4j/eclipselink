@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
- * Copyright (c) 2016, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -80,6 +80,7 @@ public class OSGITestHelper {
 
                 bundle(pathToUrl(PLUGINS_DIR + "jboss-logging.jar")),
                 bundle(pathToUrl(PLUGINS_DIR + "jakarta.validation-api.jar")),
+                bundle(pathToUrl(PLUGINS_DIR + "hibernate-accessor.jar")),
                 bundle(pathToUrl(PLUGINS_DIR + "hibernate-validator.jar")),
                 bundle(pathToUrl(PLUGINS_DIR + "classmate.jar")),
                 bundle(pathToUrl(PLUGINS_DIR + "jakarta.el-api.jar")),
