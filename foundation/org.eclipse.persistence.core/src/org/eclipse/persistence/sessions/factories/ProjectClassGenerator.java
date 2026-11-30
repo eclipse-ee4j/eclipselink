@@ -1122,6 +1122,8 @@ public class ProjectClassGenerator {
                     lockMode = "ObjectLevelReadQuery.LOCK";
                 } else if (readQuery.getLockMode() == ObjectLevelReadQuery.LOCK_NOWAIT) {
                     lockMode = "ObjectLevelReadQuery.LOCK_NOWAIT";
+                } else if (readQuery.getLockMode() == ObjectLevelReadQuery.LOCK_SHARED) {
+                    lockMode = "ObjectLevelReadQuery.LOCK_SHARED";
                 }
                 if (lockMode != null) {
                     method.addLine(queryIdentifier + ".setLockMode(" + lockMode + ");");

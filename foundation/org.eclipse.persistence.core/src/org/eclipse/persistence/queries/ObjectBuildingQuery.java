@@ -372,10 +372,10 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
 
     /**
      * PUBLIC:
-     * Answers if the query lock mode is known to be LOCK or LOCK_NOWAIT.
+     * Answers if the query lock mode is known to be LOCK, LOCK_NOWAIT, or LOCK_SHARED.
      *
      * In the case of DEFAULT_LOCK_MODE and the query reference class being a CMP entity bean,
-     * at execution time LOCK, LOCK_NOWAIT, or NO_LOCK will be decided.
+     * at execution time LOCK, LOCK_NOWAIT, LOCK_SHARED, or NO_LOCK will be decided.
      * <p>
      * If a single joined attribute was configured for pessimistic locking then
      * this will return true (after first execution) as the SQL contained a
@@ -568,6 +568,7 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
      * <ul>
      * <li>ObjectBuildingQuery.LOCK: SELECT .... FOR UPDATE issued.
      * <li>ObjectBuildingQuery.LOCK_NOWAIT: SELECT .... FOR UPDATE NO WAIT issued.
+     * <li>ObjectBuildingQuery.LOCK_SHARED: SELECT .... FOR SHARE / LOCK IN SHARE MODE issued (or FOR UPDATE on fallback platforms).
      * <li>ObjectBuildingQuery.NO_LOCK: no pessimistic locking.
      * <li>ObjectBuildingQuery.DEFAULT_LOCK_MODE (default) and you have a CMP descriptor:
      * fine grained locking will occur.
