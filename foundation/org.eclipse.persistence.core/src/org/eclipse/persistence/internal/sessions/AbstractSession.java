@@ -3926,7 +3926,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * PUBLIC:
      * Refresh the attributes of the object and of all of its private parts from the database.
      * The object will be pessimisticly locked on the database for the duration of the transaction.
-     * <p>Lock Modes: ObjectBuildingQuery.NO_LOCK, LOCK, LOCK_NOWAIT
+     * <p>Lock Modes: ObjectBuildingQuery.NO_LOCK, LOCK, LOCK_NOWAIT, LOCK_SHARED.
+     * LOCK_SHARED issues the platform's shared lock (FOR SHARE / LOCK IN SHARE MODE), or FOR UPDATE on platforms without one.
      */
     public Object refreshAndLockObject(Object object, short lockMode) throws DatabaseException {
         ReadObjectQuery query = new ReadObjectQuery();

@@ -2184,12 +2184,18 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                 Long convertedTimeout =null;
                 TimeUnit timeoutUnit = (this.waitTimeoutUnit == null) ? this.session.getPessimisticLockTimeoutUnitDefault() : this.waitTimeoutUnit;
                 if (timeout == null) {
-                    // PESSIMISTIC_READ uses the platform's shared lock. The shared lock clause has no
-                    // NOWAIT or WAIT form, so a PESSIMISTIC_READ with a timeout uses the exclusive lock below.
+                    // PESSIMISTIC_READ uses the platform's shared lock.
                     setLockMode(this.lockModeType.equals(PESSIMISTIC_READ) ? ObjectBuildingQuery.LOCK_SHARED : ObjectBuildingQuery.LOCK);
                 } else {
                     if (timeout.intValue() == 0) {
-                        setLockMode(ObjectBuildingQuery.LOCK_NOWAIT);
+                        if (this.lockModeType.equals(PESSIMISTIC_READ)) {
+                            // The platform prints its shared NOWAIT lock, or its exclusive NOWAIT lock if it has no shared NOWAIT lock.
+                            // setLockMode has the same side effects as for LOCK_NOWAIT; the clause then gets the timeout.
+                            setLockMode(ObjectBuildingQuery.LOCK_SHARED);
+                            this.lockingClause = ForUpdateClause.newInstance(ObjectBuildingQuery.LOCK_SHARED, timeout);
+                        } else {
+                            setLockMode(ObjectBuildingQuery.LOCK_NOWAIT);
+                        }
                     } else {
                         convertedTimeout = TimeUnit.SECONDS.convert(timeout, timeoutUnit);
                         if(convertedTimeout > Integer.MAX_VALUE) {
@@ -2201,7 +2207,13 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                         if(TimeUnit.SECONDS.compareTo(timeoutUnit) > 0 && timeout % 1000 > 0) {
                             timeout += 1;
                         }
-                        this.lockingClause = ForUpdateClause.newInstance(timeout);
+                        if (this.lockModeType.equals(PESSIMISTIC_READ)) {
+                            // The platform prints its exclusive WAIT lock if it supports a lock wait timeout,
+                            // otherwise its shared lock, because the timeout cannot be observed.
+                            this.lockingClause = ForUpdateClause.newInstance(ObjectBuildingQuery.LOCK_SHARED, timeout);
+                        } else {
+                            this.lockingClause = ForUpdateClause.newInstance(timeout);
+                        }
                     }
                 }
             }

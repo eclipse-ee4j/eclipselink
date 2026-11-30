@@ -261,6 +261,14 @@ public class PostgreSQLPlatform extends DatabasePlatform {
     }
 
     /**
+     * PostgreSQL supports NOWAIT on shared/read locks: FOR SHARE NOWAIT.
+     */
+    @Override
+    public String getSelectForShareNoWaitString() {
+        return getSelectForShareString() + getNoWaitString();
+    }
+
+    /**
      * INTERNAL: Indicates whether the platform supports identity.
      */
     @Override

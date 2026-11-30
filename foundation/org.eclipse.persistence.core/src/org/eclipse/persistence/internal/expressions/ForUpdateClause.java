@@ -43,6 +43,11 @@ public class ForUpdateClause implements Serializable, Cloneable {
         this.waitTimeout = waitTimeout;
     }
 
+    public ForUpdateClause(short lockMode, Integer waitTimeout) {
+        this.lockMode = lockMode;
+        this.waitTimeout = waitTimeout;
+    }
+
     public Object clone() {
         try {
             return super.clone();
@@ -61,6 +66,10 @@ public class ForUpdateClause implements Serializable, Cloneable {
 
     public static ForUpdateClause newInstance(Integer waitTimeout) {
         return new ForUpdateClause(waitTimeout);
+    }
+
+    public static ForUpdateClause newInstance(short lockMode, Integer waitTimeout) {
+        return new ForUpdateClause(lockMode, waitTimeout);
     }
 
     public boolean isForUpdateOfClause() {
@@ -94,7 +103,13 @@ public class ForUpdateClause implements Serializable, Cloneable {
         } else if (lockMode == ObjectBuildingQuery.LOCK_NOWAIT) {
             printer.printString(printer.getPlatform().getSelectForUpdateNoWaitString());
         } else if (lockMode == ObjectBuildingQuery.LOCK_SHARED) {
-            printer.printString(printer.getPlatform().getSelectForShareString());
+            if (waitTimeout == null) {
+                printer.printString(printer.getPlatform().getSelectForShareString());
+            } else if (waitTimeout.intValue() == 0) {
+                printer.printString(printer.getPlatform().getSelectForShareNoWaitString());
+            } else {
+                printer.printString(printer.getPlatform().getSelectForShareWaitString(waitTimeout));
+            }
         }
     }
 

@@ -189,18 +189,15 @@ public class TestPessimisticReadSharedLock {
     @Test
     public void testPessimisticReadWithZeroTimeoutUsesNoWait() {
         String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, 0);
-        String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0);
-        Assert.assertEquals("PESSIMISTIC_READ with timeout 0 should use the same NOWAIT lock as PESSIMISTIC_WRITE", writeSql, readSql);
-        assertNoSharedLock(readSql);
+        Assert.assertTrue("PESSIMISTIC_READ with timeout 0 should use the platform's shared NOWAIT lock. SQL: " + readSql,
+                readSql.contains(getPlatform().getSelectForShareNoWaitString()));
     }
 
     @Test
     public void testPessimisticReadWithTimeoutUsesWait() {
         String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, 5);
-        String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, 5);
-        Assert.assertEquals("PESSIMISTIC_READ with a timeout should use the same WAIT lock as PESSIMISTIC_WRITE", writeSql, readSql);
-        Assert.assertTrue("SQL: " + readSql, readSql.contains(getPlatform().getSelectForUpdateWaitString(5)));
-        assertNoSharedLock(readSql);
+        Assert.assertTrue("PESSIMISTIC_READ with a timeout should use the platform's shared WAIT lock. SQL: " + readSql,
+                readSql.contains(getPlatform().getSelectForShareWaitString(5)));
     }
 
     @Test
@@ -212,9 +209,8 @@ public class TestPessimisticReadSharedLock {
             session.setPessimisticLockTimeoutDefault(0);
             session.setPessimisticLockTimeoutUnitDefault(TimeUnit.SECONDS);
             String readSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_READ, null);
-            String writeSql = prepareLockSql(ObjectLevelReadQuery.PESSIMISTIC_WRITE, null);
-            Assert.assertEquals("PESSIMISTIC_READ should use the session default timeout like PESSIMISTIC_WRITE", writeSql, readSql);
-            assertNoSharedLock(readSql);
+            Assert.assertTrue("PESSIMISTIC_READ should use the session default timeout. SQL: " + readSql,
+                    readSql.contains(getPlatform().getSelectForShareNoWaitString()));
         } finally {
             session.setPessimisticLockTimeoutDefault(oldTimeout);
             session.setPessimisticLockTimeoutUnitDefault(oldTimeoutUnit);
@@ -467,10 +463,29 @@ public class TestPessimisticReadSharedLock {
                 sharedSql.endsWith(" FOR SHARE"));
 
         String noWaitReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("PostgreSQL PESSIMISTIC_READ with 0 timeout should generate FOR SHARE NOWAIT. SQL: " + noWaitReadSql,
+                noWaitReadSql.endsWith(" FOR SHARE NOWAIT"));
+
+        String waitReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("PostgreSQL has no lock wait clause, so PESSIMISTIC_READ with a timeout should keep FOR SHARE. SQL: " + waitReadSql,
+                waitReadSql.endsWith(" FOR SHARE"));
+
         String noWaitWriteSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0, TimeUnit.MILLISECONDS);
-        Assert.assertEquals(noWaitWriteSql, noWaitReadSql);
-        Assert.assertTrue("PostgreSQL PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: " + noWaitReadSql,
-                noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+        Assert.assertTrue("PostgreSQL PESSIMISTIC_WRITE with 0 timeout should generate FOR UPDATE NOWAIT. SQL: " + noWaitWriteSql,
+                noWaitWriteSql.endsWith(" FOR UPDATE NOWAIT"));
+    }
+
+    @Test
+    public void testMySQLPessimisticReadTimeouts() {
+        AbstractSession mysqlSession = createSessionForPlatform(new MySQLPlatform());
+
+        String noWaitReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("LOCK IN SHARE MODE has no NOWAIT form, so MySQL PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: "
+                + noWaitReadSql, noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+
+        String waitReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("MySQL has no lock wait clause, so PESSIMISTIC_READ with a timeout should keep LOCK IN SHARE MODE. SQL: " + waitReadSql,
+                waitReadSql.endsWith(" LOCK IN SHARE MODE"));
     }
 
     private AbstractSession createSessionForPlatform(org.eclipse.persistence.platform.database.DatabasePlatform platform) {
