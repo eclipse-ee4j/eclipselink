@@ -34,6 +34,7 @@ import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
@@ -118,8 +119,16 @@ public class TestPessimisticLocking {
             Future<LockingDog> future = executor.submit(blocked);
             cdl.countDown();
             Thread.sleep(3000);
-            // Two PESSIMISTIC_READ holders should not block each other (FOR SHARE)
-            Assert.assertTrue(future.isDone());
+            DatabasePlatform platform = (DatabasePlatform) getPlatform();
+            boolean supportsSharedLock = !platform.getSelectForShareString().equals(platform.getSelectForUpdateString());
+            if (supportsSharedLock) {
+                // Two PESSIMISTIC_READ holders should not block each other (FOR SHARE / LOCK IN SHARE MODE)
+                Assert.assertTrue(future.isDone());
+            } else {
+                // Platforms retaining the exclusive-lock fallback still block the second reader
+                Assert.assertFalse(future.isDone());
+            }
+            // Rolling back of tran should allow worker to complete
             em.getTransaction().rollback();
             Assert.assertEquals(locked.getId(), future.get().getId());
 
