@@ -18,9 +18,13 @@
 //       - 512386: Add constructor initialization with CONCAT test
 //     01/23/2018-2.7 Will Dazey
 //       - 530214: trim operation should not bind parameters
+//     11/28/2026-6.0 Doug Clarke
+//       - testAsOfClause retries on ORA-01466 after the tables are recreated,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.jpa.jpql.advanced;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import junit.framework.Test;
@@ -3959,16 +3963,45 @@ public class JUnitJPQLComplexTest extends JUnitTestCase
             warning("AS OF only supported on Oracle.");
             return;
         }
-        EntityManager em = createEntityManager();
-        Number scn = (Number)em.createNativeQuery("select dbms_flashback.get_system_change_number from dual").getSingleResult();
-        Query query = em.createQuery("Select e from Employee e as of scn :scn");
-        query.setParameter("scn", scn);
-        query.getResultList();
-        Timestamp timestamp = (Timestamp)em.createNativeQuery("Select sysdate from dual").getSingleResult();
-        query = em.createQuery("Select e from Employee e as of :date");
-        query.setParameter("date", timestamp);
-        query.getResultList();
-        closeEntityManager(em);
+        // The suite recreates the tables just before this test. A flashback query whose SCN or time maps to a point
+        // within Oracle's SCN-to-time granularity (about 3 seconds) of that DDL fails with ORA-01466
+        // ("table definition has changed"), so wait and retry with a new SCN/time.
+        for (int attempt = 1; ; attempt++) {
+            EntityManager em = createEntityManager();
+            try {
+                Number scn = (Number)em.createNativeQuery("select dbms_flashback.get_system_change_number from dual").getSingleResult();
+                Query query = em.createQuery("Select e from Employee e as of scn :scn");
+                query.setParameter("scn", scn);
+                query.getResultList();
+                Timestamp timestamp = (Timestamp)em.createNativeQuery("Select sysdate from dual").getSingleResult();
+                query = em.createQuery("Select e from Employee e as of :date");
+                query.setParameter("date", timestamp);
+                query.getResultList();
+                return;
+            } catch (PersistenceException exception) {
+                if (attempt >= 5 || !isTableDefinitionChanged(exception)) {
+                    throw exception;
+                }
+            } finally {
+                closeEntityManager(em);
+            }
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                fail("Interrupted while waiting to retry the flashback query");
+            }
+        }
+    }
+
+    /** Return true if the exception was caused by ORA-01466: unable to read data - table definition has changed. */
+    private static boolean isTableDefinitionChanged(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sqlException && sqlException.getErrorCode() == 1466) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Bug#397192

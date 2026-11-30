@@ -26,6 +26,9 @@
 //       - 460607: Change DatabasePlatform StoredProcedureTerminationToken to be configurable
 //     02/14/2018-2.7 Will Dazey
 //       - 529602: Added support for CLOBs in DELETE statements for Oracle
+//     11/28/2026-6.0 Doug Clarke
+//       - Oracle 23ai reports an expired FOR UPDATE WAIT as ORA-00054 (lock timeout detection),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -50,6 +53,7 @@ import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
@@ -1326,7 +1330,26 @@ public class OraclePlatform extends DatabasePlatform {
      */
     @Override
     public boolean isLockTimeoutException(DatabaseException e) {
-        return (e.getInternalException() instanceof java.sql.SQLException && ((java.sql.SQLException) e.getInternalException()).getErrorCode() == 30006);
+        if (!(e.getInternalException() instanceof java.sql.SQLException sqlException)) {
+            return false;
+        }
+        int errorCode = sqlException.getErrorCode();
+        // ORA-30006: resource busy; acquire with WAIT timeout expired (releases before 23ai).
+        // Oracle 23ai reports an expired FOR UPDATE WAIT n as ORA-00054, the same code as a NOWAIT
+        // conflict, so ORA-00054 is a lock timeout only when the failing query used a WAIT clause.
+        return errorCode == 30006 || (errorCode == 54 && usesWaitClause(e.getQuery()));
+    }
+
+    /**
+     * Return true if the query is a pessimistic locking read query with a WAIT timeout (not NOWAIT).
+     */
+    private static boolean usesWaitClause(DatabaseQuery query) {
+        if (query instanceof ObjectLevelReadQuery readQuery) {
+            Integer waitTimeout = readQuery.getLockingClause() != null
+                    ? readQuery.getLockingClause().getWaitTimeout() : readQuery.getWaitTimeout();
+            return waitTimeout != null && waitTimeout > 0;
+        }
+        return false;
     }
 
     /**
