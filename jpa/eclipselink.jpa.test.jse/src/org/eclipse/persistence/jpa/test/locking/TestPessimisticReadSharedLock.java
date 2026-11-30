@@ -21,16 +21,20 @@ package org.eclipse.persistence.jpa.test.locking;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
@@ -379,6 +383,30 @@ public class TestPessimisticReadSharedLock {
     }
 
     @Test
+    public void testOptimisticEscalatesToPessimisticLockMode() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.OPTIMISTIC);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.OPTIMISTIC, em.getLockMode(dog));
+
+            em.lock(dog, LockModeType.PESSIMISTIC_READ);
+            Assert.assertEquals("Escalating OPTIMISTIC to PESSIMISTIC_READ should report PESSIMISTIC_READ",
+                    LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE);
+            Assert.assertEquals("Escalating PESSIMISTIC_READ (with OPTIMISTIC) to PESSIMISTIC_WRITE should report PESSIMISTIC_WRITE",
+                    LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
     public void testLockSharedReadQueryXmlRoundTrip() {
         RelationalDescriptor descriptor = new RelationalDescriptor();
         descriptor.setJavaClass(LockingDog.class);
@@ -399,6 +427,20 @@ public class TestPessimisticReadSharedLock {
         ClassDescriptor readDescriptor = readProject.getOrderedDescriptors().get(0);
         ObjectLevelReadQuery readQuery = (ObjectLevelReadQuery) readDescriptor.getQueryManager().getQuery("findLockShared");
         Assert.assertEquals(ObjectBuildingQuery.LOCK_SHARED, readQuery.getLockMode());
+
+        ReadAllQuery noWaitQuery = new ReadAllQuery(LockingDog.class);
+        noWaitQuery.setLockMode(ObjectBuildingQuery.LOCK_SHARED_NOWAIT);
+        descriptor.getQueryManager().addQuery("findLockSharedNoWait", noWaitQuery);
+
+        StringWriter noWaitXml = new StringWriter();
+        XMLProjectWriter.write(project, noWaitXml);
+        Assert.assertTrue("XML should contain the lock-shared-no-wait lock mode. XML: " + noWaitXml,
+                noWaitXml.toString().contains("lock-shared-no-wait"));
+
+        Project readNoWaitProject = XMLProjectReader.read(new StringReader(noWaitXml.toString()), LockingDog.class.getClassLoader());
+        ClassDescriptor readNoWaitDescriptor = readNoWaitProject.getOrderedDescriptors().get(0);
+        ObjectLevelReadQuery readNoWaitQuery = (ObjectLevelReadQuery) readNoWaitDescriptor.getQueryManager().getQuery("findLockSharedNoWait");
+        Assert.assertEquals(ObjectBuildingQuery.LOCK_SHARED_NOWAIT, readNoWaitQuery.getLockMode());
     }
 
     @Test
@@ -435,6 +477,18 @@ public class TestPessimisticReadSharedLock {
         Assert.assertTrue("Expected outer FOR UPDATE clause. SQL: " + readSql, readSql.endsWith(" FOR UPDATE"));
         Assert.assertTrue("FOR UPDATE must appear after ROWNUM subquery, not inside it. SQL: " + readSql,
                 readSql.indexOf("FOR UPDATE") > readSql.indexOf("ROWNUM"));
+
+        String noWaitReadSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 1, 5, 0, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("Expected outer FOR UPDATE NOWAIT clause. SQL: " + noWaitReadSql,
+                noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+        Assert.assertTrue("FOR UPDATE NOWAIT must appear after ROWNUM subquery. SQL: " + noWaitReadSql,
+                noWaitReadSql.indexOf("FOR UPDATE NOWAIT") > noWaitReadSql.indexOf("ROWNUM"));
+
+        String waitReadSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 1, 5, 5000, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("Expected outer FOR UPDATE WAIT 5 clause. SQL: " + waitReadSql,
+                waitReadSql.endsWith(" FOR UPDATE WAIT 5"));
+        Assert.assertTrue("FOR UPDATE WAIT 5 must appear after ROWNUM subquery. SQL: " + waitReadSql,
+                waitReadSql.indexOf("FOR UPDATE WAIT 5") > waitReadSql.indexOf("ROWNUM"));
     }
 
     @Test
@@ -450,8 +504,24 @@ public class TestPessimisticReadSharedLock {
         String waitReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
         String waitWriteSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 5000, TimeUnit.MILLISECONDS);
         Assert.assertEquals(waitWriteSql, waitReadSql);
-        Assert.assertTrue("Oracle PESSIMISTIC_READ with 5000ms timeout should generate FOR UPDATE WAIT 6. SQL: " + waitReadSql,
-                waitReadSql.endsWith(" FOR UPDATE WAIT 6"));
+        Assert.assertTrue("Oracle PESSIMISTIC_READ with 5000ms timeout should generate FOR UPDATE WAIT 5. SQL: " + waitReadSql,
+                waitReadSql.endsWith(" FOR UPDATE WAIT 5"));
+
+        String subSecondReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 500, TimeUnit.MILLISECONDS);
+        String subSecondWriteSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 500, TimeUnit.MILLISECONDS);
+        Assert.assertEquals(subSecondWriteSql, subSecondReadSql);
+        Assert.assertTrue("Oracle PESSIMISTIC_READ with 500ms timeout should round up to FOR UPDATE WAIT 1. SQL: " + subSecondReadSql,
+                subSecondReadSql.endsWith(" FOR UPDATE WAIT 1"));
+
+        String fractionalReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5001, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("Oracle PESSIMISTIC_READ with 5001ms timeout should round up to FOR UPDATE WAIT 6. SQL: " + fractionalReadSql,
+                fractionalReadSql.endsWith(" FOR UPDATE WAIT 6"));
+
+        String negativeReadSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, -1, TimeUnit.MILLISECONDS);
+        String negativeWriteSql = prepareLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, -1, TimeUnit.MILLISECONDS);
+        Assert.assertEquals(negativeWriteSql, negativeReadSql);
+        Assert.assertTrue("Oracle negative timeout should be treated as wait indefinitely (FOR UPDATE). SQL: " + negativeReadSql,
+                negativeReadSql.endsWith(" FOR UPDATE"));
     }
 
     @Test
@@ -466,9 +536,17 @@ public class TestPessimisticReadSharedLock {
         Assert.assertTrue("PostgreSQL PESSIMISTIC_READ with 0 timeout should generate FOR SHARE NOWAIT. SQL: " + noWaitReadSql,
                 noWaitReadSql.endsWith(" FOR SHARE NOWAIT"));
 
+        String subSecondReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 500, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("PostgreSQL PESSIMISTIC_READ with 500ms timeout must not become NOWAIT. SQL: " + subSecondReadSql,
+                subSecondReadSql.endsWith(" FOR SHARE"));
+
         String waitReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
         Assert.assertTrue("PostgreSQL has no lock wait clause, so PESSIMISTIC_READ with a timeout should keep FOR SHARE. SQL: " + waitReadSql,
                 waitReadSql.endsWith(" FOR SHARE"));
+
+        String negativeReadSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_READ, -1, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("PostgreSQL negative timeout should be treated as no timeout (FOR SHARE). SQL: " + negativeReadSql,
+                negativeReadSql.endsWith(" FOR SHARE"));
 
         String noWaitWriteSql = prepareLockSql(postgresSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0, TimeUnit.MILLISECONDS);
         Assert.assertTrue("PostgreSQL PESSIMISTIC_WRITE with 0 timeout should generate FOR UPDATE NOWAIT. SQL: " + noWaitWriteSql,
@@ -483,9 +561,101 @@ public class TestPessimisticReadSharedLock {
         Assert.assertTrue("LOCK IN SHARE MODE has no NOWAIT form, so MySQL PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: "
                 + noWaitReadSql, noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
 
+        String subSecondReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 500, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("MySQL PESSIMISTIC_READ with 500ms timeout must not become NOWAIT. SQL: " + subSecondReadSql,
+                subSecondReadSql.endsWith(" LOCK IN SHARE MODE"));
+
         String waitReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 5000, TimeUnit.MILLISECONDS);
         Assert.assertTrue("MySQL has no lock wait clause, so PESSIMISTIC_READ with a timeout should keep LOCK IN SHARE MODE. SQL: " + waitReadSql,
                 waitReadSql.endsWith(" LOCK IN SHARE MODE"));
+    }
+
+    @Test
+    public void testSetLockingClausePreservesWaitTimeout() {
+        AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform());
+        ReadAllQuery sourceQuery = new ReadAllQuery(LockingDog.class);
+        sourceQuery.setLockModeType(ObjectLevelReadQuery.PESSIMISTIC_READ, oracleSession);
+        sourceQuery.setWaitTimeout(5);
+        sourceQuery.setWaitTimeoutUnit(TimeUnit.SECONDS);
+        sourceQuery.prepareCall(oracleSession, new DatabaseRecord());
+
+        ReadAllQuery nestedQuery = new ReadAllQuery(LockingDog.class);
+        nestedQuery.setLockingClause(sourceQuery.getLockingClause());
+        nestedQuery.prepareCall(oracleSession, new DatabaseRecord());
+
+        Assert.assertEquals("setLockingClause should preserve waitTimeout for nested queries",
+                sourceQuery.getSQLString(), nestedQuery.getSQLString());
+        Assert.assertTrue("Nested query SQL should keep FOR UPDATE WAIT 5. SQL: " + nestedQuery.getSQLString(),
+                nestedQuery.getSQLString().endsWith(" FOR UPDATE WAIT 5"));
+    }
+
+    @Test
+    public void testPessimisticReadNoWaitEscalatesToWrite() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            Map<String, Object> properties = new HashMap<String, Object>();
+            properties.put(QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 0);
+            sql.clear();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ, properties);
+            Assert.assertNotNull(dog);
+            assertSqlContains(getPlatform().getSelectForShareNoWaitString());
+            Assert.assertEquals("PESSIMISTIC_READ with timeout 0 is recorded as a shared lock",
+                    LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadNoWaitSurvivesLockClauseCopy() {
+        AbstractSession postgresSession = createSessionForPlatform(new PostgreSQLPlatform());
+        ReadAllQuery sourceQuery = new ReadAllQuery(LockingDog.class);
+        sourceQuery.setLockModeType(ObjectLevelReadQuery.PESSIMISTIC_READ, postgresSession);
+        sourceQuery.setWaitTimeout(0);
+        sourceQuery.prepareCall(postgresSession, new DatabaseRecord());
+        Assert.assertEquals(ObjectBuildingQuery.LOCK_SHARED_NOWAIT, sourceQuery.getLockMode());
+
+        // Nested batch and join queries (ForeignReferenceMapping) copy the locking clause.
+        ReadAllQuery nestedQuery = new ReadAllQuery(LockingDog.class);
+        nestedQuery.setLockingClause(sourceQuery.getLockingClause());
+        nestedQuery.prepareCall(postgresSession, new DatabaseRecord());
+        Assert.assertTrue("setLockingClause should keep FOR SHARE NOWAIT. SQL: " + nestedQuery.getSQLString(),
+                nestedQuery.getSQLString().endsWith(" FOR SHARE NOWAIT"));
+
+        // Extended pessimistic lock scope target queries (ForeignReferenceMapping.extendPessimisticLockScopeInTargetQuery) copy only the lock mode.
+        ReadAllQuery targetQuery = new ReadAllQuery(LockingDog.class);
+        targetQuery.setLockMode(sourceQuery.getLockMode());
+        targetQuery.prepareCall(postgresSession, new DatabaseRecord());
+        Assert.assertTrue("Copying the lock mode should keep FOR SHARE NOWAIT. SQL: " + targetQuery.getSQLString(),
+                targetQuery.getSQLString().endsWith(" FOR SHARE NOWAIT"));
+    }
+
+    @Test
+    public void testPessimisticReadNoWaitForUpdateOfClause() {
+        // RelationTableMechanism.setRelationTableLockingClause builds a ForUpdateOfClause with the source lock mode.
+        org.eclipse.persistence.platform.database.DatabasePlatform[] platforms = { new OraclePlatform(), new PostgreSQLPlatform() };
+        for (org.eclipse.persistence.platform.database.DatabasePlatform platform : platforms) {
+            AbstractSession session = createSessionForPlatform(platform);
+            ReadAllQuery query = new ReadAllQuery(LockingDog.class);
+            ForUpdateOfClause clause = new ForUpdateOfClause();
+            clause.setLockMode(ObjectBuildingQuery.LOCK_SHARED_NOWAIT);
+            clause.addLockedExpression(query.getExpressionBuilder());
+            query.setLockingClause(clause);
+            query.prepareCall(session, new DatabaseRecord());
+            String lockSql = query.getSQLString();
+            Assert.assertTrue(platform.getClass().getSimpleName() + " should print FOR UPDATE OF ... NOWAIT. SQL: " + lockSql,
+                    lockSql.contains(" FOR UPDATE OF ") && lockSql.endsWith(" NOWAIT"));
+        }
     }
 
     private AbstractSession createSessionForPlatform(org.eclipse.persistence.platform.database.DatabasePlatform platform) {
@@ -495,8 +665,18 @@ public class TestPessimisticReadSharedLock {
     }
 
     private String preparePaginatedLockSql(AbstractSession session, String lockModeType, int firstResult, int maxRows) {
+        return preparePaginatedLockSql(session, lockModeType, firstResult, maxRows, null, null);
+    }
+
+    private String preparePaginatedLockSql(AbstractSession session, String lockModeType, int firstResult, int maxRows, Integer waitTimeout, TimeUnit waitTimeoutUnit) {
         ReadAllQuery query = new ReadAllQuery(LockingDog.class);
         query.setLockModeType(lockModeType, session);
+        if (waitTimeout != null) {
+            query.setWaitTimeout(waitTimeout);
+            if (waitTimeoutUnit != null) {
+                query.setWaitTimeoutUnit(waitTimeoutUnit);
+            }
+        }
         query.setFirstResult(firstResult);
         query.setMaxRows(maxRows);
         query.prepareCall(session, new DatabaseRecord());

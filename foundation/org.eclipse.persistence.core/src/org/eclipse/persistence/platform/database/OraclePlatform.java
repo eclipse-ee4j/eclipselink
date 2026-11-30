@@ -67,6 +67,7 @@ import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
@@ -1048,10 +1049,16 @@ public class OraclePlatform extends org.eclipse.persistence.platform.database.Da
                     try {
                         statement.printSQLOrderByClause(printer);
                         statement.printSQLUnionClause(printer);
+                        // The statement's locking clause is the query's locking clause (see ExpressionQueryMechanism.buildBaseSelectStatement),
+                        // so print it, including NOWAIT or WAIT, instead of a plain FOR UPDATE.
+                        if (((ObjectLevelReadQuery) query).getLockingClause() != null) {
+                            statement.printSQLForUpdateClause(printer);
+                        } else {
+                            printer.printString(LOCK_END);
+                        }
                     } catch (IOException exception) {
                         throw ValidationException.fileError(exception);
                     }
-                    printer.printString(LOCK_END);
                 } else {
                     throw new UnsupportedOperationException(ExceptionLocalization.buildMessage("ora_pessimistic_locking_with_rownum"));
                 }

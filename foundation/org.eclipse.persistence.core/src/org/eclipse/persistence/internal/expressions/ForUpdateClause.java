@@ -105,11 +105,11 @@ public class ForUpdateClause implements Serializable, Cloneable {
         } else if (lockMode == ObjectBuildingQuery.LOCK_SHARED) {
             if (waitTimeout == null) {
                 printer.printString(printer.getPlatform().getSelectForShareString());
-            } else if (waitTimeout.intValue() == 0) {
-                printer.printString(printer.getPlatform().getSelectForShareNoWaitString());
             } else {
                 printer.printString(printer.getPlatform().getSelectForShareWaitString(waitTimeout));
             }
+        } else if (lockMode == ObjectBuildingQuery.LOCK_SHARED_NOWAIT) {
+            printer.printString(printer.getPlatform().getSelectForShareNoWaitString());
         }
     }
 

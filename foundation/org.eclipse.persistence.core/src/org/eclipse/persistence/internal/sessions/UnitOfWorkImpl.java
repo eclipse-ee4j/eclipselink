@@ -5960,7 +5960,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         log(SessionLog.FINEST, SessionLog.TRANSACTION, "tracking_pl_object", clone, Integer.valueOf(this.hashCode()));
         Map<Object, Object> lockedObjects = getPessimisticLockedObjects();
         Object existing = lockedObjects.get(clone);
-        if (existing == null || (Short.valueOf(ObjectBuildingQuery.LOCK_SHARED).equals(existing) && lockMode != ObjectBuildingQuery.LOCK_SHARED)) {
+        if (existing == null || (isSharedPessimisticLock(existing) && !ObjectBuildingQuery.isSharedLockMode(lockMode))) {
             lockedObjects.put(clone, Short.valueOf(lockMode));
         }
     }
@@ -6005,10 +6005,14 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         if (currentLock == null) {
             return false;
         }
-        if (lockMode == ObjectBuildingQuery.LOCK_SHARED) {
+        if (ObjectBuildingQuery.isSharedLockMode(lockMode)) {
             return true;
         }
-        return !Short.valueOf(ObjectBuildingQuery.LOCK_SHARED).equals(currentLock);
+        return !isSharedPessimisticLock(currentLock);
+    }
+
+    private boolean isSharedPessimisticLock(Object lockValue) {
+        return (lockValue instanceof Short) && ObjectBuildingQuery.isSharedLockMode(((Short) lockValue).shortValue());
     }
 
     /**

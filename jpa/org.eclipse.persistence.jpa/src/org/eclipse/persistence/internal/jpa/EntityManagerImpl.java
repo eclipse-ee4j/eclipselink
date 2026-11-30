@@ -2839,29 +2839,27 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("cant_getLockMode_of_not_managed_object", new Object[] { entity }));
             }
             Boolean optimistickLock = (Boolean) uowImpl.getOptimisticReadLockObjects().get(entity);
-            if (optimistickLock != null) {
-                if (optimistickLock.equals(Boolean.FALSE)) {
-                    lockMode = LockModeType.OPTIMISTIC;
+            if (Boolean.TRUE.equals(optimistickLock)) {
+                // The entity is present in the map and its version is
+                // marked for increment.
+                // The lockMode can be OPTIMISTIC_FORCE_INCREMENT ||
+                // PESSIMISTIC_FORCE_INCREMENT. A shared pessimistic lock is not
+                // PESSIMISTIC_FORCE_INCREMENT, which needs an exclusive lock.
+                if (uowImpl.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
+                    lockMode = LockModeType.PESSIMISTIC_FORCE_INCREMENT;
                 } else {
-                    // The entity is present in the map and its version is
-                    // marked for increment.
-                    // The lockMode can be OPTIMISTIC_FORCE_INCREMENT ||
-                    // PESSIMISTIC_FORCE_INCREMENT. A shared pessimistic lock is not
-                    // PESSIMISTIC_FORCE_INCREMENT, which needs an exclusive lock.
-                    if (uowImpl.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
-                        lockMode = LockModeType.PESSIMISTIC_FORCE_INCREMENT;
-                    } else {
-                        lockMode = LockModeType.OPTIMISTIC_FORCE_INCREMENT;
-                    }
+                    lockMode = LockModeType.OPTIMISTIC_FORCE_INCREMENT;
                 }
-            } else { // Not optimistically locked
+            } else {
                 Object pessimisticLock = uowImpl.getPessimisticLockedObjects().get(entity);
                 if (pessimisticLock != null) {
-                    if (Short.valueOf(ObjectLevelReadQuery.LOCK_SHARED).equals(pessimisticLock)) {
+                    if ((pessimisticLock instanceof Short) && ObjectLevelReadQuery.isSharedLockMode(((Short) pessimisticLock).shortValue())) {
                         lockMode = LockModeType.PESSIMISTIC_READ;
                     } else {
                         lockMode = LockModeType.PESSIMISTIC_WRITE;
                     }
+                } else if (optimistickLock != null) {
+                    lockMode = LockModeType.OPTIMISTIC;
                 }
             }
             return lockMode;

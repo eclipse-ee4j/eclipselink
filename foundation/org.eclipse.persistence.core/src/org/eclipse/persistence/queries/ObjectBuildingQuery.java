@@ -64,8 +64,17 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
     public static final short LOCK = 1;
     public static final short LOCK_NOWAIT = 2;
     public static final short LOCK_SHARED = 3;
+    public static final short LOCK_SHARED_NOWAIT = 4;
     // allow pessimistic locking policy to be used
     public static final short DEFAULT_LOCK_MODE = -1;
+
+    /**
+     * INTERNAL:
+     * Return true if the given lock mode is a shared (read) pessimistic lock mode.
+     */
+    public static boolean isSharedLockMode(short lockMode) {
+        return (lockMode == LOCK_SHARED) || (lockMode == LOCK_SHARED_NOWAIT);
+    }
 
     /**
      * Used to set the read time on objects that use this query.
@@ -372,10 +381,10 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
 
     /**
      * PUBLIC:
-     * Answers if the query lock mode is known to be LOCK, LOCK_NOWAIT, or LOCK_SHARED.
+     * Answers if the query lock mode is known to be LOCK, LOCK_NOWAIT, LOCK_SHARED, or LOCK_SHARED_NOWAIT.
      *
      * In the case of DEFAULT_LOCK_MODE and the query reference class being a CMP entity bean,
-     * at execution time LOCK, LOCK_NOWAIT, LOCK_SHARED, or NO_LOCK will be decided.
+     * at execution time LOCK, LOCK_NOWAIT, LOCK_SHARED, LOCK_SHARED_NOWAIT, or NO_LOCK will be decided.
      * <p>
      * If a single joined attribute was configured for pessimistic locking then
      * this will return true (after first execution) as the SQL contained a
@@ -569,6 +578,7 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
      * <li>ObjectBuildingQuery.LOCK: SELECT .... FOR UPDATE issued.
      * <li>ObjectBuildingQuery.LOCK_NOWAIT: SELECT .... FOR UPDATE NO WAIT issued.
      * <li>ObjectBuildingQuery.LOCK_SHARED: SELECT .... FOR SHARE / LOCK IN SHARE MODE issued (or FOR UPDATE on fallback platforms).
+     * <li>ObjectBuildingQuery.LOCK_SHARED_NOWAIT: SELECT .... FOR SHARE NOWAIT issued (or FOR UPDATE NOWAIT on fallback platforms).
      * <li>ObjectBuildingQuery.NO_LOCK: no pessimistic locking.
      * <li>ObjectBuildingQuery.DEFAULT_LOCK_MODE (default) and you have a CMP descriptor:
      * fine grained locking will occur.
