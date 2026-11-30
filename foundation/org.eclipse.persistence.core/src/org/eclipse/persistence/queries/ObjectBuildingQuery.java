@@ -766,7 +766,7 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
      */
     public void recordCloneForPessimisticLocking(Object clone, UnitOfWorkImpl uow) {
         if ((isLockQuery()) && lockingClause.isReferenceClassLocked()) {
-            uow.addPessimisticLockedClone(clone);
+            uow.addPessimisticLockedClone(clone, getLockMode());
         }
     }
 

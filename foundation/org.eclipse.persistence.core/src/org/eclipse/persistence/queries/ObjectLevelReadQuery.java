@@ -2820,7 +2820,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     * Helper method that checks if clone has been locked with uow.
     */
     public boolean isClonePessimisticLocked(Object clone, UnitOfWorkImpl uow) {
-        return this.descriptor.hasPessimisticLockingPolicy() && uow.isPessimisticLocked(clone);
+        return this.descriptor.hasPessimisticLockingPolicy() && uow.isPessimisticLocked(clone, getLockMode());
     }
 
     /**
@@ -2840,7 +2840,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      */
     public void recordCloneForPessimisticLocking(Object clone, UnitOfWorkImpl uow) {
         if (isReferenceClassLocked()) {
-            uow.addPessimisticLockedClone(clone);
+            uow.addPessimisticLockedClone(clone, getLockMode());
         }
     }
 

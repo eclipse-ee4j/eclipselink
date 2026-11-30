@@ -919,7 +919,7 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                 query.setSelectionId(primaryKey);
                 query.checkCacheOnly();
                 Object cachedEntity = session.executeQuery(query);
-                if (cachedEntity != null && ((UnitOfWorkImpl)session).isPessimisticLocked(cachedEntity)) {
+                if (cachedEntity != null && isPessimisticLocked((UnitOfWorkImpl) session, cachedEntity, lockMode)) {
                     return cachedEntity;
                 }
             }
@@ -2024,8 +2024,8 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_READ) || lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_WRITE )
                     || lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
 
-                // return if the entity has previously been pessimistically locked
-                if (((UnitOfWorkImpl)uow).isPessimisticLocked(entity)) {
+                // return if the entity has previously been pessimistically locked at least as strongly
+                if (isPessimisticLocked((UnitOfWorkImpl) uow, entity, lockMode)) {
                     return;
                 }
 
@@ -2854,8 +2854,13 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                     }
                 }
             } else { // Not optimistically locked
-                if (uowImpl.getPessimisticLockedObjects().get(entity) != null) {
-                    lockMode = LockModeType.PESSIMISTIC_WRITE;
+                Object pessimisticLock = uowImpl.getPessimisticLockedObjects().get(entity);
+                if (pessimisticLock != null) {
+                    if (Short.valueOf(ObjectLevelReadQuery.LOCK_SHARED).equals(pessimisticLock)) {
+                        lockMode = LockModeType.PESSIMISTIC_READ;
+                    } else {
+                        lockMode = LockModeType.PESSIMISTIC_WRITE;
+                    }
                 }
             }
             return lockMode;
@@ -2863,6 +2868,23 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             setRollbackOnly();
             throw exception;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the entity already holds a pessimistic lock in the given
+     * UnitOfWork that is at least as strong as the requested lockMode.
+     */
+    private boolean isPessimisticLocked(UnitOfWorkImpl uow, Object entity, LockModeType lockMode) {
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_READ)) {
+            return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK_SHARED);
+        }
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
+            return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)
+                    && uow.hasOptimisticReadLockObjects()
+                    && Boolean.TRUE.equals(uow.getOptimisticReadLockObjects().get(entity));
+        }
+        return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK);
     }
 
     /**

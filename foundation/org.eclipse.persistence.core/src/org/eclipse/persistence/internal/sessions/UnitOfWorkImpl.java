@@ -5948,8 +5948,21 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * INTERNAL:
      */
     public void addPessimisticLockedClone(Object clone) {
+        addPessimisticLockedClone(clone, ObjectBuildingQuery.LOCK);
+    }
+
+    /**
+     * INTERNAL:
+     * Record a clone as pessimistically locked with the given lock mode.
+     * Upgrades a shared lock to an exclusive lock, and never downgrades an exclusive lock.
+     */
+    public void addPessimisticLockedClone(Object clone, short lockMode) {
         log(SessionLog.FINEST, SessionLog.TRANSACTION, "tracking_pl_object", clone, Integer.valueOf(this.hashCode()));
-        getPessimisticLockedObjects().put(clone, clone);
+        Map<Object, Object> lockedObjects = getPessimisticLockedObjects();
+        Object existing = lockedObjects.get(clone);
+        if (existing == null || (Short.valueOf(ObjectBuildingQuery.LOCK_SHARED).equals(existing) && lockMode != ObjectBuildingQuery.LOCK_SHARED)) {
+            lockedObjects.put(clone, Short.valueOf(lockMode));
+        }
     }
 
     /**
@@ -5977,6 +5990,25 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      */
     public boolean isPessimisticLocked(Object clone) {
         return (this.pessimisticLockedObjects != null )&& this.pessimisticLockedObjects.containsKey(clone);
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the clone has been pessimistic locked in this unit of work
+     * with a lock at least as strong as the requested lock mode.
+     */
+    public boolean isPessimisticLocked(Object clone, short lockMode) {
+        if (this.pessimisticLockedObjects == null) {
+            return false;
+        }
+        Object currentLock = this.pessimisticLockedObjects.get(clone);
+        if (currentLock == null) {
+            return false;
+        }
+        if (lockMode == ObjectBuildingQuery.LOCK_SHARED) {
+            return true;
+        }
+        return !Short.valueOf(ObjectBuildingQuery.LOCK_SHARED).equals(currentLock);
     }
 
     /**
