@@ -401,8 +401,9 @@ public interface UnitOfWork extends Session {
      * PUBLIC:
      * Refresh the attributes of the object and of all of its private parts from the database.
      * The object will be pessimistically locked on the database for the duration of the transaction.
-     * <p>Lock Modes: ObjectBuildingQuery.NO_LOCK, LOCK, LOCK_NOWAIT, LOCK_SHARED.
+     * <p>Lock Modes: ObjectBuildingQuery.NO_LOCK, LOCK, LOCK_NOWAIT, LOCK_SHARED, LOCK_SHARED_NOWAIT.
      * LOCK_SHARED issues the platform's shared lock (FOR SHARE / LOCK IN SHARE MODE), or FOR UPDATE on platforms without one.
+     * LOCK_SHARED_NOWAIT issues the platform's shared NOWAIT lock (FOR SHARE NOWAIT), or FOR UPDATE NOWAIT on platforms without one.
      */
     public Object refreshAndLockObject(Object object, short lockMode);
 

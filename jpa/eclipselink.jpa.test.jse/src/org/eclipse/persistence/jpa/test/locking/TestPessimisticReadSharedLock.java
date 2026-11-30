@@ -24,6 +24,11 @@ import java.io.StringWriter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import javax.persistence.EntityManager;
@@ -31,12 +36,15 @@ import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.descriptors.CMPPolicy;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.PessimisticLockingPolicy;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -50,6 +58,7 @@ import org.eclipse.persistence.platform.database.PostgreSQLPlatform;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.Project;
@@ -655,6 +664,158 @@ public class TestPessimisticReadSharedLock {
             String lockSql = query.getSQLString();
             Assert.assertTrue(platform.getClass().getSimpleName() + " should print FOR UPDATE OF ... NOWAIT. SQL: " + lockSql,
                     lockSql.contains(" FOR UPDATE OF ") && lockSql.endsWith(" NOWAIT"));
+        }
+    }
+
+    @Test
+    public void testUpgradedLockBlocksOtherReader() throws Exception {
+        EntityManager em = emf.createEntityManager();
+        final EntityManager em2 = emf.createEntityManager();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            em.getTransaction().begin();
+            em2.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE);
+
+            final CountDownLatch started = new CountDownLatch(1);
+            Future<LockingDog> reader = executor.submit(new Callable<LockingDog>() {
+                @Override
+                public LockingDog call() {
+                    started.countDown();
+                    return em2.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+                }
+            });
+            started.await();
+            Thread.sleep(3000);
+            Assert.assertFalse("PESSIMISTIC_READ in another transaction should wait for the upgraded PESSIMISTIC_WRITE lock",
+                    reader.isDone());
+
+            // Rolling back the first transaction releases the lock, so the reader completes.
+            em.getTransaction().rollback();
+            Assert.assertEquals(dogId, reader.get(30, TimeUnit.SECONDS).getId());
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            executor.shutdown();
+            executor.awaitTermination(30, TimeUnit.SECONDS);
+            if (em2.getTransaction().isActive()) {
+                em2.getTransaction().rollback();
+            }
+            em.close();
+            em2.close();
+        }
+    }
+
+    @Test
+    public void testPessimisticReadJpqlLockTimeoutHint() {
+        // javax.persistence.lock.timeout is in milliseconds, and the SQL uses whole seconds.
+        List<String> waitSql = findDogWithJpqlPessimisticRead(5000);
+        assertSqlContains(getPlatform().getSelectForShareWaitString(5));
+        Assert.assertFalse("A positive timeout must not use NOWAIT. SQL: " + waitSql,
+                waitSql.toString().contains(getPlatform().getNoWaitString()));
+
+        findDogWithJpqlPessimisticRead(0);
+        assertSqlContains(getPlatform().getSelectForShareNoWaitString());
+    }
+
+    @Test
+    public void testPessimisticReadEscalatesToWriteViaRefresh() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+
+            sql.clear();
+            em.refresh(dog, LockModeType.PESSIMISTIC_WRITE);
+            assertSqlContains(getPlatform().getSelectForUpdateString());
+            assertSqlDoesNotContainSharedLock();
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+
+            // A refresh with PESSIMISTIC_READ still runs its query, but does not downgrade the lock.
+            sql.clear();
+            em.refresh(dog, LockModeType.PESSIMISTIC_READ);
+            assertSqlContains(getPlatform().getSelectForShareString());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    @Test
+    public void testClonePessimisticLockedWithDescriptorLockingPolicy() {
+        // ObjectLevelReadQuery.isClonePessimisticLocked applies only to descriptors with a PessimisticLockingPolicy.
+        ClassDescriptor descriptor = getSession().getDescriptor(LockingDog.class);
+        CMPPolicy cmpPolicy = descriptor.getCMPPolicy();
+        Assert.assertNotNull("JPA descriptors have a CMP policy", cmpPolicy);
+        PessimisticLockingPolicy oldPolicy = cmpPolicy.getPessimisticLockingPolicy();
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+            cmpPolicy.setPessimisticLockingPolicy(new PessimisticLockingPolicy());
+            UnitOfWorkImpl uow = em.unwrap(UnitOfWorkImpl.class);
+
+            Assert.assertFalse("A shared lock is not enough for an exclusive lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK).isClonePessimisticLocked(dog, uow));
+            Assert.assertFalse("A shared lock is not enough for an exclusive NOWAIT lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK_NOWAIT).isClonePessimisticLocked(dog, uow));
+            Assert.assertTrue("A shared lock is enough for a shared lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK_SHARED).isClonePessimisticLocked(dog, uow));
+            Assert.assertTrue("A shared lock is enough for a shared NOWAIT lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK_SHARED_NOWAIT).isClonePessimisticLocked(dog, uow));
+
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE);
+            Assert.assertTrue("An exclusive lock is enough for an exclusive lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK).isClonePessimisticLocked(dog, uow));
+            Assert.assertTrue("An exclusive lock is enough for a shared lock query",
+                    newLockQuery(descriptor, ObjectBuildingQuery.LOCK_SHARED).isClonePessimisticLocked(dog, uow));
+        } finally {
+            cmpPolicy.setPessimisticLockingPolicy(oldPolicy);
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private ReadObjectQuery newLockQuery(ClassDescriptor descriptor, short lockMode) {
+        ReadObjectQuery query = new ReadObjectQuery(LockingDog.class);
+        query.setDescriptor(descriptor);
+        query.setLockMode(lockMode);
+        return query;
+    }
+
+    /**
+     * Runs a JPQL PESSIMISTIC_READ query for the dog with the lock timeout hint (milliseconds) in its own
+     * transaction, checks that the lock is recorded as PESSIMISTIC_READ, and returns the captured SQL.
+     */
+    private List<String> findDogWithJpqlPessimisticRead(int timeoutMillis) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            sql.clear();
+            LockingDog dog = em.createQuery("SELECT d FROM LockingDog d WHERE d.id = :id", LockingDog.class)
+                    .setParameter("id", dogId)
+                    .setLockMode(LockModeType.PESSIMISTIC_READ)
+                    .setHint(QueryHints.PESSIMISTIC_LOCK_TIMEOUT, timeoutMillis)
+                    .getSingleResult();
+            Assert.assertNotNull(dog);
+            Assert.assertEquals(LockModeType.PESSIMISTIC_READ, em.getLockMode(dog));
+            return sql;
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
         }
     }
 
