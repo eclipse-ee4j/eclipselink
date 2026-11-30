@@ -325,9 +325,10 @@ public class TestPessimisticReadSharedLock {
             Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
             int versionBefore = getVersion(em);
 
+            // The exclusive lock is already held, so only the version is marked for increment.
             sql.clear();
             em.lock(dog, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
-            assertSqlContains(getPlatform().getSelectForUpdateString());
+            Assert.assertTrue("PESSIMISTIC_FORCE_INCREMENT on an exclusive lock should not lock again. SQL: " + sql, sql.isEmpty());
             Assert.assertEquals(LockModeType.PESSIMISTIC_FORCE_INCREMENT, em.getLockMode(dog));
 
             em.flush();
@@ -858,6 +859,83 @@ public class TestPessimisticReadSharedLock {
         for (int i = 0; i < sql.size(); i++) {
             assertNoSharedLock(sql.get(i));
         }
+    }
+
+    @Test
+    public void testLockUpgradeKeepsUncommittedChanges() {
+        // Same expectation as PessimisticLockEntityRefreshTestSuite: locking an entity that is already
+        // locked does not refresh it, also when the lock must be upgraded.
+        LockModeType[][] upgrades = {
+                { LockModeType.PESSIMISTIC_READ, LockModeType.PESSIMISTIC_WRITE },
+                { LockModeType.PESSIMISTIC_READ, LockModeType.PESSIMISTIC_FORCE_INCREMENT },
+                { LockModeType.PESSIMISTIC_WRITE, LockModeType.PESSIMISTIC_FORCE_INCREMENT } };
+        for (LockModeType[] upgrade : upgrades) {
+            assertUpgradeKeepsUncommittedChanges(upgrade[0], upgrade[1], true);
+            assertUpgradeKeepsUncommittedChanges(upgrade[0], upgrade[1], false);
+        }
+    }
+
+    @Test
+    public void testLockUpgradeUsesLockTimeoutHint() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+            Assert.assertNotNull(dog);
+
+            Map<String, Object> properties = new HashMap<String, Object>();
+            properties.put(QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 0);
+            sql.clear();
+            em.lock(dog, LockModeType.PESSIMISTIC_WRITE, properties);
+            assertSqlContains(getPlatform().getSelectForUpdateNoWaitString());
+            Assert.assertEquals(LockModeType.PESSIMISTIC_WRITE, em.getLockMode(dog));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    /**
+     * Locks the dog with the first lock mode, changes its name, upgrades the lock with find or lock,
+     * and checks that the change is kept in memory and written on flush.
+     */
+    private void assertUpgradeKeepsUncommittedChanges(LockModeType first, LockModeType second, boolean useFind) {
+        String message = first + " then " + second + (useFind ? " with find" : " with lock");
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            LockingDog dog = em.find(LockingDog.class, dogId, first);
+            Assert.assertNotNull(message, dog);
+            int versionBefore = getVersion(em);
+            dog.setName("changed");
+
+            LockingDog upgraded = dog;
+            if (useFind) {
+                upgraded = em.find(LockingDog.class, dogId, second);
+            } else {
+                em.lock(dog, second);
+            }
+            Assert.assertSame(message, dog, upgraded);
+            Assert.assertEquals(message + ": the upgrade must keep the uncommitted change", "changed", dog.getName());
+            Assert.assertEquals(message, second, em.getLockMode(dog));
+
+            em.flush();
+            Assert.assertEquals(message + ": the change must be written", "changed", getName(em));
+            Assert.assertEquals(message + ": the version must be incremented once", versionBefore + 1, getVersion(em));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private String getName(EntityManager em) {
+        return em.createQuery("SELECT d.name FROM LockingDog d WHERE d.id = :id", String.class)
+                .setParameter("id", dogId)
+                .getSingleResult();
     }
 
     private int getVersion(EntityManager em) {
