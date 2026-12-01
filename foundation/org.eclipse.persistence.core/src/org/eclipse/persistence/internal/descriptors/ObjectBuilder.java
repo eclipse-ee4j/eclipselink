@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -27,6 +28,8 @@
 //       - 499335: Multiple embeddable fields can't reference same object
 //     02/20/2018-2.7 Will Dazey
 //       - 529602: Added support for CLOBs in DELETE statements for Oracle
+//     12/01/2026 - Jonathan S. Fisher
+//       - 1728: Refresh an invalid shared object when a protected object is built from it
 package org.eclipse.persistence.internal.descriptors;
 
 import java.io.*;
@@ -1205,7 +1208,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    if (sharedCacheKey.getObject() == null){
+                    // Refresh an invalid shared object before copying its attributes into the client object.
+                    if (sharedCacheKey.getObject() == null
+                            || concreteDescriptor.getCacheInvalidationPolicy().isInvalidated(sharedCacheKey, query.getExecutionTime())) {
                         sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
                         cachedObject = sharedCacheKey.getObject();
                     }
