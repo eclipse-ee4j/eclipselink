@@ -71,11 +71,16 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
  */
 public class MySQLPlatform extends DatabasePlatform {
 
+    private static final long serialVersionUID = -5118840925199947082L;
 
     private static final String LIMIT = " LIMIT ";
 
     /** Support fractional seconds in time values since MySQL v. 5.6.4. */
     private boolean isFractionalTimeSupported;
+    /** The server is MariaDB, which uses LOCK IN SHARE MODE and has no FOR SHARE. */
+    private boolean isMariaDB;
+    /** Support NOWAIT since MySQL v. 8.0.1 and MariaDB v. 10.3.0. */
+    private boolean isNoWaitSupported;
     private boolean isConnectionDataInitialized;
 
     public MySQLPlatform(){
@@ -93,6 +98,14 @@ public class MySQLPlatform extends DatabasePlatform {
         DatabaseMetaData dmd = connection.getMetaData();
         String databaseVersion = dmd.getDatabaseProductVersion();
         this.isFractionalTimeSupported = Helper.compareVersions(databaseVersion, "5.6.4") >= 0;
+        this.isMariaDB = (databaseVersion != null) && databaseVersion.toLowerCase().contains("mariadb");
+        if (this.isMariaDB) {
+            // MySQL Connector/J reports MariaDB as "5.5.5-<MariaDB version>-MariaDB".
+            String mariaDBVersion = databaseVersion.startsWith("5.5.5-") ? databaseVersion.substring("5.5.5-".length()) : databaseVersion;
+            this.isNoWaitSupported = Helper.compareVersions(mariaDBVersion, "10.3.0") >= 0;
+        } else {
+            this.isNoWaitSupported = (databaseVersion != null) && Helper.compareVersions(databaseVersion, "8.0.1") >= 0;
+        }
         // Driver 5.1 supports NVARCHAR
         this.driverSupportsNationalCharacterVarying = Helper.compareVersions(dmd.getDriverVersion(), "5.1.0") >= 0;
         this.isConnectionDataInitialized = true;
@@ -360,6 +373,29 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     public String getSelectForShareString() {
         return " LOCK IN SHARE MODE";
+    }
+
+    /**
+     * NOWAIT exists since MySQL 8.0.1 and MariaDB 10.3.0. On older servers, or before the connection
+     * data is known, no NOWAIT is printed, because the lock timeout is a hint that the platform
+     * may not observe. This also applies to FOR UPDATE NOWAIT (getSelectForUpdateNoWaitString).
+     */
+    @Override
+    public String getNoWaitString() {
+        return this.isNoWaitSupported ? super.getNoWaitString() : "";
+    }
+
+    /**
+     * LOCK IN SHARE MODE has no NOWAIT form on MySQL, so MySQL 8.0.1 and later use FOR SHARE NOWAIT.
+     * MariaDB 10.3.0 and later support LOCK IN SHARE MODE NOWAIT. Older servers use the shared lock
+     * without NOWAIT.
+     */
+    @Override
+    public String getSelectForShareNoWaitString() {
+        if (!this.isNoWaitSupported) {
+            return getSelectForShareString();
+        }
+        return this.isMariaDB ? getSelectForShareString() + getNoWaitString() : " FOR SHARE NOWAIT";
     }
 
     @Override

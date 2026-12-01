@@ -1,5 +1,0 @@
-ALTER TABLE PortCacheKey DROP FOREIGN KEY FK_PortCacheKey_equipment
-ALTER TABLE PortCacheKey DROP FOREIGN KEY FK_PortCacheKey_virtualEquipment
-DROP TABLE EquipmentCacheKey
-DROP TABLE PortCacheKey
-DELETE FROM JDO_SEQUENCE_CACHE_KEY WHERE ID = 'jdoid'

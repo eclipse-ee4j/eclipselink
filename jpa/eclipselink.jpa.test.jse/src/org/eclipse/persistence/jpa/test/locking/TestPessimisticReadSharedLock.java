@@ -21,6 +21,11 @@ package org.eclipse.persistence.jpa.test.locking;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
@@ -507,6 +513,76 @@ public class TestPessimisticReadSharedLock {
     }
 
     @Test
+    public void testOraclePaginationLockDoesNotDependOnSharedPrintFlag() {
+        // OraclePlatform.shouldPrintForUpdateClause is shared by all queries on the platform. Another query's
+        // pagination preparation turns it off while it prints its inner query. This platform reports it as
+        // off all the time, which is the state a concurrent preparation can leave it in.
+        AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform() {
+            @Override
+            public boolean shouldPrintForUpdateClause() {
+                return false;
+            }
+        });
+        String writeSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 1, 5);
+        Assert.assertTrue("Paginated PESSIMISTIC_WRITE must keep its outer FOR UPDATE clause. SQL: " + writeSql,
+                writeSql.endsWith(" FOR UPDATE"));
+        String readSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 1, 5);
+        Assert.assertTrue("Paginated PESSIMISTIC_READ must keep its outer FOR UPDATE clause. SQL: " + readSql,
+                readSql.endsWith(" FOR UPDATE"));
+        String noWaitSql = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 1, 5, 0, TimeUnit.MILLISECONDS);
+        Assert.assertTrue("Paginated PESSIMISTIC_WRITE with timeout 0 must keep its outer FOR UPDATE NOWAIT clause. SQL: " + noWaitSql,
+                noWaitSql.endsWith(" FOR UPDATE NOWAIT"));
+    }
+
+    @Test
+    public void testOraclePaginationLockWithConcurrentPreparation() throws Exception {
+        // Two threads prepare paginated lock queries on one OraclePlatform. The first thread is paused inside its
+        // inner query print, while OraclePlatform.shouldPrintForUpdateClause is off. The second thread prepares its
+        // query in that window. Both queries must keep their outer FOR UPDATE clause.
+        final AtomicReference<Thread> pausedThread = new AtomicReference<Thread>();
+        final CountDownLatch insideInnerPrint = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+        final AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform() {
+            @Override
+            public boolean shouldPrintForUpdateClause() {
+                boolean value = super.shouldPrintForUpdateClause();
+                // SQLSelectStatement.appendFromClauseToWriter reads the flag while the inner query is printed.
+                if (!value && (Thread.currentThread() == pausedThread.get()) && (insideInnerPrint.getCount() > 0)) {
+                    insideInnerPrint.countDown();
+                    try {
+                        resume.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return value;
+            }
+        });
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> first = executor.submit(new Callable<String>() {
+                @Override
+                public String call() {
+                    pausedThread.set(Thread.currentThread());
+                    return preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 1, 5);
+                }
+            });
+            Assert.assertTrue("The first preparation should reach its inner query print", insideInnerPrint.await(30, TimeUnit.SECONDS));
+
+            String second = preparePaginatedLockSql(oracleSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 1, 5);
+            resume.countDown();
+            Assert.assertTrue("The query prepared during another query's inner print must keep its outer FOR UPDATE clause. SQL: " + second,
+                    second.endsWith(" FOR UPDATE"));
+            String firstSql = first.get(30, TimeUnit.SECONDS);
+            Assert.assertTrue("The paused query must keep its outer FOR UPDATE clause. SQL: " + firstSql, firstSql.endsWith(" FOR UPDATE"));
+        } finally {
+            resume.countDown();
+            executor.shutdown();
+            executor.awaitTermination(30, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     public void testOraclePessimisticReadTimeouts() {
         AbstractSession oracleSession = createSessionForPlatform(new OraclePlatform());
 
@@ -569,13 +645,45 @@ public class TestPessimisticReadSharedLock {
     }
 
     @Test
-    public void testMySQLPessimisticReadTimeouts() {
-        AbstractSession mysqlSession = createSessionForPlatform(new MySQLPlatform());
+    public void testMySQLPessimisticReadTimeouts() throws Exception {
+        // { server version (null: not known yet), PESSIMISTIC_READ timeout 0, PESSIMISTIC_WRITE timeout 0 }
+        // NOWAIT exists since MySQL 8.0.1 and MariaDB 10.3.0. LOCK IN SHARE MODE has no NOWAIT form on MySQL.
+        String[][] expectations = {
+                { null, " LOCK IN SHARE MODE", " FOR UPDATE" },
+                { "5.7.44", " LOCK IN SHARE MODE", " FOR UPDATE" },
+                { "5.7.44-log", " LOCK IN SHARE MODE", " FOR UPDATE" },
+                { "8.0.0", " LOCK IN SHARE MODE", " FOR UPDATE" },
+                { "8.0.1", " FOR SHARE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "8.0.36-0ubuntu0.22.04.1", " FOR SHARE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "8.4.3", " FOR SHARE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "9.1.0", " FOR SHARE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "5.5.5-10.2.44-MariaDB", " LOCK IN SHARE MODE", " FOR UPDATE" },
+                { "5.5.5-10.3.0-MariaDB", " LOCK IN SHARE MODE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "5.5.5-10.6.12-MariaDB", " LOCK IN SHARE MODE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "10.11.6-MariaDB-1:10.11.6+maria~ubu2204", " LOCK IN SHARE MODE NOWAIT", " FOR UPDATE NOWAIT" },
+                { "10.2.44-MariaDB", " LOCK IN SHARE MODE", " FOR UPDATE" } };
+        for (String[] expected : expectations) {
+            String version = expected[0];
+            AbstractSession mysqlSession = createSessionForPlatform(createMySQLPlatform(version));
+            String noWaitReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
+            Assert.assertTrue("Server " + version + ": PESSIMISTIC_READ with 0 timeout should end with [" + expected[1] + "]. SQL: "
+                    + noWaitReadSql, noWaitReadSql.endsWith(expected[1]));
+            String noWaitWriteSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_WRITE, 0, TimeUnit.MILLISECONDS);
+            Assert.assertTrue("Server " + version + ": PESSIMISTIC_WRITE with 0 timeout should end with [" + expected[2] + "]. SQL: "
+                    + noWaitWriteSql, noWaitWriteSql.endsWith(expected[2]));
 
-        String noWaitReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 0, TimeUnit.MILLISECONDS);
-        Assert.assertTrue("LOCK IN SHARE MODE has no NOWAIT form, so MySQL PESSIMISTIC_READ with 0 timeout should generate FOR UPDATE NOWAIT. SQL: "
-                + noWaitReadSql, noWaitReadSql.endsWith(" FOR UPDATE NOWAIT"));
+            // Extended lock scope (RelationTableMechanism) appends NOWAIT after FOR UPDATE OF.
+            ReadAllQuery query = new ReadAllQuery(LockingDog.class);
+            ForUpdateOfClause clause = new ForUpdateOfClause();
+            clause.setLockMode(ObjectBuildingQuery.LOCK_NOWAIT);
+            clause.addLockedExpression(query.getExpressionBuilder());
+            query.setLockingClause(clause);
+            query.prepareCall(mysqlSession, new DatabaseRecord());
+            Assert.assertEquals("Server " + version + ": FOR UPDATE OF should print NOWAIT only if the server supports it. SQL: "
+                    + query.getSQLString(), expected[2].endsWith("NOWAIT"), query.getSQLString().endsWith(" NOWAIT"));
+        }
 
+        AbstractSession mysqlSession = createSessionForPlatform(createMySQLPlatform("8.0.36"));
         String subSecondReadSql = prepareLockSql(mysqlSession, ObjectLevelReadQuery.PESSIMISTIC_READ, 500, TimeUnit.MILLISECONDS);
         Assert.assertTrue("MySQL PESSIMISTIC_READ with 500ms timeout must not become NOWAIT. SQL: " + subSecondReadSql,
                 subSecondReadSql.endsWith(" LOCK IN SHARE MODE"));
@@ -695,12 +803,17 @@ public class TestPessimisticReadSharedLock {
             });
             started.await();
             Thread.sleep(3000);
-            Assert.assertFalse("PESSIMISTIC_READ in another transaction should wait for the upgraded PESSIMISTIC_WRITE lock",
-                    reader.isDone());
+            LockContention.assertBlocked(reader, "PESSIMISTIC_READ in another transaction should wait for the upgraded PESSIMISTIC_WRITE lock");
 
-            // Rolling back the first transaction releases the lock, so the reader completes.
+            // Rolling back the first transaction releases the lock, so the other transaction can read the dog.
             em.getTransaction().rollback();
-            Assert.assertEquals(dogId, reader.get(30, TimeUnit.SECONDS).getId());
+            LockingDog read = LockContention.getAfterRelease(reader, em2, new Callable<LockingDog>() {
+                @Override
+                public LockingDog call() {
+                    return em2.find(LockingDog.class, dogId, LockModeType.PESSIMISTIC_READ);
+                }
+            });
+            Assert.assertEquals(dogId, read.getId());
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -720,8 +833,12 @@ public class TestPessimisticReadSharedLock {
         // javax.persistence.lock.timeout is in milliseconds, and the SQL uses whole seconds.
         List<String> waitSql = findDogWithJpqlPessimisticRead(5000);
         assertSqlContains(getPlatform().getSelectForShareWaitString(5));
-        Assert.assertFalse("A positive timeout must not use NOWAIT. SQL: " + waitSql,
-                waitSql.toString().contains(getPlatform().getNoWaitString()));
+        // Platforms without a NOWAIT form (Derby, DB2) print the same lock for both; check only when they differ.
+        String noWaitLock = getPlatform().getSelectForShareNoWaitString();
+        if (!noWaitLock.equals(getPlatform().getSelectForShareWaitString(5))) {
+            Assert.assertFalse("A positive timeout must not use the NOWAIT lock. SQL: " + waitSql,
+                    waitSql.toString().contains(noWaitLock));
+        }
 
         findDogWithJpqlPessimisticRead(0);
         assertSqlContains(getPlatform().getSelectForShareNoWaitString());
@@ -825,6 +942,49 @@ public class TestPessimisticReadSharedLock {
         }
     }
 
+    /**
+     * MySQL before 8.0.1 and MariaDB before 10.3.0 have no NOWAIT. MySQLPlatform knows the server version after login.
+     */
+    private boolean supportsNoWait() {
+        DatabasePlatform platform = getPlatform();
+        return !(platform instanceof MySQLPlatform) || platform.getSelectForShareNoWaitString().contains("NOWAIT");
+    }
+
+    /**
+     * Returns a MySQLPlatform initialized as for a server with the version, or not initialized if the version is null.
+     */
+    private static MySQLPlatform createMySQLPlatform(final String serverVersion) throws Exception {
+        MySQLPlatform platform = new MySQLPlatform();
+        if (serverVersion != null) {
+            ClassLoader loader = TestPessimisticReadSharedLock.class.getClassLoader();
+            final DatabaseMetaData metaData = (DatabaseMetaData) Proxy.newProxyInstance(loader, new Class<?>[] { DatabaseMetaData.class },
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object proxy, Method method, Object[] args) {
+                            if ("getDatabaseProductVersion".equals(method.getName())) {
+                                return serverVersion;
+                            }
+                            if ("getDriverVersion".equals(method.getName())) {
+                                return "8.2.0";
+                            }
+                            throw new UnsupportedOperationException(method.getName());
+                        }
+                    });
+            Connection connection = (Connection) Proxy.newProxyInstance(loader, new Class<?>[] { Connection.class },
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object proxy, Method method, Object[] args) {
+                            if ("getMetaData".equals(method.getName())) {
+                                return metaData;
+                            }
+                            throw new UnsupportedOperationException(method.getName());
+                        }
+                    });
+            platform.initializeConnectionData(connection);
+        }
+        return platform;
+    }
+
     private AbstractSession createSessionForPlatform(org.eclipse.persistence.platform.database.DatabasePlatform platform) {
         Project clonedProject = getSession().getProject().clone();
         clonedProject.setLogin(new DatabaseLogin(platform));
@@ -882,6 +1042,7 @@ public class TestPessimisticReadSharedLock {
 
     @Test
     public void testLockUpgradeUsesLockTimeoutHint() {
+        Assume.assumeTrue("The database has no NOWAIT", supportsNoWait());
         EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
@@ -942,6 +1103,7 @@ public class TestPessimisticReadSharedLock {
         // The upgrade can only fail while another transaction holds a shared lock on the same row.
         Assume.assumeFalse("The platform has no shared lock",
                 getPlatform().getSelectForShareString().equals(getPlatform().getSelectForUpdateString()));
+        Assume.assumeTrue("The database has no NOWAIT", supportsNoWait());
         assertFailedLockUpgrade(false);
         assertFailedLockUpgrade(true);
     }

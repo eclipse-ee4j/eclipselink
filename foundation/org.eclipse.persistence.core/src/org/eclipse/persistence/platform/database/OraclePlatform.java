@@ -52,6 +52,7 @@ import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall.ParameterType;
 import org.eclipse.persistence.internal.databaseaccess.FieldTypeDefinition;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
+import org.eclipse.persistence.internal.expressions.ForUpdateClause;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.RelationExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
@@ -1050,9 +1051,11 @@ public class OraclePlatform extends org.eclipse.persistence.platform.database.Da
                         statement.printSQLOrderByClause(printer);
                         statement.printSQLUnionClause(printer);
                         // The statement's locking clause is the query's locking clause (see ExpressionQueryMechanism.buildBaseSelectStatement),
-                        // so print it, including NOWAIT or WAIT, instead of a plain FOR UPDATE.
-                        if (((ObjectLevelReadQuery) query).getLockingClause() != null) {
-                            statement.printSQLForUpdateClause(printer);
+                        // so print it, including NOWAIT or WAIT, instead of a plain FOR UPDATE. Print it directly: printSQLForUpdateClause
+                        // checks shouldPrintForUpdateClause, which another query's pagination preparation can turn off at the same time.
+                        ForUpdateClause lockingClause = ((ObjectLevelReadQuery) query).getLockingClause();
+                        if (lockingClause != null) {
+                            lockingClause.printSQL(printer, statement);
                         } else {
                             printer.printString(LOCK_END);
                         }
