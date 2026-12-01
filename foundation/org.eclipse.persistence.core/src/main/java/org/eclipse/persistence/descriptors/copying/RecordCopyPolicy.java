@@ -16,7 +16,10 @@ package org.eclipse.persistence.descriptors.copying;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
+import org.eclipse.persistence.indirection.IndirectContainer;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.mappings.ManyToManyMapping;
@@ -65,15 +68,27 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                 Object value = component.getAccessor().invoke(template);
                 if (value instanceof Record) {
                     value = cloneRecord((Record) value, session);
-                } else if (session instanceof UnitOfWorkImpl && descriptor != null) {
+                } else if (descriptor != null) {
                     DatabaseMapping mapping = descriptor.getMappingForAttributeName(component.getName());
                     if (mapping instanceof ObjectReferenceMapping
                             || mapping instanceof OneToManyMapping
                             || mapping instanceof ManyToManyMapping) {
-                        // Clone the relationship so that its entities are registered as working
-                        // clones in the UnitOfWork, not left as shared-cache originals.
-                        value = ((ForeignReferenceMapping) mapping).buildCloneForPartObject(
-                                value, template, null, null, (UnitOfWorkImpl) session, null, false, false);
+                        if (session instanceof UnitOfWorkImpl) {
+                            // Clone the relationship so that its entities are registered as working
+                            // clones in the UnitOfWork, not left as shared-cache originals. Collection
+                            // clones are also IndirectLists, so Collections.emptyList() becomes mutable.
+                            value = ((ForeignReferenceMapping) mapping).buildCloneForPartObject(
+                                    value, template, null, null, (UnitOfWorkImpl) session, null, false, false);
+                        } else if (mapping.isCollectionMapping() && session instanceof AbstractSession
+                                && (value == null || !(value instanceof IndirectContainer))) {
+                            // Shared-cache / non-UoW copies must not keep an immutable emptyList.
+                            CollectionMapping collectionMapping = (CollectionMapping) mapping;
+                            if (value == null) {
+                                value = collectionMapping.getContainerPolicy().containerInstance();
+                            } else {
+                                value = collectionMapping.buildContainerClone(value, (AbstractSession) session);
+                            }
+                        }
                     }
                 }
                 values.add(value);

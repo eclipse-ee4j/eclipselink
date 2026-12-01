@@ -88,6 +88,7 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.ContainerMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
@@ -686,6 +687,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         // The copy policy builds clone    .
         ClassDescriptor descriptor = this.descriptor;
         Object backup = descriptor.getCopyPolicy().buildClone(clone, unitOfWork);
+        // A record is already complete: its components are final, so the mapping loop cannot write them.
+        if (backup instanceof Record) {
+            return backup;
+        }
 
         // PERF: Avoid synchronized enumerator as is concurrency bottleneck.
         List<DatabaseMapping> mappings = getCloningMappings();
@@ -762,6 +767,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * As this kind of class is immutable all values must be passed during creation as constructor parameters.
      */
     public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session) {
+        return buildNewRecordInstance(clazz, mappings, databaseRow, session, null, null, null, true);
+    }
+
+    /**
+     * Return a new {@code java.lang.Record} instance.
+     * Relationship mappings are read through {@link ForeignReferenceMapping#valueFromRow} when a source query
+     * is available so {@code @OneToMany} collections inside record embeddables are populated (and mutable).
+     */
+    public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session,
+            ObjectBuildingQuery sourceQuery, JoinedAttributeManager joinManager, CacheKey cacheKey, boolean isTargetProtected) {
         class TypeValue {
             public TypeValue(Class<?> type) {
                 this.type = type;
@@ -789,9 +804,21 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 ClassDescriptor descriptor = session.getClassDescriptor(aggregateObjectMapping.getReferenceClass());
                 //Handle nested records
                 if (aggregateObjectMapping.getReferenceClass().isRecord()) {
-                    value = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) aggregateObjectMapping.getReferenceClass(), descriptor.getMappings(), databaseRow, session);
+                    value = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) aggregateObjectMapping.getReferenceClass(),
+                            descriptor.getMappings(), databaseRow, session, sourceQuery, joinManager, cacheKey, isTargetProtected);
                 } else {
                     value = descriptor.getObjectBuilder().buildNewInstance();
+                }
+            } else if (mapping.isForeignReferenceMapping()) {
+                ForeignReferenceMapping frMapping = (ForeignReferenceMapping) mapping;
+                if (sourceQuery != null) {
+                    value = frMapping.valueFromRow(databaseRow, joinManager, sourceQuery, cacheKey, session, isTargetProtected, null);
+                    if (value instanceof ValueHolderInterface) {
+                        value = ((ValueHolderInterface<?>) value).getValue();
+                    }
+                } else if (mapping.isCollectionMapping()) {
+                    // No query context (e.g. IdClass construction): still supply a mutable container.
+                    value = ((CollectionMapping) mapping).getContainerPolicy().containerInstance();
                 }
             }
             TypeValue typeValue = typeValueMap.get(mapping.getAttributeName());
