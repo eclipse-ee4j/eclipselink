@@ -1,0 +1,202 @@
+/*
+ * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+// Generated with the assistance of Claude Code (Anthropic)
+package org.eclipse.persistence.jpa.test.ddl;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Locale;
+import org.eclipse.persistence.jpa.test.ddl.model.CreateDropRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.SchemaCreateDropRecord;
+import org.eclipse.persistence.jpa.test.framework.DDLGen;
+import org.eclipse.persistence.jpa.test.framework.Emf;
+import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/**
+ * {@link jakarta.persistence.SchemaManager#create(boolean)} and {@link jakarta.persistence.SchemaManager#drop(boolean)}
+ * always create or drop the persistence unit's tables; the flag only controls whether database schemas are
+ * created or dropped as well. (eclipse-ee4j/eclipselink#3076)
+ */
+@RunWith(EmfRunner.class)
+public class TestSchemaManagerCreateDrop {
+    private static final String TABLE = "SM_CREATE_DROP_RECORD";
+    private static final String SCHEMA = "SM_3076";
+    private static final String SCHEMA_TABLE = "SM_SCHEMA_RECORD";
+
+    @Emf(name = "CreateDropDefaultSchema", classes = {CreateDropRecord.class}, createTables = DDLGen.NONE)
+    private EntityManagerFactory plain;
+
+    @Emf(name = "CreateDropNamedSchema", classes = {SchemaCreateDropRecord.class}, createTables = DDLGen.NONE)
+    private EntityManagerFactory named;
+
+    @Before
+    public void startClean() {
+        Assert.assertNotNull("The factory must be injected", plain);
+        Assert.assertNotNull("The factory must be injected", named);
+        plain.getSchemaManager().drop(false);
+        named.getSchemaManager().drop(true);
+        Assert.assertFalse(tableExists(plain, null, TABLE));
+    }
+
+    @After
+    public void cleanUp() {
+        plain.getSchemaManager().drop(false);
+        named.getSchemaManager().drop(true);
+    }
+
+    @Test
+    public void createFalseCreatesTables() {
+        plain.getSchemaManager().create(false);
+        Assert.assertTrue("create(false) must create the tables", tableExists(plain, null, TABLE));
+        persist(plain, new CreateDropRecord(1L, "created"));
+    }
+
+    @Test
+    public void dropFalseDropsTables() {
+        plain.getSchemaManager().create(false);
+        Assert.assertTrue(tableExists(plain, null, TABLE));
+        plain.getSchemaManager().drop(false);
+        Assert.assertFalse("drop(false) must drop the tables", tableExists(plain, null, TABLE));
+    }
+
+    @Test
+    public void createTrueCreatesTablesWithoutSchema() {
+        plain.getSchemaManager().create(true);
+        Assert.assertTrue("create(true) must create the tables", tableExists(plain, null, TABLE));
+        plain.getSchemaManager().drop(true);
+        Assert.assertFalse("drop(true) must drop the tables", tableExists(plain, null, TABLE));
+    }
+
+    @Test
+    public void createTrueCreatesSchemaAndDropTrueDropsIt() {
+        assumeSchemas();
+        Assert.assertFalse(schemaExists(named, SCHEMA));
+        named.getSchemaManager().create(true);
+        Assert.assertTrue("create(true) must create the schema", schemaExists(named, SCHEMA));
+        Assert.assertTrue("create(true) must create the tables", tableExists(named, SCHEMA, SCHEMA_TABLE));
+        persist(named, new SchemaCreateDropRecord(1L, "created"));
+
+        named.getSchemaManager().drop(true);
+        Assert.assertFalse("drop(true) must drop the tables", tableExists(named, SCHEMA, SCHEMA_TABLE));
+        Assert.assertFalse("drop(true) must drop the schema", schemaExists(named, SCHEMA));
+    }
+
+    @Test
+    public void dropFalseLeavesSchema() {
+        assumeSchemas();
+        named.getSchemaManager().create(true);
+        Assert.assertTrue(schemaExists(named, SCHEMA));
+
+        named.getSchemaManager().drop(false);
+        Assert.assertFalse("drop(false) must drop the tables", tableExists(named, SCHEMA, SCHEMA_TABLE));
+        Assert.assertTrue("drop(false) must leave the schema", schemaExists(named, SCHEMA));
+    }
+
+    @Test
+    public void createFalseUsesExistingSchema() {
+        assumeSchemas();
+        named.getSchemaManager().create(true);
+        named.getSchemaManager().drop(false);
+        Assert.assertTrue(schemaExists(named, SCHEMA));
+
+        named.getSchemaManager().create(false);
+        Assert.assertTrue("create(false) must create the tables in the existing schema",
+                tableExists(named, SCHEMA, SCHEMA_TABLE));
+        persist(named, new SchemaCreateDropRecord(2L, "existing schema"));
+    }
+
+    @Test
+    public void repeatedCreateAndDropWithSchemas() {
+        assumeSchemas();
+        for (int i = 0; i < 2; i++) {
+            named.getSchemaManager().create(true);
+            Assert.assertTrue("Pass " + i + ": create(true) must create the tables",
+                    tableExists(named, SCHEMA, SCHEMA_TABLE));
+            named.getSchemaManager().drop(true);
+            Assert.assertFalse("Pass " + i + ": drop(true) must drop the schema", schemaExists(named, SCHEMA));
+        }
+    }
+
+    // Schema DDL is only checked on Derby, where the test user may create and drop schemas.
+    private void assumeSchemas() {
+        Assume.assumeTrue("Database schema creation is only checked on Derby",
+                ((org.eclipse.persistence.jpa.JpaEntityManagerFactory) named).getDatabaseSession()
+                        .getPlatform().isDerby());
+    }
+
+    private static void persist(EntityManagerFactory factory, Object entity) {
+        try (EntityManager em = factory.createEntityManager()) {
+            try {
+                em.getTransaction().begin();
+                em.persist(entity);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+    }
+
+    private static boolean tableExists(EntityManagerFactory factory, String schema, String table) {
+        return metadata(factory, md -> {
+            try (ResultSet tables = md.getTables(null, name(md, schema), name(md, table), null)) {
+                return tables.next();
+            }
+        });
+    }
+
+    private static boolean schemaExists(EntityManagerFactory factory, String schema) {
+        return metadata(factory, md -> {
+            try (ResultSet schemas = md.getSchemas(null, name(md, schema))) {
+                return schemas.next();
+            }
+        });
+    }
+
+    private static String name(DatabaseMetaData md, String name) throws SQLException {
+        if (name == null) {
+            return null;
+        }
+        if (md.storesLowerCaseIdentifiers()) {
+            return name.toLowerCase(Locale.ROOT);
+        }
+        return md.storesUpperCaseIdentifiers() ? name.toUpperCase(Locale.ROOT) : name;
+    }
+
+    private interface MetadataCheck {
+        boolean check(DatabaseMetaData md) throws SQLException;
+    }
+
+    private static boolean metadata(EntityManagerFactory factory, MetadataCheck check) {
+        try (EntityManager em = factory.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                return check.check(em.unwrap(Connection.class).getMetaData());
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Cannot read database metadata", failure);
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
+    }
+}
