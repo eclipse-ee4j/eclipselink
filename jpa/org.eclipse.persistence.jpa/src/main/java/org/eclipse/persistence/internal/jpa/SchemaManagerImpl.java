@@ -15,6 +15,10 @@
 // Contributors:
 //     11/28/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: create(boolean) and drop(boolean) always create or drop the
+//         persistence unit's tables; the flag only controls database schemas
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.jpa;
 
 import jakarta.persistence.PersistenceException;
@@ -58,16 +62,32 @@ class SchemaManagerImpl implements SchemaManager {
 
     @Override
     public void create(boolean createSchemas) {
-        if (createSchemas) {
-            schemaManager.createDefaultTables(true);
-        }
+        // Tables, sequences and constraints are always created. The flag only
+        // controls whether database schemas are created as well.
+        newSchemaManager(createSchemas).createDefaultTables(true);
     }
 
     @Override
     public void drop(boolean dropSchemas) {
-        if (dropSchemas) {
-            schemaManager.dropDefaultTables();
-        }
+        // Tables, sequences and constraints are always dropped. The flag only
+        // controls whether database schemas are dropped as well.
+        newSchemaManager(dropSchemas).dropDefaultTables();
+    }
+
+    /**
+     * Build a schema framework manager for a single create or drop call.
+     * A new instance is used for each call because the manager keeps the
+     * database schemas it collects while dropping, so a manager reused after
+     * {@code drop(true)} would drop those schemas on a later {@code drop(false)}.
+     *
+     * @param databaseSchemas whether database schemas should be created or dropped
+     * @return new schema framework manager
+     */
+    org.eclipse.persistence.tools.schemaframework.SchemaManager newSchemaManager(boolean databaseSchemas) {
+        org.eclipse.persistence.tools.schemaframework.SchemaManager manager =
+                new org.eclipse.persistence.tools.schemaframework.SchemaManager(session);
+        manager.setCreateDatabaseSchemas(databaseSchemas);
+        return manager;
     }
 
     @Override
