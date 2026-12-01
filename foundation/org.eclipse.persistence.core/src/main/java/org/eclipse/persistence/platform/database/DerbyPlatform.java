@@ -21,6 +21,9 @@
 //       - 462498: Missing isolation level expression in SQL for Derby platform
 //     02/01/2022: Tomas Kraus
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: DROP SCHEMA requires RESTRICT on Derby
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -147,6 +150,14 @@ public class DerbyPlatform extends DB2Platform {
     @Override
     public String getSelectForUpdateString() {
         return " FOR UPDATE WITH RS";
+    }
+
+    /**
+     * Derby requires the RESTRICT keyword on DROP SCHEMA.
+     */
+    @Override
+    public String getDropDatabaseSchemaString(String schema) {
+        return "DROP SCHEMA " + schema + " RESTRICT";
     }
 
 
