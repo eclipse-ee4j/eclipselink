@@ -43,8 +43,12 @@ public class WeakUnitOfWorkIdentityMap extends UnitOfWorkIdentityMap {
     protected void cleanupDeadCacheKeys() {
         QueueableWeakCacheKey.CacheKeyReference reference = (QueueableWeakCacheKey.CacheKeyReference)referenceQueue.poll();
         while ( reference != null) {
-            CacheKey key = reference.getOwner();
-            remove(key);
+            QueueableWeakCacheKey owner = reference.getOwner();
+            QueueableWeakCacheKey key = (QueueableWeakCacheKey) getCacheKey(owner.getKey(), false);
+            // Cloned keys can share a reference, but repopulated or replaced entries have a different one.
+            if (key != null && key.reference == reference) {
+                remove(key);
+            }
             reference = (QueueableWeakCacheKey.CacheKeyReference)referenceQueue.poll();
         }
     }
