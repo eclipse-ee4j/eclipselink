@@ -24,6 +24,7 @@ import org.eclipse.persistence.descriptors.TimestampLockingPolicy;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -539,8 +540,9 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                     session.getIdentityMapAccessorInstance().getWriteLockManager().transitionToDeferredLocks(mergeManager);
                 }
                 cacheKey.acquireDeferredLock();
-                // Restored only after the deferred lock is released: releaseDeferredLock() may sleep
-                // while other threads finish building, and a pending interrupt would make it fail.
+                // Restored only once this thread's deferred-lock cleanup is complete: a release, here or in
+                // an enclosing scope, may sleep while other threads finish building, and an interrupt
+                // restored too early would make it fail.
                 boolean interrupted = false;
                 Throwable failure = null;
                 try {
@@ -581,7 +583,7 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                     cacheKey.releaseDeferredLockAfter(failure);
                 }
                 if (interrupted) {
-                    Thread.currentThread().interrupt();
+                    ConcurrencyManager.restoreInterruptAfterDeferredLockCleanup();
                 }
             }
         } else {

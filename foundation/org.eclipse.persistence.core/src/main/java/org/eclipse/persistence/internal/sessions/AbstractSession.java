@@ -2890,8 +2890,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    getIdentityMapAccessorInstance().getWriteLockManager().transitionToDeferredLocks(mergeManager);
                }
                cacheKey.acquireDeferredLock();
-               // Restored only after the deferred lock is released: releaseDeferredLock() may sleep
-               // while other threads finish building, and a pending interrupt would make it fail.
+               // Restored only once this thread's deferred-lock cleanup is complete: a release, here or in
+               // an enclosing scope, may sleep while other threads finish building, and an interrupt
+               // restored too early would make it fail.
                boolean interrupted = false;
                Throwable failure = null;
                try {
@@ -2980,7 +2981,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    cacheKey.releaseDeferredLockAfter(failure);
                }
                if (interrupted) {
-                   Thread.currentThread().interrupt();
+                   ConcurrencyManager.restoreInterruptAfterDeferredLockCleanup();
                }
            }
        }
