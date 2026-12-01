@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import java.io.Serial;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -26,6 +27,9 @@ import java.util.Map;
  * Only needs to track unique keys added/removed.
  */
 public class DirectMapChangeRecord extends DeferrableChangeRecord {
+    @Serial
+    private static final long serialVersionUID = -6335538695637138391L;
+
     protected HashMap addObjectsList;
     protected HashMap removeObjectsList;
 

@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.Serial;
 import java.io.Serializable;
 
 /**
@@ -25,6 +26,9 @@ import java.io.Serializable;
  * These Change Records holds the changes made to the objects
  */
 public abstract class ChangeRecord implements Cloneable, Serializable, org.eclipse.persistence.sessions.changesets.ChangeRecord {
+
+    @Serial
+    private static final long serialVersionUID = -1405195066756061572L;
 
     /**
      * This is the attribute name that this change record represents

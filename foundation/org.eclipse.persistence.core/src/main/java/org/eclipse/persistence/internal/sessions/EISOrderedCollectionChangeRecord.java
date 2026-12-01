@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,6 +27,9 @@ import java.util.List;
  * the entire collection is simply replaced if it has changed.
  */
 public class EISOrderedCollectionChangeRecord extends CollectionChangeRecord implements org.eclipse.persistence.sessions.changesets.EISOrderedCollectionChangeRecord {
+
+    @Serial
+    private static final long serialVersionUID = 3327133021710520104L;
 
     /** The added stuff. */
     private List adds; // either ObjectChangeSet or String (simple type)

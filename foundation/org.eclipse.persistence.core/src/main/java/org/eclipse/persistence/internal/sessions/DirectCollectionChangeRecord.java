@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import java.io.Serial;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
@@ -34,6 +35,9 @@ import java.util.Vector;
  * be recorded separately.
  */
 public class DirectCollectionChangeRecord extends DeferrableChangeRecord implements org.eclipse.persistence.sessions.changesets.DirectCollectionChangeRecord {
+    @Serial
+    private static final long serialVersionUID = -4863162212088069777L;
+
     protected HashMap addObjectMap;
     protected HashMap removeObjectMap;
     /**

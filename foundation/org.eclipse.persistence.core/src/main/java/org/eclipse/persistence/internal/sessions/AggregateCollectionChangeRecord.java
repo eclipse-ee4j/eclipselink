@@ -18,6 +18,7 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,6 +26,9 @@ import java.util.List;
  * This change record records the changes for AggregateCollectionMapping.
  */
 public class AggregateCollectionChangeRecord extends CollectionChangeRecord implements org.eclipse.persistence.sessions.changesets.AggregateCollectionChangeRecord {
+    @Serial
+    private static final long serialVersionUID = 7400324380922073229L;
+
     protected List<ObjectChangeSet> changedValues;
 
     /**

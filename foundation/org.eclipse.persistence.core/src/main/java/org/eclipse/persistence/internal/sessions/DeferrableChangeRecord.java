@@ -18,11 +18,16 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.indirection.IndirectCollection;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import java.io.Serial;
+
 /**
  * Abstract change record for collection type records that allow deferrable change detection.
  * Used for change tracking when user sets entire collection.
  */
 public abstract class DeferrableChangeRecord extends ChangeRecord {
+
+    @Serial
+    private static final long serialVersionUID = -8630411418100989870L;
 
     /**
      * Used for change tracking when user sets entire collection.

@@ -22,6 +22,7 @@ import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
 import java.io.IOException;
 import java.io.ObjectInputStream;
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -39,6 +40,9 @@ import java.util.TreeMap;
  * be recorded separately.
  */
 public class CollectionChangeRecord extends DeferrableChangeRecord implements org.eclipse.persistence.sessions.changesets.CollectionChangeRecord {
+
+    @Serial
+    private static final long serialVersionUID = -7223084834715491232L;
 
     /**
      * Contains the added values to the collection and their corresponding ChangeSets.

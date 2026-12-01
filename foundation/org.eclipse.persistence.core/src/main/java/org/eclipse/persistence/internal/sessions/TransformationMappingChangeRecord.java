@@ -18,12 +18,17 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.sessions.DataRecord;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
+
 /**
  * <p>
  * <b>Purpose</b>: To record the changes for attributes that can be represented as Transformation Mapping
  * </p>
  */
 public class TransformationMappingChangeRecord extends ChangeRecord implements org.eclipse.persistence.sessions.changesets.TransformationMappingChangeRecord {
+    @Serial
+    private static final long serialVersionUID = -5028860745204134242L;
+
     protected AbstractRecord rowCollection;
     protected transient Object oldValue;
 

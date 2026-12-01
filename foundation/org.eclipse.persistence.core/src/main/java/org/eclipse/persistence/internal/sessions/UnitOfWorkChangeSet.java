@@ -21,6 +21,7 @@ import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.FetchGroup;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,6 +41,9 @@ import java.util.Set;
  * </p>
  */
 public class UnitOfWorkChangeSet implements Serializable, org.eclipse.persistence.sessions.changesets.UnitOfWorkChangeSet {
+
+    @Serial
+    private static final long serialVersionUID = 3404188712183709185L;
 
     /** This is the collection of ObjectChanges held by this ChangeSet */
     // *** TODO fix transients *** */

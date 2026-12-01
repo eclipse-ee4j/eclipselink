@@ -17,10 +17,15 @@
 //       - 496836: NullPointerException on ObjectChangeSet.mergeObjectChanges
 package org.eclipse.persistence.internal.sessions;
 
+import java.io.Serial;
+
 /**
  * This change Record is used to record the changes for AggregateObjectMapping.
  */
 public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.persistence.sessions.changesets.AggregateChangeRecord {
+    @Serial
+    private static final long serialVersionUID = 7204466280278446841L;
+
     protected org.eclipse.persistence.sessions.changesets.ObjectChangeSet changedObject;
     protected transient Object oldValue;
     // assign NULL to oldValue to indicate that it has been set to null.

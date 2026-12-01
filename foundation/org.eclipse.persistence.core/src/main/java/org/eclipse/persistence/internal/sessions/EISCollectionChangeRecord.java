@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,6 +27,9 @@ import java.util.List;
  * collections of adds and removes.
  */
 public class EISCollectionChangeRecord extends CollectionChangeRecord implements org.eclipse.persistence.sessions.changesets.EISCollectionChangeRecord {
+
+    @Serial
+    private static final long serialVersionUID = 1216861643657437527L;
 
     /** The added stuff. */
     private List adds; //either ObjectChangeSet or String (simple type)
