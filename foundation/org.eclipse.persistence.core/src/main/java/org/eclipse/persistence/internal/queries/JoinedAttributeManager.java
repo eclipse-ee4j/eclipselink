@@ -36,6 +36,7 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -56,6 +57,9 @@ import java.util.Vector;
  */
 
 public class JoinedAttributeManager implements Cloneable, Serializable {
+
+    @Serial
+    private static final long serialVersionUID = 1395759883501186874L;
 
     /** Stores AggregateObjectMapping expressions used within local join expressions */
     protected transient List<DatabaseMapping> joinedAggregateMappings = new ArrayList(0);

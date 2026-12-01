@@ -65,6 +65,7 @@ import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -90,6 +91,9 @@ import java.util.concurrent.TimeUnit;
  * @since TOPLink/Java 1.0
  */
 public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
+    @Serial
+    private static final long serialVersionUID = -2914522852880156448L;
+
     /** Names of the possible lock mode types, JPA 1.0 and 2.0 */
     public static final String READ = "READ";
     public static final String WRITE = "WRITE";

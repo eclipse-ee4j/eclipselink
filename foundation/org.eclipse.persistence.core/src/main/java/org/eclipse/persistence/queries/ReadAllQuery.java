@@ -48,6 +48,7 @@ import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 import org.eclipse.persistence.tools.profiler.QueryMonitor;
 
+import java.io.Serial;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -72,6 +73,9 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class ReadAllQuery extends ObjectLevelReadQuery {
+    @Serial
+    private static final long serialVersionUID = -5331860851379321384L;
+
     /** Used for collection and stream support. */
     protected ContainerPolicy containerPolicy;
 

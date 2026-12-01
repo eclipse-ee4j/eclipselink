@@ -36,6 +36,7 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -63,6 +64,9 @@ import java.util.Vector;
  * @since TOPLink/Java 2.0
  */
 public class ReportQuery extends ReadAllQuery {
+
+    @Serial
+    private static final long serialVersionUID = 1056672187535964667L;
 
     /** Default, returns ReportQueryResult objects. */
     public static final int ShouldReturnReportResult = 0;
