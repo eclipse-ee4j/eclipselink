@@ -21,6 +21,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
 import org.eclipse.persistence.queries.ReadQuery;
@@ -188,8 +189,9 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
                         cacheKey.waitWhileAcquiredByAnotherWriter();
                         objectFromCache = cacheKey.getObject();
                     } catch (InterruptedException ex) {
-                        // Return no object, but keep the interrupt visible to the caller.
-                        Thread.currentThread().interrupt();
+                        // Return no object, but keep the interrupt visible to the caller (after any
+                        // deferred-lock cleanup this thread still has to do).
+                        ConcurrencyManager.restoreInterruptAfterDeferredLockCleanup();
                     }
                 }
             } finally {

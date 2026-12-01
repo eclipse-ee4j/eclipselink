@@ -812,10 +812,36 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Remove the deferred lock manager for the thread
+     * Remove the deferred lock manager for the thread.
+     * If a cache-key wait on the current thread consumed an interrupt while the manager was in
+     * use, the interrupt is restored now that the thread's deferred-lock cleanup is complete.
      */
     public static DeferredLockManager removeDeferredLockManager(Thread thread) {
-        return getDeferredLockManagers().remove(thread);
+        DeferredLockManager lockManager = getDeferredLockManagers().remove(thread);
+        if (lockManager != null && lockManager.isInterruptPending() && thread == Thread.currentThread()) {
+            lockManager.setInterruptPending(false);
+            thread.interrupt();
+        }
+        return lockManager;
+    }
+
+    /**
+     * INTERNAL:
+     * Keep an interrupt that a cache-key wait consumed visible to the caller of the current thread.
+     * While the thread still has a deferred lock manager, its final deferred-lock release may still
+     * sleep while other threads finish building objects, possibly in an enclosing scope such as
+     * {@code WriteLockManager.releaseAllAcquiredLocks()}. A restored interrupt would make that wait
+     * fail, so the interrupt is recorded on the manager and restored when the manager is removed.
+     * Without a deferred lock manager the interrupt is restored immediately.
+     */
+    public static void restoreInterruptAfterDeferredLockCleanup() {
+        Thread currentThread = Thread.currentThread();
+        DeferredLockManager lockManager = getDeferredLockManager(currentThread);
+        if (lockManager == null) {
+            currentThread.interrupt();
+        } else {
+            lockManager.setInterruptPending(true);
+        }
     }
 
     /**

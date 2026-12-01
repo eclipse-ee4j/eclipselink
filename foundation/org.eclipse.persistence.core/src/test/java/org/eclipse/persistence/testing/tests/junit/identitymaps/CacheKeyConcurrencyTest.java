@@ -143,6 +143,31 @@ public class CacheKeyConcurrencyTest {
         }
     }
 
+    /**
+     * The merge routes take their deferred lock inside the merge manager's own deferred-lock scope, so
+     * their local release only lowers the depth. The real release happens in the enclosing
+     * WriteLockManager.releaseAllAcquiredLocks(), which sleeps until the producer finishes building.
+     * Keep the producer holding its key until the reader is in that enclosing wait: the interrupt the
+     * reader consumed must neither make that wait fail nor be lost.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Route.class, names = {"CHANGE_SET", "SESSION_ORIGIN"})
+    public void interruptionSurvivesTheEnclosingDeferredCleanup(Route route) throws Exception {
+        try (Fixture fixture = new Fixture(route)) {
+            Future<Object> read = fixture.start();
+            fixture.awaitWaitingOrCompletion();
+            fixture.worker.get().interrupt();
+            fixture.awaitEnclosingDeferredCleanup();
+            // Several of the cleanup's 20 ms sleeps pass while the producer still holds its key.
+            assertThrows(TimeoutException.class, () -> read.get(200, TimeUnit.MILLISECONDS),
+                    "The enclosing cleanup must keep waiting for the producer");
+            fixture.finishConstruction(true);
+            read.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+            assertTrue(fixture.interruptedOnExit, "The interrupt must be restored once the cleanup is done");
+            fixture.assertReleased();
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = Route.class, names = {"UNIT_OF_WORK", "ISOLATED_CLIENT"})
     public void cloneReadGivesUpWhenTheWriterHoldsTheKeyPastTheCap(Route route) throws Exception {
@@ -315,6 +340,30 @@ public class CacheKeyConcurrencyTest {
                 }
                 referenceKey.release();
             }
+        }
+
+        /** Wait until the reader sleeps in the merge manager's enclosing deferred-lock release. */
+        void awaitEnclosingDeferredCleanup() {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS);
+            while (System.nanoTime() < deadline) {
+                if (result.isDone()) {
+                    return; // Let Future.get() report how the read ended.
+                }
+                Thread thread = worker.get();
+                boolean inRelease = false;
+                boolean inEnclosingCleanup = false;
+                if (thread != null && thread.getState() == Thread.State.TIMED_WAITING) {
+                    for (StackTraceElement frame : thread.getStackTrace()) {
+                        inRelease |= frame.getMethodName().equals("releaseDeferredLock");
+                        inEnclosingCleanup |= frame.getMethodName().equals("releaseAllAcquiredLocks");
+                    }
+                }
+                if (inRelease && inEnclosingCleanup) {
+                    return;
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+            fail("Reader did not reach the enclosing deferred-lock release: " + route);
         }
 
         void assertResult(Object value) {
