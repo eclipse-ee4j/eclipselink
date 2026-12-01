@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2018 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -649,6 +649,7 @@ public class MappedSuperclassAccessor extends ClassAccessor {
         initXMLObject(m_multitenant, accessibleObject);
 
         // Initialize lists of objects.
+        initXMLObjects(m_cacheIndexes, accessibleObject);
         initXMLObjects(m_entityListeners, accessibleObject);
         initXMLObjects(m_fetchGroups, accessibleObject);
         initXMLObjects(m_namedQueries, accessibleObject);
@@ -1021,6 +1022,7 @@ public class MappedSuperclassAccessor extends ClassAccessor {
         }
 
         for (CacheIndexMetadata indexMetadata : m_cacheIndexes) {
+            indexMetadata.setProject(getProject());
             indexMetadata.process(getDescriptor(), null);
         }
     }
