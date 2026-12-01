@@ -52,7 +52,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * scope, enters an ORIGIN lookup and is interrupted while waiting for the producer. Its local deferred
  * release only lowers the depth to one; the enclosing {@code WriteLockManager.releaseAllAcquiredLocks()}
  * must then keep waiting for the producer instead of failing with {@code ConcurrencyException} 2001,
- * complete normally once the producer releases its key, and leave the interrupt visible to the caller.
+ * even though the reader's interrupt has already been restored, complete normally once the producer
+ * releases its key, and leave the interrupt visible to the caller.
  * No database is used.
  */
 @Timeout(value = 120, unit = TimeUnit.SECONDS)
@@ -193,7 +194,9 @@ public class NestedOriginInterruptTest {
             assertTrue(observations.outerEntered.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), "Enclosing release was reached");
             assertTrue(localReturned[0], "The interrupted local lookup returned to its caller");
             assertEquals(1, observations.depthAtOuter, "The local release must leave the enclosing depth at one");
-            assertFalse(observations.interruptAtOuter, "The interrupt must not be restored before the enclosing cleanup");
+            // The interrupt is restored on the reader as soon as the ORIGIN wait gives up; the enclosing
+            // release must set it aside while it waits instead of failing because of it.
+            assertTrue(observations.interruptAtOuter, "The interrupt is restored on the consuming thread straight away");
 
             // Keep the producer holding its key until the enclosing cleanup is seen waiting for it.
             boolean blockedAtOuter = false;

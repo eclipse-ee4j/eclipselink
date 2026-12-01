@@ -540,9 +540,9 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                     session.getIdentityMapAccessorInstance().getWriteLockManager().transitionToDeferredLocks(mergeManager);
                 }
                 cacheKey.acquireDeferredLock();
-                // Restored only once this thread's deferred-lock cleanup is complete: a release, here or in
-                // an enclosing scope, may sleep while other threads finish building, and an interrupt
-                // restored too early would make it fail.
+                // An interrupt consumed by the wait below is restored on this thread after the deferred lock
+                // is released. A final release of this thread's deferred locks, here or in an enclosing
+                // scope, sets it aside while it waits (ConcurrencyManager.restoreConsumedInterrupt).
                 boolean interrupted = false;
                 Throwable failure = null;
                 try {
@@ -583,7 +583,7 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                     cacheKey.releaseDeferredLockAfter(failure);
                 }
                 if (interrupted) {
-                    ConcurrencyManager.restoreInterruptAfterDeferredLockCleanup();
+                    ConcurrencyManager.restoreConsumedInterrupt();
                 }
             }
         } else {

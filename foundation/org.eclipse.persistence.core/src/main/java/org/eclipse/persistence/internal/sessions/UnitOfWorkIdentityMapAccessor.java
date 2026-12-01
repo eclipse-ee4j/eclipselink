@@ -189,9 +189,8 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
                         cacheKey.waitWhileAcquiredByAnotherWriter();
                         objectFromCache = cacheKey.getObject();
                     } catch (InterruptedException ex) {
-                        // Return no object, but keep the interrupt visible to the caller (after any
-                        // deferred-lock cleanup this thread still has to do).
-                        ConcurrencyManager.restoreInterruptAfterDeferredLockCleanup();
+                        // Return no object, but keep the interrupt visible to the caller.
+                        ConcurrencyManager.restoreConsumedInterrupt();
                     }
                 }
             } finally {

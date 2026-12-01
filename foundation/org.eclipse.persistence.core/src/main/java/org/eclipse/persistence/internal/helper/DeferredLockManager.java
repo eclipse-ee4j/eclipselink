@@ -12,9 +12,6 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
-//     12/01/2026-6.0 Doug Clarke
-//       - Restore an interrupt consumed by a cache-key wait after deferred-lock cleanup (follow-up to issue 2861),
-//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import java.util.Iterator;
@@ -38,8 +35,6 @@ public class DeferredLockManager {
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
     protected boolean isThreadComplete;
-    /** An interrupt consumed by a cache-key wait, to be restored when this manager is removed. */
-    protected boolean isInterruptPending;
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -151,22 +146,5 @@ public class DeferredLockManager {
      */
     public void setIsThreadComplete(boolean isThreadComplete) {
         this.isThreadComplete = isThreadComplete;
-    }
-
-    /**
-     * INTERNAL:
-     * Return whether an interrupt consumed by a cache-key wait is waiting to be restored
-     * when this manager is removed.
-     */
-    public boolean isInterruptPending() {
-        return isInterruptPending;
-    }
-
-    /**
-     * INTERNAL:
-     * Mark that an interrupt consumed by a cache-key wait must be restored when this manager is removed.
-     */
-    public void setInterruptPending(boolean isInterruptPending) {
-        this.isInterruptPending = isInterruptPending;
     }
 }
