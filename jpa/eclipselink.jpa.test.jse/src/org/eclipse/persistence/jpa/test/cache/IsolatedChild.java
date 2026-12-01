@@ -11,6 +11,8 @@
  */
 
 // Contributors:
+//     10/10/2022 - Hans Pikkemaat
+//       - 1728: Original reproducer, https://github.com/thehpi/eclipselink-cache-evict-bug
 //     12/01/2026 - Jonathan S. Fisher
 //       - 1728: Non-cacheable child that makes the parent protected
 package org.eclipse.persistence.jpa.test.cache;

@@ -11,6 +11,8 @@
  */
 
 // Contributors:
+//     10/10/2022 - Hans Pikkemaat
+//       - 1728: Original reproducer, https://github.com/thehpi/eclipselink-cache-evict-bug
 //     12/01/2026 - Jonathan S. Fisher
 //       - 1728: Protected parent for the child eviction test
 package org.eclipse.persistence.jpa.test.cache;
