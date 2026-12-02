@@ -30,6 +30,8 @@
 //       - 506168: Make sure nestedTranslation map is new reference when cloned
 //     03/22/2018-2.7.2 Lukas Jungmann
 //       - 441498: @ElementCollection on Map<@Embeddable,String> cause NullPointerException when @Embeddable has a FK
+//     12/02/2026 - Jonathan S. Fisher
+//       - 3092: Under PROTECTED isolation, a working copy shares its @Embedded instance with the shared cache original
 package org.eclipse.persistence.mappings;
 
 import java.beans.PropertyChangeListener;
@@ -765,6 +767,20 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         // This method is a combination of buildggregateFromRow and buildClonePart on the super class.
         // None of buildClonePart used, as not an orignal new object, nor do we worry about creating heavy clones for aggregate objects.
         // Ensure that the shared CacheKey is passed, as this will be set to null for a refresh of an invalid object.
+
+        // #3092 - a working copy made by a shallow copy policy still references the aggregate of the original.
+        // buildAggregateFromRow maintains the identity of the aggregate it finds on the target, so it would populate
+        // the original's aggregate and register this unit of work's change listener on it. Give the working copy
+        // its own clone of the aggregate first, the same as buildClone does, so the row is built into that clone.
+        if ((sharedCacheKey != null) && !databaseRow.hasSopObject()) {
+            Object original = sharedCacheKey.getObject();
+            if ((original != null) && (original != clone) && this.descriptor.getJavaClass().isInstance(original)) {
+                Object cloneAttributeValue = getAttributeValueFromObject(clone);
+                if ((cloneAttributeValue != null) && (cloneAttributeValue == getAttributeValueFromObject(original))) {
+                    setAttributeValueInObject(clone, buildClonePart(original, clone, sharedCacheKey, cloneAttributeValue, null, unitOfWork));
+                }
+            }
+        }
         Object clonedAttributeValue = buildAggregateFromRow(databaseRow, clone, sharedCacheKey, joinManager, sourceQuery, false, executionSession, true);
         if (clonedAttributeValue != null) {
             ClassDescriptor descriptor = getReferenceDescriptor(clonedAttributeValue, unitOfWork);
