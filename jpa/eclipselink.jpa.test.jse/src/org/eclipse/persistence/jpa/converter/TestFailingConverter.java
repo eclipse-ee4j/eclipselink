@@ -103,6 +103,34 @@ public class TestFailingConverter {
         assertFindFails(VersionedConverterEntity.class, 6L, Collections.<String, Object>emptyMap());
     }
 
+    @Test
+    public void testFailedVersionedFetchGroupUnionRetriesFullRead() {
+        cacheVersionWithoutFailingProperty(7L);
+
+        assertFindFails(VersionedConverterEntity.class, 7L, Collections.<String, Object>emptyMap());
+        assertFindFails(VersionedConverterEntity.class, 7L, Collections.<String, Object>emptyMap());
+    }
+
+    @Test
+    public void testFailedVersionedFetchGroupRefreshRetriesFullRead() {
+        cacheVersionWithoutFailingProperty(8L);
+        emf.getCache().evict(VersionedConverterEntity.class, 8L);
+
+        assertFindFails(VersionedConverterEntity.class, 8L, Collections.<String, Object>emptyMap());
+        assertFindFails(VersionedConverterEntity.class, 8L, Collections.<String, Object>emptyMap());
+    }
+
+    private void cacheVersionWithoutFailingProperty(long id) {
+        executeUpdate(emf, "INSERT INTO VERSIONEDCONVERTERENTITY (ID, CHANGENUMBER, FAILINGPROPERTY) VALUES (" + id + ", 1, 'fail')");
+        EntityManager em = emf.createEntityManager();
+        try {
+            Map<String, Object> versionOnly = Collections.<String, Object>singletonMap(QueryHints.FETCH_GROUP_ATTRIBUTE, "changeNumber");
+            Assert.assertEquals(1L, em.find(VersionedConverterEntity.class, id, versionOnly).getChangeNumber());
+        } finally {
+            em.close();
+        }
+    }
+
     private void cacheVersionOneThenWriteInvalidVersionTwo(long id) {
         executeUpdate(emf, "INSERT INTO VERSIONEDCONVERTERENTITY (ID, CHANGENUMBER, FAILINGPROPERTY) VALUES (" + id + ", 1, 'original')");
         EntityManager em = emf.createEntityManager();

@@ -10,6 +10,9 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
+// Contributors:
+//     12/02/2026 - Jonathan S. Fisher
+//       - 1439: Versioned entity for converter failure tests with refreshOnlyIfNewer
 package org.eclipse.persistence.jpa.converter.model.failing;
 
 import javax.persistence.Convert;
