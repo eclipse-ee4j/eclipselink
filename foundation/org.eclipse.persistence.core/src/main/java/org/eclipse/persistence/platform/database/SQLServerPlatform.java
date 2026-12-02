@@ -26,6 +26,9 @@
 //     11/30/2026-6.0 Doug Clarke
 //       - Forward-port of #3037 (Robert Patrick): order by scalar constants and parameters,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -69,6 +72,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -1278,4 +1282,21 @@ public class SQLServerPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * SQL Server has no {@code DOUBLE} type ({@code FLOAT} is double precision) and an
+     * unsized {@code NVARCHAR} in a {@code CAST} is 30 characters long, so {@code DOUBLE} is
+     * printed as {@code FLOAT} and {@code STRING} as {@code NVARCHAR(MAX)}.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "NVARCHAR(MAX)";
+            case "DOUBLE" -> "FLOAT";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }

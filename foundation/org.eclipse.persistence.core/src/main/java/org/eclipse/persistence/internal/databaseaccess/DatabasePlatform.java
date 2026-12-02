@@ -37,6 +37,9 @@
 //       - 1391: JSON support in JPA
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -68,6 +71,7 @@ import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -3351,6 +3355,36 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     @Deprecated(forRemoval = true, since = "4.0.9")
     public String getTableCreationSuffix(){
         return this.tableCreationSuffix;
+    }
+
+    /**
+     * INTERNAL:
+     * Returns the database type printed in SQL for a JPQL {@code CAST} target.
+     * <p>
+     * Jakarta Persistence defines the portable targets {@code STRING}, {@code INTEGER},
+     * {@code LONG}, {@code FLOAT} and {@code DOUBLE}, which are not valid type names on
+     * every database. This method maps them, ignoring case, to a database type of this
+     * platform. Any other type, such as a database type written directly in the query,
+     * is returned unchanged.
+     * <p>
+     * The default maps {@code STRING} to {@code VARCHAR(4000)} and {@code LONG} to
+     * {@code BIGINT}, and prints {@code INTEGER}, {@code FLOAT} and {@code DOUBLE} in upper
+     * case. Platforms override it where their {@code CAST} syntax differs.
+     *
+     * @param type the type as written in the JPQL {@code CAST} expression
+     * @return the database type to print
+     */
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        String target = type.toUpperCase(Locale.ROOT);
+        return switch (target) {
+            case "STRING" -> "VARCHAR(4000)";
+            case "LONG" -> "BIGINT";
+            case "INTEGER", "FLOAT", "DOUBLE" -> target;
+            default -> type;
+        };
     }
 
     /**

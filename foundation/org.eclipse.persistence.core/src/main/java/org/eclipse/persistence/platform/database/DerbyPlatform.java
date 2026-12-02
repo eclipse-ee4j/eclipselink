@@ -21,6 +21,9 @@
 //       - 462498: Missing isolation level expression in SQL for Derby platform
 //     02/01/2022: Tomas Kraus
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -58,6 +61,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -1255,4 +1259,19 @@ public class DerbyPlatform extends DB2Platform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * Derby {@code CAST} cannot convert a number to {@code VARCHAR}, only to {@code CHAR},
+     * so {@code STRING} is printed as {@code CHAR(254)}, the longest fixed length character type.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "CHAR(254)";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }
