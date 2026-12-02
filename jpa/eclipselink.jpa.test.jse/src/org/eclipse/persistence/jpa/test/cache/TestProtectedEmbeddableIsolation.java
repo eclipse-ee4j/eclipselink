@@ -47,6 +47,7 @@ public class TestProtectedEmbeddableIsolation {
         EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
+            em.createQuery("DELETE FROM ProtectedEmbedOwner o").executeUpdate();
             ProtectedEmbedDetails details = new ProtectedEmbedDetails();
             details.setValue("original");
             ProtectedEmbedOwner owner = new ProtectedEmbedOwner();
@@ -90,6 +91,40 @@ public class TestProtectedEmbeddableIsolation {
             }
             em1.close();
             em2.close();
+        }
+    }
+
+    @Test
+    public void testEmbeddableChangeIsWrittenAfterOtherEntityManagerReads() {
+        EntityManager em1 = emf.createEntityManager();
+        EntityManager em2 = emf.createEntityManager();
+        EntityManager em3 = emf.createEntityManager();
+        try {
+            em1.getTransaction().begin();
+            ProtectedEmbedOwner owner1 = readOwner(em1);
+            readOwner(em2);
+
+            owner1.getDetails().setValue("changed");
+            sql.clear();
+            em1.getTransaction().commit();
+
+            boolean foundUpdate = false;
+            for (int i = 0; i < sql.size(); i++) {
+                if (sql.get(i).startsWith("UPDATE")) {
+                    foundUpdate = true;
+                }
+            }
+            Assert.assertTrue("Commit should issue an UPDATE. All SQL: " + sql, foundUpdate);
+
+            emf.getCache().evictAll();
+            Assert.assertEquals("The embeddable change must be in the database", "changed", readOwner(em3).getDetails().getValue());
+        } finally {
+            if (em1.getTransaction().isActive()) {
+                em1.getTransaction().rollback();
+            }
+            em1.close();
+            em2.close();
+            em3.close();
         }
     }
 
