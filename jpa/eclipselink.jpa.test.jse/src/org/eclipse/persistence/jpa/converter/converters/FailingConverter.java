@@ -30,6 +30,10 @@ public class FailingConverter implements AttributeConverter<String, String> {
 
     @Override
     public String convertToEntityAttribute(String dbData) {
-        throw new RuntimeException("Fail!");
+        throw new ConversionFailure();
+    }
+
+    public static final class ConversionFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 }

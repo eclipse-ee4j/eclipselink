@@ -61,7 +61,8 @@ public class TestFailingConverter {
             em.find(ConvertEntityFailing.class, 1L);
             Assert.fail("No PersistenceException was thrown.");
         } catch (PersistenceException pe) {
-            // Expected
+            Assert.assertTrue("Expected FailingConverter.ConversionFailure as the cause of " + pe,
+                    pe.getCause() instanceof FailingConverter.ConversionFailure);
         } finally {
             em.close();
         }
