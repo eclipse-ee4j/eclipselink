@@ -103,6 +103,7 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
         suite.addTest(new RelationshipModelJUnitTestSuite("testExcludeDefaultMappings"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testChangeSetForNewObject"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithUnmanagedCustomer"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testReadUnmanagedCustomerThroughOrder"));
 
         return suite;
     }
@@ -117,6 +118,14 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
 
     /** Issue #1811: an unmanaged association must not supply customer state to the shared cache. */
     public void testPersistOrderWithUnmanagedCustomer() {
+        verifyUnmanagedCustomerName(false);
+    }
+
+    public void testReadUnmanagedCustomerThroughOrder() {
+        verifyUnmanagedCustomerName(true);
+    }
+
+    private void verifyUnmanagedCustomerName(boolean readThroughOrder) {
         String storedName = "Best customer";
         Customer customer = new Customer();
         customer.setName(storedName);
@@ -161,8 +170,15 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
                     "select o.customer.name from OrderBean o where o.orderId = :orderId", String.class)
                     .setParameter("orderId", order.getOrderId()).getSingleResult();
             assertEquals("Customer name in the database", storedName, databaseName);
-            assertEquals("Customer name returned by find after persisting the order",
-                    storedName, em.find(Customer.class, customerId).getName());
+            if (readThroughOrder) {
+                assertTrue("Order must be in the shared cache before reading its customer",
+                        em.getEntityManagerFactory().getCache().contains(Order.class, order.getOrderId()));
+                assertEquals("Customer name through the order relationship",
+                        storedName, em.find(Order.class, order.getOrderId()).getCustomer().getName());
+            } else {
+                assertEquals("Customer name returned by find after persisting the order",
+                        storedName, em.find(Customer.class, customerId).getName());
+            }
         } finally {
             closeEntityManager(em);
         }
