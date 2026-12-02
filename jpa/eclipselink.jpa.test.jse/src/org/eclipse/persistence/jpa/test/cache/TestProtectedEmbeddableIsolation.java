@@ -94,8 +94,6 @@ public class TestProtectedEmbeddableIsolation {
     }
 
     private ProtectedEmbedOwner readOwner(EntityManager em) {
-        return em.createQuery("SELECT o FROM ProtectedEmbedOwner o WHERE o.id = :id", ProtectedEmbedOwner.class)
-                .setParameter("id", 1)
-                .getSingleResult();
+        return em.createQuery("SELECT o FROM ProtectedEmbedOwner o", ProtectedEmbedOwner.class).getSingleResult();
     }
 }
