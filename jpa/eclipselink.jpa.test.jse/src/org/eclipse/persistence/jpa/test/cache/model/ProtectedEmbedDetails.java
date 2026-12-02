@@ -15,10 +15,12 @@
 //       - 3092: Under PROTECTED isolation, a working copy shares its @Embedded instance with the shared cache original
 package org.eclipse.persistence.jpa.test.cache.model;
 
+import javax.persistence.Column;
 import javax.persistence.Embeddable;
 
 @Embeddable
 public class ProtectedEmbedDetails {
+    @Column(name = "DETAIL_VALUE")
     private String value;
 
     public String getValue() {

@@ -426,10 +426,13 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
 
-        // Build a new aggregate if the target object does not reference an existing aggregate.
-        // EL Bug 474956 - build a new aggregate if the the target object references an existing aggregate, and 
-        // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
-        if (aggregate == null || (aggregate != null && cacheKey == null)) {
+        // A shallow working copy can still reference the cached owner's aggregate (#3092).
+        // A null key also requires a fresh aggregate when refreshing an invalidated target (#474956).
+        Object cachedOwner = cacheKey == null ? null : cacheKey.getObject();
+        if (aggregate == null || cacheKey == null
+                || (executionSession.isUnitOfWork() && cachedOwner != targetObject
+                    && this.descriptor.getJavaClass().isInstance(cachedOwner)
+                    && aggregate == getAttributeValueFromObject(cachedOwner))) {
             aggregate = descriptor.getObjectBuilder().buildNewInstance();
             refreshing = false;
         }
@@ -767,20 +770,6 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         // This method is a combination of buildggregateFromRow and buildClonePart on the super class.
         // None of buildClonePart used, as not an orignal new object, nor do we worry about creating heavy clones for aggregate objects.
         // Ensure that the shared CacheKey is passed, as this will be set to null for a refresh of an invalid object.
-
-        // #3092 - a working copy made by a shallow copy policy still references the aggregate of the original.
-        // buildAggregateFromRow maintains the identity of the aggregate it finds on the target, so it would populate
-        // the original's aggregate and register this unit of work's change listener on it. Give the working copy
-        // its own clone of the aggregate first, the same as buildClone does, so the row is built into that clone.
-        if ((sharedCacheKey != null) && !databaseRow.hasSopObject()) {
-            Object original = sharedCacheKey.getObject();
-            if ((original != null) && (original != clone) && this.descriptor.getJavaClass().isInstance(original)) {
-                Object cloneAttributeValue = getAttributeValueFromObject(clone);
-                if ((cloneAttributeValue != null) && (cloneAttributeValue == getAttributeValueFromObject(original))) {
-                    setAttributeValueInObject(clone, buildClonePart(original, clone, sharedCacheKey, cloneAttributeValue, null, unitOfWork));
-                }
-            }
-        }
         Object clonedAttributeValue = buildAggregateFromRow(databaseRow, clone, sharedCacheKey, joinManager, sourceQuery, false, executionSession, true);
         if (clonedAttributeValue != null) {
             ClassDescriptor descriptor = getReferenceDescriptor(clonedAttributeValue, unitOfWork);
