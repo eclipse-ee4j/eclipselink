@@ -426,8 +426,10 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
 
-        // A shallow working copy can still reference the cached owner's aggregate (#3092).
-        // A null key also requires a fresh aggregate when refreshing an invalidated target (#474956).
+        // Build a new aggregate if the target object does not reference an existing aggregate.
+        // EL Bug 474956 - build a new aggregate if the the target object references an existing aggregate, and 
+        // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
+        // #3092 - also build a new aggregate if a shallow working copy still references the cached owner's aggregate.
         Object cachedOwner = cacheKey == null ? null : cacheKey.getObject();
         if (aggregate == null || cacheKey == null
                 || (executionSession.isUnitOfWork() && cachedOwner != targetObject
