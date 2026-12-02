@@ -1191,7 +1191,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                             domainObject = concreteDescriptor.getSerializedObjectPolicy().getObjectFromRow(databaseRow, session, (ObjectLevelReadQuery)query);
                         }
                         if (domainObject == null) {
-                            domainObject = concreteObjectBuilder.buildNewInstance();
+                            if (concreteDescriptor.getJavaClass().isRecord()) {
+                                // Records are immutable: construct from the row, do not field-set afterward.
+                                @SuppressWarnings("unchecked")
+                                Class<Record> recordClass = (Class<Record>) (Class<?>) concreteDescriptor.getJavaClass();
+                                domainObject = concreteObjectBuilder.buildNewRecordInstance(
+                                        recordClass, concreteDescriptor.getMappings(), databaseRow, session,
+                                        query, joinManager, cacheKey, true);
+                            } else {
+                                domainObject = concreteObjectBuilder.buildNewInstance();
+                            }
                         }
                     }
                 }
@@ -1206,7 +1215,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     cacheKey = new CacheKey(primaryKey);
                     cacheKey.setObject(domainObject);
                 }
-                concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                if (!(domainObject instanceof Record)) {
+                    concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                }
                 if (isProtected && (cacheKey != null)) {
                     cacheForeignKeyValues(databaseRow, cacheKey, session);
                 }
@@ -2412,7 +2423,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         // What happens if a copy policy is defined is not pleasant.
                         //workingClone = instantiateWorkingCopyCloneFromRow(databaseRow, query, primaryKey, unitOfWork);
                         // Create a new instance instead. The object is populated later by buildAttributesIntoWorkingCopyClone method.
-                        workingClone = buildNewInstance();
+                        if (descriptor.getJavaClass().isRecord()) {
+                            // Record aggregate-collection elements (e.g. @ElementCollection OrderItem):
+                            // buildNewInstance() returns null; construct from the row instead.
+                            @SuppressWarnings("unchecked")
+                            Class<Record> recordClass = (Class<Record>) (Class<?>) descriptor.getJavaClass();
+                            workingClone = buildNewRecordInstance(recordClass, descriptor.getMappings(),
+                                    databaseRow, unitOfWork, query, joinManager, unitOfWorkCacheKey, true);
+                        } else {
+                            workingClone = buildNewInstance();
+                        }
                     }
                 }
 
@@ -2454,8 +2474,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 //cache.  This should be updated to force the buildAttributesIntoWorkingCopyClone to refresh the objects
                 originalCacheKey = null;
             }
-            // Build/refresh the clone from the row.
-            buildAttributesIntoWorkingCopyClone(workingClone, originalCacheKey, query, joinManager, databaseRow, unitOfWork, wasAClone);
+            // Build/refresh the clone from the row (records were fully built above).
+            if (!(workingClone instanceof Record)) {
+                buildAttributesIntoWorkingCopyClone(workingClone, originalCacheKey, query, joinManager, databaseRow, unitOfWork, wasAClone);
+            }
             // Set fetch group after building object if not a refresh to avoid checking fetch during building.
             if ((!isARefresh) && fetchGroupManager != null) {
                if (wasAnOriginal) {
