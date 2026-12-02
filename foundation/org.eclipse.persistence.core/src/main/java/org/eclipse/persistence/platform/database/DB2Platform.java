@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2025, 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -28,6 +28,9 @@
 //       - 521037: DB2 default schema is doubled for sequence queries
 //     12/06/2018 - Will Dazey
 //       - 542491: Add new 'eclipselink.jdbc.force-bind-parameters' property to force enable binding
+//     12/01/2026: Doug Clarke
+//       - #3076: DROP SCHEMA requires RESTRICT on Db2
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -396,6 +399,14 @@ public class DB2Platform extends DatabasePlatform {
     @Override
     public String getSelectForUpdateString() {
         return " FOR READ ONLY WITH RS USE AND KEEP UPDATE LOCKS";
+    }
+
+    /**
+     * Db2 for LUW and for i require the RESTRICT keyword on DROP SCHEMA.
+     */
+    @Override
+    public String getDropDatabaseSchemaString(String schema) {
+        return "DROP SCHEMA " + schema + " RESTRICT";
     }
 
     /**

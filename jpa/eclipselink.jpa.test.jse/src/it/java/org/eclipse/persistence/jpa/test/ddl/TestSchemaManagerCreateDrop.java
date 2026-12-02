@@ -19,6 +19,8 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Locale;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.CreateDropRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.SchemaCreateDropRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -136,11 +138,19 @@ public class TestSchemaManagerCreateDrop {
         }
     }
 
-    // Schema DDL is only checked on Derby, where the test user may create and drop schemas.
+    // On Oracle a schema is a database user, which CREATE SCHEMA does not create, so schema DDL
+    // is not checked there.
     private void assumeSchemas() {
-        Assume.assumeTrue("Database schema creation is only checked on Derby",
-                ((org.eclipse.persistence.jpa.JpaEntityManagerFactory) named).getDatabaseSession()
-                        .getPlatform().isDerby());
+        Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform(named).isOracle());
+    }
+
+    private static DatabasePlatform platform(EntityManagerFactory factory) {
+        return ((JpaEntityManagerFactory) factory).getDatabaseSession().getPlatform();
+    }
+
+    // MySQL and MariaDB treat a schema as a database, which JDBC reports as a catalog.
+    private static boolean schemasAreCatalogs(EntityManagerFactory factory) {
+        return platform(factory).isMySQL() || platform(factory).isMariaDB();
     }
 
     private static void persist(EntityManagerFactory factory, Object entity) {
@@ -158,15 +168,30 @@ public class TestSchemaManagerCreateDrop {
     }
 
     private static boolean tableExists(EntityManagerFactory factory, String schema, String table) {
+        boolean catalogs = schemasAreCatalogs(factory);
         return metadata(factory, md -> {
-            try (ResultSet tables = md.getTables(null, name(md, schema), name(md, table), null)) {
+            String owner = name(md, schema);
+            try (ResultSet tables = catalogs
+                    ? md.getTables(owner, null, name(md, table), null)
+                    : md.getTables(null, owner, name(md, table), null)) {
                 return tables.next();
             }
         });
     }
 
     private static boolean schemaExists(EntityManagerFactory factory, String schema) {
+        boolean catalogs = schemasAreCatalogs(factory);
         return metadata(factory, md -> {
+            if (catalogs) {
+                try (ResultSet names = md.getCatalogs()) {
+                    while (names.next()) {
+                        if (schema.equalsIgnoreCase(names.getString(1))) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
             try (ResultSet schemas = md.getSchemas(null, name(md, schema))) {
                 return schemas.next();
             }

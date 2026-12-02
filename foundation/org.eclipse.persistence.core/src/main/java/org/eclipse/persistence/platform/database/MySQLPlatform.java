@@ -26,6 +26,9 @@
 //       - 458877 : Add national character support
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: DROP SCHEMA IF EXISTS syntax
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -992,7 +995,7 @@ public class MySQLPlatform extends DatabasePlatform {
 
     @Override
     public String getDropDatabaseSchemaString(String schema) {
-        return "DROP SCHEMA " + schema + " IF EXISTS";
+        return "DROP SCHEMA IF EXISTS " + schema;
     }
 
     @Override
