@@ -35,6 +35,8 @@ package org.eclipse.persistence.mappings;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.changetracking.AttributeChangeTrackingPolicy;
+import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -44,6 +46,8 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
@@ -781,7 +785,38 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         Object attributeValue = getAttributeValueFromObject(clone);
         if (attributeValue != null) {
             ClassDescriptor descriptor = getReferenceDescriptor(attributeValue, uow);
-            descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, attributeValue, uow, descriptor, getAttributeName());
+            if (attributeValue instanceof Record) {
+                // Records are not ChangeTrackers (immutable / unwoven). Wire each
+                // collection component to an AggregateAttributeChangeListener so
+                // woven parents still record orders().add(...) style mutations.
+                wireRecordCollectionChangeListeners(attributeValue, descriptor, listener, uow);
+            } else {
+                descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, attributeValue, uow, descriptor, getAttributeName());
+            }
+        }
+    }
+
+    /**
+     * Wire {@link CollectionChangeTracker}s held by a record embeddable to the parent's
+     * attribute-change listener. Without this, GlassFish (weaving / attribute change
+     * tracking) never sees nested collection mutations and the shared cache keeps a
+     * stale empty list.
+     */
+    protected void wireRecordCollectionChangeListeners(Object record, ClassDescriptor recordDescriptor,
+            PropertyChangeListener parentListener, UnitOfWorkImpl uow) {
+        if (!(parentListener instanceof AttributeChangeListener)) {
+            return;
+        }
+        AggregateAttributeChangeListener aggregateListener = new AggregateAttributeChangeListener(
+                recordDescriptor, uow, (AttributeChangeListener) parentListener, getAttributeName(), record);
+        for (DatabaseMapping mapping : recordDescriptor.getMappings()) {
+            if (mapping.isCollectionMapping()) {
+                Object collection = mapping.getAttributeValueFromObject(record);
+                if (collection instanceof CollectionChangeTracker) {
+                    ((CollectionChangeTracker) collection).setTrackedAttributeName(mapping.getAttributeName());
+                    ((CollectionChangeTracker) collection)._persistence_setPropertyChangeListener(aggregateListener);
+                }
+            }
         }
     }
 
@@ -951,6 +986,15 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             if (managedRecord != objectReferenced) {
                 setAttributeValueInObject(object, managedRecord);
                 objectReferenced = managedRecord;
+                // cascadeRegisterNew can run after attribute-change listeners are installed;
+                // re-wire so the replacement IndirectList notifies the woven parent.
+                if (object instanceof ChangeTracker) {
+                    PropertyChangeListener parentListener =
+                            ((ChangeTracker) object)._persistence_getPropertyChangeListener();
+                    if (parentListener != null) {
+                        setChangeListener(object, parentListener, uow);
+                    }
+                }
             }
         }
         // A record aggregate's collections use transparent IndirectList values rather than
