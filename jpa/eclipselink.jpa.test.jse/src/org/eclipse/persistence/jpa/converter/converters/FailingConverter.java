@@ -14,7 +14,7 @@
 //     02/21/2022 - AlphaBeth
 //       - 1439: Original reproducer, https://github.com/eclipse-ee4j/eclipselink/issues/1439
 //     12/02/2026 - Jonathan S. Fisher
-//       - 1439: Converter that fails to convert to the entity attribute
+//       - 1439: Converter that fails to convert the FAIL value to the entity attribute
 package org.eclipse.persistence.jpa.converter.converters;
 
 import javax.persistence.AttributeConverter;
@@ -22,6 +22,7 @@ import javax.persistence.Converter;
 
 @Converter
 public class FailingConverter implements AttributeConverter<String, String> {
+    public static final String FAIL = "fail";
 
     @Override
     public String convertToDatabaseColumn(String attribute) {
@@ -30,7 +31,10 @@ public class FailingConverter implements AttributeConverter<String, String> {
 
     @Override
     public String convertToEntityAttribute(String dbData) {
-        throw new ConversionFailure();
+        if (FAIL.equals(dbData)) {
+            throw new ConversionFailure();
+        }
+        return dbData;
     }
 
     public static final class ConversionFailure extends RuntimeException {

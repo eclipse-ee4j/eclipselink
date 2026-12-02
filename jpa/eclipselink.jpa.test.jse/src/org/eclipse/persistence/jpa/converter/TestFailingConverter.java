@@ -17,12 +17,18 @@
 //       - 1439: Entity that failed attribute conversion is left in the shared cache
 package org.eclipse.persistence.jpa.converter;
 
+import java.util.Collections;
+import java.util.Map;
+
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.PersistenceException;
 
+import org.eclipse.persistence.config.HintValues;
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.jpa.converter.converters.FailingConverter;
 import org.eclipse.persistence.jpa.converter.model.failing.ConvertEntityFailing;
+import org.eclipse.persistence.jpa.converter.model.failing.ConvertEntityFailingProtected;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -36,12 +42,27 @@ public class TestFailingConverter {
          classes = { ConvertEntityFailing.class, FailingConverter.class })
     private EntityManagerFactory emf;
 
+    @Emf(name = "failing-converter-protected", createTables = DDLGen.DROP_CREATE,
+         classes = { ConvertEntityFailingProtected.class, FailingConverter.class })
+    private EntityManagerFactory emfProtected;
+
+    private static final Map<String, Object> SOME_PROPERTY = Collections.<String, Object>singletonMap(QueryHints.FETCH_GROUP_ATTRIBUTE, "someProperty");
+    private static final Map<String, Object> FAILING_PROPERTY = Collections.<String, Object>singletonMap(QueryHints.FETCH_GROUP_ATTRIBUTE, "failingProperty");
+
     @Test
-    public void testFailedConversionIsNotCached() {
+    public void testFailedBuildIsNotCached() {
+        executeUpdate(emf, "INSERT INTO CONVERTENTITYFAILING (ID, SOMEPROPERTY, FAILINGPROPERTY) VALUES (1, 'some value', 'fail')");
+
+        assertFindFails(1L, Collections.<String, Object>emptyMap());
+        assertFindFails(1L, Collections.<String, Object>emptyMap());
+    }
+
+    @Test
+    public void testFailedRefreshIsNotCached() {
         EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
-            em.persist(new ConvertEntityFailing(1, "some value", "failing value"));
+            em.persist(new ConvertEntityFailing(2, "some value", FailingConverter.FAIL));
             em.getTransaction().commit();
         } finally {
             if (em.getTransaction().isActive()) {
@@ -49,22 +70,120 @@ public class TestFailingConverter {
             }
             em.close();
         }
-        emf.getCache().evict(ConvertEntityFailing.class, 1L);
+        emf.getCache().evict(ConvertEntityFailing.class, 2L);
 
-        assertFindFails();
-        assertFindFails();
+        assertFindFails(2L, Collections.<String, Object>emptyMap());
+        assertFindFails(2L, Collections.<String, Object>emptyMap());
     }
 
-    private void assertFindFails() {
+    @Test
+    public void testFailedFetchGroupRefreshIsNotCached() {
+        executeUpdate(emf, "INSERT INTO CONVERTENTITYFAILING (ID, SOMEPROPERTY, FAILINGPROPERTY) VALUES (3, 'some value', 'fail')");
+
+        // Cache a partial object without the failing attribute, then refresh it with the failing attribute.
         EntityManager em = emf.createEntityManager();
         try {
-            em.find(ConvertEntityFailing.class, 1L);
+            Assert.assertEquals("some value", em.find(ConvertEntityFailing.class, 3L, SOME_PROPERTY).getSomeProperty());
+        } finally {
+            em.close();
+        }
+        emf.getCache().evict(ConvertEntityFailing.class, 3L);
+        assertFindFails(3L, FAILING_PROPERTY);
+
+        executeUpdate(emf, "UPDATE CONVERTENTITYFAILING SET FAILINGPROPERTY = 'repaired' WHERE ID = 3");
+        em = emf.createEntityManager();
+        try {
+            Assert.assertEquals("repaired", em.find(ConvertEntityFailing.class, 3L, FAILING_PROPERTY).getFailingProperty());
+        } finally {
+            em.close();
+        }
+    }
+
+    @Test
+    public void testFailedFetchGroupUnionIsNotCached() {
+        executeUpdate(emf, "INSERT INTO CONVERTENTITYFAILING (ID, SOMEPROPERTY, FAILINGPROPERTY) VALUES (4, 'some value', 'fail')");
+
+        // Cache a partial object without the failing attribute, then extend it with the failing attribute.
+        EntityManager em = emf.createEntityManager();
+        try {
+            Assert.assertEquals("some value", em.find(ConvertEntityFailing.class, 4L, SOME_PROPERTY).getSomeProperty());
+        } finally {
+            em.close();
+        }
+        assertFindFails(4L, FAILING_PROPERTY);
+
+        executeUpdate(emf, "UPDATE CONVERTENTITYFAILING SET FAILINGPROPERTY = 'repaired' WHERE ID = 4");
+        em = emf.createEntityManager();
+        try {
+            Assert.assertEquals("repaired", em.find(ConvertEntityFailing.class, 4L, FAILING_PROPERTY).getFailingProperty());
+        } finally {
+            em.close();
+        }
+    }
+
+    @Test
+    public void testFailedUnitOfWorkCloneIsNotCached() {
+        executeUpdate(emfProtected, "INSERT INTO CONVERTENTITYFAILINGPROTECTED (ID, SOMEPROPERTY, FAILINGPROPERTY) VALUES (2, 'some value', 'fail')");
+
+        // Protected objects are built directly into the unit of work of the EntityManager.
+        EntityManager em = emfProtected.createEntityManager();
+        try {
+            assertFindFails(em, ConvertEntityFailingProtected.class, 2L, Collections.<String, Object>emptyMap());
+            assertFindFails(em, ConvertEntityFailingProtected.class, 2L, Collections.<String, Object>emptyMap());
+        } finally {
+            em.close();
+        }
+    }
+
+    @Test
+    public void testFailedProtectedBuildIsNotCached() {
+        executeUpdate(emfProtected, "INSERT INTO CONVERTENTITYFAILINGPROTECTED (ID, SOMEPROPERTY, FAILINGPROPERTY) VALUES (1, 'some value', 'fail')");
+        // Read-only queries build protected objects in the isolated client session of the EntityManager.
+        Map<String, Object> readOnly = Collections.<String, Object>singletonMap(QueryHints.READ_ONLY, HintValues.TRUE);
+
+        EntityManager em = emfProtected.createEntityManager();
+        try {
+            assertFindFails(em, ConvertEntityFailingProtected.class, 1L, readOnly);
+
+            executeUpdate(emfProtected, "UPDATE CONVERTENTITYFAILINGPROTECTED SET FAILINGPROPERTY = 'repaired' WHERE ID = 1");
+            ConvertEntityFailingProtected entity = em.find(ConvertEntityFailingProtected.class, 1L, readOnly);
+            Assert.assertEquals("some value", entity.getSomeProperty());
+            Assert.assertEquals("repaired", entity.getFailingProperty());
+        } finally {
+            em.close();
+        }
+    }
+
+    private void executeUpdate(EntityManagerFactory factory, String sql) {
+        EntityManager em = factory.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            Assert.assertEquals(1, em.createNativeQuery(sql).executeUpdate());
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private void assertFindFails(long id, Map<String, Object> properties) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            assertFindFails(em, ConvertEntityFailing.class, id, properties);
+        } finally {
+            em.close();
+        }
+    }
+
+    private void assertFindFails(EntityManager em, Class<?> entityClass, long id, Map<String, Object> properties) {
+        try {
+            em.find(entityClass, id, properties);
             Assert.fail("No PersistenceException was thrown.");
         } catch (PersistenceException pe) {
             Assert.assertTrue("Expected FailingConverter.ConversionFailure as the cause of " + pe,
                     pe.getCause() instanceof FailingConverter.ConversionFailure);
-        } finally {
-            em.close();
         }
     }
 }
