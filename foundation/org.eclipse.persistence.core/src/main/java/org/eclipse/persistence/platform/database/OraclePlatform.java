@@ -29,6 +29,9 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - Oracle 23ai reports an expired FOR UPDATE WAIT as ORA-00054 (lock timeout detection),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -78,6 +81,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 import java.util.regex.Pattern;
@@ -1456,4 +1460,22 @@ public class OraclePlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * Oracle has no {@code DOUBLE} or {@code BIGINT} type and its {@code LONG} is a legacy
+     * character type, so {@code STRING} is printed as {@code VARCHAR2(4000)}, {@code LONG} as
+     * {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR2(4000)";
+            case "LONG" -> "NUMBER(19)";
+            case "DOUBLE" -> "BINARY_DOUBLE";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }

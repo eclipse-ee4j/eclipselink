@@ -29,12 +29,16 @@
 //       - Issue 1885: Implement new JPQLGrammar for upcoming Jakarta Persistence 3.2
 //     07/24/2024: Ondro Mihalyi
 //       - Issues 2197, 2198, and 2199: JPQL query incorrectly parsed when "this" variable used explicitly in path expressions
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.expressions.ExpressionMath;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.DateConstantExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
@@ -650,8 +654,14 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         expression.getExpression().accept(this);
 
         // Now create the CAST expression
+        // Jakarta Persistence portable targets (STRING, INTEGER, LONG, FLOAT, DOUBLE) are mapped
+        // to a type of the session's database; any other type is printed as written
         org.eclipse.persistence.jpa.jpql.parser.Expression databaseType = expression.getDatabaseType();
-        queryExpression = queryExpression.cast(databaseType.toParsedText());
+        String castType = databaseType.toParsedText();
+        if (queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
+            castType = platform.getJPQLCastType(castType);
+        }
+        queryExpression = queryExpression.cast(castType);
 
         // Set the expression type
         type[0] = Object.class;

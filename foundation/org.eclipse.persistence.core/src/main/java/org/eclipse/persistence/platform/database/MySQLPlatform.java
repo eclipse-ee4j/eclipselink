@@ -26,6 +26,9 @@
 //       - 458877 : Add national character support
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -67,6 +70,7 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -1075,4 +1079,22 @@ public class MySQLPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * MySQL {@code CAST} only accepts {@code CHAR} for character results and {@code SIGNED}
+     * for integer results, so {@code STRING} is printed as {@code CHAR} and {@code INTEGER} and
+     * {@code LONG} as {@code SIGNED} (a 64 bit integer).
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "CHAR";
+            case "INTEGER" -> "SIGNED";
+            case "LONG" -> "SIGNED";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }
