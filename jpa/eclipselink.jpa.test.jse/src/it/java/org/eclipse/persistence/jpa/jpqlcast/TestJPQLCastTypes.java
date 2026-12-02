@@ -107,8 +107,13 @@ public class TestJPQLCastTypes {
             Object label = em.createQuery("SELECT CAST(f.label AS STRING) FROM CastFraction f WHERE f.id = 3")
                     .getSingleResult();
             assertEquals("9", label);
-            Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.numerator AS String) = f.label",
+            Long literal = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.numerator AS String) = '6'",
                     Long.class).getSingleResult();
+            assertEquals(Long.valueOf(1), literal);
+            // Both sides are cast: on MySQL a CAST result takes the connection collation, and comparing it
+            // with a column of another collation fails with error 1267 (illegal mix of collations)
+            Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f"
+                    + " WHERE CAST(f.numerator AS String) = CAST(f.label AS STRING)", Long.class).getSingleResult();
             assertEquals(Long.valueOf(3), count);
             Long typed = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.label AS INTEGER) = f.numerator",
                     Long.class).getSingleResult();
