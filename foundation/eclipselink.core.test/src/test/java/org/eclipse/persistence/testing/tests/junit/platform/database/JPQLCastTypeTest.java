@@ -16,6 +16,8 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
+import java.math.BigDecimal;
+import java.sql.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +62,32 @@ public class JPQLCastTypeTest {
 
     @Test
     public void testDerby() {
-        assertCastTypes(DerbyPlatform::new, "CHAR(254)", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
+        assertCastTypes(DerbyPlatform::new, "VARCHAR(32672)", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
+    }
+
+    /**
+     * Derby cannot CAST a number to VARCHAR, so a number cast to STRING goes through a CHAR
+     * sized for its type and RTRIM; any other value is cast to VARCHAR(32672).
+     */
+    @Test
+    public void testDerbyString() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("id", "RTRIM(CAST(ID AS CHAR(11)))");
+        expected.put("total", "RTRIM(CAST(TOTAL AS CHAR(20)))");
+        expected.put("ratio", "RTRIM(CAST(RATIO AS CHAR(24)))");
+        expected.put("amount", "RTRIM(CAST(AMOUNT AS CHAR(33)))");
+        expected.put("code", "CAST(CODE AS VARCHAR(32672))");
+        expected.put("created", "CAST(CREATED AS VARCHAR(32672))");
+        expected.forEach((attribute, sql) -> {
+            for (String written : List.of("STRING", "string", "String")) {
+                DatabaseSessionImpl session = session(new DerbyPlatform());
+                DatabaseQuery query = new HermesParser().buildQuery("SELECT CAST(i." + attribute + " AS " + written
+                        + ") FROM Item i WHERE CAST(i." + attribute + " AS " + written + ") IS NOT NULL", session);
+                query.prepareCall(session, new DatabaseRecord());
+                String generated = query.getCall().getSQLString();
+                Assert.assertEquals(generated, "SELECT " + sql + " FROM ITEM WHERE (" + sql + " IS NOT NULL)", generated);
+            }
+        });
     }
 
     @Test
@@ -109,7 +136,10 @@ public class JPQLCastTypeTest {
             String mixed = target.charAt(0) + target.substring(1).toLowerCase();
             for (String written : List.of(target, target.toLowerCase(), mixed)) {
                 Assert.assertEquals(written, databaseType, platform.get().getJPQLCastType(written));
-                assertTranslation(platform.get(), written, databaseType);
+                // Derby builds STRING from the value's type, see testDerbyString
+                if (!(platform.get() instanceof DerbyPlatform && target.equals("STRING"))) {
+                    assertTranslation(platform.get(), written, databaseType);
+                }
             }
         });
     }
@@ -138,6 +168,10 @@ public class JPQLCastTypeTest {
         descriptor.addPrimaryKeyFieldName("ITEM.ID");
         descriptor.addDirectMapping("id", "ITEM.ID");
         descriptor.addDirectMapping("code", "ITEM.CODE");
+        descriptor.addDirectMapping("total", "ITEM.TOTAL");
+        descriptor.addDirectMapping("ratio", "ITEM.RATIO");
+        descriptor.addDirectMapping("amount", "ITEM.AMOUNT");
+        descriptor.addDirectMapping("created", "ITEM.CREATED");
         session.addDescriptor(descriptor);
         session.initializeDescriptors();
         return session;
@@ -146,6 +180,10 @@ public class JPQLCastTypeTest {
     public static class Item {
         public Integer id;
         public String code;
+        public Long total;
+        public Double ratio;
+        public BigDecimal amount;
+        public Date created;
 
         public Item() {
         }

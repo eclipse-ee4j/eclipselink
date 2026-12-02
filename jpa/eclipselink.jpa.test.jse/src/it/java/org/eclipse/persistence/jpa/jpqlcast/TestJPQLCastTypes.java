@@ -102,7 +102,11 @@ public class TestJPQLCastTypes {
         try (EntityManager em = emf.createEntityManager()) {
             Object value = em.createQuery("SELECT CAST(f.numerator AS STRING) FROM CastFraction f WHERE f.id = 2")
                     .getSingleResult();
-            assertEquals("6", value.toString().trim());
+            // no CHAR padding: Derby trims the CHAR it needs for numbers
+            assertEquals("6", value);
+            Object label = em.createQuery("SELECT CAST(f.label AS STRING) FROM CastFraction f WHERE f.id = 3")
+                    .getSingleResult();
+            assertEquals("9", label);
             Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.numerator AS String) = f.label",
                     Long.class).getSingleResult();
             assertEquals(Long.valueOf(3), count);

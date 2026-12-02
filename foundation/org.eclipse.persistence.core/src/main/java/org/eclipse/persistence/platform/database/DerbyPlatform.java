@@ -1261,8 +1261,10 @@ public class DerbyPlatform extends DB2Platform {
 
     /**
      * INTERNAL:
-     * Derby {@code CAST} cannot convert a number to {@code VARCHAR}, only to {@code CHAR},
-     * so {@code STRING} is printed as {@code CHAR(254)}, the longest fixed length character type.
+     * Derby requires a length on {@code VARCHAR}, so {@code STRING} is printed as
+     * {@code VARCHAR(32672)}, the longest {@code VARCHAR} Derby allows.
+     *
+     * @see #buildJPQLCast(Expression, String, Class)
      */
     @Override
     public String getJPQLCastType(String type) {
@@ -1270,8 +1272,56 @@ public class DerbyPlatform extends DB2Platform {
             return null;
         }
         return switch (type.toUpperCase(Locale.ROOT)) {
-            case "STRING" -> "CHAR(254)";
+            case "STRING" -> "VARCHAR(32672)";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * Derby {@code CAST} cannot convert a number to {@code VARCHAR}, only to {@code CHAR}.
+     * A number cast to {@code STRING} is therefore printed as
+     * {@code RTRIM(CAST(value AS CHAR(n)))}, where {@code n} fits the longest text of the
+     * value's type. {@code RTRIM} returns a {@code VARCHAR} without the {@code CHAR} padding.
+     * Any other value is cast to {@code VARCHAR(32672)}.
+     */
+    @Override
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+        if ("STRING".equalsIgnoreCase(type)) {
+            int length = numberTextLength(valueType);
+            if (length > 0) {
+                return value.cast("CHAR(" + length + ")").rightTrim();
+            }
+        }
+        return super.buildJPQLCast(value, type, valueType);
+    }
+
+    /**
+     * Returns the longest text Derby produces for a number of the given type, sign, decimal
+     * point and exponent included, or 0 if the type is not a number.
+     */
+    private static int numberTextLength(Class<?> type) {
+        if (type == null) {
+            return 0;
+        }
+        Class<?> objectType = Helper.getObjectClass(type);
+        if (!Number.class.isAssignableFrom(objectType)) {
+            return 0;
+        }
+        if (objectType == Byte.class) {
+            return 4;
+        } else if (objectType == Short.class) {
+            return 6;
+        } else if (objectType == Integer.class) {
+            return 11;
+        } else if (objectType == Long.class) {
+            return 20;
+        } else if (objectType == Float.class) {
+            return 15;
+        } else if (objectType == Double.class) {
+            return 24;
+        }
+        // DECIMAL: at most 31 digits, a sign and a decimal point
+        return 33;
     }
 }
