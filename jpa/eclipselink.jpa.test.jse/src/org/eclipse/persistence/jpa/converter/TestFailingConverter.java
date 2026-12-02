@@ -20,6 +20,7 @@ package org.eclipse.persistence.jpa.converter;
 import java.util.Collections;
 import java.util.Map;
 
+import javax.persistence.CacheRetrieveMode;
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.PersistenceException;
@@ -29,6 +30,7 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.jpa.converter.converters.FailingConverter;
 import org.eclipse.persistence.jpa.converter.model.failing.ConvertEntityFailing;
 import org.eclipse.persistence.jpa.converter.model.failing.ConvertEntityFailingProtected;
+import org.eclipse.persistence.jpa.converter.model.failing.VersionedConverterEntity;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -39,7 +41,7 @@ import org.junit.runner.RunWith;
 @RunWith(EmfRunner.class)
 public class TestFailingConverter {
     @Emf(name = "failing-converter", createTables = DDLGen.DROP_CREATE,
-         classes = { ConvertEntityFailing.class, FailingConverter.class })
+         classes = { ConvertEntityFailing.class, VersionedConverterEntity.class, FailingConverter.class })
     private EntityManagerFactory emf;
 
     @Emf(name = "failing-converter-protected", createTables = DDLGen.DROP_CREATE,
@@ -74,6 +76,44 @@ public class TestFailingConverter {
 
         assertFindFails(2L, Collections.<String, Object>emptyMap());
         assertFindFails(2L, Collections.<String, Object>emptyMap());
+    }
+
+    @Test
+    public void testFailedBypassReadDoesNotLeaveMixedVersions() {
+        cacheVersionOneThenWriteInvalidVersionTwo(5L);
+        assertFindFails(VersionedConverterEntity.class, 5L, Collections.<String, Object>singletonMap(QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS));
+
+        executeUpdate(emf, "UPDATE VERSIONEDCONVERTERENTITY SET FAILINGPROPERTY = 'repaired' WHERE ID = 5");
+        EntityManager em = emf.createEntityManager();
+        try {
+            VersionedConverterEntity entity = em.find(VersionedConverterEntity.class, 5L);
+            Assert.assertEquals(2L, entity.getChangeNumber());
+            Assert.assertEquals("repaired", entity.getFailingProperty());
+        } finally {
+            em.close();
+        }
+    }
+
+    @Test
+    public void testFailedVersionedRefreshRetriesAtSameVersion() {
+        cacheVersionOneThenWriteInvalidVersionTwo(6L);
+        emf.getCache().evict(VersionedConverterEntity.class, 6L);
+
+        assertFindFails(VersionedConverterEntity.class, 6L, Collections.<String, Object>emptyMap());
+        assertFindFails(VersionedConverterEntity.class, 6L, Collections.<String, Object>emptyMap());
+    }
+
+    private void cacheVersionOneThenWriteInvalidVersionTwo(long id) {
+        executeUpdate(emf, "INSERT INTO VERSIONEDCONVERTERENTITY (ID, CHANGENUMBER, FAILINGPROPERTY) VALUES (" + id + ", 1, 'original')");
+        EntityManager em = emf.createEntityManager();
+        try {
+            VersionedConverterEntity entity = em.find(VersionedConverterEntity.class, id);
+            Assert.assertEquals(1L, entity.getChangeNumber());
+            Assert.assertEquals("original", entity.getFailingProperty());
+        } finally {
+            em.close();
+        }
+        executeUpdate(emf, "UPDATE VERSIONEDCONVERTERENTITY SET CHANGENUMBER = 2, FAILINGPROPERTY = 'fail' WHERE ID = " + id);
     }
 
     @Test
@@ -169,9 +209,13 @@ public class TestFailingConverter {
     }
 
     private void assertFindFails(long id, Map<String, Object> properties) {
+        assertFindFails(ConvertEntityFailing.class, id, properties);
+    }
+
+    private void assertFindFails(Class<?> entityClass, long id, Map<String, Object> properties) {
         EntityManager em = emf.createEntityManager();
         try {
-            assertFindFails(em, ConvertEntityFailing.class, id, properties);
+            assertFindFails(em, entityClass, id, properties);
         } finally {
             em.close();
         }
