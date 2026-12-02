@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2017, 2024 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +19,9 @@
 //       - 526957 : Split the logging and trace messages
 //     05/11/2020-2.7.0 Jody Grassel
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
+//     12/01/2026: Doug Clarke
+//       - #3076: schema_create_database_schema_failed trace message
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.localization.i18n;
 
 import java.util.ListResourceBundle;
@@ -620,7 +623,8 @@ Total number of cacheKeys to describe: {0}\s
         { "schema_default_drop_tables_failed", "Failed to drop tables in the default table schema: {0}"},
         { "schema_default_replace_tables_failed", "Failed to replace tables in the default table schema: {0}"},
         { "schema_default_extend_tables_failed", "Failed to extend tables in the default table schema: {0}"},
-        { "schema_drop_object_failed", "Failed to drop object in the default table schema: {0}"}
+        { "schema_drop_object_failed", "Failed to drop object in the default table schema: {0}"},
+        { "schema_create_database_schema_failed", "Failed to create database schema {0}, it may already exist: {1}"}
 
     };
 
