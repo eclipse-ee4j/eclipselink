@@ -21,6 +21,9 @@
 //       - 405640: JPA 2.1 schema generation drop operation fails to include dropping defaulted fk constraints.
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: keep creating an object when its database schema already exists
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.FileWriter;
@@ -225,7 +228,14 @@ public class SchemaManager {
                 // create once and for the first database object definition
                 // that references it.
                 if (shouldCreateDatabaseSchema(databaseObjectDefinition, createdDatabaseSchemasOnDatabase)) {
-                    databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                    try {
+                        databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                    } catch (DatabaseException exception) {
+                        // The schema most likely exists already. Creating it is only an attempt, so
+                        // carry on and create the object; if the schema is really missing, that fails.
+                        getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
+                                databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
+                    }
                 }
 
                 databaseObjectDefinition.createOnDatabase(getSession());

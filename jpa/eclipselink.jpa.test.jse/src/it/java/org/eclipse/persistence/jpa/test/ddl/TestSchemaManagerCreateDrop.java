@@ -126,6 +126,21 @@ public class TestSchemaManagerCreateDrop {
         persist(named, new SchemaCreateDropRecord(2L, "existing schema"));
     }
 
+    // create(true) only attempts to create schemas: a schema that already exists must not stop
+    // the tables in it from being created.
+    @Test
+    public void createTrueUsesExistingSchema() {
+        assumeSchemas();
+        named.getSchemaManager().create(true);
+        named.getSchemaManager().drop(false);
+        Assert.assertTrue(schemaExists(named, SCHEMA));
+
+        named.getSchemaManager().create(true);
+        Assert.assertTrue("create(true) must create the tables in an existing schema",
+                tableExists(named, SCHEMA, SCHEMA_TABLE));
+        persist(named, new SchemaCreateDropRecord(3L, "existing schema, create(true)"));
+    }
+
     @Test
     public void repeatedCreateAndDropWithSchemas() {
         assumeSchemas();
