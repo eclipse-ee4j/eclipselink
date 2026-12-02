@@ -3388,6 +3388,22 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
+     * INTERNAL:
+     * Builds the expression for a JPQL {@code CAST} of {@code value} to {@code type}.
+     * <p>
+     * The default casts to {@link #getJPQLCastType(String)}. A platform overrides it when
+     * the expression it needs also depends on the Java type of the value being cast.
+     *
+     * @param value the expression being cast
+     * @param type the type as written in the JPQL {@code CAST} expression
+     * @param valueType the Java type of the value being cast, or {@code null} if it is unknown
+     * @return the {@code CAST} expression
+     */
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+        return value.cast(getJPQLCastType(type));
+    }
+
+    /**
      * Any platform that supports VPD should implement this method. Used for DDL
      * generation.
      */

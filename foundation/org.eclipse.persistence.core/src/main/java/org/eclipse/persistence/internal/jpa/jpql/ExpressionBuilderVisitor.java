@@ -659,9 +659,10 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         org.eclipse.persistence.jpa.jpql.parser.Expression databaseType = expression.getDatabaseType();
         String castType = databaseType.toParsedText();
         if (queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
-            castType = platform.getJPQLCastType(castType);
+            queryExpression = platform.buildJPQLCast(queryExpression, castType, type[0]);
+        } else {
+            queryExpression = queryExpression.cast(castType);
         }
-        queryExpression = queryExpression.cast(castType);
 
         // Set the expression type
         type[0] = Object.class;
