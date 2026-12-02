@@ -824,7 +824,7 @@ public class MergeManager {
                     }
                     objectBuilder.mergeIntoObject(original, null, true, clone, this, targetSession, false, !descriptor.getCopyPolicy().buildsNewInstance(), true);
 
-                    if (!unitOfWork.isObjectRegistered(clone)){
+                    if (unitOfWork.isUnregisteredExistingObject(clone) || !unitOfWork.isObjectRegistered(clone)) {
                         // mark the instance in the cache as invalid as we may have just merged a stub if
                         // a detached stub was referenced by a managed entity
                         cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
@@ -845,7 +845,7 @@ public class MergeManager {
                         // #5 read in uow, #9 grid
                         //Bug#465051 : fetchGroupManager needs to be set with fetchGroup so that subsequent access can determine if lazy basics were fetched
                         objectBuilder.mergeIntoObject(original, objectChangeSet, true, clone, this, targetSession, false, !descriptor.getCopyPolicy().buildsNewInstance(), true);
-                        if (!unitOfWork.isObjectRegistered(clone)){
+                        if (unitOfWork.isUnregisteredExistingObject(clone) || !unitOfWork.isObjectRegistered(clone)) {
                             // mark the instance in the cache as invalid as we may have just merged a stub if
                             // a detached stub was referenced by a managed entity
                             cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);

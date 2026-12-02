@@ -102,6 +102,8 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
         suite.addTest(new RelationshipModelJUnitTestSuite("testNamedQueryDoesNotExistTest"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testExcludeDefaultMappings"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testChangeSetForNewObject"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithUnmanagedCustomer"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testReadUnmanagedCustomerThroughOrder"));
 
         return suite;
     }
@@ -112,6 +114,74 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
     public void testSetup() {
         new RelationshipsTableManager().replaceTables(JUnitTestCase.getServerSession());
         clearCache();
+    }
+
+    /** Issue #1811: an unmanaged association must not supply customer state to the shared cache. */
+    public void testPersistOrderWithUnmanagedCustomer() {
+        verifyUnmanagedCustomerName(false);
+    }
+
+    public void testReadUnmanagedCustomerThroughOrder() {
+        verifyUnmanagedCustomerName(true);
+    }
+
+    private void verifyUnmanagedCustomerName(boolean readThroughOrder) {
+        String storedName = "Best customer";
+        Customer customer = new Customer();
+        customer.setName(storedName);
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            em.persist(customer);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        Integer customerId = customer.getCustomerId();
+        Order order = new Order();
+        em = createEntityManager();
+        try {
+            // JPA Cache.evict invalidates the key but leaves the original available to the merge.
+            getServerSession().getIdentityMapAccessor().removeFromIdentityMap(customerId, Customer.class);
+            assertNull(getServerSession().getIdentityMapAccessor().getFromIdentityMap(customerId, Customer.class));
+
+            Customer unmanaged = new Customer();
+            unmanaged.setCustomerId(customerId);
+            unmanaged.setName("Undesirable customer");
+            order.setCustomer(unmanaged);
+            beginTransaction(em);
+            em.persist(order);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        em = createEntityManager();
+        try {
+            // A scalar projection checks the stored relationship and name without loading a Customer.
+            String databaseName = em.createQuery(
+                    "select o.customer.name from OrderBean o where o.orderId = :orderId", String.class)
+                    .setParameter("orderId", order.getOrderId()).getSingleResult();
+            assertEquals("Customer name in the database", storedName, databaseName);
+            if (readThroughOrder) {
+                assertTrue("Order must be in the shared cache before reading its customer",
+                        em.getEntityManagerFactory().getCache().contains(Order.class, order.getOrderId()));
+                assertEquals("Customer name through the order relationship",
+                        storedName, em.find(Order.class, order.getOrderId()).getCustomer().getName());
+            } else {
+                assertEquals("Customer name returned by find after persisting the order",
+                        storedName, em.find(Customer.class, customerId).getName());
+            }
+        } finally {
+            closeEntityManager(em);
+        }
     }
 
     /**
