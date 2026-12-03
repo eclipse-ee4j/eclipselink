@@ -18,7 +18,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 @Entity
-@Table(name = "SM_SCHEMA_RECORD", schema = "SM_3076")
+// The test sets a run-unique schema on the descriptor (see TestSchemaManagerCreateDrop).
+@Table(name = "SM_SCHEMA_RECORD")
 public class SchemaCreateDropRecord {
     @Id
     @Column(name = "RECORD_ID")
