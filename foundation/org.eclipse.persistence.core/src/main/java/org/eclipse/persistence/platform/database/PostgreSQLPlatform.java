@@ -21,6 +21,9 @@
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
 //     01/07/2023: Maarten Mulders
 //       - Issue 1771: Fix UUID handling for PostgreSQL
+//     12/03/2026: Doug Clarke
+//       - #3076: CREATE SCHEMA IF NOT EXISTS; pin serialVersionUID
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
 import java.io.CharArrayWriter;
@@ -77,6 +80,10 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * @since OracleAS TopLink 10<i>g</i> (10.1.3)
  */
 public class PostgreSQLPlatform extends DatabasePlatform {
+
+    // Pinned to the value computed for this class before #3076 changed its members, so that
+    // serialized platforms (for example remote session logins) stay compatible across versions.
+    private static final long serialVersionUID = 8702990126597142635L;
 
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";
@@ -860,4 +867,12 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * Does not fail when the schema already exists: on PostgreSQL a failed statement aborts the
+     * whole transaction, including a caller's earlier work.
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
+    }
 }
