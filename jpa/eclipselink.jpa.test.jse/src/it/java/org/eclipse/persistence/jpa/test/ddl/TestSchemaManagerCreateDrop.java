@@ -19,13 +19,19 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.CreateDropRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.SchemaCreateDropRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
+import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -37,11 +43,16 @@ import org.junit.runner.RunWith;
  * {@link jakarta.persistence.SchemaManager#create(boolean)} and {@link jakarta.persistence.SchemaManager#drop(boolean)}
  * always create or drop the persistence unit's tables; the flag only controls whether database schemas are
  * created or dropped as well. (eclipse-ee4j/eclipselink#3076)
+ * <p>
+ * The named-schema tests use a schema whose name is unique to this run, so they can never touch an existing
+ * schema (on MySQL and MariaDB a schema is a whole database). Each one fails fast if that schema already exists,
+ * and drops it afterwards only if the test created it.
  */
 @RunWith(EmfRunner.class)
-public class TestSchemaManagerCreateDrop {
+public class TestSchemaManagerCreateDrop implements PUPropertiesProvider {
     private static final String TABLE = "SM_CREATE_DROP_RECORD";
-    private static final String SCHEMA = "SM_3076";
+    private static final String SCHEMA = "SM3076_"
+            + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
     private static final String SCHEMA_TABLE = "SM_SCHEMA_RECORD";
 
     @Emf(name = "CreateDropDefaultSchema", classes = {CreateDropRecord.class}, createTables = DDLGen.NONE)
@@ -50,19 +61,37 @@ public class TestSchemaManagerCreateDrop {
     @Emf(name = "CreateDropNamedSchema", classes = {SchemaCreateDropRecord.class}, createTables = DDLGen.NONE)
     private EntityManagerFactory named;
 
+    // Set by useNamedSchema() once a test has checked that the run-unique schema does not exist yet.
+    private boolean ownsSchema;
+
+    // The run-unique schema is set on the descriptor, so the entity mapping names no fixed schema.
+    @Override
+    public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
+        if (!"CreateDropNamedSchema".equals(puName)) {
+            return null;
+        }
+        SessionCustomizer qualify = session -> {
+            ClassDescriptor descriptor = session.getDescriptor(SchemaCreateDropRecord.class);
+            descriptor.setTableQualifier(SCHEMA);
+        };
+        return Map.<String, Object>of(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualify);
+    }
+
+    // Only this PU's own test table in the default schema is dropped here; the named schema is not touched.
     @Before
     public void startClean() {
         Assert.assertNotNull("The factory must be injected", plain);
         Assert.assertNotNull("The factory must be injected", named);
         plain.getSchemaManager().drop(false);
-        named.getSchemaManager().drop(true);
         Assert.assertFalse(tableExists(plain, null, TABLE));
     }
 
     @After
     public void cleanUp() {
         plain.getSchemaManager().drop(false);
-        named.getSchemaManager().drop(true);
+        if (ownsSchema) {
+            named.getSchemaManager().drop(true);
+        }
     }
 
     @Test
@@ -90,8 +119,7 @@ public class TestSchemaManagerCreateDrop {
 
     @Test
     public void createTrueCreatesSchemaAndDropTrueDropsIt() {
-        assumeSchemas();
-        Assert.assertFalse(schemaExists(named, SCHEMA));
+        useNamedSchema();
         named.getSchemaManager().create(true);
         Assert.assertTrue("create(true) must create the schema", schemaExists(named, SCHEMA));
         Assert.assertTrue("create(true) must create the tables", tableExists(named, SCHEMA, SCHEMA_TABLE));
@@ -104,7 +132,7 @@ public class TestSchemaManagerCreateDrop {
 
     @Test
     public void dropFalseLeavesSchema() {
-        assumeSchemas();
+        useNamedSchema();
         named.getSchemaManager().create(true);
         Assert.assertTrue(schemaExists(named, SCHEMA));
 
@@ -115,7 +143,7 @@ public class TestSchemaManagerCreateDrop {
 
     @Test
     public void createFalseUsesExistingSchema() {
-        assumeSchemas();
+        useNamedSchema();
         named.getSchemaManager().create(true);
         named.getSchemaManager().drop(false);
         Assert.assertTrue(schemaExists(named, SCHEMA));
@@ -130,7 +158,7 @@ public class TestSchemaManagerCreateDrop {
     // the tables in it from being created.
     @Test
     public void createTrueUsesExistingSchema() {
-        assumeSchemas();
+        useNamedSchema();
         named.getSchemaManager().create(true);
         named.getSchemaManager().drop(false);
         Assert.assertTrue(schemaExists(named, SCHEMA));
@@ -143,7 +171,7 @@ public class TestSchemaManagerCreateDrop {
 
     @Test
     public void repeatedCreateAndDropWithSchemas() {
-        assumeSchemas();
+        useNamedSchema();
         for (int i = 0; i < 2; i++) {
             named.getSchemaManager().create(true);
             Assert.assertTrue("Pass " + i + ": create(true) must create the tables",
@@ -154,9 +182,11 @@ public class TestSchemaManagerCreateDrop {
     }
 
     // On Oracle a schema is a database user, which CREATE SCHEMA does not create, so schema DDL
-    // is not checked there.
-    private void assumeSchemas() {
+    // is not checked there. Elsewhere the test refuses to run against a schema it did not create.
+    private void useNamedSchema() {
         Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform(named).isOracle());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to create or drop it", schemaExists(named, SCHEMA));
+        ownsSchema = true;
     }
 
     private static DatabasePlatform platform(EntityManagerFactory factory) {
