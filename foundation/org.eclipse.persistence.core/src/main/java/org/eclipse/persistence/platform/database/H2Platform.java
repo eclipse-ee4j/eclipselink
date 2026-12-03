@@ -22,6 +22,9 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - FOR UPDATE after LIMIT/OFFSET and LOCALTIMESTAMP server time,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026: Doug Clarke
+//       - #3076: CREATE SCHEMA IF NOT EXISTS
+//         (with Claude Code (Anthropic) AI assistance)
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
@@ -504,6 +507,14 @@ public class H2Platform extends DatabasePlatform {
 
     private static ExpressionOperator h2ExtractOperator() {
         return new H2ExtractOperator();
+    }
+
+    /**
+     * Does not fail when the schema already exists.
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
     }
 
     /**

@@ -24,6 +24,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026: Doug Clarke
+//       - #3076: CREATE SCHEMA IF NOT EXISTS; pin serialVersionUID
+//         (with Claude Code (Anthropic) AI assistance)
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialVersionUID of earlier versions,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
@@ -877,6 +880,15 @@ public class PostgreSQLPlatform extends DatabasePlatform {
     @Override
     public boolean supportsSubSelectInOrderBy(boolean distinct) {
         return !distinct;
+    }
+
+    /**
+     * Does not fail when the schema already exists: on PostgreSQL a failed statement aborts the
+     * whole transaction, including a caller's earlier work.
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
     }
 
     /**

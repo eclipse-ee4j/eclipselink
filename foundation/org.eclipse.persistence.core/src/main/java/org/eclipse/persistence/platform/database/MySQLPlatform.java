@@ -27,7 +27,7 @@
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
 //     12/01/2026: Doug Clarke
-//       - #3076: DROP SCHEMA IF EXISTS syntax
+//       - #3076: DROP SCHEMA IF EXISTS syntax; CREATE SCHEMA IF NOT EXISTS; pin serialVersionUID
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
@@ -1011,6 +1011,14 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     public String getConstraintDeletionString() {
         return " DROP FOREIGN KEY ";
+    }
+
+    /**
+     * Does not fail when the schema already exists (MariaDB inherits this).
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
     }
 
     @Override
