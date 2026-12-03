@@ -15,6 +15,9 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 //     02/04/2013-2.5 Guy Pelletier
 //       - 389090: JPA 2.1 DDL Generation Support
+//     12/03/2026: Doug Clarke
+//       - #3076: compare the undelimited schema with database metadata
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -629,7 +632,7 @@ public class TableCreator {
                         final DatabaseField schemaLookupField = new DatabaseField("TABLE_SCHEM");
                         boolean schemaMatchFound = false;
                         // Determine the probably schema for the table, this is a heuristic, so should not cause issues if wrong.
-                        String qualifier = table.getQualifier();
+                        String qualifier = undelimitedQualifier(table);
                         if ((qualifier == null) || (qualifier.length() == 0)) {
                             qualifier = session.getDatasourcePlatform().getTableQualifier();
                             if ((qualifier == null) || (qualifier.length() == 0)) {
@@ -703,6 +706,11 @@ public class TableCreator {
         schemaManager.createSequences();
     }
 
+    // The table's schema as database metadata reports it: TableDefinition.getQualifier() may be delimited.
+    private static String undelimitedQualifier(TableDefinition table) {
+        return table.getTable() == null ? table.getQualifier() : table.getTable().getTableQualifier();
+    }
+
     // Reads column information from the database.
     private List<AbstractRecord> readColumnInfo(AbstractSession session, TableDefinition table) {
         String tableName = table.getTable() == null ? table.getName() : table.getTable().getName();
@@ -731,7 +739,7 @@ public class TableCreator {
         final DatabaseField schemaLookupField = new DatabaseField("TABLE_SCHEM");
         boolean schemaMatchFound = false;
         // Determine the probable schema for the table, this is a heuristic, so should not cause issues if wrong.
-        String qualifier = table.getQualifier();
+        String qualifier = undelimitedQualifier(table);
         if ((qualifier == null) || (qualifier.isEmpty())) {
             qualifier = session.getDatasourcePlatform().getTableQualifier();
             if ((qualifier == null) || (qualifier.isEmpty())) {
