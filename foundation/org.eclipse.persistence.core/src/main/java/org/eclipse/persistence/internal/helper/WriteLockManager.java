@@ -21,6 +21,9 @@
 //      tware, David Mulligan - fix performance issue with releasing locks
 //     11/07/2017 - Dalia Abo Sheasha
 //       - 526957 : Split the logging and trace messages
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -538,15 +541,22 @@ public class WriteLockManager {
         if (lockedCacheKey == null) {
             session.getIdentityMapAccessorInstance().getWriteLockManager().transitionToDeferredLocks(mergeManager);
             lockedCacheKey = session.getIdentityMapAccessorInstance().acquireDeferredLock(primaryKey, descriptor.getJavaClass(), descriptor, true);
-            Object cachedObject = lockedCacheKey.getObject();
-            if (cachedObject == null) {
-                if (lockedCacheKey.getActiveThread() == Thread.currentThread()) {
-                    lockedCacheKey.setObject(objectToLock);
-                } else {
-                    cachedObject = lockedCacheKey.waitForObject();
+            Throwable failure = null;
+            try {
+                Object cachedObject = lockedCacheKey.getObject();
+                if (cachedObject == null) {
+                    if (lockedCacheKey.getActiveThread() == Thread.currentThread()) {
+                        lockedCacheKey.setObject(objectToLock);
+                    } else {
+                        cachedObject = lockedCacheKey.waitForObject();
+                    }
                 }
+            } catch (RuntimeException | Error e) {
+                failure = e;
+                throw e;
+            } finally {
+                lockedCacheKey.releaseDeferredLockAfter(failure);
             }
-            lockedCacheKey.releaseDeferredLock();
             return lockedCacheKey;
         } else {
             if (lockedCacheKey.getObject() == null) {

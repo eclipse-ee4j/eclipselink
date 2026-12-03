@@ -12,12 +12,16 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
 import org.eclipse.persistence.queries.ReadQuery;
@@ -175,17 +179,19 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
         if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
             cacheKey.getInstanceLock().lock();
             try {
-                //if the object in the cachekey is null but the key is acquired then
-                //someone must be rebuilding it or creating a new one.  Sleep until
-                // it's finished. A plain wait here would be more efficient but we may not
-                // get notified for quite some time (ie deadlock) if the other thread
-                //is building the object.  Must wait and not sleep in order for the monitor to be released
+                // A key can be acquired before its object is built. Release the state lock
+                // while waiting for another writer to finish constructing the object.
+                // The writer may publish the object before it is complete, so wait for the
+                // release, not for the object. The wait is capped like CacheKey.waitForObject().
                 objectFromCache = cacheKey.getObject();
-                try {
-                    while (cacheKey.isAcquired() && (objectFromCache == null)) {
-                        cacheKey.wait(5);
+                if (objectFromCache == null) {
+                    try {
+                        cacheKey.waitWhileAcquiredByAnotherWriter();
+                        objectFromCache = cacheKey.getObject();
+                    } catch (InterruptedException ex) {
+                        // Return no object, but keep the interrupt visible to the caller.
+                        ConcurrencyManager.restoreConsumedInterrupt();
                     }
-                } catch (InterruptedException ex) {
                 }
             } finally {
                 cacheKey.getInstanceLock().unlock();
