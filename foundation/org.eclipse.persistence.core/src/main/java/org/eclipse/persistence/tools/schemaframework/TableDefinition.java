@@ -24,6 +24,9 @@
 //       - 389090: JPA 2.1 DDL Generation Support
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/03/2026: Doug Clarke
+//       - #3076: delimit the schema name in CREATE/DROP SCHEMA as runtime SQL does
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -552,7 +555,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     protected Writer buildDatabaseSchemaCreationWriter(AbstractSession session, Writer writer, Set<String> createdDatabaseSchemas) {
         try {
-            writer.write(session.getPlatform().getCreateDatabaseSchemaString(getDatabaseSchema()));
+            writer.write(session.getPlatform().getCreateDatabaseSchemaString(getDatabaseSchemaDelimited(session)));
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -562,6 +565,13 @@ public class TableDefinition extends DatabaseObjectDefinition {
         return writer;
     }
 
+    // The schema name as DDL must spell it: delimited when the table uses delimiters, as runtime SQL
+    // does. getDatabaseSchema() stays undelimited because it is the key that tracks created schemas.
+    private String getDatabaseSchemaDelimited(AbstractSession session) {
+        DatabaseTable table = getTable();
+        return table == null ? getDatabaseSchema() : table.getTableQualifierDelimited(session.getPlatform());
+    }
+
     /**
      * INTERNAL:
      * Build the drop schema DDL.
@@ -569,7 +579,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     protected Writer buildDatabaseSchemaDeletionWriter(AbstractSession session, Writer writer) {
         try {
-            writer.write(session.getPlatform().getDropDatabaseSchemaString(getDatabaseSchema()));
+            writer.write(session.getPlatform().getDropDatabaseSchemaString(getDatabaseSchemaDelimited(session)));
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
