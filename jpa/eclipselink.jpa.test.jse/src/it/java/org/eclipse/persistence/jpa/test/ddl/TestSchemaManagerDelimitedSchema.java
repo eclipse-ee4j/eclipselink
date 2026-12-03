@@ -27,6 +27,7 @@ import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.DelimitedSchemaRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.ReservedWordRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -42,7 +43,8 @@ import org.junit.runner.RunWith;
 /**
  * {@link jakarta.persistence.SchemaManager} DDL must target the delimited (case-sensitive) schema that runtime SQL
  * uses, never the schema its undelimited spelling folds to. An unrelated table, with a row, in the folded schema
- * must survive create and drop with either flag value. (eclipse-ee4j/eclipselink#3076)
+ * must survive create and drop with either flag value. A second entity uses reserved words, delimited, as its
+ * table and column names. (eclipse-ee4j/eclipselink#3076)
  * <p>
  * Runs where unquoted identifiers are folded (H2, PostgreSQL, Derby, Db2), so the two spellings name different
  * schemas. Both schema names are unique to the run, each test fails fast if either already exists, and only what
@@ -54,8 +56,11 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
     // Mixed case: the delimited name differs from both upper and lower case folding.
     private static final String SCHEMA = "Mx3076_" + SUFFIX;
     private static final String TABLE = "SM_MARK";
+    // A reserved word, mapped with delimiters.
+    private static final String RESERVED_TABLE = "ORDER";
 
-    @Emf(name = "DelimitedSchema", classes = {DelimitedSchemaRecord.class}, createTables = DDLGen.NONE)
+    @Emf(name = "DelimitedSchema", classes = {DelimitedSchemaRecord.class, ReservedWordRecord.class},
+            createTables = DDLGen.NONE)
     private EntityManagerFactory emf;
 
     private boolean ownsSentinel;
@@ -64,9 +69,11 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
     @Override
     public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
         SessionCustomizer delimit = session -> {
-            for (DatabaseTable table : session.getDescriptor(DelimitedSchemaRecord.class).getTables()) {
-                table.setTableQualifier(SCHEMA);
-                table.setUseDelimiters(true);
+            for (Class<?> entity : new Class<?>[] {DelimitedSchemaRecord.class, ReservedWordRecord.class}) {
+                for (DatabaseTable table : session.getDescriptor(entity).getTables()) {
+                    table.setTableQualifier(SCHEMA);
+                    table.setUseDelimiters(true);
+                }
             }
         };
         return Map.<String, Object>of(PersistenceUnitProperties.SESSION_CUSTOMIZER, delimit);
@@ -93,8 +100,10 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
     @After
     public void cleanUp() {
         if (ownsSchema) {
-            if (tableExists(true)) {
-                execute("DROP TABLE " + quote(SCHEMA) + "." + quote(TABLE));
+            for (String table : new String[] {TABLE, RESERVED_TABLE}) {
+                if (tableExists(true, table)) {
+                    execute("DROP TABLE " + quote(SCHEMA) + "." + quote(table));
+                }
             }
             if (schemaExists(true)) {
                 execute(platform().getDropDatabaseSchemaString(quote(SCHEMA)));
@@ -117,11 +126,14 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
 
         emf.getSchemaManager().create(false);
         Assert.assertTrue("create(false) must create the table in the delimited schema", tableExists(true));
+        Assert.assertTrue("create(false) must create the reserved-word table", tableExists(true, RESERVED_TABLE));
         persist(new DelimitedSchemaRecord(10L, "mapped"));
+        persist(new ReservedWordRecord(11L, "reserved"));
         assertSentinel();
 
         emf.getSchemaManager().drop(false);
         Assert.assertFalse("drop(false) must drop the table in the delimited schema", tableExists(true));
+        Assert.assertFalse("drop(false) must drop the reserved-word table", tableExists(true, RESERVED_TABLE));
         Assert.assertTrue("drop(false) must leave the delimited schema", schemaExists(true));
         assertSentinel();
     }
@@ -132,7 +144,9 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
         emf.getSchemaManager().create(true);
         Assert.assertTrue("create(true) must create the delimited schema", schemaExists(true));
         Assert.assertTrue("create(true) must create the table in the delimited schema", tableExists(true));
+        Assert.assertTrue("create(true) must create the reserved-word table", tableExists(true, RESERVED_TABLE));
         persist(new DelimitedSchemaRecord(20L, "mapped"));
+        persist(new ReservedWordRecord(21L, "reserved"));
         assertSentinel();
 
         emf.getSchemaManager().drop(true);
@@ -180,8 +194,12 @@ public class TestSchemaManagerDelimitedSchema implements PUPropertiesProvider {
     }
 
     private boolean tableExists(boolean delimited) {
+        return tableExists(delimited, TABLE);
+    }
+
+    private boolean tableExists(boolean delimited, String table) {
         return metadata(md -> {
-            try (ResultSet tables = md.getTables(null, stored(md, SCHEMA, delimited), TABLE, null)) {
+            try (ResultSet tables = md.getTables(null, stored(md, SCHEMA, delimited), table, null)) {
                 return tables.next();
             }
         });
