@@ -1286,6 +1286,14 @@ public class ClassWeaver extends ClassVisitor {
      */
     @Override
     public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+        // Records are immutable, so weaving does not make sense. Returning without forwarding
+        // visit() leaves the ClassWriter without a class name; ASM then calls String.hashCode()
+        // on that null name (GlassFish 26341). ACC_RECORD is 0x10000.
+        if ("java/lang/Record".equals(superName) || (access & 0x10000) != 0) {
+            this.alreadyWeaved = true;
+            super.visitSuper(version, access, name, signature, superName, interfaces);
+            return;
+        }
         //As Records are immutable weaving does not make sense.
         if (!"java/lang/Record".equals(superName)) {
             boolean weaveCloneable = true;

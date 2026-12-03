@@ -35,14 +35,19 @@ package org.eclipse.persistence.mappings;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.changetracking.AttributeChangeTrackingPolicy;
+import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
@@ -472,7 +477,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
         if (aggregate == null || (aggregate != null && cacheKey == null)) {
             if (this.getReferenceClass().isRecord()) {
-                aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) this.getReferenceClass(), descriptor.getMappings(), databaseRow, executionSession);
+                aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) this.getReferenceClass(),
+                        descriptor.getMappings(), databaseRow, executionSession, sourceQuery, joinManager, cacheKey, targetIsProtected);
             } else {
                 aggregate = descriptor.getObjectBuilder().buildNewInstance();
             }
@@ -779,7 +785,38 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         Object attributeValue = getAttributeValueFromObject(clone);
         if (attributeValue != null) {
             ClassDescriptor descriptor = getReferenceDescriptor(attributeValue, uow);
-            descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, attributeValue, uow, descriptor, getAttributeName());
+            if (attributeValue instanceof Record) {
+                // Records are not ChangeTrackers (immutable / unwoven). Wire each
+                // collection component to an AggregateAttributeChangeListener so
+                // woven parents still record orders().add(...) style mutations.
+                wireRecordCollectionChangeListeners(attributeValue, descriptor, listener, uow);
+            } else {
+                descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, attributeValue, uow, descriptor, getAttributeName());
+            }
+        }
+    }
+
+    /**
+     * Wire {@link CollectionChangeTracker}s held by a record embeddable to the parent's
+     * attribute-change listener. Without this, GlassFish (weaving / attribute change
+     * tracking) never sees nested collection mutations and the shared cache keeps a
+     * stale empty list.
+     */
+    protected void wireRecordCollectionChangeListeners(Object record, ClassDescriptor recordDescriptor,
+            PropertyChangeListener parentListener, UnitOfWorkImpl uow) {
+        if (!(parentListener instanceof AttributeChangeListener)) {
+            return;
+        }
+        AggregateAttributeChangeListener aggregateListener = new AggregateAttributeChangeListener(
+                recordDescriptor, uow, (AttributeChangeListener) parentListener, getAttributeName(), record);
+        for (DatabaseMapping mapping : recordDescriptor.getMappings()) {
+            if (mapping.isCollectionMapping()) {
+                Object collection = mapping.getAttributeValueFromObject(record);
+                if (collection instanceof CollectionChangeTracker) {
+                    ((CollectionChangeTracker) collection).setTrackedAttributeName(mapping.getAttributeName());
+                    ((CollectionChangeTracker) collection)._persistence_setPropertyChangeListener(aggregateListener);
+                }
+            }
         }
     }
 
@@ -940,11 +977,29 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         if ((objectReferenced == null)) {
             return;
         }
-        // A record aggregate's collections are eager (the final record components
-        // cannot hold a lazy IndirectList), so its referenced entities are not
-        // registered in the UoW clone mapping. When the owner is not new, those
-        // entities are already persisted, and re-cascading would re-register them
-        // (e.g. an @OneToMany collection held by a record embeddable).
+        // New-object persist keeps the same instance as the working copy, so a record
+        // built with Collections.emptyList() (or any non-IndirectContainer) stays immutable.
+        // Replace it with a copy whose collections are managed IndirectLists, matching
+        // Hibernate's PersistentBag wrapping for the same CustomerIT-style call site.
+        if (getAttributeValueFromObject && objectReferenced instanceof Record) {
+            Object managedRecord = replaceRecordCollectionsIfRequired((Record) objectReferenced, uow);
+            if (managedRecord != objectReferenced) {
+                setAttributeValueInObject(object, managedRecord);
+                objectReferenced = managedRecord;
+                // cascadeRegisterNew can run after attribute-change listeners are installed;
+                // re-wire so the replacement IndirectList notifies the woven parent.
+                if (object instanceof ChangeTracker) {
+                    PropertyChangeListener parentListener =
+                            ((ChangeTracker) object)._persistence_getPropertyChangeListener();
+                    if (parentListener != null) {
+                        setChangeListener(object, parentListener, uow);
+                    }
+                }
+            }
+        }
+        // A record aggregate's collections use transparent IndirectList values rather than
+        // ValueHolders. When the owner is not new, those entities are already persisted, and
+        // re-cascading would re-register them (e.g. an @OneToMany held by a record embeddable).
         if (getAttributeValueFromObject && !uow.isCloneNewObject(object) && this.getReferenceClass().isRecord()) {
             return;
         }
@@ -953,6 +1008,24 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             ObjectBuilder builder = getReferenceDescriptor(objectReferenced.getClass(), uow).getObjectBuilder();
             builder.cascadeRegisterNewForCreate(objectReferenced, uow, visitedObjects);
         }
+    }
+
+    /**
+     * Rebuild a record embeddable when any collection component is not yet an {@link IndirectContainer}.
+     * {@code RecordCopyPolicy} clones collection mappings through {@code buildCloneForPartObject},
+     * which materializes a mutable managed container (e.g. from {@code Collections.emptyList()}).
+     */
+    protected Object replaceRecordCollectionsIfRequired(Record record, UnitOfWorkImpl uow) {
+        ClassDescriptor descriptor = getReferenceDescriptor(record.getClass(), uow);
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isCollectionMapping()) {
+                Object value = mapping.getAttributeValueFromObject(record);
+                if (!(value instanceof IndirectContainer)) {
+                    return descriptor.getCopyPolicy().buildClone(record, uow);
+                }
+            }
+        }
+        return record;
     }
 
     /**
