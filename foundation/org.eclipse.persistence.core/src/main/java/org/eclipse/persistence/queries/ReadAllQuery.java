@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -47,6 +48,7 @@ import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 import org.eclipse.persistence.tools.profiler.QueryMonitor;
 
+import java.io.Serial;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -71,6 +73,9 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class ReadAllQuery extends ObjectLevelReadQuery {
+    @Serial
+    private static final long serialVersionUID = -5331860851379321384L;
+
     /** Used for collection and stream support. */
     protected ContainerPolicy containerPolicy;
 
@@ -303,6 +308,18 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
         // Don't use setters as that will trigger unprepare.
         cloneQuery.containerPolicy = containerPolicy.clone(cloneQuery);
         return cloneQuery;
+    }
+
+    @Override
+    protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        super.copyExpressions(alreadyDone);
+        if (startWithExpression != null) {
+            startWithExpression = startWithExpression.copiedVersionFrom(alreadyDone);
+        }
+        if (connectByExpression != null) {
+            connectByExpression = connectByExpression.copiedVersionFrom(alreadyDone);
+        }
+        orderSiblingsByExpressions = copyExpressions(orderSiblingsByExpressions, alreadyDone);
     }
 
     /**

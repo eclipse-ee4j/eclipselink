@@ -67,10 +67,12 @@ import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +93,9 @@ import java.util.concurrent.TimeUnit;
  * @since TOPLink/Java 1.0
  */
 public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
+    @Serial
+    private static final long serialVersionUID = -2719272288964154230L;
+
     /** Names of the possible lock mode types, JPA 1.0 and 2.0 */
     public static final String READ = "READ";
     public static final String WRITE = "WRITE";
@@ -643,6 +648,66 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             clone.defaultBuilder = (ExpressionBuilder)defaultBuilder.clone();
         }
         return clone;
+    }
+
+    /**
+     * INTERNAL:
+     * Copy a shared expression query before applying hints. Preserve shared nodes
+     * within the new expression graph and any prepared calls.
+     */
+    public ObjectLevelReadQuery cloneForSharedQuery() {
+        ObjectLevelReadQuery copy = (ObjectLevelReadQuery) clone();
+        copy.copyExpressions(new IdentityHashMap<>());
+        return copy;
+    }
+
+    /**
+     * Copy the expression graph of a cloned query without invalidating its
+     * prepared calls. Subclasses must use the same map for their expressions.
+     */
+    protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        if (defaultBuilder != null) {
+            defaultBuilder = (ExpressionBuilder)defaultBuilder.copiedVersionFrom(alreadyDone);
+        }
+        // Update the cloned mechanism directly to retain its prepared SQL.
+        if (queryMechanism instanceof ExpressionQueryMechanism mechanism) {
+            Expression criteria = mechanism.getSelectionCriteria();
+            if (criteria != null) {
+                mechanism.setSelectionCriteria(criteria.copiedVersionFrom(alreadyDone));
+            }
+        }
+        orderByExpressions = copyExpressions(orderByExpressions, alreadyDone);
+        nonFetchJoinAttributeExpressions = copyExpressions(nonFetchJoinAttributeExpressions, alreadyDone);
+        partialAttributeExpressions = copyExpressions(partialAttributeExpressions, alreadyDone);
+        unionExpressions = copyExpressions(unionExpressions, alreadyDone);
+        if (additionalFields != null) {
+            additionalFields = new ArrayList<>(additionalFields);
+            for (int i = 0; i < additionalFields.size(); i++) {
+                if (additionalFields.get(i) instanceof Expression expression) {
+                    additionalFields.set(i, expression.copiedVersionFrom(alreadyDone));
+                }
+            }
+        }
+        if (joinedAttributeManager != null) {
+            joinedAttributeManager.copyExpressions(alreadyDone);
+        }
+        if (batchFetchPolicy != null && batchFetchPolicy.hasAttributes()) {
+            batchFetchPolicy.setAttributeExpressions(copyExpressions(batchFetchPolicy.getAttributeExpressions(), alreadyDone));
+        }
+    }
+
+    /**
+     * Copy an expression list while retaining identities across the query graph.
+     */
+    protected static List<Expression> copyExpressions(List<Expression> expressions, Map<Expression, Expression> alreadyDone) {
+        if (expressions == null) {
+            return null;
+        }
+        List<Expression> copies = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            copies.add(expression.copiedVersionFrom(alreadyDone));
+        }
+        return copies;
     }
 
     /**
