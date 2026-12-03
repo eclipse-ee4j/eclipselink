@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2026 IBM Corporation. All rights reserved.
  *
@@ -35,8 +36,10 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,6 +65,9 @@ import java.util.Vector;
  * @since TOPLink/Java 2.0
  */
 public class ReportQuery extends ReadAllQuery {
+
+    @Serial
+    private static final long serialVersionUID = -8874000542696465880L;
 
     /** Default, returns ReportQueryResult objects. */
     public static final int ShouldReturnReportResult = 0;
@@ -831,11 +837,29 @@ public class ReportQuery extends ReadAllQuery {
      */
     @Override
     public Object clone() {
+        return cloneReportQuery(false);
+    }
+
+    @Override
+    public ReportQuery cloneForSharedQuery() {
+        // Subclasses may own additional state through their clone override.
+        ReportQuery copy = getClass() == ReportQuery.class ? cloneReportQuery(true) : (ReportQuery) clone();
+        copy.copyExpressions(new IdentityHashMap<>());
+        return copy;
+    }
+
+    private ReportQuery cloneReportQuery(boolean preservePreparation) {
         ReportQuery cloneQuery = (ReportQuery)super.clone();
         cloneQuery.items = new ArrayList<>(this.items.size());
 
         for (ReportItem item : this.items) {
-            cloneQuery.addItem(cloneReportItem(item, cloneQuery));
+            ReportItem copy = cloneReportItem(item, cloneQuery);
+            if (preservePreparation) {
+                // A shared-query copy can reuse the prepared calls until a hint changes the SQL.
+                cloneQuery.items.add(copy);
+            } else {
+                cloneQuery.addItem(copy);
+            }
         }
 
         if (this.groupByExpressions != null) {
@@ -868,6 +892,31 @@ public class ReportQuery extends ReadAllQuery {
             }
         }
         return copy;
+    }
+
+    @Override
+    protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        super.copyExpressions(alreadyDone);
+        copyItemExpressions(items, alreadyDone);
+        groupByExpressions = copyExpressions(groupByExpressions, alreadyDone);
+        if (havingExpression != null) {
+            havingExpression = havingExpression.copiedVersionFrom(alreadyDone);
+        }
+    }
+
+    /** The report items and their join managers already belong to this copy. */
+    private static void copyItemExpressions(List<ReportItem> items, Map<Expression, Expression> alreadyDone) {
+        for (ReportItem item : items) {
+            if (item.getAttributeExpression() != null) {
+                item.setAttributeExpression(item.getAttributeExpression().copiedVersionFrom(alreadyDone));
+            }
+            if (item.hasJoining()) {
+                item.getJoinedAttributeManager().copyExpressions(alreadyDone);
+            }
+            if (item instanceof ConstructorReportItem constructor) {
+                copyItemExpressions(constructor.getReportItems(), alreadyDone);
+            }
+        }
     }
 
     /**

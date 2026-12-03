@@ -40,6 +40,7 @@ import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -60,6 +61,9 @@ import java.util.Vector;
  */
 
 public class JoinedAttributeManager implements Cloneable, Serializable {
+
+    @Serial
+    private static final long serialVersionUID = 5772248097944633353L;
 
     /** Stores AggregateObjectMapping expressions used within local join expressions */
     protected transient List<DatabaseMapping> joinedAggregateMappings = new ArrayList(0);
@@ -169,6 +173,39 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
      */
     public void addJoinedMapping(String attributeName) {
         addJoinedMappingExpression(this.baseExpressionBuilder.get(attributeName));
+    }
+
+    /**
+     * INTERNAL:
+     * Detach the expressions of a cloned manager using the query's copy map.
+     */
+    public void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        if (baseExpressionBuilder != null) {
+            baseExpressionBuilder = (ExpressionBuilder)baseExpressionBuilder.copiedVersionFrom(alreadyDone);
+        }
+        if (lastJoinedAttributeBaseExpression != null) {
+            lastJoinedAttributeBaseExpression = lastJoinedAttributeBaseExpression.copiedVersionFrom(alreadyDone);
+        }
+        joinedAttributeExpressions = copyExpressions(joinedAttributeExpressions, alreadyDone);
+        joinedMappingExpressions = copyExpressions(joinedMappingExpressions, alreadyDone);
+        joinedAttributes = copyExpressions(joinedAttributes, alreadyDone);
+        orderByExpressions = copyExpressions(orderByExpressions, alreadyDone);
+        additionalFieldExpressions = copyExpressions(additionalFieldExpressions, alreadyDone);
+    }
+
+    /**
+     * Copy an expression list using the query's shared copy map, preserving null
+     * for an uninitialized list.
+     */
+    private static List<Expression> copyExpressions(List<Expression> expressions, Map<Expression, Expression> alreadyDone) {
+        if (expressions == null) {
+            return null;
+        }
+        List<Expression> copies = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            copies.add(expression.copiedVersionFrom(alreadyDone));
+        }
+        return copies;
     }
 
     /**
