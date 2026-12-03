@@ -21,6 +21,10 @@
 //       - 405640: JPA 2.1 schema generation drop operation fails to include dropping defaulted fk constraints.
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: keep creating an object when its database schema already exists;
+//         never drop a database schema that still holds other tables
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.FileWriter;
@@ -44,6 +48,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
@@ -224,7 +229,14 @@ public class SchemaManager {
                 // create once and for the first database object definition
                 // that references it.
                 if (shouldCreateDatabaseSchema(databaseObjectDefinition, createdDatabaseSchemasOnDatabase)) {
-                    databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                    try {
+                        databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                    } catch (DatabaseException exception) {
+                        // The schema most likely exists already. Creating it is only an attempt, so
+                        // carry on and create the object; if the schema is really missing, that fails.
+                        getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
+                                databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
+                    }
                 }
 
                 databaseObjectDefinition.createOnDatabase(getSession());
@@ -1038,6 +1050,20 @@ public class SchemaManager {
         }
     }
 
+    // On MySQL and MariaDB a schema is a database and DROP SCHEMA drops every table in it, where
+    // other databases refuse to drop a schema that is not empty. Check first, so tables that the
+    // persistence unit does not map are never dropped with the schema.
+    private boolean schemaHoldsTables(String schema) {
+        if (!getSession().getPlatform().isMySQL() && !getSession().getPlatform().isMariaDB()) {
+            return false;
+        }
+        ValueReadQuery query = new ValueReadQuery(
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = #SCHEMA_NAME");
+        query.addArgument("SCHEMA_NAME");
+        Object count = getSession().executeQuery(query, List.of(schema));
+        return count instanceof Number number && number.longValue() > 0;
+    }
+
     /**
      * INTERNAL:
      * Iterate over the schemas that need to be dropped.
@@ -1045,7 +1071,19 @@ public class SchemaManager {
     public void dropDatabaseSchemas() {
         for (DatabaseObjectDefinition dod : dropDatabaseSchemas.values()) {
             if (shouldWriteToDatabase()) {
-                dod.dropDatabaseSchemaOnDatabase(getSession());
+                // A schema that still holds other objects is kept: most databases refuse to drop it,
+                // and one failure must not stop the other schemas from being dropped.
+                try {
+                    if (schemaHoldsTables(dod.getDatabaseSchema())) {
+                        getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
+                                dod.getDatabaseSchema());
+                    } else {
+                        dod.dropDatabaseSchemaOnDatabase(getSession());
+                    }
+                } catch (DatabaseException exception) {
+                    getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_failed",
+                            dod.getDatabaseSchema(), exception.getLocalizedMessage());
+                }
             } else {
                 dod.dropDatabaseSchema(getSession(), getDropSchemaWriter());
                 appendToDDLWriter(getDropSchemaWriter(), "\n");

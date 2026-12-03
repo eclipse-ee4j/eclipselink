@@ -26,6 +26,9 @@
 //       - 458877 : Add national character support
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: DROP SCHEMA IF EXISTS syntax; CREATE SCHEMA IF NOT EXISTS; pin serialVersionUID
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -83,6 +86,9 @@ import java.util.Map;
  */
 public class MySQLPlatform extends DatabasePlatform {
 
+    // Pinned to the value computed for this class before #3076 changed its members, so that
+    // serialized platforms (for example remote session logins) stay compatible across versions.
+    private static final long serialVersionUID = -155739356739806936L;
 
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";
@@ -990,9 +996,17 @@ public class MySQLPlatform extends DatabasePlatform {
         return " DROP FOREIGN KEY ";
     }
 
+    /**
+     * Does not fail when the schema already exists (MariaDB inherits this).
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
+    }
+
     @Override
     public String getDropDatabaseSchemaString(String schema) {
-        return "DROP SCHEMA " + schema + " IF EXISTS";
+        return "DROP SCHEMA IF EXISTS " + schema;
     }
 
     @Override
