@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -17,12 +18,17 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.sessions.DataRecord;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
+
 /**
  * <p>
  * <b>Purpose</b>: To record the changes for attributes that can be represented as Transformation Mapping
  * </p>
  */
 public class TransformationMappingChangeRecord extends ChangeRecord implements org.eclipse.persistence.sessions.changesets.TransformationMappingChangeRecord {
+    @Serial
+    private static final long serialVersionUID = -5028860745204134242L;
+
     protected AbstractRecord rowCollection;
     protected transient Object oldValue;
 
@@ -40,6 +46,14 @@ public class TransformationMappingChangeRecord extends ChangeRecord implements o
      */
     public TransformationMappingChangeRecord(ObjectChangeSet owner) {
         this.owner = owner;
+    }
+
+    @Override
+    protected void copyMutableState(UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
+        super.copyMutableState(mergeTo, mergeFrom);
+        if (rowCollection != null) {
+            rowCollection = rowCollection.clone();
+        }
     }
 
     /**
