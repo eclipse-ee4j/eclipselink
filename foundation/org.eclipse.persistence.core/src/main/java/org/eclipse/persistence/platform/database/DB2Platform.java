@@ -29,7 +29,7 @@
 //     12/06/2018 - Will Dazey
 //       - 542491: Add new 'eclipselink.jdbc.force-bind-parameters' property to force enable binding
 //     12/01/2026: Doug Clarke
-//       - #3076: DROP SCHEMA requires RESTRICT on Db2
+//       - #3076: DROP SCHEMA requires RESTRICT on Db2 (inherited by Derby); pin serialVersionUID
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.platform.database;
 
@@ -103,7 +103,11 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class DB2Platform extends DatabasePlatform {
-    
+
+    // Pinned to the value computed for this class before #3076 changed its members, so that
+    // serialized platforms (for example remote session logins) stay compatible across versions.
+    private static final long serialVersionUID = -4227325558365429520L;
+
     protected boolean supportsWaitForUpdate;
 
     public DB2Platform() {
@@ -402,7 +406,7 @@ public class DB2Platform extends DatabasePlatform {
     }
 
     /**
-     * Db2 for LUW and for i require the RESTRICT keyword on DROP SCHEMA.
+     * Db2 for LUW and for i, and Derby (which inherits this), require the RESTRICT keyword on DROP SCHEMA.
      */
     @Override
     public String getDropDatabaseSchemaString(String schema) {
