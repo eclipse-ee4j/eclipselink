@@ -25,6 +25,9 @@
 //       - 457480: NPE in  MethodAttributeAccessor.getAttributeValueFromObject
 //     01/29/2019-3.0 Sureshkumar Balakrishnan
 //       - 541873: ENTITYMANAGER.DETACH() TRIGGERS LAZY LOADING INTO THE PERSISTENCE CONTEXT
+//     12/02/2026: Doug Clarke
+//       - #3038: detach() followed by merge() must not delete orphanRemoval children
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.testing.tests.jpa.advanced;
 
 import jakarta.persistence.EntityExistsException;
@@ -154,6 +157,9 @@ import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.framework.junit.JUnitTestCaseHelper;
 import org.eclipse.persistence.testing.models.jpa.advanced.Address;
 import org.eclipse.persistence.testing.models.jpa.advanced.AdvancedTableCreator;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachCustomer;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachCustomerNote;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachOrder;
 import org.eclipse.persistence.testing.models.jpa.advanced.Bungalow;
 import org.eclipse.persistence.testing.models.jpa.advanced.Buyer;
 import org.eclipse.persistence.testing.models.jpa.advanced.Canoe;
@@ -523,6 +529,7 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
 
         tests.add("testDetachChildObjects");
         tests.add("testDetachLazyLoadedCollection");
+        tests.add("testDetachMergeKeepsOrphanRemovalChildren");
         tests.add("testAutoCloseable");
 
 
@@ -13193,6 +13200,69 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
         assertFalse(restproduktionswegNoCascadeDetach.isInstantiated());
         rollbackTransaction(em);
         closeEntityManager(em);
+    }
+
+    /**
+     * #3038: detach() instantiates the lazy cascade-DETACH notes collection. The notes
+     * refer back to the customer, which must not be registered again as a second managed
+     * clone. Otherwise the following merge() goes into that stray clone and orphanRemoval
+     * deletes the order at flush.
+     */
+    public void testDetachMergeKeepsOrphanRemovalChildren() {
+        final long customerId = 3038L;
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            DetachCustomer newCustomer = new DetachCustomer(customerId, "Customer 3038");
+            newCustomer.getOrders().add(new DetachOrder(30381L, "Order 3038", newCustomer));
+            newCustomer.getNotes().add(new DetachCustomerNote(30382L, "Note 3038", newCustomer));
+            em.persist(newCustomer);
+            commitTransaction(em);
+            em.clear();
+            getEntityManagerFactory().getCache().evictAll();
+
+            beginTransaction(em);
+            try {
+                DetachCustomer customer = em.find(DetachCustomer.class, customerId);
+                assertNotNull("Customer not found", customer);
+                assertEquals(1, customer.getOrders().size());
+
+                em.detach(customer);
+                assertFalse("Customer still managed after detach", em.contains(customer));
+                UnitOfWorkImpl uow = (UnitOfWorkImpl) em.unwrap(UnitOfWork.class);
+                for (Object clone : uow.getCloneMapping().keySet()) {
+                    assertFalse("A managed DetachCustomer was registered again during detach: " + clone,
+                            clone instanceof DetachCustomer);
+                }
+
+                DetachCustomer merged = em.merge(customer);
+                em.flush();
+
+                assertEquals("Merged customer lost its order", 1, merged.getOrders().size());
+                assertEquals("Order was deleted by orphanRemoval after detach/merge", 1L,
+                        countRows(em, "DETACH_ORDER", customerId));
+                assertEquals("Note was deleted by orphanRemoval after detach/merge", 1L,
+                        countRows(em, "DETACH_CUSTOMER_NOTE", customerId));
+            } finally {
+                if (isTransactionActive(em)) {
+                    rollbackTransaction(em);
+                }
+            }
+        } finally {
+            em.clear();
+            beginTransaction(em);
+            em.createNativeQuery("DELETE FROM DETACH_CUSTOMER_NOTE WHERE CUSTOMER_ID = " + customerId).executeUpdate();
+            em.createNativeQuery("DELETE FROM DETACH_ORDER WHERE CUSTOMER_ID = " + customerId).executeUpdate();
+            em.createNativeQuery("DELETE FROM DETACH_CUSTOMER WHERE ID = " + customerId).executeUpdate();
+            commitTransaction(em);
+            closeEntityManager(em);
+            getEntityManagerFactory().getCache().evictAll();
+        }
+    }
+
+    private static long countRows(EntityManager em, String table, long customerId) {
+        Object count = em.createNativeQuery("SELECT COUNT(*) FROM " + table + " WHERE CUSTOMER_ID = " + customerId).getSingleResult();
+        return ((Number) count).longValue();
     }
 
     public void testAutoCloseable() {
