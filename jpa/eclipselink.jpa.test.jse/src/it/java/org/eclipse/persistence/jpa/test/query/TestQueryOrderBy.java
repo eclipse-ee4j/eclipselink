@@ -870,6 +870,8 @@ public class TestQueryOrderBy {
             assertMappedAlias(em, _sql);
             if (getPlatform(emf).isSQLServer()) {
                 List<Integer> descending = List.of(83, 45, 29, 17);
+                // With row-number filtering disabled, pagination is applied through JDBC and no OFFSET/FETCH is printed.
+                boolean offsetFetch = getPlatform(emf).shouldUseRownumFiltering();
                 for (int[] page : new int[][] {{0, -1}, {0, 2}, {1, -1}, {1, 2}, {10, 2}}) {
                     TypedQuery<Integer> query = em.createQuery(
                             "SELECT t.itemInteger1 FROM EntityTbl01 t ORDER BY :sort, t.itemInteger1 DESC", Integer.class);
@@ -880,7 +882,7 @@ public class TestQueryOrderBy {
                     }
                     int from = Math.min(page[0], descending.size());
                     int to = page[1] < 0 ? descending.size() : Math.min(from + page[1], descending.size());
-                    String suffix = page[0] == 0 && page[1] < 0 ? "" : page[1] < 0
+                    String suffix = !offsetFetch || page[0] == 0 && page[1] < 0 ? "" : page[1] < 0
                             ? " OFFSET ? ROWS" : " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
                     for (int repeat = 0; repeat < 2; repeat++) {
                         assertEquals(descending.subList(from, to), query.getResultList());
@@ -893,7 +895,7 @@ public class TestQueryOrderBy {
                 empty.setParameter("filter", "missing").setParameter("sort", 2).setFirstResult(1).setMaxResults(2);
                 assertEquals(List.of(), empty.getResultList());
                 assertSQL(_sql, "SELECT ITEM_INTEGER1 FROM SIMPLE_TBL01 WHERE (ITEM_STRING2 = ?) "
-                        + "ORDER BY (SELECT ?), ITEM_INTEGER1 DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY");
+                        + "ORDER BY (SELECT ?), ITEM_INTEGER1 DESC" + (offsetFetch ? " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY" : ""));
 
                 for (String nulls : List.of("FIRST", "LAST")) {
                     for (String direction : List.of("", " ASC", " DESC")) {
