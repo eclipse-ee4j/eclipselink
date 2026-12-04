@@ -32,6 +32,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -66,6 +69,7 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
@@ -97,6 +101,14 @@ import java.util.regex.Pattern;
  * @since TOPLink/Java 1.0
  */
 public class OraclePlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 2997347762026012048L;
 
     protected static DataModifyQuery vpdSetIdentifierQuery;
     protected static DataModifyQuery vpdClearIdentifierQuery;
@@ -1465,6 +1477,11 @@ public class OraclePlatform extends DatabasePlatform {
      * Oracle has no {@code DOUBLE} or {@code BIGINT} type and its {@code LONG} is a legacy
      * character type, so {@code STRING} is printed as {@code VARCHAR2(4000)}, {@code LONG} as
      * {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
+     * <p>
+     * 4000 bytes is the longest {@code VARCHAR2} unless {@code MAX_STRING_SIZE} is
+     * {@code EXTENDED} (a longer {@code CAST} type fails with ORA-00910), so it holds any
+     * {@code VARCHAR2}, {@code NVARCHAR2}, {@code CHAR} or number value. A {@code CLOB} longer
+     * than that fails with ORA-22835 rather than being truncated.
      */
     @Override
     public String getJPQLCastType(String type) {

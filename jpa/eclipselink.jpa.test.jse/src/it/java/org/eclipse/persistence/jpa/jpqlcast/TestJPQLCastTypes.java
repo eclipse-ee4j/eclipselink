@@ -14,18 +14,27 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: conversion matrix with exact result types, STRING without truncation, one-sided MySQL comparison,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
+import org.eclipse.persistence.jpa.JpaHelper;
+import org.eclipse.persistence.jpa.jpqlcast.model.CastText;
 import org.eclipse.persistence.jpa.jpqlcast.model.Fraction;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -43,13 +52,17 @@ public class TestJPQLCastTypes {
     @Emf(name = "jpql-cast-types", createTables = DDLGen.DROP_CREATE, classes = {Fraction.class})
     private EntityManagerFactory emf;
 
+    /** Separate, as its table cannot be created on Oracle, see {@link CastText}. */
+    @Emf(name = "jpql-cast-long-string", createTables = DDLGen.DROP_CREATE, classes = {CastText.class})
+    private EntityManagerFactory textEmf;
+
     @Before
     public void seed() {
         cleanup();
         emf.runInTransaction(em -> {
-            em.persist(new Fraction(1, 3, 4, "3"));
-            em.persist(new Fraction(2, 6, 4, "6"));
-            em.persist(new Fraction(3, 9, 4, "9"));
+            em.persist(new Fraction(1, 3, 4, "3", 3.0));
+            em.persist(new Fraction(2, 6, 4, "6", 6.0));
+            em.persist(new Fraction(3, 9, 4, "9", 9.0));
         });
     }
 
@@ -110,14 +123,111 @@ public class TestJPQLCastTypes {
             Long literal = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.numerator AS String) = '6'",
                     Long.class).getSingleResult();
             assertEquals(Long.valueOf(1), literal);
-            // Both sides are cast: on MySQL a CAST result takes the connection collation, and comparing it
-            // with a column of another collation fails with error 1267 (illegal mix of collations)
-            Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f"
-                    + " WHERE CAST(f.numerator AS String) = CAST(f.label AS STRING)", Long.class).getSingleResult();
+            // On MySQL a CAST(x AS CHAR) has the connection collation, and comparing it with a column of
+            // another collation fails with error 1267 (illegal mix of collations)
+            Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.numerator AS String) = f.label",
+                    Long.class).getSingleResult();
             assertEquals(Long.valueOf(3), count);
+            Long reversed = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE f.label = CAST(f.numerator AS STRING)",
+                    Long.class).getSingleResult();
+            assertEquals(Long.valueOf(3), reversed);
+            Long both = em.createQuery("SELECT COUNT(f) FROM CastFraction f"
+                    + " WHERE CAST(f.numerator AS String) = CAST(f.label AS STRING)", Long.class).getSingleResult();
+            assertEquals(Long.valueOf(3), both);
             Long typed = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE CAST(f.label AS INTEGER) = f.numerator",
                     Long.class).getSingleResult();
             assertEquals(Long.valueOf(3), typed);
+        }
+    }
+
+    /**
+     * Each portable target from a string, an integer and a double field and from a nested CAST, in
+     * the SELECT clause (the exact Java type and the value) and in the WHERE clause. The string
+     * values are valid numbers, as Jakarta Persistence requires for a string to number conversion.
+     */
+    @Test
+    public void testConversionMatrix() {
+        Map<String, String> inputs = new LinkedHashMap<>();
+        inputs.put("string field", "f.label");
+        inputs.put("integer field", "f.numerator");
+        inputs.put("double field", "f.amount");
+        inputs.put("nested CAST of a string to INTEGER", "CAST(f.label AS INTEGER)");
+        inputs.put("nested CAST of an integer to STRING", "CAST(f.numerator AS STRING)");
+        Map<String, Class<?>> targets = new LinkedHashMap<>();
+        targets.put("STRING", String.class);
+        targets.put("INTEGER", Integer.class);
+        targets.put("LONG", Long.class);
+        targets.put("FLOAT", Float.class);
+        targets.put("DOUBLE", Double.class);
+        List<String> failures = new ArrayList<>();
+        try (EntityManager em = emf.createEntityManager()) {
+            inputs.forEach((input, path) -> targets.forEach((target, type) -> {
+                String cast = "CAST(" + path + " AS " + target + ")";
+                try {
+                    Object value = em.createQuery("SELECT " + cast + " FROM CastFraction f WHERE f.id = 2")
+                            .getSingleResult();
+                    if (value == null || value.getClass() != type) {
+                        failures.add(input + ", " + cast + ": expected a " + type.getSimpleName() + " but was "
+                                + (value == null ? "null" : value.getClass().getName() + " " + value));
+                    } else if (value instanceof String text) {
+                        // a double has no portable text: Db2 prints 6.0E0, Oracle uses the session's decimal sign
+                        boolean equal = path.equals("f.amount")
+                                ? Double.parseDouble(text.replace(',', '.')) == 6.0 : text.equals("6");
+                        if (!equal) {
+                            failures.add(input + ", " + cast + ": expected 6 but was '" + text + "'");
+                        }
+                    } else if (((Number) value).doubleValue() != 6.0) {
+                        failures.add(input + ", " + cast + ": expected 6 but was " + value);
+                    }
+                    String where = type == String.class ? (path.equals("f.amount") ? null : cast + " = '6'") : cast + " > 5";
+                    if (where != null) {
+                        Long count = em.createQuery("SELECT COUNT(f) FROM CastFraction f WHERE " + where, Long.class)
+                                .getSingleResult();
+                        long expected = type == String.class ? 1 : 2;
+                        if (count != expected) {
+                            failures.add(input + ", WHERE " + where + ": expected " + expected + " rows but was " + count);
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    Throwable cause = e;
+                    while (cause.getCause() != null) {
+                        cause = cause.getCause();
+                    }
+                    failures.add(input + ", " + cast + ": " + cause);
+                }
+            }));
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /** CAST to STRING keeps a value longer than 4000 characters whole. */
+    @Test
+    public void testStringTargetKeepsLongValue() {
+        Assume.assumeFalse("an Oracle VARCHAR2 holds at most 4000 bytes",
+                JpaHelper.getDatabaseSession(textEmf).getPlatform().isOracle());
+        StringBuilder builder = new StringBuilder();
+        while (builder.length() < CastText.LENGTH) {
+            builder.append(builder.length()).append(' ');
+        }
+        String content = builder.substring(0, CastText.LENGTH);
+        textEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastText").execute();
+            em.persist(new CastText(1, content));
+        });
+        try (EntityManager em = textEmf.createEntityManager()) {
+            Object value = em.createQuery("SELECT CAST(t.content AS STRING) FROM CastText t WHERE t.id = 1")
+                    .getSingleResult();
+            assertEquals(content, value);
+            Object[] lengths = (Object[]) em.createQuery(
+                    "SELECT LENGTH(t.content), LENGTH(CAST(t.content AS STRING)) FROM CastText t WHERE t.id = 1")
+                    .getSingleResult();
+            assertEquals(((Number) lengths[0]).longValue(), ((Number) lengths[1]).longValue());
+            assertEquals(CastText.LENGTH, ((Number) lengths[1]).intValue());
+            Long count = em.createQuery("SELECT COUNT(t) FROM CastText t WHERE CAST(t.content AS STRING) = t.content",
+                    Long.class).getSingleResult();
+            assertEquals(Long.valueOf(1), count);
+        } finally {
+            textEmf.runInTransaction(em -> em.createStatement("delete from CastText").execute());
         }
     }
 }

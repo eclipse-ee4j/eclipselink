@@ -24,10 +24,14 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -81,6 +85,14 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * @since OracleAS TopLink 10<i>g</i> (10.1.3)
  */
 public class PostgreSQLPlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 8702990126597142635L;
 
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";

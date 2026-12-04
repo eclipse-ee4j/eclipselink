@@ -14,6 +14,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: add a double field for the CAST conversion matrix,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast.model;
 
 import jakarta.persistence.Column;
@@ -32,14 +35,17 @@ public class Fraction {
     public Integer denominator;
     @Column(name = "LABEL")
     public String label;
+    @Column(name = "AMOUNT")
+    public Double amount;
 
     public Fraction() {
     }
 
-    public Fraction(Integer id, Integer numerator, Integer denominator, String label) {
+    public Fraction(Integer id, Integer numerator, Integer denominator, String label, Double amount) {
         this.id = id;
         this.numerator = numerator;
         this.denominator = denominator;
         this.label = label;
+        this.amount = amount;
     }
 }

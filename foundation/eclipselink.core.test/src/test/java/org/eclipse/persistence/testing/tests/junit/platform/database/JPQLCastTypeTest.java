@@ -14,6 +14,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: STRING without truncation, Derby floating point and nested casts, MySQL STRING with CONCAT,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.math.BigDecimal;
@@ -26,6 +29,7 @@ import java.util.function.Supplier;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
 import org.eclipse.persistence.platform.database.H2Platform;
@@ -57,7 +61,12 @@ public class JPQLCastTypeTest {
 
     @Test
     public void testH2() {
-        assertCastTypes(H2Platform::new, "VARCHAR(4000)", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
+        assertCastTypes(H2Platform::new, "VARCHAR", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
+    }
+
+    @Test
+    public void testDB2() {
+        assertCastTypes(DB2Platform::new, "VARCHAR(32672)", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
     }
 
     @Test
@@ -66,28 +75,65 @@ public class JPQLCastTypeTest {
     }
 
     /**
-     * Derby cannot CAST a number to VARCHAR, so a number cast to STRING goes through a CHAR
-     * sized for its type and RTRIM; any other value is cast to VARCHAR(32672).
+     * Derby cannot CAST a number to VARCHAR, or a floating point number to CHAR, so a number cast
+     * to STRING is printed as RTRIM(CHAR(value)); any other value is cast to VARCHAR(32672).
      */
     @Test
     public void testDerbyString() {
         Map<String, String> expected = new LinkedHashMap<>();
-        expected.put("id", "RTRIM(CAST(ID AS CHAR(11)))");
-        expected.put("total", "RTRIM(CAST(TOTAL AS CHAR(20)))");
-        expected.put("ratio", "RTRIM(CAST(RATIO AS CHAR(24)))");
-        expected.put("amount", "RTRIM(CAST(AMOUNT AS CHAR(33)))");
-        expected.put("code", "CAST(CODE AS VARCHAR(32672))");
-        expected.put("created", "CAST(CREATED AS VARCHAR(32672))");
-        expected.forEach((attribute, sql) -> {
-            for (String written : List.of("STRING", "string", "String")) {
-                DatabaseSessionImpl session = session(new DerbyPlatform());
-                DatabaseQuery query = new HermesParser().buildQuery("SELECT CAST(i." + attribute + " AS " + written
-                        + ") FROM Item i WHERE CAST(i." + attribute + " AS " + written + ") IS NOT NULL", session);
-                query.prepareCall(session, new DatabaseRecord());
-                String generated = query.getCall().getSQLString();
-                Assert.assertEquals(generated, "SELECT " + sql + " FROM ITEM WHERE (" + sql + " IS NOT NULL)", generated);
-            }
-        });
+        expected.put("CAST(i.id AS STRING)", "RTRIM(CHAR(ID))");
+        expected.put("CAST(i.total AS string)", "RTRIM(CHAR(TOTAL))");
+        expected.put("CAST(i.ratio AS String)", "RTRIM(CHAR(RATIO))");
+        expected.put("CAST(i.amount AS STRING)", "RTRIM(CHAR(AMOUNT))");
+        expected.put("CAST(i.code AS STRING)", "CAST(CODE AS VARCHAR(32672))");
+        expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS VARCHAR(32672))");
+        expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "RTRIM(CHAR(CAST(CODE AS INTEGER)))");
+        expected.put("CAST(CAST(i.code AS DOUBLE) AS STRING)", "RTRIM(CHAR(DOUBLE(CODE)))");
+        assertSql(DerbyPlatform::new, expected);
+    }
+
+    /**
+     * Derby cannot CAST a character string to a floating point number, so it is printed as
+     * DOUBLE(value), cast to FLOAT for FLOAT; a number is still cast.
+     */
+    @Test
+    public void testDerbyFloatingPoint() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("CAST(i.code AS DOUBLE)", "DOUBLE(CODE)");
+        expected.put("CAST(i.code AS double)", "DOUBLE(CODE)");
+        expected.put("CAST(i.code AS FLOAT)", "CAST(DOUBLE(CODE) AS FLOAT)");
+        expected.put("CAST(i.code AS INTEGER)", "CAST(CODE AS INTEGER)");
+        expected.put("CAST(i.code AS LONG)", "CAST(CODE AS BIGINT)");
+        expected.put("CAST(i.id AS DOUBLE)", "CAST(ID AS DOUBLE)");
+        expected.put("CAST(i.ratio AS FLOAT)", "CAST(RATIO AS FLOAT)");
+        expected.put("CAST(CAST(i.id AS STRING) AS DOUBLE)", "DOUBLE(RTRIM(CHAR(ID)))");
+        assertSql(DerbyPlatform::new, expected);
+    }
+
+    /**
+     * A CAST(value AS CHAR) has the connection collation, which conflicts with a column of another
+     * collation, so MySQL casts to STRING with CONCAT(value); a binary value is cast to CHAR.
+     */
+    @Test
+    public void testMySQLString() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("CAST(i.id AS STRING)", "CONCAT(ID)");
+        expected.put("CAST(i.ratio AS string)", "CONCAT(RATIO)");
+        expected.put("CAST(i.code AS String)", "CONCAT(CODE)");
+        expected.put("CAST(i.created AS STRING)", "CONCAT(CREATED)");
+        expected.put("CAST(i.data AS STRING)", "CAST(DATA AS CHAR)");
+        expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "CONCAT(CAST(CODE AS SIGNED))");
+        assertSql(MySQLPlatform::new, expected);
+        assertSql(MariaDBPlatform::new, expected);
+    }
+
+    /** The inner CAST of a nested CAST has the Java type of its target. */
+    @Test
+    public void testNestedCast() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "CAST(CAST(CODE AS INTEGER) AS VARCHAR)");
+        expected.put("CAST(CAST(i.ratio AS STRING) AS DOUBLE)", "CAST(CAST(RATIO AS VARCHAR) AS DOUBLE PRECISION)");
+        assertSql(PostgreSQLPlatform::new, expected);
     }
 
     @Test
@@ -136,11 +182,27 @@ public class JPQLCastTypeTest {
             String mixed = target.charAt(0) + target.substring(1).toLowerCase();
             for (String written : List.of(target, target.toLowerCase(), mixed)) {
                 Assert.assertEquals(written, databaseType, platform.get().getJPQLCastType(written));
-                // Derby builds STRING from the value's type, see testDerbyString
-                if (!(platform.get() instanceof DerbyPlatform && target.equals("STRING"))) {
+                // Derby and MySQL build some casts from the value's type, see testDerbyString,
+                // testDerbyFloatingPoint and testMySQLString
+                if (!(platform.get() instanceof DerbyPlatform && !target.equals("INTEGER") && !target.equals("LONG"))
+                        && !(platform.get() instanceof MySQLPlatform && target.equals("STRING"))) {
                     assertTranslation(platform.get(), written, databaseType);
                 }
             }
+        });
+    }
+
+    /**
+     * Checks the SQL generated for each JPQL select item, used in both the SELECT and the WHERE clause.
+     */
+    private static void assertSql(Supplier<? extends DatabasePlatform> platform, Map<String, String> expected) {
+        expected.forEach((jpql, sql) -> {
+            DatabaseSessionImpl session = session(platform.get());
+            DatabaseQuery query = new HermesParser().buildQuery("SELECT " + jpql + " FROM Item i WHERE "
+                    + jpql + " IS NOT NULL", session);
+            query.prepareCall(session, new DatabaseRecord());
+            String generated = query.getCall().getSQLString();
+            Assert.assertEquals(jpql, "SELECT " + sql + " FROM ITEM WHERE (" + sql + " IS NOT NULL)", generated);
         });
     }
 
@@ -172,6 +234,7 @@ public class JPQLCastTypeTest {
         descriptor.addDirectMapping("ratio", "ITEM.RATIO");
         descriptor.addDirectMapping("amount", "ITEM.AMOUNT");
         descriptor.addDirectMapping("created", "ITEM.CREATED");
+        descriptor.addDirectMapping("data", "ITEM.DATA");
         session.addDescriptor(descriptor);
         session.initializeDescriptors();
         return session;
@@ -184,6 +247,7 @@ public class JPQLCastTypeTest {
         public Double ratio;
         public BigDecimal amount;
         public Date created;
+        public byte[] data;
 
         public Item() {
         }

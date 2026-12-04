@@ -40,6 +40,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions, document the STRING default,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -47,6 +50,7 @@ package org.eclipse.persistence.internal.databaseaccess;
 import java.io.ByteArrayInputStream;
 import java.io.CharArrayReader;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
@@ -133,6 +137,14 @@ import org.w3c.dom.Document;
  * @since TOPLink/Java 1.0
  */
 public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = -222386250118217116L;
 
     /** Indicates that native SQL should be used for literal values instead of ODBC escape format
      Only used with Oracle, Sybase and DB2 */
@@ -3370,6 +3382,13 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * The default maps {@code STRING} to {@code VARCHAR(4000)} and {@code LONG} to
      * {@code BIGINT}, and prints {@code INTEGER}, {@code FLOAT} and {@code DOUBLE} in upper
      * case. Platforms override it where their {@code CAST} syntax differs.
+     * <p>
+     * {@code STRING} must not truncate the value, so a platform whose character strings can be
+     * longer than 4000 characters maps it to a type that holds the longest one, such as an
+     * unsized {@code VARCHAR} where the database allows it. The default keeps a length because
+     * SQL requires one on {@code VARCHAR} and many databases reject a {@code CAST} without it,
+     * and 4000 because most databases accept it, where a larger length would fail on every row
+     * of a database with a lower limit.
      *
      * @param type the type as written in the JPQL {@code CAST} expression
      * @return the database type to print
