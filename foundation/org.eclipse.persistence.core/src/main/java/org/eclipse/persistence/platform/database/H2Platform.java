@@ -22,6 +22,9 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - FOR UPDATE after LIMIT/OFFSET and LOCALTIMESTAMP server time,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -53,6 +56,7 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class H2Platform extends DatabasePlatform {
@@ -497,5 +501,21 @@ public class H2Platform extends DatabasePlatform {
 
     private static ExpressionOperator h2ExtractOperator() {
         return new H2ExtractOperator();
+    }
+
+    /**
+     * INTERNAL:
+     * An H2 {@code VARCHAR} without a length holds the longest character string H2 allows,
+     * so {@code STRING} is printed as {@code VARCHAR} and no value is truncated.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR";
+            default -> super.getJPQLCastType(type);
+        };
     }
 }

@@ -29,6 +29,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING without a collation conflict, keep serialVersionUID,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/07/2026-6.0 Doug Clarke
 //       - 3060: keep FOR UPDATE on locking sub-selects, still appended after LIMIT on the top-level query;
 //         queries with set operations print as before,
@@ -59,6 +62,7 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.lang.reflect.Type;
@@ -91,7 +95,12 @@ import java.util.Map;
  */
 public class MySQLPlatform extends DatabasePlatform {
 
-    @java.io.Serial
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
     private static final long serialVersionUID = -155739356739806936L;
 
     private static final String LIMIT = " LIMIT ";
@@ -1100,5 +1109,28 @@ public class MySQLPlatform extends DatabasePlatform {
             case "LONG" -> "SIGNED";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * A {@code CAST(value AS CHAR)} result has the connection collation and the same
+     * coercibility as a column, so comparing it with a column of another collation fails with
+     * error 1267 (illegal mix of collations). A value cast to {@code STRING} is therefore
+     * printed as {@code CONCAT(value)}, which gives the same text:
+     * <ul>
+     * <li>a number or temporal value becomes a string as coercible as a literal, so a
+     * comparison uses the collation of the other operand, as it does for {@code '6'};</li>
+     * <li>a character string keeps its own collation and coercibility, so a comparison is the
+     * same as one without the {@code CAST}.</li>
+     * </ul>
+     * Binary values are still cast to {@code CHAR}, as {@code CONCAT} would return a binary string.
+     */
+    @Override
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+        if ("STRING".equalsIgnoreCase(type) && valueType != byte[].class && valueType != Byte[].class
+                && (valueType == null || !java.sql.Blob.class.isAssignableFrom(valueType))) {
+            return value.getFunction("CONCAT");
+        }
+        return super.buildJPQLCast(value, type, valueType);
     }
 }

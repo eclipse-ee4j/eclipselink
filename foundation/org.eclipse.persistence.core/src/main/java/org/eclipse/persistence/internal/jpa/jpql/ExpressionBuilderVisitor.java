@@ -32,6 +32,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: give a CAST to a portable target its Java type, for nested casts,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -178,6 +181,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -664,8 +668,25 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
             queryExpression = queryExpression.cast(castType);
         }
 
-        // Set the expression type
-        type[0] = Object.class;
+        // Set the expression type: a portable target has a Java type, so an enclosing CAST,
+        // such as CAST(CAST(e.text AS INTEGER) AS STRING), knows the type of the value it casts
+        type[0] = castResultType(castType);
+    }
+
+    /**
+     * Returns the Java type of a JPQL {@code CAST} to the given type: the type of a Jakarta
+     * Persistence portable target ({@code STRING}, {@code INTEGER}, {@code LONG}, {@code FLOAT}
+     * or {@code DOUBLE}, in any case), otherwise {@code Object}.
+     */
+    static Class<?> castResultType(String castType) {
+        return switch (castType.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> String.class;
+            case "INTEGER" -> Integer.class;
+            case "LONG" -> Long.class;
+            case "FLOAT" -> Float.class;
+            case "DOUBLE" -> Double.class;
+            default -> Object.class;
+        };
     }
 
     @Override

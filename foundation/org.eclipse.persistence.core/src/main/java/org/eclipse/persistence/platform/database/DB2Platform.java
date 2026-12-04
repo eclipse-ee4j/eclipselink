@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2025, 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -28,6 +28,9 @@
 //       - 521037: DB2 default schema is doubled for sequence queries
 //     12/06/2018 - Will Dazey
 //       - 542491: Add new 'eclipselink.jdbc.force-bind-parameters' property to force enable binding
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -63,6 +66,7 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 import static java.sql.Types.TIMESTAMP;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
@@ -77,6 +81,7 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -100,6 +105,14 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class DB2Platform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = -4227325558365429520L;
     
     protected boolean supportsWaitForUpdate;
 
@@ -2203,4 +2216,20 @@ public class DB2Platform extends DatabasePlatform {
         return false;
     }
 
+    /**
+     * INTERNAL:
+     * {@code STRING} is printed as {@code VARCHAR(32672)}, the longest {@code VARCHAR} Db2 LUW
+     * allows (Db2 for z/OS allows 32704), so a {@code CHAR}, {@code VARCHAR} or number value is
+     * not truncated. A {@code CLOB} longer than that cannot be a {@code VARCHAR} on Db2.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR(32672)";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }

@@ -24,6 +24,9 @@
 //     12/02/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: CAST a double or nested CAST to STRING and a string to DOUBLE or FLOAT, keep serialVersionUID,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -51,6 +54,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.sql.CallableStatement;
 import java.sql.Connection;
@@ -71,6 +75,14 @@ import java.util.Vector;
  * @since TOPLink Essentials 1.0
  */
 public class DerbyPlatform extends DB2Platform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 6168204648645906704L;
 
     public static final int MAX_CLOB = 2147483647;  //The maximum clob/blob size is 2 gigs in Derby.
     public static final int MAX_BLOB = MAX_CLOB;
@@ -1261,67 +1273,35 @@ public class DerbyPlatform extends DB2Platform {
 
     /**
      * INTERNAL:
-     * Derby requires a length on {@code VARCHAR}, so {@code STRING} is printed as
-     * {@code VARCHAR(32672)}, the longest {@code VARCHAR} Derby allows.
-     *
-     * @see #buildJPQLCast(Expression, String, Class)
-     */
-    @Override
-    public String getJPQLCastType(String type) {
-        if (type == null) {
-            return null;
-        }
-        return switch (type.toUpperCase(Locale.ROOT)) {
-            case "STRING" -> "VARCHAR(32672)";
-            default -> super.getJPQLCastType(type);
-        };
-    }
-
-    /**
-     * INTERNAL:
-     * Derby {@code CAST} cannot convert a number to {@code VARCHAR}, only to {@code CHAR}.
-     * A number cast to {@code STRING} is therefore printed as
-     * {@code RTRIM(CAST(value AS CHAR(n)))}, where {@code n} fits the longest text of the
-     * value's type. {@code RTRIM} returns a {@code VARCHAR} without the {@code CHAR} padding.
-     * Any other value is cast to {@code VARCHAR(32672)}.
+     * Derby {@code CAST} cannot convert every type the Jakarta Persistence portable targets
+     * require, so for these a Derby built-in function is printed instead:
+     * <ul>
+     * <li>a number to {@code STRING}: {@code CAST} accepts no floating point number to a
+     * character type, and no number at all to {@code VARCHAR}, so the value is printed as
+     * {@code RTRIM(CHAR(value))}. {@code CHAR} accepts every numeric type and {@code RTRIM}
+     * returns a {@code VARCHAR} without the {@code CHAR} padding.</li>
+     * <li>a character string to {@code DOUBLE} or {@code FLOAT}: {@code CAST} accepts no
+     * character type to a floating point number, so the value is printed as
+     * {@code DOUBLE(value)}, cast to {@code FLOAT} for {@code FLOAT}.</li>
+     * </ul>
+     * Any other value is cast to the type {@link #getJPQLCastType(String)} returns, such as
+     * {@code VARCHAR(32672)} for {@code STRING}.
      */
     @Override
     public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
-        if ("STRING".equalsIgnoreCase(type)) {
-            int length = numberTextLength(valueType);
-            if (length > 0) {
-                return value.cast("CHAR(" + length + ")").rightTrim();
+        Class<?> objectType = valueType == null ? null : Helper.getObjectClass(valueType);
+        String target = type == null ? "" : type.toUpperCase(Locale.ROOT);
+        if (target.equals("STRING") && objectType != null && Number.class.isAssignableFrom(objectType)) {
+            return value.getFunction("CHAR").rightTrim();
+        }
+        if (objectType == String.class || objectType == Character.class) {
+            if (target.equals("DOUBLE")) {
+                return value.getFunction("DOUBLE");
+            }
+            if (target.equals("FLOAT")) {
+                return value.getFunction("DOUBLE").cast(getJPQLCastType(type));
             }
         }
         return super.buildJPQLCast(value, type, valueType);
-    }
-
-    /**
-     * Returns the longest text Derby produces for a number of the given type, sign, decimal
-     * point and exponent included, or 0 if the type is not a number.
-     */
-    private static int numberTextLength(Class<?> type) {
-        if (type == null) {
-            return 0;
-        }
-        Class<?> objectType = Helper.getObjectClass(type);
-        if (!Number.class.isAssignableFrom(objectType)) {
-            return 0;
-        }
-        if (objectType == Byte.class) {
-            return 4;
-        } else if (objectType == Short.class) {
-            return 6;
-        } else if (objectType == Integer.class) {
-            return 11;
-        } else if (objectType == Long.class) {
-            return 20;
-        } else if (objectType == Float.class) {
-            return 15;
-        } else if (objectType == Double.class) {
-            return 24;
-        }
-        // DECIMAL: at most 31 digits, a sign and a decimal point
-        return 33;
     }
 }
