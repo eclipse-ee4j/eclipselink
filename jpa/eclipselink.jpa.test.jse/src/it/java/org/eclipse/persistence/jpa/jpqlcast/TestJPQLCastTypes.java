@@ -17,6 +17,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: conversion matrix with exact result types, STRING without truncation, one-sided MySQL comparison,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/04/2026-6.0 Doug Clarke
+//       - 2776: run the long STRING test on Oracle where MAX_STRING_SIZE is EXTENDED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -33,6 +36,7 @@ import org.eclipse.persistence.jpa.jpqlcast.model.Fraction;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
@@ -203,8 +207,9 @@ public class TestJPQLCastTypes {
     /** CAST to STRING keeps a value longer than 4000 characters whole. */
     @Test
     public void testStringTargetKeepsLongValue() {
-        Assume.assumeFalse("an Oracle VARCHAR2 holds at most 4000 bytes",
-                JpaHelper.getDatabaseSession(textEmf).getPlatform().isOracle());
+        Assume.assumeFalse("an Oracle VARCHAR2 holds at most 4000 bytes unless MAX_STRING_SIZE is EXTENDED",
+                JpaHelper.getDatabaseSession(textEmf).getPlatform() instanceof OraclePlatform oracle
+                        && !oracle.supportsExtendedStringSize());
         StringBuilder builder = new StringBuilder();
         while (builder.length() < CastText.LENGTH) {
             builder.append(builder.length()).append(' ');

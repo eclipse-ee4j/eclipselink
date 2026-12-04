@@ -17,9 +17,17 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: STRING without truncation, Derby floating point and nested casts, MySQL STRING with CONCAT,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/04/2026-6.0 Doug Clarke
+//       - 2776: Oracle STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
+import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -145,6 +153,65 @@ public class JPQLCastTypeTest {
     public void testOracle() {
         assertCastTypes(OraclePlatform::new, "VARCHAR2(4000)", "INTEGER", "NUMBER(19)", "FLOAT", "BINARY_DOUBLE");
         assertCastTypes(Oracle23Platform::new, "VARCHAR2(4000)", "INTEGER", "NUMBER(19)", "FLOAT", "BINARY_DOUBLE");
+    }
+
+    /** Where MAX_STRING_SIZE is EXTENDED a VARCHAR2 holds 32767 bytes, so STRING is VARCHAR2(32767). */
+    @Test
+    public void testOracleExtendedStringSize() {
+        Supplier<OraclePlatform> extended = () -> {
+            OraclePlatform platform = new OraclePlatform();
+            platform.setSupportsExtendedStringSize(true);
+            return platform;
+        };
+        assertCastTypes(extended, "VARCHAR2(32767)", "INTEGER", "NUMBER(19)", "FLOAT", "BINARY_DOUBLE");
+    }
+
+    /**
+     * The first connection finds out whether MAX_STRING_SIZE is EXTENDED: a CAST to VARCHAR2(4001)
+     * fails with ORA-00910 where it is STANDARD. Later connections do not ask again.
+     */
+    @Test
+    public void testOracleExtendedStringSizeProbe() {
+        int[] probes = new int[1];
+        OraclePlatform standard = new OraclePlatform();
+        standard.initializeExtendedStringSize(connection(probes, false));
+        standard.initializeExtendedStringSize(connection(probes, true));
+        Assert.assertEquals(1, probes[0]);
+        Assert.assertFalse(standard.supportsExtendedStringSize());
+        Assert.assertEquals("VARCHAR2(4000)", standard.getJPQLCastType("STRING"));
+
+        OraclePlatform extended = new OraclePlatform();
+        extended.initializeExtendedStringSize(connection(probes, true));
+        Assert.assertEquals(2, probes[0]);
+        Assert.assertTrue(extended.supportsExtendedStringSize());
+        Assert.assertEquals("VARCHAR2(32767)", extended.getJPQLCastType("string"));
+
+        Assert.assertFalse(new OraclePlatform().supportsExtendedStringSize());
+    }
+
+    /** A connection whose CAST(NULL AS VARCHAR2(4001)) query succeeds or fails with ORA-00910. */
+    private static Connection connection(int[] probes, boolean extended) {
+        ResultSet result = (ResultSet) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
+                new Class<?>[] {ResultSet.class}, (proxy, method, args) -> null);
+        PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
+                new Class<?>[] {PreparedStatement.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("executeQuery")) {
+                        if (!extended) {
+                            throw new SQLException("ORA-00910: specified length too long for its datatype", "42000", 910);
+                        }
+                        return result;
+                    }
+                    return null;
+                });
+        return (Connection) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
+                new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("prepareStatement")) {
+                        probes[0]++;
+                        Assert.assertEquals("SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL", args[0]);
+                        return statement;
+                    }
+                    return null;
+                });
     }
 
     @Test

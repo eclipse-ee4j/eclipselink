@@ -21,7 +21,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Its table cannot be created on Oracle unless MAX_STRING_SIZE is EXTENDED: VARCHAR2 holds 4000 bytes. */
+/** Its table can only be created on Oracle where MAX_STRING_SIZE is EXTENDED: otherwise VARCHAR2 holds 4000 bytes. */
 @Entity(name = "CastText")
 @Table(name = "JPA_CAST_TEXT")
 public class CastText {
