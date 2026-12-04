@@ -29,6 +29,15 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - Oracle 23ai reports an expired FOR UPDATE WAIT as ORA-00054 (lock timeout detection),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/04/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -63,12 +72,14 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -78,6 +89,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 import java.util.regex.Pattern;
@@ -94,6 +106,14 @@ import java.util.regex.Pattern;
  */
 public class OraclePlatform extends DatabasePlatform {
 
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 2997347762026012048L;
+
     protected static DataModifyQuery vpdSetIdentifierQuery;
     protected static DataModifyQuery vpdClearIdentifierQuery;
 
@@ -108,6 +128,13 @@ public class OraclePlatform extends DatabasePlatform {
      */
     protected boolean supportsIdentity;
 
+    /**
+     * Whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}), or {@code null} until it is known.
+     * See {@link #initializeExtendedStringSize(Connection)}.
+     */
+    protected transient Boolean supportsExtendedStringSize;
+
     public OraclePlatform(){
         super();
         this.cursorCode = -10;
@@ -121,6 +148,49 @@ public class OraclePlatform extends DatabasePlatform {
         DatabaseMetaData dmd = connection.getMetaData();
         // Tested with 11.1.0.6
         this.driverSupportsNationalCharacterVarying = Helper.compareVersions(dmd.getDriverVersion(), "11.1") >= 0;
+        initializeExtendedStringSize(connection);
+    }
+
+    /**
+     * INTERNAL:
+     * Finds out, once, whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}). It prepares a {@code CAST} to
+     * {@code VARCHAR2(4001)}, which needs no privilege and fails with ORA-00910 on a
+     * {@code STANDARD} database. Any failure is taken as {@code STANDARD}.
+     *
+     * @param connection a connection to the database
+     * @see #getJPQLCastType(String)
+     */
+    public void initializeExtendedStringSize(Connection connection) {
+        if (this.supportsExtendedStringSize != null || connection == null) {
+            return;
+        }
+        boolean extended;
+        try (PreparedStatement statement = connection.prepareStatement("SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL");
+             ResultSet result = statement.executeQuery()) {
+            extended = true;
+        } catch (SQLException exception) {
+            extended = false;
+        }
+        this.supportsExtendedStringSize = extended;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}). {@code false} until a connection was made,
+     * unless set by {@link #setSupportsExtendedStringSize(boolean)}.
+     */
+    public boolean supportsExtendedStringSize() {
+        return Boolean.TRUE.equals(this.supportsExtendedStringSize);
+    }
+
+    /**
+     * Sets whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}), instead of finding it out on the first connection.
+     */
+    public void setSupportsExtendedStringSize(boolean supportsExtendedStringSize) {
+        this.supportsExtendedStringSize = supportsExtendedStringSize;
     }
 
     /*
@@ -1456,4 +1526,29 @@ public class OraclePlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * Oracle has no {@code DOUBLE} or {@code BIGINT} type and its {@code LONG} is a legacy
+     * character type, so {@code STRING} is printed as the longest {@code VARCHAR2}, {@code LONG}
+     * as {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
+     * <p>
+     * Oracle truncates a character value cast to a shorter {@code VARCHAR2}, so {@code STRING}
+     * is {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED} and
+     * {@code VARCHAR2(4000)} otherwise, where a longer type fails with ORA-00910
+     * (see {@link #supportsExtendedStringSize()}). Either holds any {@code VARCHAR2},
+     * {@code NVARCHAR2}, {@code CHAR} or number value of that database. A longer {@code CLOB}
+     * fails with ORA-22835 rather than being truncated.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> supportsExtendedStringSize() ? "VARCHAR2(32767)" : "VARCHAR2(4000)";
+            case "LONG" -> "NUMBER(19)";
+            case "DOUBLE" -> "BINARY_DOUBLE";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }

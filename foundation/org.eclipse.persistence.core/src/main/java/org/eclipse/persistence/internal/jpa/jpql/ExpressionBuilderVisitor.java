@@ -29,12 +29,19 @@
 //       - Issue 1885: Implement new JPQLGrammar for upcoming Jakarta Persistence 3.2
 //     07/24/2024: Ondro Mihalyi
 //       - Issues 2197, 2198, and 2199: JPQL query incorrectly parsed when "this" variable used explicitly in path expressions
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: give a CAST to a portable target its Java type, for nested casts,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.expressions.ExpressionMath;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.DateConstantExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
@@ -174,6 +181,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -650,11 +658,35 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         expression.getExpression().accept(this);
 
         // Now create the CAST expression
+        // Jakarta Persistence portable targets (STRING, INTEGER, LONG, FLOAT, DOUBLE) are mapped
+        // to a type of the session's database; any other type is printed as written
         org.eclipse.persistence.jpa.jpql.parser.Expression databaseType = expression.getDatabaseType();
-        queryExpression = queryExpression.cast(databaseType.toParsedText());
+        String castType = databaseType.toParsedText();
+        if (queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
+            queryExpression = platform.buildJPQLCast(queryExpression, castType, type[0]);
+        } else {
+            queryExpression = queryExpression.cast(castType);
+        }
 
-        // Set the expression type
-        type[0] = Object.class;
+        // Set the expression type: a portable target has a Java type, so an enclosing CAST,
+        // such as CAST(CAST(e.text AS INTEGER) AS STRING), knows the type of the value it casts
+        type[0] = castResultType(castType);
+    }
+
+    /**
+     * Returns the Java type of a JPQL {@code CAST} to the given type: the type of a Jakarta
+     * Persistence portable target ({@code STRING}, {@code INTEGER}, {@code LONG}, {@code FLOAT}
+     * or {@code DOUBLE}, in any case), otherwise {@code Object}.
+     */
+    static Class<?> castResultType(String castType) {
+        return switch (castType.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> String.class;
+            case "INTEGER" -> Integer.class;
+            case "LONG" -> Long.class;
+            case "FLOAT" -> Float.class;
+            case "DOUBLE" -> Double.class;
+            default -> Object.class;
+        };
     }
 
     @Override

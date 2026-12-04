@@ -21,10 +21,17 @@
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
 //     01/07/2023: Maarten Mulders
 //       - Issue 1771: Fix UUID handling for PostgreSQL
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -37,6 +44,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -77,6 +85,14 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * @since OracleAS TopLink 10<i>g</i> (10.1.3)
  */
 public class PostgreSQLPlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 8702990126597142635L;
 
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";
@@ -860,4 +876,21 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * PostgreSQL has no {@code DOUBLE} type and an unsized {@code VARCHAR} is unbounded,
+     * so {@code DOUBLE} is printed as {@code DOUBLE PRECISION} and {@code STRING} as
+     * {@code VARCHAR}.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR";
+            case "DOUBLE" -> "DOUBLE PRECISION";
+            default -> super.getJPQLCastType(type);
+        };
+    }
 }
