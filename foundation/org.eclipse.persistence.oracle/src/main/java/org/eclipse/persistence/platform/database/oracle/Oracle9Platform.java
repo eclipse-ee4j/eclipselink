@@ -15,6 +15,9 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 //     09/14/2011-2.3.1 Guy Pelletier
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
+//     12/04/2026-6.0 Doug Clarke
+//       - 2776: find out whether MAX_STRING_SIZE is EXTENDED for JPQL CAST to STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database.oracle;
 
 import java.io.IOException;
@@ -511,6 +514,7 @@ public class Oracle9Platform extends Oracle8Platform {
      */
     @Override
     public void initializeConnectionData(Connection connection) throws SQLException {
+        initializeExtendedStringSize(connection);
         if (this.isConnectionDataInitialized || (connection == null) || (connection.getMetaData() == null)) {
             return;
         }
