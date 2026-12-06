@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -32,6 +32,9 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - CMP3_ROOM.STATUS is numeric to match the ORDINAL Room.status enum,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026: Doug Clarke
+//       - #3038: tables for detach() followed by merge() with orphanRemoval
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.testing.models.jpa.advanced;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -137,6 +140,9 @@ public class AdvancedTableCreator extends TogglingFastTableCreator {
         addTableDefinition(buildMaterialReignisTable());
         addTableDefinition(buildEntityFloatTable());
         addTableDefinition(buildSIMPLE_EMPLOYEETable());
+        addTableDefinition(buildDETACH_CUSTOMERTable());
+        addTableDefinition(buildDETACH_ORDERTable());
+        addTableDefinition(buildDETACH_CUSTOMER_NOTETable());
     }
 
     public TableDefinition buildADDRESSTable() {
@@ -3754,6 +3760,32 @@ public class AdvancedTableCreator extends TogglingFastTableCreator {
         fieldSALARY.setShouldAllowNull(true);
         table.addField(fieldSALARY);
 
+        return table;
+    }
+
+    public static TableDefinition buildDETACH_CUSTOMERTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("DETACH_CUSTOMER");
+        table.addField(createNumericPk("ID"));
+        table.addField(createStringColumn("NAME"));
+        return table;
+    }
+
+    public static TableDefinition buildDETACH_ORDERTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("DETACH_ORDER");
+        table.addField(createNumericPk("ID"));
+        table.addField(createStringColumn("DESCRIPTION"));
+        table.addField(createNumericFk("CUSTOMER_ID", 15, "DETACH_CUSTOMER.ID", true));
+        return table;
+    }
+
+    public static TableDefinition buildDETACH_CUSTOMER_NOTETable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("DETACH_CUSTOMER_NOTE");
+        table.addField(createNumericPk("ID"));
+        table.addField(createStringColumn("NOTE_TEXT"));
+        table.addField(createNumericFk("CUSTOMER_ID", 15, "DETACH_CUSTOMER.ID", true));
         return table;
     }
 
