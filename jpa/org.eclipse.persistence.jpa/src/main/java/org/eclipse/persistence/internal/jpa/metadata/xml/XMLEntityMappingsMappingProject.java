@@ -3100,6 +3100,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
     protected ClassDescriptor buildPrimaryKeyJoinColumnDescriptor() {
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(PrimaryKeyJoinColumnMetadata.class);
+        descriptor.addMapping(getForeignKeyMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());

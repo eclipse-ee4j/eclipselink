@@ -67,7 +67,7 @@ import java.util.Map;
 
 import org.eclipse.persistence.annotations.Cache;
 import org.eclipse.persistence.exceptions.ValidationException;
-import org.eclipse.persistence.internal.jpa.metadata.queries.NativeQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.MethodQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
@@ -460,7 +460,7 @@ public class EmbeddableAccessor extends ClassAccessor {
      */
     @Override
     protected void processMappedSuperclassMetadata(MappedSuperclassAccessor mappedSuperclass) {
-        NativeQueryMetadata.process(mappedSuperclass.getJavaClass(), mappedSuperclass);
+        MethodQueryMetadata.process(mappedSuperclass.getJavaClass(), mappedSuperclass);
 
         // Process the attribute override metadata.
         mappedSuperclass.processAttributeOverrides();

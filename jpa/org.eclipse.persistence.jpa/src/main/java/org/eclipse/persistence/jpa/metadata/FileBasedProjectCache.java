@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2012, 2024 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -33,6 +33,9 @@ import org.eclipse.persistence.sessions.Project;
  */
 public class FileBasedProjectCache implements ProjectCache {
 
+    /** Bump when a cached project would bypass required metadata processing. */
+    private static final int METADATA_VERSION = 1;
+
     /**
      * Default constructor.
      */
@@ -52,7 +55,10 @@ public class FileBasedProjectCache implements ProjectCache {
                 java.io.FileInputStream fis = new java.io.FileInputStream(file);
                 in = new java.io.ObjectInputStream(fis);
                 in.setObjectInputFilter(new FileBasedProjectCacheFilter());
-                project = (Project)in.readObject();
+                // Unversioned files start with an object, so read() returns -1.
+                if (in.read() == METADATA_VERSION) {
+                    project = (Project)in.readObject();
+                }
             } catch (Exception e) {
               //need exception differentiation,logging and warnings
               //the project not being cached should be different than an exception from reading the stream
@@ -84,6 +90,7 @@ public class FileBasedProjectCache implements ProjectCache {
                 file.createNewFile();
                 fos = new FileOutputStream(file);
                 out = new ObjectOutputStream(fos);
+                out.write(METADATA_VERSION);
                 out.writeObject(project);
             } catch (Exception e) {
                 //the session is still usable, just not cachable so log a warning

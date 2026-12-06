@@ -23,6 +23,8 @@
 //       - 518155: [jpa22] add support for repeatable annotations
 package org.eclipse.persistence.internal.jpa.metadata;
 
+import java.util.Set;
+
 /**
  * INTERNAL:
  * Common metadata processing constants. Of particular interest are JPA
@@ -44,6 +46,12 @@ public final class MetadataConstants {
     /** Jakarta Annotations */
     public static final String JAKARTA_NONNULL = "jakarta.annotation.Nonnull";
     public static final String JAKARTA_NONNULL_DESCRIPTOR = "Ljakarta/annotation/Nonnull;";
+
+    /** Optional Jakarta Data query and repository annotations. */
+    public static final String DATA_QUERY = "jakarta.data.repository.Query";
+    public static final String DATA_QUERY_DESCRIPTOR = "Ljakarta/data/repository/Query;";
+    public static final String DATA_REPOSITORY = "jakarta.data.repository.Repository";
+    public static final String DATA_REPOSITORY_DESCRIPTOR = "Ljakarta/data/repository/Repository;";
 
     /** JPA Annotations */
     public static final String JPA_ACCESS = "jakarta.persistence.Access";
@@ -107,8 +115,14 @@ public final class MetadataConstants {
     public static final String JPA_NAMED_NATIVE_QUERIES = "jakarta.persistence.NamedNativeQueries";
     public static final String JPA_NAMED_NATIVE_STATEMENT = "jakarta.persistence.NamedNativeStatement";
     public static final String JPA_NAMED_NATIVE_STATEMENTS = "jakarta.persistence.NamedNativeStatements";
+    public static final String JPA_JAKARTA_QUERY = "jakarta.persistence.query.JakartaQuery";
+    public static final String JPA_JAKARTA_STATEMENT = "jakarta.persistence.query.JakartaStatement";
+    public static final String JPA_NATIVE_STATEMENT = "jakarta.persistence.query.NativeStatement";
+    public static final String JPA_STATEMENT_OPTIONS = "jakarta.persistence.query.StatementOptions";
     public static final String JPA_NATIVE_QUERY = "jakarta.persistence.query.NativeQuery";
     public static final String JPA_QUERY_OPTIONS = "jakarta.persistence.query.QueryOptions";
+    public static final Set<String> METHOD_QUERY_DECLARATIONS = Set.of(JPA_JAKARTA_QUERY, JPA_JAKARTA_STATEMENT,
+            JPA_NATIVE_QUERY, JPA_NATIVE_STATEMENT, DATA_QUERY);
     public static final String JPA_NAMED_STATEMENT = "jakarta.persistence.NamedStatement";
     public static final String JPA_NAMED_STATEMENTS = "jakarta.persistence.NamedStatements";
     public static final String JPA_NAMED_QUERY = "jakarta.persistence.NamedQuery";

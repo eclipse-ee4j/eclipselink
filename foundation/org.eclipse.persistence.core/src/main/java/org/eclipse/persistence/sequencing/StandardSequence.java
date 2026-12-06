@@ -29,6 +29,8 @@ import java.util.Vector;
  * </p>
  */
 public abstract class StandardSequence extends Sequence {
+    private static final long serialVersionUID = -8678567190752835150L;
+
     protected StandardSequence() {
         super();
     }
@@ -106,7 +108,7 @@ public abstract class StandardSequence extends Sequence {
 
         // Check for incorrect values return to validate that the sequence is setup correctly.
         // PRS 36451 intvalue would wrap
-        if (nextSequence < -1L) {
+        if (nextSequence < minimumCounterValue()) {
             throw ValidationException.sequenceSetupIncorrectly(seqName);
         }
 
@@ -130,7 +132,7 @@ public abstract class StandardSequence extends Sequence {
 
         // Check for incorrect values return to validate that the sequence is setup correctly.
         // PRS 36451 intvalue would wrap
-        if (nextSequence < -1L) {
+        if (nextSequence < minimumCounterValue()) {
             throw ValidationException.sequenceSetupIncorrectly(seqName);
         }
 
@@ -139,6 +141,11 @@ public abstract class StandardSequence extends Sequence {
             nextSequence = nextSequence + 1L;
         }
         return sequencesForName;
+    }
+
+    /** Lowest valid counter before allocating a block. */
+    protected long minimumCounterValue() {
+        return -1L;
     }
 
     @Override

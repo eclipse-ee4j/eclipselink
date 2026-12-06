@@ -58,7 +58,6 @@ import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -137,10 +136,19 @@ public class TestEntityAgentProjectCache {
 
     @Test
     public void incompatibleSerializedProjectIsRebuiltWithoutManualDeletion() throws Exception {
+        verifyRebuildFromObjectStream("A non-Project stream");
+    }
+
+    @Test
+    public void unversionedProjectIsRebuiltWithoutManualDeletion() throws Exception {
+        verifyRebuildFromObjectStream(new Project());
+    }
+
+    private static void verifyRebuildFromObjectStream(Object contents) throws Exception {
         Path incompatible = Files.createTempFile("entityagent-incompatible-cache-", ".bin");
         try {
             try (ObjectOutputStream output = new ObjectOutputStream(Files.newOutputStream(incompatible))) {
-                output.writeObject("A non-Project stream must be rejected by the configured input filter");
+                output.writeObject(contents);
             }
             verifyRebuildFromCache(incompatible);
         } finally {
@@ -157,8 +165,11 @@ public class TestEntityAgentProjectCache {
                 verifyCallbacks(factory);
                 assertEquals(0, cache.hits);
                 assertEquals(1, cache.stores);
-                assertNotNull(new FileBasedProjectCache().retrieveProject(unit.cacheProperties(),
-                        TestEntityAgentProjectCache.class.getClassLoader(), server(factory).getSessionLog()));
+            }
+            RecordingCache refreshed = new RecordingCache();
+            try (EntityManagerFactory factory = unit.factory(refreshed, false)) {
+                verifyCacheWasUsed(factory, refreshed);
+                verifyCallbacks(factory);
             }
         }
     }

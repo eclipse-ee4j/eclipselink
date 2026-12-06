@@ -496,7 +496,9 @@ public class EntityListener<T> extends DescriptorEventAdapter {
      */
     @Override
     public void postUpdate(DescriptorEvent event) {
-        invokeMethod(POST_UPDATE, event);
+        if (!event.isInverseRelationshipUpdate()) {
+            invokeMethod(POST_UPDATE, event);
+        }
     }
 
     /**
@@ -520,7 +522,9 @@ public class EntityListener<T> extends DescriptorEventAdapter {
      */
     @Override
     public void preUpdateWithChanges(DescriptorEvent event) {
-        invokeMethod(PRE_UPDATE_WITH_CHANGES, event);
+        if (!event.isInverseRelationshipUpdate()) {
+            invokeMethod(PRE_UPDATE_WITH_CHANGES, event);
+        }
     }
 
     /**

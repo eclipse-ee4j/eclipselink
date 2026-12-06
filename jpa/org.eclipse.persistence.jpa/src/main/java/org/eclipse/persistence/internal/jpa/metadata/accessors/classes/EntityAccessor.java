@@ -150,6 +150,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataA
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.columns.DiscriminatorColumnMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyJoinColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.converters.ConvertMetadata;
@@ -1162,20 +1163,14 @@ public class EntityAccessor extends MappedSuperclassAccessor {
                 }
 
                 // Set the primary key foreign key metadata if one is specified.
-                if (primaryKeyJoinColumns.hasAttribute("foreignKey")) {
+                if (m_primaryKeyForeignKey == null && primaryKeyJoinColumns.hasAttribute("foreignKey")) {
                     setPrimaryKeyForeignKey(new PrimaryKeyForeignKeyMetadata(primaryKeyJoinColumns.getAttributeAnnotation("foreignKey"), this));
                 }
             }
 
             // Process the single primary key join column second.
             if (isAnnotationPresent(JPA_PRIMARY_KEY_JOIN_COLUMN)) {
-                PrimaryKeyJoinColumnMetadata primaryKeyJoinColumn = new PrimaryKeyJoinColumnMetadata(getAnnotation(JPA_PRIMARY_KEY_JOIN_COLUMN), this);
-                m_primaryKeyJoinColumns.add(primaryKeyJoinColumn);
-
-                // Set the primary key foreign key metadata if specified.
-                if (primaryKeyJoinColumn.hasForeignKey()) {
-                    setPrimaryKeyForeignKey(new PrimaryKeyForeignKeyMetadata(primaryKeyJoinColumn.getForeignKey()));
-                }
+                m_primaryKeyJoinColumns.add(new PrimaryKeyJoinColumnMetadata(getAnnotation(JPA_PRIMARY_KEY_JOIN_COLUMN), this));
             }
         }
 
@@ -1183,8 +1178,12 @@ public class EntityAccessor extends MappedSuperclassAccessor {
         addMultipleTableKeyFields(m_primaryKeyJoinColumns, getDescriptor().getPrimaryTable(), MetadataLogger.INHERITANCE_PK_COLUMN, MetadataLogger.INHERITANCE_FK_COLUMN);
 
         // Process the primary key foreign key.
-        if (m_primaryKeyForeignKey != null) {
-            m_primaryKeyForeignKey.process(getDescriptor().getPrimaryTable());
+        ForeignKeyMetadata foreignKey = m_primaryKeyForeignKey;
+        if (foreignKey == null && m_primaryKeyJoinColumns.size() == 1) {
+            foreignKey = m_primaryKeyJoinColumns.get(0).getForeignKey();
+        }
+        if (foreignKey != null) {
+            getDescriptor().getPrimaryTable().setPrimaryKeyForeignKey(foreignKey.toForeignKeyConstraint());
         }
     }
 

@@ -1442,6 +1442,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 UnidirectionalOneToManyMapping mappingClone = (UnidirectionalOneToManyMapping) mapping;
                 mappingClone.setSourceKeyFields(overrideMapping.getSourceKeyFields());
                 mappingClone.setTargetForeignKeyFields(overrideMapping.getTargetForeignKeyFields());
+                mappingClone.setForeignKeyConstraint(overrideMapping.getForeignKeyConstraint());
             }
 
             // Else, silently ignored for now. These override mappings are set

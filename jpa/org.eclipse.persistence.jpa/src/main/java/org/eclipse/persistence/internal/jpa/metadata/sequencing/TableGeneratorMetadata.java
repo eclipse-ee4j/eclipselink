@@ -246,11 +246,11 @@ public class TableGeneratorMetadata extends TableMetadata {
         // Process the allocation size
         sequence.setPreallocationSize(m_allocationSize == null ? Integer.valueOf(50) : m_allocationSize);
 
-        // Process the initial value
-        sequence.setInitialValue(m_initialValue == null ? Integer.valueOf(0) :  m_initialValue);
+        sequence.setInitialCounterValue(m_initialValue == null ? 0 : m_initialValue);
 
         // Get the database table from the table generator.
         sequence.setTable(getDatabaseTable());
+        sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
         // If the table has a qualifer, make sure to set it on the sequence.
         //sequence.setQualifier(getDatabaseTable().getTableQualifier());

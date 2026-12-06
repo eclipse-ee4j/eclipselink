@@ -14,8 +14,12 @@
 //     Tomas Kraus - Initial API and implementation
 package org.eclipse.persistence.internal.descriptors;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 
 import java.util.Collection;
 import java.util.Iterator;
@@ -24,6 +28,29 @@ import java.util.Iterator;
  * <p><b>Purpose</b>: Define any useful static methods to manipulate with descriptors content.</p>
  */
 public class DescriptorHelper {
+
+    private enum MappingProperty { INVERSE_RELATIONSHIP }
+
+    /** Retain JPA ownership separately from native mapping writability and JPA-RS link metadata. */
+    public static void markInverseRelationship(ForeignReferenceMapping mapping) {
+        mapping.setProperty(MappingProperty.INVERSE_RELATIONSHIP, Boolean.TRUE);
+    }
+
+    /** Whether all changed entity data consists of associations owned by another entity. */
+    public static boolean changesOnlyInverseRelationships(ObjectChangeSet changeSet, ClassDescriptor descriptor) {
+        if (changeSet.isNew() || changeSet.hasVersionChange() || changeSet.hasCmpPolicyForcedUpdate()) {
+            return false;
+        }
+        var changes = changeSet.getChanges();
+        return !changes.isEmpty() && changes.stream().allMatch(change -> {
+            DatabaseMapping mapping = descriptor.getMappingForAttributeName(change.getAttribute());
+            if (mapping != null && change instanceof AggregateChangeRecord aggregate && aggregate.getChangedObject() instanceof ObjectChangeSet nested) {
+                ClassDescriptor nestedDescriptor = nested.getDescriptor() != null ? nested.getDescriptor() : mapping.getReferenceDescriptor();
+                return nestedDescriptor != null && changesOnlyInverseRelationships(nested, nestedDescriptor);
+            }
+            return mapping instanceof ForeignReferenceMapping && Boolean.TRUE.equals(mapping.getProperty(MappingProperty.INVERSE_RELATIONSHIP));
+        });
+    }
 
     /**
      * This class is just an envelope for static methods so no instances are allowed.

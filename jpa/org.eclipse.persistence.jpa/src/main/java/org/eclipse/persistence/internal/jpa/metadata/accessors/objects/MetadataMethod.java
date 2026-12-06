@@ -30,6 +30,7 @@ package org.eclipse.persistence.internal.jpa.metadata.accessors.objects;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -56,6 +57,8 @@ import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JP
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_PRE_REMOVE;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_PRE_UPDATE;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_QUERY_OPTIONS;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_STATEMENT_OPTIONS;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.METHOD_QUERY_DECLARATIONS;
 
 /**
  * INTERNAL:
@@ -65,8 +68,7 @@ import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JP
  * @since TopLink 10.1.3/EJB 3.0 Preview
  */
 public class MetadataMethod extends MetadataAnnotatedElement {
-    private static final Set<String> NATIVE_QUERY_ANNOTATIONS = Set.of(JPA_NATIVE_QUERY, JPA_QUERY_OPTIONS,
-            JPA_ENTITY_RESULT, JPA_ENTITY_RESULTS, JPA_CONSTRUCTOR_RESULT, JPA_CONSTRUCTOR_RESULTS,
+    private static final Set<String> NATIVE_RESULT_ANNOTATIONS = Set.of(JPA_ENTITY_RESULT, JPA_ENTITY_RESULTS, JPA_CONSTRUCTOR_RESULT, JPA_CONSTRUCTOR_RESULTS,
             JPA_COLUMN_RESULT, JPA_COLUMN_RESULTS);
 
     /** Class that the method is defined in. */
@@ -104,13 +106,17 @@ public class MetadataMethod extends MetadataAnnotatedElement {
     }
 
     @Override
-    protected int getDeclaredAnnotationsCount(ClassAccessor classAccessor) {
-        int count = super.getDeclaredAnnotationsCount(classAccessor);
-        if (count > 0 && getAnnotations().containsKey(JPA_NATIVE_QUERY)) {
-            // A query declaration is not an attribute mapping. Keep genuine mapping annotations.
-            count -= (int) getAnnotations().keySet().stream().filter(NATIVE_QUERY_ANNOTATIONS::contains).count();
+    protected boolean isMappingAnnotation(String annotation) {
+        if (METHOD_QUERY_DECLARATIONS.contains(annotation)) {
+            return false;
         }
-        return count;
+        if (JPA_QUERY_OPTIONS.equals(annotation) || JPA_STATEMENT_OPTIONS.equals(annotation)) {
+            return Collections.disjoint(getAnnotations().keySet(), METHOD_QUERY_DECLARATIONS);
+        }
+        if (NATIVE_RESULT_ANNOTATIONS.contains(annotation) && getAnnotations().containsKey(JPA_NATIVE_QUERY)) {
+            return false;
+        }
+        return super.isMappingAnnotation(annotation);
     }
 
     /** INTERNAL: Return the generic return signature independently of method parameters. */

@@ -69,6 +69,7 @@ import org.eclipse.persistence.mappings.OneToManyMapping;
 import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.mappings.RelationTableMechanism;
 import org.eclipse.persistence.mappings.TransformationMapping;
+import org.eclipse.persistence.mappings.UnidirectionalOneToManyMapping;
 import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
 import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
@@ -784,7 +785,12 @@ public class DefaultTableGenerator {
         if (mapping.getDescriptor().hasTablePerClassPolicy()) {
             return;
         }
-        addForeignMappingFkConstraint(mapping.getTargetForeignKeysToSourceKeys(), mapping.isCascadeOnDeleteSetOnDatabase());
+        if (mapping instanceof UnidirectionalOneToManyMapping unidirectional && unidirectional.getForeignKeyConstraint() != null) {
+            addJoinColumnsFkConstraint(mapping.getTargetForeignKeyFields(), mapping.getSourceKeyFields(),
+                    mapping.isCascadeOnDeleteSetOnDatabase(), unidirectional.getForeignKeyConstraint());
+        } else {
+            addForeignMappingFkConstraint(mapping.getTargetForeignKeysToSourceKeys(), mapping.isCascadeOnDeleteSetOnDatabase());
+        }
         if (mapping.getListOrderField() != null) {
             FieldDefinition fieldDef = getFieldDefFromDBField(mapping.getListOrderField());
             TableDefinition table = getTableDefFromDBTable(mapping.getListOrderField().getTable());
@@ -839,7 +845,18 @@ public class DefaultTableGenerator {
 
             // Add the foreign key constraints that were set on the table.
             if (databaseTable.hasForeignKeyConstraints()) {
-                tableDefinition.setUserDefinedForeignKeyConstraints(databaseTable.getForeignKeyConstraints());
+                Map<String, ForeignKeyConstraint> constraints = databaseTable.getForeignKeyConstraints();
+                ForeignKeyConstraint inheritanceKey = databaseTable.getPrimaryKeyForeignKey();
+                if (inheritanceKey == null) {
+                    tableDefinition.setUserDefinedForeignKeyConstraints(constraints);
+                } else {
+                    // The inheritance declaration is resolved separately against its join columns.
+                    Map<String, ForeignKeyConstraint> tableConstraints = new LinkedHashMap<>(constraints);
+                    tableConstraints.values().remove(inheritanceKey);
+                    if (!tableConstraints.isEmpty()) {
+                        tableDefinition.setUserDefinedForeignKeyConstraints(tableConstraints);
+                    }
+                }
             }
 
             tableMap.put(databaseTable.getName(), tableDefinition);
@@ -994,12 +1011,23 @@ public class DefaultTableGenerator {
                     pkFields.add(field.getKey());
                     fkFields.add(field.getValue());
                 }
-                addJoinColumnsFkConstraint(fkFields, pkFields, descriptor.isCascadeOnDeleteSetOnDatabaseOnSecondaryTables());
+                boolean cascade = descriptor.isCascadeOnDeleteSetOnDatabaseOnSecondaryTables();
+                ForeignKeyConstraint declaration = databaseTable.getPrimaryKeyForeignKey();
+                if (declaration == null) {
+                    addJoinColumnsFkConstraint(fkFields, pkFields, cascade);
+                } else {
+                    addJoinColumnsFkConstraint(fkFields, pkFields, cascade, declaration);
+                }
             }
         }
     }
 
     protected void addJoinColumnsFkConstraint(List<DatabaseField> fkFields, List<DatabaseField> targetFields, boolean cascadeOnDelete) {
+        addJoinColumnsFkConstraint(fkFields, targetFields, cascadeOnDelete, null);
+    }
+
+    private void addJoinColumnsFkConstraint(List<DatabaseField> fkFields, List<DatabaseField> targetFields,
+            boolean cascadeOnDelete, ForeignKeyConstraint declaration) {
         assert fkFields.size() == targetFields.size();
 
         if (fkFields.isEmpty()) {
@@ -1049,7 +1077,11 @@ public class DefaultTableGenerator {
         DatabaseTable targetTable = targetField.getTable();
         TableDefinition targetTableDef = getTableDefFromDBTable(targetTable);
 
-        addForeignKeyConstraint(sourceTableDef, targetTableDef, fkFieldNames, targetFieldNames, cascadeOnDelete);
+        if (declaration == null) {
+            addForeignKeyConstraint(sourceTableDef, targetTableDef, fkFieldNames, targetFieldNames, cascadeOnDelete);
+        } else {
+            addForeignKeyConstraint(sourceTableDef, targetTableDef, fkFieldNames, targetFieldNames, cascadeOnDelete, declaration);
+        }
     }
 
     /**
@@ -1057,9 +1089,12 @@ public class DefaultTableGenerator {
      */
     protected void addForeignKeyConstraint(TableDefinition sourceTableDef, TableDefinition targetTableDef,
         List<String> fkFields, List<String> targetFields, boolean cascadeOnDelete) {
+        addForeignKeyConstraint(sourceTableDef, targetTableDef, fkFields, targetFields, cascadeOnDelete, null);
+    }
 
-        // Only generate FK constraints if instructed to
-        if (! this.generateFKConstraints){
+    private void addForeignKeyConstraint(TableDefinition sourceTableDef, TableDefinition targetTableDef,
+            List<String> fkFields, List<String> targetFields, boolean cascadeOnDelete, ForeignKeyConstraint declaration) {
+        if (!generateFKConstraints || (declaration != null && declaration.disableForeignKey())) {
             return;
         }
         assert !fkFields.isEmpty() && fkFields.size() == targetFields.size();
@@ -1146,7 +1181,22 @@ public class DefaultTableGenerator {
         ForeignKeyConstraint constraint = sourceTableDef.buildForeignKeyConstraint(fkFieldNames, targetFieldNames,
             targetTableDef, this.databasePlatform);
         constraint.setShouldCascadeOnDelete(cascadeOnDelete);
-        sourceTableDef.addForeignKeyConstraint(constraint);
+        if (declaration != null) {
+            if (declaration.getName() != null && !declaration.getName().isEmpty()) {
+                constraint.setName(declaration.getName());
+            }
+            constraint.setOptions(declaration.getOptions());
+            if (declaration.getForeignKeyDefinition() != null && !declaration.getForeignKeyDefinition().isEmpty()) {
+                constraint.setForeignKeyDefinition(declaration.getForeignKeyDefinition());
+            }
+            if (sourceTableDef.getForeignKeyMap() == sourceTableDef.getTable().getForeignKeyConstraints()) {
+                // The table definition initially shares explicit constraints with the descriptor.
+                sourceTableDef.setForeignKeyMap(new LinkedHashMap<>(sourceTableDef.getForeignKeyMap()));
+            }
+            sourceTableDef.getForeignKeyMap().putIfAbsent(constraint.getName(), constraint);
+        } else {
+            sourceTableDef.addForeignKeyConstraint(constraint);
+        }
     }
 
     protected void addUniqueKeyConstraints(TableDefinition sourceTableDef, Map<String, List<List<String>>> uniqueConstraintsMap) {

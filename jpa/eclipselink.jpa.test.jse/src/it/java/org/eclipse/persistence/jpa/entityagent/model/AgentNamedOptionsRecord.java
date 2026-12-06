@@ -58,4 +58,8 @@ public class AgentNamedOptionsRecord {
 
     public AgentNamedOptionsRecord() {
     }
+
+    public void setName(String name) {
+        this.name = name;
+    }
 }

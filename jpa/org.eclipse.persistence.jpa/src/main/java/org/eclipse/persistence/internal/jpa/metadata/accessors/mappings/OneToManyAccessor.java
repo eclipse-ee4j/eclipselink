@@ -56,6 +56,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAcce
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotatedElement;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.columns.AssociationOverrideMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.JoinColumnMetadata;
 import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -171,7 +172,7 @@ public class OneToManyAccessor extends CollectionAccessor {
             // Create an override mapping and process the join columns to it.
             UnidirectionalOneToManyMapping overrideMapping = new UnidirectionalOneToManyMapping();
             overrideMapping.setAttributeName(getAttributeName());
-            processUnidirectionalOneToManyTargetForeignKeyRelationship(overrideMapping, associationOverride.getJoinColumns(), owningDescriptor);
+            processUnidirectionalOneToManyTargetForeignKeyRelationship(overrideMapping, associationOverride.getJoinColumns(), associationOverride.getForeignKey(), owningDescriptor);
 
             // The override mapping will have the correct source, sourceRelation,
             // target and targetRelation keys. Along with the correct relation table.
@@ -285,6 +286,18 @@ public class OneToManyAccessor extends CollectionAccessor {
      * exception will be thrown).
      */
     protected void processUnidirectionalOneToManyTargetForeignKeyRelationship(UnidirectionalOneToManyMapping mapping, List<JoinColumnMetadata> joinColumns, MetadataDescriptor owningDescriptor) {
+        processUnidirectionalOneToManyTargetForeignKeyRelationship(mapping, joinColumns, getForeignKey(getForeignKey(), owningDescriptor), owningDescriptor);
+    }
+
+    private void processUnidirectionalOneToManyTargetForeignKeyRelationship(UnidirectionalOneToManyMapping mapping, List<JoinColumnMetadata> joinColumns,
+            ForeignKeyMetadata foreignKey, MetadataDescriptor owningDescriptor) {
+        if (foreignKey == null && joinColumns.size() == 1) {
+            foreignKey = joinColumns.get(0).getForeignKey();
+        }
+        if (foreignKey != null) {
+            mapping.setForeignKeyConstraint(foreignKey.toForeignKeyConstraint());
+        }
+
         // If the fk field (name) is not specified, it defaults to the
         // concatenation of the following: the name of the referencing
         // relationship property or field of the referencing entity; "_";

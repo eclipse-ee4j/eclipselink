@@ -76,6 +76,7 @@ import org.eclipse.persistence.annotations.Noncacheable;
 import org.eclipse.persistence.annotations.PrivateOwned;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
+import org.eclipse.persistence.internal.descriptors.DescriptorHelper;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
@@ -824,6 +825,9 @@ public abstract class RelationshipAccessor extends MappingAccessor {
         // Set the mapping, this must be done first.
         setMapping(mapping);
 
+        if (hasMappedBy()) {
+            DescriptorHelper.markInverseRelationship(mapping);
+        }
         mapping.setIsLazy(isLazy());
         mapping.setAttributeName(getAttributeName());
         mapping.setReferenceClassName(getReferenceClassName());

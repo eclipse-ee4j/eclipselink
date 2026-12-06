@@ -28,6 +28,7 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 import org.eclipse.persistence.sessions.DataRecord;
 
+import java.io.Serial;
 import java.util.EventObject;
 
 /**
@@ -43,6 +44,10 @@ import java.util.EventObject;
  * @see DescriptorEventListener
  */
 public class DescriptorEvent extends EventObject implements CoreDescriptorEvent {
+    @Serial
+    private static final long serialVersionUID = -8618271690402282053L;
+
+    private boolean inverseRelationshipUpdate;
 
     /**
      * The code of the descriptor event being raised.
@@ -113,6 +118,21 @@ public class DescriptorEvent extends EventObject implements CoreDescriptorEvent 
         this.eventCode = eventCode;
         this.session = query.getSession();
         this.descriptor = query.getDescriptor();
+    }
+
+    /**
+     * INTERNAL: An inverse-only relationship change still produces native descriptor events.
+     */
+    public DescriptorEvent(int eventCode, ObjectLevelModifyQuery query, boolean inverseRelationshipUpdate) {
+        this(eventCode, query);
+        this.inverseRelationshipUpdate = inverseRelationshipUpdate;
+    }
+
+    /**
+     * INTERNAL: True when this update changes only relationships owned by other entities.
+     */
+    public boolean isInverseRelationshipUpdate() {
+        return inverseRelationshipUpdate;
     }
 
     /**
