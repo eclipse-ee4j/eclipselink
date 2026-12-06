@@ -25,6 +25,9 @@
 //       - 530680: embedded element collection within an entity of protected isolation does not merged changes into clones correctly
 //     03/14/2018-2.7 Will Dazey
 //       - 500753: Synchronize initialization of InsertQuery
+//     12/06/2026: Doug Clarke
+//       - #2856: map key is part of the identity of an element held in a map
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -1270,6 +1273,22 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         if (referenceDescriptor.getEventManager().hasAnyEventListeners()) {
             referenceDescriptor.getEventManager().executeEvent(new DescriptorEvent(eventCode, query));
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key that identifies an element when the previous and current collections
+     * are compared. The row of an element held in a map is identified by its map key as well
+     * as by its own fields, so entries under different map keys with equal element values
+     * are different rows (#2856).
+     */
+    @Override
+    protected Object extractElementIdentity(Object element, Map mapKeyFields, AbstractSession session) {
+        Object primaryKey = super.extractElementIdentity(element, mapKeyFields, session);
+        if (mapKeyFields == null || mapKeyFields.isEmpty()) {
+            return primaryKey;
+        }
+        return new CacheId(new Object[] {primaryKey, mapKeyFields});
     }
 
     /**

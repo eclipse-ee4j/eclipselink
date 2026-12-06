@@ -27,6 +27,9 @@
 //       - 376603: Provide for table per tenant support for multitenant applications
 //     08/29/2016 Jody Grassel
 //       - 500441: Eclipselink core has System.getProperty() calls that are not potentially executed under doPriv()
+//     12/06/2026: Doug Clarke
+//       - #2856: compareObjectsAndWrite identifies elements per map entry, through extractElementIdentity
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.annotations.OrderCorrectionType;
@@ -800,24 +803,23 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         Map previousObjectsByKey = new HashMap(cp.sizeFor(previousObjects)); // Read from db or from backup in uow.
         Map currentObjectsByKey = new HashMap(cp.sizeFor(currentObjects)); // Current value of object's attribute (clone in uow).
 
-        Map keysOfCurrentObjects = new IdentityHashMap(cp.sizeFor(currentObjects) + 1);
+        // Current entries in iteration order: {wrappedObject, identity key, map key data}.
+        // Kept per entry rather than per element, as the same element can be held under several map keys.
+        List<Object[]> currentEntries = new ArrayList<>(cp.sizeFor(currentObjects));
 
-        // First index the current objects by their primary key.
+        // First index the current objects by their identity key.
         for (Object currentObjectsIter = cp.iteratorFor(currentObjects);
                  cp.hasNext(currentObjectsIter);) {
-            Object currentObject = cp.next(currentObjectsIter, query.getSession());
-            try {
-                Object primaryKey = getReferenceDescriptor().getObjectBuilder().extractPrimaryKeyFromObject(currentObject, query.getSession());
-                currentObjectsByKey.put(primaryKey, currentObject);
-                keysOfCurrentObjects.put(currentObject, primaryKey);
-            } catch (NullPointerException e) {
+            Object wrappedObject = cp.nextEntry(currentObjectsIter, query.getSession());
+            Object currentObject = cp.unwrapIteratorResult(wrappedObject);
+            if (currentObject == null) {
                 // For CR#2646 quietly discard nulls added to a collection mapping.
-                // This try-catch is essentially a null check on currentObject, for
-                // ideally the customer should check for these themselves.
-                if (currentObject != null) {
-                    throw e;
-                }
+                continue;
             }
+            Map mapKeyFields = cp.getKeyMappingDataForWriteQuery(wrappedObject, query.getSession());
+            Object primaryKey = extractElementIdentity(currentObject, mapKeyFields, query.getSession());
+            currentObjectsByKey.put(primaryKey, currentObject);
+            currentEntries.add(new Object[] {wrappedObject, primaryKey, mapKeyFields});
         }
 
         // Next index the previous objects (read from db or from backup in uow)
@@ -825,9 +827,9 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         for (Object previousObjectsIter = cp.iteratorFor(previousObjects);
                  cp.hasNext(previousObjectsIter);) {
             Object wrappedObject = cp.nextEntry(previousObjectsIter, query.getSession());
-            Map mapKeyFields = containerPolicy.getKeyMappingDataForWriteQuery(wrappedObject, query.getSession());
-            Object previousObject = containerPolicy.unwrapIteratorResult(wrappedObject);
-            Object primaryKey = getReferenceDescriptor().getObjectBuilder().extractPrimaryKeyFromObject(previousObject, query.getSession());
+            Map mapKeyFields = cp.getKeyMappingDataForWriteQuery(wrappedObject, query.getSession());
+            Object previousObject = cp.unwrapIteratorResult(wrappedObject);
+            Object primaryKey = extractElementIdentity(previousObject, mapKeyFields, query.getSession());
             previousObjectsByKey.put(primaryKey, previousObject);
             // Delete must occur first, in case object with same pk is removed and added,
             // (technically should not happen, but same applies to unique constraints)
@@ -837,27 +839,33 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             }
         }
 
-        for (Object currentObjectsIter = cp.iteratorFor(currentObjects);
-                 cp.hasNext(currentObjectsIter);) {
-            Object wrappedObject = cp.nextEntry(currentObjectsIter, query.getSession());
-            Object currentObject = containerPolicy.unwrapIteratorResult(wrappedObject);
-            try {
-                Map mapKeyFields = containerPolicy.getKeyMappingDataForWriteQuery(wrappedObject, query.getSession());
-                Object primaryKey = keysOfCurrentObjects.get(currentObject);
-
-                if (!(previousObjectsByKey.containsKey(primaryKey))) {
-                    objectAddedDuringUpdate(query, currentObject, null, mapKeyFields);
-                    cp.propogatePostUpdate(query, wrappedObject);
-                } else {
-                    objectUnchangedDuringUpdate(query, currentObject, previousObjectsByKey, primaryKey);
-                }
-            } catch (NullPointerException e) {
-                // For CR#2646 skip currentObject if it is null.
-                if (currentObject != null) {
-                    throw e;
-                }
+        for (Object[] currentEntry : currentEntries) {
+            Object wrappedObject = currentEntry[0];
+            Object primaryKey = currentEntry[1];
+            Map mapKeyFields = (Map)currentEntry[2];
+            Object currentObject = cp.unwrapIteratorResult(wrappedObject);
+            if (!(previousObjectsByKey.containsKey(primaryKey))) {
+                objectAddedDuringUpdate(query, currentObject, null, mapKeyFields);
+                cp.propogatePostUpdate(query, wrappedObject);
+            } else {
+                objectUnchangedDuringUpdate(query, currentObject, previousObjectsByKey, primaryKey);
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key that identifies an element of the collection when the previous and
+     * current collections are compared in {@link #compareObjectsAndWrite(WriteObjectQuery)}.
+     * By default this is the primary key of the element. Mappings whose rows are also
+     * identified by the map key (see {@link AggregateCollectionMapping}) add it.
+     *
+     * @param element the collection element, not null
+     * @param mapKeyFields the map key field values of the entry holding the element, or null
+     * @param session the current session
+     */
+    protected Object extractElementIdentity(Object element, Map mapKeyFields, AbstractSession session) {
+        return getReferenceDescriptor().getObjectBuilder().extractPrimaryKeyFromObject(element, session);
     }
 
     /**
