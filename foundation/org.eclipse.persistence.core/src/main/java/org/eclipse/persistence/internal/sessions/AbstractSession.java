@@ -68,6 +68,7 @@ import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.QueryCounter;
 import org.eclipse.persistence.internal.helper.ReadLockManager;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.history.HistoricalSession;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
@@ -1237,6 +1238,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         boolean identityMapLocked = this.shouldCheckWriteLock && getParent().getIdentityMapAccessorInstance().acquireWriteLock();
         boolean rootOfCloneRecursion = false;
         CacheKey cacheKey = getParent().getIdentityMapAccessorInstance().getCacheKeyForObject(cached);
+        Throwable failure = null;
         try{
             Object key = null;
             Object lockValue = null;
@@ -1270,15 +1272,17 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             builder.populateAttributesForClone(cached, cacheKey,  workingClone, refreshCascade, this);
             getIdentityMapAccessorInstance().putInIdentityMap(workingClone, key, lockValue, readTime, descriptor);
             return workingClone;
-        }finally{
+        } catch (RuntimeException | Error exception) {
+            failure = exception;
+            throw exception;
+        } finally {
             if (rootOfCloneRecursion){
                 if (this.objectsLockedForClone == null && cacheKey != null) {
                     cacheKey.releaseReadLock();
                 } else {
-                    for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                        ((CacheKey)iterator.next()).releaseReadLock();
-                    }
+                    RuntimeException releaseFailure = ReadLockReleaser.releaseAll(this.objectsLockedForClone.values());
                     this.objectsLockedForClone = null;
+                    ReadLockReleaser.throwIfFailed(releaseFailure, failure);
                 }
                 executeDeferredEvents();
             }

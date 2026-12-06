@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -20,6 +20,7 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -29,7 +30,6 @@ import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.sessions.DataRecord;
 
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
@@ -326,6 +326,7 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                 rootOfCloneRecursion = true;
             }
         }
+        Throwable failure = null;
         try {
             // bug:6167576   Must acquire the lock before cloning.
             workingClone = builder.instantiateWorkingCopyClone(objectFromCache, session);
@@ -347,6 +348,9 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
             if (concreteDescriptor.hasFetchGroupManager()) {
                 concreteDescriptor.getFetchGroupManager().copyFetchGroupInto(objectFromCache, workingClone, session);
             }
+        } catch (RuntimeException | Error exception) {
+            failure = exception;
+            throw exception;
         } finally {
             // If the entire cache was locked, release the cache lock,
             // otherwise either release the cache-key for a simple lock,
@@ -358,10 +362,9 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                     if (this.objectsLockedForClone == null) {
                         cacheKey.releaseReadLock();
                     } else {
-                        for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                            ((CacheKey)iterator.next()).releaseReadLock();
-                        }
+                        RuntimeException releaseFailure = ReadLockReleaser.releaseAll(this.objectsLockedForClone.values());
                         this.objectsLockedForClone = null;
+                        ReadLockReleaser.throwIfFailed(releaseFailure, failure);
                     }
                     session.executeDeferredEvents();
                 }

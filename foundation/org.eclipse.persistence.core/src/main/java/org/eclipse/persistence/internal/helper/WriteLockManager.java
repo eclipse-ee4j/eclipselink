@@ -155,16 +155,15 @@ public class WriteLockManager {
         IdentityHashMap refreshedObjects = new IdentityHashMap();
 
         CacheKey lastCacheKeyWeNeededToWaitToAcquire = null;
+        Throwable failure = null;
 
         try {
             // if the descriptor has indirection for all mappings then wait as there will be no deadlock risks
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
-                for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
-                    ((CacheKey)lockedList.next()).releaseReadLock();
-                    lockedList.remove();
-                }
+                // Never retry with a lock that could not be released: it might still hold a reader.
+                ReadLockReleaser.throwIfFailed(ReadLockReleaser.releaseAll(lockedObjects.values()), null);
 
                 // of the concurrency manager that we use for creating the massive log dump
                 // to indicate that the current thread is now stuck trying to acquire some arbitrary
@@ -203,16 +202,18 @@ public class WriteLockManager {
             }
             successful = true;//successfully acquired all locks
         } catch (InterruptedException exception) {
-            throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
+            ConcurrencyException maxTriesExceeded = ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
+            failure = maxTriesExceeded;
+            throw maxTriesExceeded;
+        } catch (RuntimeException | Error exception) {
+            failure = exception;
+            throw exception;
         } finally {
             if (lastCacheKeyWeNeededToWaitToAcquire != null) {
                 lastCacheKeyWeNeededToWaitToAcquire.removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
             }
             if (!successful) {//did not acquire locks but we are exiting
-                for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
-                    ((CacheKey)lockedList.next()).releaseReadLock();
-                    lockedList.remove();
-                }
+                ReadLockReleaser.throwIfFailed(ReadLockReleaser.releaseAll(lockedObjects.values()), failure);
             }
         }
         return lockedObjects;

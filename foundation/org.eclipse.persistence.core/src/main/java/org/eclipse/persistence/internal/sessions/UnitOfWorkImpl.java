@@ -70,6 +70,7 @@ import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
 import org.eclipse.persistence.internal.helper.IdentityWeakHashMap;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
@@ -1253,6 +1254,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 rootOfCloneRecursion = true;
             }
         }
+        Throwable failure = null;
         try {
             if (isConsideredInvalid(original, parentCacheKey, descriptor) && unitOfWorkCacheKey.getObject() != null) {
                 original = unitOfWorkCacheKey.getObject();
@@ -1289,6 +1291,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             if (graphSelection == null && concreteDescriptor.hasFetchGroupManager()) {
                 concreteDescriptor.getFetchGroupManager().copyFetchGroupInto(original, workingClone, this);
             }
+        } catch (RuntimeException | Error exception) {
+            failure = exception;
+            throw exception;
         } finally {
             // If the entire cache was locked, release the cache lock,
             // otherwise either release the cache-key for a simple lock,
@@ -1300,10 +1305,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                     if (this.objectsLockedForClone == null) {
                         parentCacheKey.releaseReadLock();
                     } else {
-                        for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                            ((CacheKey)iterator.next()).releaseReadLock();
-                        }
+                        RuntimeException releaseFailure = ReadLockReleaser.releaseAll(this.objectsLockedForClone.values());
                         this.objectsLockedForClone = null;
+                        ReadLockReleaser.throwIfFailed(releaseFailure, failure);
                     }
                     executeDeferredEvents();
                 }
