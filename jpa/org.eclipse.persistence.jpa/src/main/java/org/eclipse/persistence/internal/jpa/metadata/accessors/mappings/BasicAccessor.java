@@ -362,6 +362,7 @@ public class BasicAccessor extends DirectAccessor {
         }
 
         // Initialize single objects.
+        initXMLObject(m_cacheIndex, accessibleObject);
         initXMLObject(m_generatedValue, accessibleObject);
         initXMLObject(m_returnInsert, accessibleObject);
         initXMLObject(m_sequenceGenerator, accessibleObject);
