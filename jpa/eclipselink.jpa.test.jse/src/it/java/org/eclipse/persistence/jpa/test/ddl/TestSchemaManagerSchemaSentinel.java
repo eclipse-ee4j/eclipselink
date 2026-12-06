@@ -18,12 +18,20 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.io.File;
+import java.io.StringWriter;
+import java.net.MalformedURLException;
 import java.sql.Statement;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
+import jakarta.persistence.Persistence;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.SchemaCreateDropRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -60,8 +68,11 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
 
     @Override
     public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
-        SessionCustomizer qualify = session -> session.getDescriptor(SchemaCreateDropRecord.class).setTableQualifier(SCHEMA);
-        return Map.<String, Object>of(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualify);
+        return Map.<String, Object>of(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
+    }
+
+    private static SessionCustomizer qualifier() {
+        return session -> session.getDescriptor(SchemaCreateDropRecord.class).setTableQualifier(SCHEMA);
     }
 
     @After
@@ -100,6 +111,108 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
         Assert.assertFalse("drop(true) must drop the unit's table", tableExists(TABLE));
         assertUnrelated("drop(true)");
         Assert.assertTrue("drop(true) must keep a schema that still holds other tables", schemaExists());
+    }
+
+    // On MySQL and MariaDB, DROP SCHEMA drops the database with its stored routines and events, which
+    // information_schema.TABLES does not list. drop(true) must keep a database that still holds them.
+    @Test
+    public void dropTrueKeepsDatabaseWithRoutinesAndEvents() {
+        Assume.assumeTrue("A schema is a database only on MySQL and MariaDB", schemasAreCatalogs());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+
+        emf.getSchemaManager().create(true);
+        Assert.assertTrue(tableExists(TABLE));
+        execute("CREATE PROCEDURE " + SCHEMA + ".SM_UNRELATED_PROC() SELECT 1",
+                "CREATE EVENT " + SCHEMA + ".SM_UNRELATED_EVENT ON SCHEDULE EVERY 1 DAY DO SELECT 1");
+
+        emf.getSchemaManager().drop(true);
+        Assert.assertFalse("drop(true) must drop the unit's table", tableExists(TABLE));
+        Assert.assertTrue("drop(true) must keep a database that still holds a routine or an event", schemaExists());
+        Assert.assertEquals("The unrelated procedure must survive", 1L,
+                count("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '" + SCHEMA + "'"));
+        Assert.assertEquals("The unrelated event must survive", 1L,
+                count("SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '" + SCHEMA + "'"));
+    }
+
+    // A drop script cannot check the database when it runs, so on MySQL and MariaDB it must never drop the
+    // database. Running the generated statements must leave an unrelated table and its row.
+    @Test
+    public void dropScriptNeverDropsTheDatabase() {
+        Assume.assumeTrue("A schema is a database only on MySQL and MariaDB", schemasAreCatalogs());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+
+        emf.getSchemaManager().create(true);
+        execute("CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY, NOTE VARCHAR(20))",
+                "INSERT INTO " + SCHEMA + "." + UNRELATED + " (ID, NOTE) VALUES (1, 'unrelated')");
+
+        String script = generateDropScript();
+        String upper = script.toUpperCase(Locale.ROOT);
+        Assert.assertTrue("The drop script must drop the unit's table: " + script, upper.contains("DROP TABLE"));
+        Assert.assertFalse("The drop script must not drop the database: " + script,
+                upper.contains("DROP SCHEMA") || upper.contains("DROP DATABASE"));
+
+        for (String line : script.split("\\R")) {
+            String statement = line.strip();
+            if (statement.endsWith(";")) {
+                statement = statement.substring(0, statement.length() - 1).strip();
+            }
+            if (!statement.isEmpty()) {
+                execute(statement);
+            }
+        }
+        Assert.assertFalse("The drop script must drop the unit's table", tableExists(TABLE));
+        assertUnrelated("The drop script");
+        Assert.assertTrue("The drop script must keep the database", schemaExists());
+    }
+
+    // The drop script for this unit, generated with create-database-schemas, as an application would.
+    private String generateDropScript() {
+        Properties properties = new Properties();
+        emf.getProperties().forEach((name, value) -> {
+            if (value instanceof String && !name.startsWith("jakarta.persistence.schema-generation")
+                    && !name.startsWith("eclipselink.ddl-generation")) {
+                properties.put(name, value);
+            }
+        });
+        SEPersistenceUnitInfo unit = new SEPersistenceUnitInfo();
+        unit.setClassLoader(Thread.currentThread().getContextClassLoader());
+        unit.setPersistenceUnitName("SchemaSentinelScript");
+        unit.setManagedClassNames(List.of(SchemaCreateDropRecord.class.getName()));
+        try {
+            unit.setPersistenceUnitRootUrl(new File(".").toURI().toURL());
+        } catch (MalformedURLException failure) {
+            throw new IllegalStateException(failure);
+        }
+        unit.setProperties(properties);
+
+        StringWriter script = new StringWriter();
+        Map<String, Object> bootstrap = new HashMap<>();
+        bootstrap.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unit);
+        bootstrap.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET, script);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_DATABASE_SCHEMAS, "true");
+        EntityManagerFactory generator = Persistence.createEntityManagerFactory(unit.getPersistenceUnitName(), bootstrap);
+        try {
+            // Deploy now, if creating the factory did not.
+            generator.createEntityManager().close();
+        } finally {
+            generator.close();
+        }
+        return script.toString();
+    }
+
+    private long count(String sql) {
+        return metadata(md -> {
+            try (Statement statement = md.getConnection().createStatement();
+                 ResultSet rows = statement.executeQuery(sql)) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
     }
 
     private void assertUnrelated(String operation) {

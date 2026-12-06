@@ -25,7 +25,9 @@
 //       - #3076: keep creating an object when its database schema already exists;
 //         never drop a database schema that still holds other tables;
 //         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
-//         schema inside a savepoint so a refused drop keeps the caller's transaction
+//         schema inside a savepoint so a refused drop keeps the caller's transaction;
+//         on MySQL and MariaDB keep a database that holds routines or events, and
+//         leave DROP SCHEMA out of drop scripts
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -1137,18 +1139,34 @@ public class SchemaManager {
         }
     }
 
-    // On MySQL and MariaDB a schema is a database and DROP SCHEMA drops every table in it, where
-    // other databases refuse to drop a schema that is not empty. Check first, so tables that the
-    // persistence unit does not map are never dropped with the schema.
-    private boolean schemaHoldsTables(String schema) {
-        if (!getSession().getPlatform().isMySQL() && !getSession().getPlatform().isMariaDB()) {
+    // On MySQL and MariaDB a schema is a database, and DROP SCHEMA drops every table, view, stored routine
+    // and event in it, where other databases refuse to drop a schema that is not empty. Check first, so
+    // objects that the persistence unit does not map are never dropped with the schema.
+    private boolean schemaHoldsObjects(String schema) {
+        if (!isSchemaADatabase()) {
             return false;
         }
-        ValueReadQuery query = new ValueReadQuery(
-                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = #SCHEMA_NAME");
-        query.addArgument("SCHEMA_NAME");
-        Object count = getSession().executeQuery(query, List.of(schema));
-        return count instanceof Number number && number.longValue() > 0;
+        // A qualifier written with delimiters in the mapping keeps them; information_schema holds the bare name.
+        String start = getSession().getPlatform().getStartDelimiter();
+        String end = getSession().getPlatform().getEndDelimiter();
+        String name = schema.length() > start.length() + end.length() && schema.startsWith(start) && schema.endsWith(end)
+                ? schema.substring(start.length(), schema.length() - end.length()) : schema;
+        for (String sql : new String[] {
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = #SCHEMA_NAME",
+                "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = #SCHEMA_NAME",
+                "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = #SCHEMA_NAME"}) {
+            ValueReadQuery query = new ValueReadQuery(sql);
+            query.addArgument("SCHEMA_NAME");
+            Object count = getSession().executeQuery(query, List.of(name));
+            if (count instanceof Number number && number.longValue() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isSchemaADatabase() {
+        return getSession().getPlatform().isMySQL() || getSession().getPlatform().isMariaDB();
     }
 
     // On PostgreSQL a failed statement aborts the whole transaction it runs in, so a DROP SCHEMA that the
@@ -1191,7 +1209,7 @@ public class SchemaManager {
                 // A schema that still holds other objects is kept: most databases refuse to drop it,
                 // and one failure must not stop the other schemas from being dropped.
                 try {
-                    if (schemaHoldsTables(dod.getDatabaseSchema())) {
+                    if (schemaHoldsObjects(dod.getDatabaseSchema())) {
                         getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
                                 dod.getDatabaseSchema());
                     } else {
@@ -1201,6 +1219,11 @@ public class SchemaManager {
                     getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_failed",
                             dod.getDatabaseSchema(), exception.getLocalizedMessage());
                 }
+            } else if (isSchemaADatabase()) {
+                // A script cannot check the database when it runs, and on MySQL and MariaDB dropping the
+                // schema would drop the whole database with whatever else it holds. Leave it out.
+                getSession().log(SessionLog.FINE, SessionLog.DDL, "schema_drop_database_schema_not_scripted",
+                        dod.getDatabaseSchema());
             } else {
                 dod.dropDatabaseSchema(getSession(), getDropSchemaWriter());
                 appendToDDLWriter(getDropSchemaWriter(), "\n");
