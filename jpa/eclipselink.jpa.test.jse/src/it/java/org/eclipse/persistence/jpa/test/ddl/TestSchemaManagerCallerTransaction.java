@@ -41,9 +41,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 /**
- * Creating database schemas inside a caller's open transaction must not lose the caller's earlier work when
- * the schema already exists. On PostgreSQL a failed CREATE SCHEMA aborts the whole transaction, so the platform
- * must not issue one that fails. (eclipse-ee4j/eclipselink#3076)
+ * Creating or dropping database schemas inside a caller's open transaction must not lose the caller's earlier
+ * work: when the schema already exists on create, or still holds other tables on drop. On PostgreSQL a failed
+ * statement aborts the whole transaction, so the platform must not issue a CREATE SCHEMA that fails, and a
+ * refused DROP SCHEMA must be rolled back to a savepoint. (eclipse-ee4j/eclipselink#3076)
  * <p>
  * The schema is unique to the run; the test fails fast if it already exists and removes only what it created.
  */
@@ -53,6 +54,7 @@ public class TestSchemaManagerCallerTransaction {
             + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
     private static final String WORK_TABLE = "SM_CALLER_WORK";
     private static final String TABLE = "SM_CALLER_RECORD";
+    private static final String UNRELATED = "SM_CALLER_UNRELATED";
 
     // Supplies the connection settings; its own tables are never created.
     @Emf(name = "CallerTransaction", classes = {CreateDropRecord.class}, createTables = DDLGen.NONE)
@@ -65,7 +67,7 @@ public class TestSchemaManagerCallerTransaction {
         if (!ownsSchema) {
             return;
         }
-        for (String table : new String[] {TABLE, WORK_TABLE}) {
+        for (String table : new String[] {TABLE, WORK_TABLE, UNRELATED}) {
             if (tableExists(table)) {
                 execute("DROP TABLE " + SCHEMA + "." + table);
             }
@@ -109,6 +111,44 @@ public class TestSchemaManagerCallerTransaction {
     }
 
     // A native session, mapping one table in the run-unique schema, whose transaction the test owns.
+    // drop(true) on a schema that still holds a table the unit does not map: the database refuses DROP SCHEMA
+    // (MySQL and MariaDB are not asked), and on PostgreSQL that refusal must not abort the caller's transaction.
+    @Test
+    public void dropTrueKeepsCallerWorkWhenSchemaHoldsOtherTables() {
+        Assume.assumeFalse("Oracle schemas are users and are not dropped by DROP SCHEMA", platform().isOracle());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "INSERT INTO " + SCHEMA + "." + UNRELATED + " (ID) VALUES (7)");
+
+        DatabaseSession session = callerSession();
+        try {
+            new SchemaManager(session).createDefaultTables(true);
+            Assert.assertTrue("Setup: the mapped table must exist", tableExists(TABLE));
+
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+
+            SchemaManager manager = new SchemaManager(session);
+            manager.setCreateDatabaseSchemas(true);
+            manager.dropDefaultTables();
+
+            session.commitTransaction();
+        } finally {
+            if (session.isInTransaction()) {
+                session.rollbackTransaction();
+            }
+            session.logout();
+        }
+
+        Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
+        Assert.assertFalse("drop(true) must drop the mapped table", tableExists(TABLE));
+        Assert.assertEquals("The unrelated table and its row must survive", 1L, countRows(UNRELATED));
+        Assert.assertTrue("A schema that still holds other tables must be kept", schemaExists());
+    }
+
     private DatabaseSession callerSession() {
         ServerSession server = ((JpaEntityManagerFactory) emf).getServerSession();
         RelationalDescriptor descriptor = new RelationalDescriptor();

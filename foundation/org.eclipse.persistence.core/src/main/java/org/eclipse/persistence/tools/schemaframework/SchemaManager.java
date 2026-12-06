@@ -24,7 +24,8 @@
 //     12/01/2026: Doug Clarke
 //       - #3076: keep creating an object when its database schema already exists;
 //         never drop a database schema that still holds other tables;
-//         track schemas by the qualifier as the DDL spells it
+//         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
+//         schema inside a savepoint so a refused drop keeps the caller's transaction
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -50,6 +51,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
@@ -57,6 +59,7 @@ import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sequencing.UnaryTableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
+import org.eclipse.persistence.transaction.AbstractTransactionController;
 
 /**
  * <p>
@@ -1148,6 +1151,36 @@ public class SchemaManager {
         return count instanceof Number number && number.longValue() > 0;
     }
 
+    // On PostgreSQL a failed statement aborts the whole transaction it runs in, so a DROP SCHEMA that the
+    // database refuses (the schema still holds other objects) would lose the caller's earlier work in that
+    // transaction. Inside a transaction, run it in a savepoint and roll back to the savepoint if it fails.
+    private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
+        boolean savepoint = getSession().getPlatform().isPostgreSQL() && isInTransaction();
+        if (savepoint) {
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+        }
+        try {
+            databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession());
+        } catch (DatabaseException exception) {
+            if (savepoint) {
+                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+            }
+            throw exception;
+        }
+        if (savepoint) {
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+        }
+    }
+
+    // Whether the DDL runs inside a transaction: the session's own, or an active external (JTA) one.
+    private boolean isInTransaction() {
+        if (getSession().isInTransaction()) {
+            return true;
+        }
+        return getSession().getExternalTransactionController() instanceof AbstractTransactionController controller
+                && controller.getTransaction() != null;
+    }
+
     /**
      * INTERNAL:
      * Iterate over the schemas that need to be dropped.
@@ -1162,7 +1195,7 @@ public class SchemaManager {
                         getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
                                 dod.getDatabaseSchema());
                     } else {
-                        dod.dropDatabaseSchemaOnDatabase(getSession());
+                        dropDatabaseSchemaOnDatabase(dod);
                     }
                 } catch (DatabaseException exception) {
                     getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_failed",
