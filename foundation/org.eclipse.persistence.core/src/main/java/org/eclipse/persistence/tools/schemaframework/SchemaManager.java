@@ -23,7 +23,8 @@
 //       - New Jakarta Persistence 3.2 Features
 //     12/01/2026: Doug Clarke
 //       - #3076: keep creating an object when its database schema already exists;
-//         never drop a database schema that still holds other tables
+//         never drop a database schema that still holds other tables;
+//         track schemas by the qualifier as the DDL spells it
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -161,10 +162,18 @@ public class SchemaManager {
      */
     protected void collectDatabaseSchemasForDrop(DatabaseObjectDefinition databaseObjectDefinition) {
         if (createDatabaseSchemas && databaseObjectDefinition.hasDatabaseSchema()) {
-            if (! dropDatabaseSchemas.containsKey(databaseObjectDefinition.getDatabaseSchema())) {
-                dropDatabaseSchemas.put(databaseObjectDefinition.getDatabaseSchema(), databaseObjectDefinition);
+            String key = databaseSchemaKey(databaseObjectDefinition);
+            if (! dropDatabaseSchemas.containsKey(key)) {
+                dropDatabaseSchemas.put(key, databaseObjectDefinition);
             }
         }
+    }
+
+    // Schemas are tracked by the qualifier as the DDL spells it, so a delimited "Mixed" and an
+    // undelimited Mixed, which are different schemas, are both dropped.
+    private static String databaseSchemaKey(DatabaseObjectDefinition databaseObjectDefinition) {
+        String qualifier = databaseObjectDefinition.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? databaseObjectDefinition.getDatabaseSchema() : qualifier;
     }
 
     /**
