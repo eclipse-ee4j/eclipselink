@@ -38,6 +38,10 @@
 //       - 456067 : Added support for defining query timeout units
 //     01/29/2019-3.0 Sureshkumar Balakrishnan
 //       - 541873: ENTITYMANAGER.DETACH() TRIGGERS LAZY LOADING INTO THE PERSISTENCE CONTEXT
+//     12/02/2026: Doug Clarke
+//       - #3038: detach() removes objects from the unit of work only after the whole
+//         graph has been visited, so a following merge() no longer deletes orphans
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.annotations.CacheKeyType;
@@ -5643,6 +5647,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         logDebugMessage(clone, "unregister");
         Object implementation = getDescriptor(clone).getObjectBuilder().unwrapObject(clone, this);
 
+        final List<Object> detachedObjects = new ArrayList<>();
+        final List<ClassDescriptor> detachedDescriptors = new ArrayList<>();
+
         // This define an inner class for process the itteration operation, don't be scared, its just an inner class.
         DescriptorIterator iterator = new DescriptorIterator() {
             @Override
@@ -5652,35 +5659,16 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                     return;
                 }
 
-                // Check if object exists in the IM.
-                Object primaryKey = getCurrentDescriptor().getObjectBuilder().extractPrimaryKeyFromObject(object, UnitOfWorkImpl.this, true);
-                if (primaryKey != null) {
-                    // If object exists in IM remove it from the IM and also from clone mapping.
-                    getIdentityMapAccessorInstance().removeFromIdentityMap(primaryKey, object.getClass(), getCurrentDescriptor(), object);
+                if (forDetach) {
+                    // Remove after the whole graph has been visited (#3038). Detach can instantiate
+                    // lazy collections; their back references must still resolve to the registered
+                    // clones, otherwise a second managed copy of an already detached object is
+                    // registered and a later merge() into it removes orphans.
+                    detachedObjects.add(object);
+                    detachedDescriptors.add(getCurrentDescriptor());
+                    return;
                 }
-                getCloneMapping().remove(object);
-
-                //remove from deleted objects.
-                if (hasDeletedObjects()) {
-                    getDeletedObjects().remove(object);
-                }
-
-                // Remove object from the new object cache
-                // PERF: Avoid initialization of new objects if none.
-                if (hasNewObjects()) {
-                    Object original = getNewObjectsCloneToOriginal().remove(object);
-                    removeObjectFromPrimaryKeyToNewObjects(object, primaryKey);
-                    if (original != null) {
-                        getNewObjectsOriginalToClone().remove(original);
-                    }
-                    // Also need to remove the original merged object.
-                    if (UnitOfWorkImpl.this.newObjectsCloneToMergeOriginal != null) {
-                        original = UnitOfWorkImpl.this.newObjectsCloneToMergeOriginal.remove(object);
-                        if (original != null) {
-                            getNewObjectsOriginalToClone().remove(original);
-                        }
-                    }
-                }
+                removeUnregisteredObject(object, getCurrentDescriptor());
             }
         };
 
@@ -5704,6 +5692,46 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         }
         iterator.setShouldIterateOnFetchGroupAttributesOnly(true);
         iterator.startIterationOn(implementation);
+        for (int i = 0; i < detachedObjects.size(); i++) {
+            removeUnregisteredObject(detachedObjects.get(i), detachedDescriptors.get(i));
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Remove an unregistered clone from the identity map, clone mapping, deleted objects
+     * and new objects of this unit of work.
+     */
+    private void removeUnregisteredObject(Object object, ClassDescriptor descriptor) {
+        // Check if object exists in the IM.
+        Object primaryKey = descriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true);
+        if (primaryKey != null) {
+            // If object exists in IM remove it from the IM and also from clone mapping.
+            getIdentityMapAccessorInstance().removeFromIdentityMap(primaryKey, object.getClass(), descriptor, object);
+        }
+        getCloneMapping().remove(object);
+
+        //remove from deleted objects.
+        if (hasDeletedObjects()) {
+            getDeletedObjects().remove(object);
+        }
+
+        // Remove object from the new object cache
+        // PERF: Avoid initialization of new objects if none.
+        if (hasNewObjects()) {
+            Object original = getNewObjectsCloneToOriginal().remove(object);
+            removeObjectFromPrimaryKeyToNewObjects(object, primaryKey);
+            if (original != null) {
+                getNewObjectsOriginalToClone().remove(original);
+            }
+            // Also need to remove the original merged object.
+            if (this.newObjectsCloneToMergeOriginal != null) {
+                original = this.newObjectsCloneToMergeOriginal.remove(object);
+                if (original != null) {
+                    getNewObjectsOriginalToClone().remove(original);
+                }
+            }
+        }
     }
 
     /**
