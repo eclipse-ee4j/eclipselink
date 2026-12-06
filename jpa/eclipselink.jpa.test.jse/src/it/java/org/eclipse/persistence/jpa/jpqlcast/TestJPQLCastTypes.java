@@ -21,7 +21,7 @@
 //       - 2776: run the long STRING test on Oracle where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
-//       - 2776: CAST to STRING keeps a CLOB and an Oracle NVARCHAR2 value whole,
+//       - 2776: CAST to STRING keeps a CLOB and an Oracle NVARCHAR2 value whole, and compares a CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
@@ -269,6 +269,51 @@ public class TestJPQLCastTypes {
                     .getSingleResult(), "SELECT t.contents");
             assertStoredValue(content, em.createQuery("SELECT CAST(t.contents AS STRING) FROM CastLob t WHERE t.id = 1")
                     .getSingleResult(), "SELECT CAST(t.contents AS STRING)");
+        } finally {
+            lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
+        }
+    }
+
+    /**
+     * A CLOB field cast to STRING can be compared on every database, with a literal or a
+     * parameter on either side, and with IN and LIKE, although Oracle, Derby and SQL Server
+     * cannot compare the CLOB itself.
+     */
+    @Test
+    public void testStringTargetComparesLobValue() {
+        lobEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastLob").execute();
+            em.persist(new CastLob(1, "abc"));
+            em.persist(new CastLob(2, "abcd"));
+        });
+        lobEmf.getCache().evictAll();
+        try (EntityManager em = lobEmf.createEntityManager()) {
+            Map<String, String> queries = new LinkedHashMap<>();
+            queries.put("CAST = literal", "SELECT t.id FROM CastLob t WHERE CAST(t.contents AS STRING) = 'abc'");
+            queries.put("CAST = parameter", "SELECT t.id FROM CastLob t WHERE CAST(t.contents AS STRING) = :p");
+            queries.put("literal = CAST", "SELECT t.id FROM CastLob t WHERE 'abc' = CAST(t.contents AS STRING)");
+            queries.put("IN", "SELECT t.id FROM CastLob t WHERE CAST(t.contents AS STRING) IN ('abc', 'x')");
+            queries.put("LIKE", "SELECT t.id FROM CastLob t WHERE CAST(t.contents AS STRING) LIKE 'abc'");
+            List<String> failures = new ArrayList<>();
+            queries.forEach((name, jpql) -> {
+                try {
+                    jakarta.persistence.Query query = em.createQuery(jpql);
+                    if (jpql.contains(":p")) {
+                        query.setParameter("p", "abc");
+                    }
+                    List<?> ids = query.getResultList();
+                    if (!List.of(1).equals(ids)) {
+                        failures.add(name + ": expected [1] but was " + ids);
+                    }
+                } catch (RuntimeException e) {
+                    Throwable cause = e;
+                    while (cause.getCause() != null) {
+                        cause = cause.getCause();
+                    }
+                    failures.add(name + ": " + cause);
+                }
+            });
+            assertTrue(String.join("\n", failures), failures.isEmpty());
         } finally {
             lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
         }

@@ -77,14 +77,80 @@ operations that would not be possible in standard JPQL:
 
 === CAST
 
-Use `CAST` to convert a value to a specific database type.
+Use `CAST` to convert a value to another type. The target is either one
+of the portable Jakarta Persistence types `STRING`, `INTEGER`, `LONG`,
+`FLOAT` and `DOUBLE`, or a database type, which is passed to the
+database as written.
 
 [[sthref499]]
 
 *Usage*
 
-The `CAST` function is database independent, but requires database
-support.
+`CAST(_expression_ AS _type_)` converts the value of _expression_ to
+_type_. The `AS` keyword is optional, so `CAST(_expression_ _type_)` is
+also accepted.
+
+The portable types are case-insensitive and are mapped to a type each
+database supports:
+
+[cols="2,2,1,1,1,1",options="header"]
+|===
+|Database |STRING |INTEGER |LONG |FLOAT |DOUBLE
+|Default |`VARCHAR(4000)` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|Db2 |`VARCHAR(32672)` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|Derby |`VARCHAR(32672)`, or `RTRIM(CHAR(...))` for a number |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|H2 |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|HSQLDB |`LONGVARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|MySQL, MariaDB |`CHAR`, or `CONCAT(...)` for a character value |`SIGNED` |`SIGNED` |`FLOAT` |`DOUBLE`
+|Oracle |`VARCHAR2(4000)`, or `VARCHAR2(32767)` when `MAX_STRING_SIZE = EXTENDED` |`INTEGER` |`NUMBER(19)` |`FLOAT` |`BINARY_DOUBLE`
+|PostgreSQL |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE PRECISION`
+|SQL Server |`NVARCHAR(MAX)` |`INTEGER` |`BIGINT` |`FLOAT` |`FLOAT`
+|===
+
+Any other type, such as `NUMERIC(10,2)` or `VARCHAR(10)`, is not a
+portable type: it is passed to the database unchanged, so the query
+depends on that database supporting it.
+
+*Character values cast to STRING*
+
+A character value cast to `STRING` keeps its whole value. Where the
+database's `STRING` type has no length limit (H2, PostgreSQL, SQL Server,
+MySQL and MariaDB) the value is cast as usual. Where it has one (Db2,
+Derby, HSQLDB and Oracle) an attribute or function value that is already
+a character string is used without a `CAST`, so a value longer than the
+type, a `CLOB` mapped with `@Lob`, or an Oracle `NVARCHAR2` value, is not
+cut short or converted. A string literal or parameter is still cast. The
+one exception is a `CLOB` compared on Derby or Oracle, described next.
+
+*Comparing a CLOB cast to STRING*
+
+A `CLOB`, such as a `String` attribute mapped with `@Lob`, cannot be
+compared directly on Derby and Oracle. When such an attribute is cast to
+`STRING` inside a comparison (`=`, `<>`, `<`, `>`, `BETWEEN`, `IN` or
+`LIKE`), it is cast to the `STRING` type of the database so the
+comparison can run:
+
+* Derby compares only the first 32,672 characters of the value.
+* Oracle compares only values up to 4000 bytes (32,767 bytes with
+`MAX_STRING_SIZE = EXTENDED`). A row whose value is longer fails the
+query with `ORA-22835`.
+
+Db2, H2, HSQLDB, MySQL, MariaDB, PostgreSQL and SQL Server compare the
+whole value.
+
+*Oracle string size*
+
+On Oracle, the `STRING` type is `VARCHAR2(32767)` when the database is
+set to `MAX_STRING_SIZE = EXTENDED`, and `VARCHAR2(4000)` otherwise.
+EclipseLink finds this out on the first connection. To set it instead,
+for example in a `SessionCustomizer`, call
+`OraclePlatform.setSupportsExtendedStringSize(boolean)`.
+
+*Numbers cast to STRING*
+
+The text of a number cast to `STRING` is the database's own. A
+`FLOAT` or `DOUBLE` value in particular can print differently on each
+database, for example with or without an exponent or trailing zeros.
 
 [[sthref500]]
 
@@ -98,8 +164,11 @@ link:#CIHGHBIC[Example 3-1] shows how to use this JPQL extension.
 
 [source,oac_no_warn]
 ----
-CAST(e.salary NUMERIC(10,2))
+SELECT e FROM Employee e WHERE CAST(e.salary AS STRING) LIKE '5%'
+SELECT CAST(e.code AS INTEGER) FROM Employee e
+SELECT CAST(e.salary NUMERIC(10,2)) FROM Employee e
 ----
+
 
 [[column]][[TLJPA608]]
 

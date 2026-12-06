@@ -27,6 +27,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialVersionUID of earlier versions,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import java.io.CharArrayWriter;
@@ -892,5 +895,15 @@ public class PostgreSQLPlatform extends DatabasePlatform {
             case "DOUBLE" -> "DOUBLE PRECISION";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * An unbounded PostgreSQL {@code VARCHAR} holds a {@code TEXT} value too, and casting it
+     * keeps the whole value, so a character value cast to {@code STRING} is cast too.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
     }
 }

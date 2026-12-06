@@ -21,12 +21,13 @@
 //       - 2776: Oracle STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
-//       - 2776: a character value cast to STRING is not cast, HSQL, Oracle check after a failure,
+//       - 2776: when a character value cast to STRING is cast, a compared CLOB, HSQL, Oracle check after a failure,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -40,6 +41,7 @@ import java.util.function.Supplier;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
@@ -89,24 +91,80 @@ public class JPQLCastTypeTest {
     @Test
     public void testStringValueIsNotCast() {
         for (Supplier<DatabasePlatform> platform : List.<Supplier<DatabasePlatform>>of(DatabasePlatform::new,
-                DB2Platform::new, DerbyPlatform::new, H2Platform::new, HSQLPlatform::new, MySQLPlatform::new,
-                MariaDBPlatform::new, OraclePlatform::new, PostgreSQLPlatform::new, SQLServerPlatform::new)) {
+                DB2Platform::new, DerbyPlatform::new, HSQLPlatform::new, OraclePlatform::new)) {
+            Assert.assertFalse(platform.get().isJPQLCastToStringUnbounded());
             Map<String, String> expected = new LinkedHashMap<>();
             expected.put("CAST(i.code AS STRING)", "CODE");
             expected.put("CAST(i.code AS string)", "CODE");
+            expected.put("CAST(i.text AS STRING)", "TEXT");
             expected.put("CAST(CAST(i.code AS STRING) AS STRING)", "CODE");
             assertSql(platform, expected);
         }
 
-        String varchar = new PostgreSQLPlatform().getJPQLCastType("STRING");
+        String varchar2 = new OraclePlatform().getJPQLCastType("STRING");
         Map<String, String> expected = new LinkedHashMap<>();
         expected.put("CAST(UPPER(i.code) AS STRING)", "UPPER(CODE)");
         expected.put("CAST(SUBSTRING(i.code, 2) AS STRING)", "SUBSTR(CODE, 2)");
-        expected.put("CAST('a' AS STRING)", "CAST('a' AS " + varchar + ")");
-        expected.put("CAST(CAST(i.id AS STRING) AS STRING)", "CAST(ID AS " + varchar + ")");
-        expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS " + varchar + ")");
+        expected.put("CAST('a' AS STRING)", "CAST('a' AS " + varchar2 + ")");
+        expected.put("CAST(CAST(i.id AS STRING) AS STRING)", "CAST(ID AS " + varchar2 + ")");
+        expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS " + varchar2 + ")");
         expected.put("CAST(i.code AS VARCHAR(10))", "CAST(CODE AS VARCHAR(10))");
-        assertSql(PostgreSQLPlatform::new, expected);
+        assertSql(OraclePlatform::new, expected);
+    }
+
+    /**
+     * Where the STRING type holds every character value (an unsized VARCHAR, NVARCHAR(MAX) or
+     * MySQL CONCAT), a string field is cast too, which SQL Server needs to compare a CLOB (TEXT).
+     */
+    @Test
+    public void testStringValueIsCastWhereUnbounded() {
+        for (Supplier<DatabasePlatform> platform : List.<Supplier<DatabasePlatform>>of(
+                H2Platform::new, PostgreSQLPlatform::new, SQLServerPlatform::new, MySQLPlatform::new, MariaDBPlatform::new)) {
+            Assert.assertTrue(platform.get().isJPQLCastToStringUnbounded());
+            String sql = platform.get() instanceof MySQLPlatform ? "CONCAT(%s)"
+                    : "CAST(%s AS " + platform.get().getJPQLCastType("STRING") + ")";
+            Map<String, String> expected = new LinkedHashMap<>();
+            expected.put("CAST(i.code AS STRING)", sql.formatted("CODE"));
+            expected.put("CAST(i.text AS STRING)", sql.formatted("TEXT"));
+            assertSql(platform, expected);
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) = 'abc'",
+                    "SELECT ID FROM ITEM WHERE (" + sql.formatted("TEXT") + " = 'abc')");
+        }
+    }
+
+    /**
+     * Oracle and Derby cannot compare a CLOB, so a CLOB field cast to STRING in a comparison is
+     * still cast to the sized STRING type, while a projection, and any other string value, is not.
+     * Db2 compares a CLOB, so it is not cast there.
+     */
+    @Test
+    public void testComparedLobIsCast() {
+        Map<Supplier<DatabasePlatform>, String> platforms = new LinkedHashMap<>();
+        platforms.put(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))");
+        platforms.put(() -> {
+            OraclePlatform platform = new OraclePlatform();
+            platform.setSupportsExtendedStringSize(true);
+            return platform;
+        }, "CAST(TEXT AS VARCHAR2(32767))");
+        platforms.put(DerbyPlatform::new, "CAST(TEXT AS VARCHAR(32672))");
+        platforms.put(DB2Platform::new, "TEXT");
+        platforms.forEach((platform, text) -> {
+            assertQuery(platform, "SELECT CAST(i.text AS STRING) FROM Item i WHERE CAST(i.text AS STRING) = 'abc'",
+                    "SELECT TEXT FROM ITEM WHERE (" + text + " = 'abc')");
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE 'abc' = CAST(i.text AS STRING)",
+                    "SELECT ID FROM ITEM WHERE ('abc' = " + text + ")");
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) <> 'abc'",
+                    "SELECT ID FROM ITEM WHERE (" + text + " <> 'abc')");
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) LIKE 'a%'",
+                    "SELECT ID FROM ITEM WHERE " + text + " LIKE 'a%'");
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) IN ('a', 'b')",
+                    "SELECT ID FROM ITEM WHERE (" + text + " IN ('a', 'b'))");
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) BETWEEN 'a' AND 'b'",
+                    "SELECT ID FROM ITEM WHERE (" + text + " BETWEEN 'a' AND 'b')");
+            // a string that is not a LOB is not cast
+            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.code AS STRING) = 'abc'",
+                    "SELECT ID FROM ITEM WHERE (CODE = 'abc')");
+        });
     }
 
     @Test
@@ -166,7 +224,7 @@ public class JPQLCastTypeTest {
         Map<String, String> expected = new LinkedHashMap<>();
         expected.put("CAST(i.id AS STRING)", "CONCAT(ID)");
         expected.put("CAST(i.ratio AS string)", "CONCAT(RATIO)");
-        expected.put("CAST(i.code AS String)", "CODE");
+        expected.put("CAST(i.code AS String)", "CONCAT(CODE)");
         expected.put("CAST('6' AS STRING)", "CONCAT('6')");
         expected.put("CAST(i.created AS STRING)", "CONCAT(CREATED)");
         expected.put("CAST(i.data AS STRING)", "CAST(DATA AS CHAR)");
@@ -346,6 +404,13 @@ public class JPQLCastTypeTest {
         });
     }
 
+    private static void assertQuery(Supplier<? extends DatabasePlatform> platform, String jpql, String sql) {
+        DatabaseSessionImpl session = session(platform.get());
+        DatabaseQuery query = new HermesParser().buildQuery(jpql, session);
+        query.prepareCall(session, new DatabaseRecord());
+        Assert.assertEquals(platform.get().getClass().getSimpleName() + ": " + jpql, sql, query.getCall().getSQLString());
+    }
+
     private static void assertTranslation(DatabasePlatform platform, String written, String databaseType) {
         DatabaseSessionImpl session = session(platform);
         DatabaseQuery query = new HermesParser().buildQuery("SELECT CAST(i.id AS " + written
@@ -375,6 +440,8 @@ public class JPQLCastTypeTest {
         descriptor.addDirectMapping("amount", "ITEM.AMOUNT");
         descriptor.addDirectMapping("created", "ITEM.CREATED");
         descriptor.addDirectMapping("data", "ITEM.DATA");
+        // an @Lob String
+        ((DirectToFieldMapping) descriptor.addDirectMapping("text", "ITEM.TEXT")).setFieldClassification(Clob.class);
         session.addDescriptor(descriptor);
         session.initializeDescriptors();
         return session;
@@ -388,6 +455,7 @@ public class JPQLCastTypeTest {
         public BigDecimal amount;
         public Date created;
         public byte[] data;
+        public String text;
 
         public Item() {
         }

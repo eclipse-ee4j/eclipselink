@@ -28,7 +28,7 @@
 //       - 2776: CAST a double or nested CAST to STRING and a string to DOUBLE or FLOAT, keep serialVersionUID,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
-//       - 2776: CAST to STRING keeps a character value unchanged,
+//       - 2776: CAST to STRING keeps a character value unchanged, except a compared CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
@@ -1288,11 +1288,13 @@ public class DerbyPlatform extends DB2Platform {
      * {@code DOUBLE(value)}, cast to {@code FLOAT} for {@code FLOAT}.</li>
      * </ul>
      * A {@code String} field or function cast to {@code STRING} is returned unchanged, so a
-     * {@code CLOB} keeps its whole value. Any other value is cast to the type
-     * {@link #getJPQLCastType(String)} returns, such as {@code VARCHAR(32672)} for {@code STRING}.
+     * {@code CLOB} keeps its whole value, except a compared {@code CLOB}, see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}. Any other value
+     * is cast to the type {@link #getJPQLCastType(String)} returns, such as
+     * {@code VARCHAR(32672)} for {@code STRING}.
      */
     @Override
-    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType, boolean lobComparison) {
         Class<?> objectType = valueType == null ? null : Helper.getObjectClass(valueType);
         String target = type == null ? "" : type.toUpperCase(Locale.ROOT);
         if (target.equals("STRING") && objectType != null && Number.class.isAssignableFrom(objectType)) {
@@ -1306,6 +1308,18 @@ public class DerbyPlatform extends DB2Platform {
                 return value.getFunction("DOUBLE").cast(getJPQLCastType(type));
             }
         }
-        return super.buildJPQLCast(value, type, valueType);
+        return super.buildJPQLCast(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * Derby cannot compare a {@code CLOB}, so a {@code CLOB} field cast to
+     * {@code STRING} in a comparison is still cast to {@code VARCHAR(32672)}. The comparison
+     * then only uses the first 32,672 characters of a longer value. In a projection a
+     * {@code CLOB} is returned whole, without a {@code CAST}.
+     */
+    @Override
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
     }
 }

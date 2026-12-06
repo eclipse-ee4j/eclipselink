@@ -35,6 +35,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: give a CAST to a portable target its Java type, for nested casts,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: tell the platform when a CLOB field cast to STRING is compared,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -47,6 +50,7 @@ import org.eclipse.persistence.internal.expressions.DateConstantExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.jpa.jpql.ExpressionTools;
 import org.eclipse.persistence.jpa.jpql.JPQLQueryDeclaration.Type;
@@ -200,6 +204,12 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
      * {@link CollectionExpression}, which would be the child.
      */
     private ChildrenExpressionVisitor childrenExpressionVisitor;
+
+    /**
+     * The number of comparisons ({@code =}, {@code <>}, {@code <}, {@code BETWEEN}, {@code IN},
+     * {@code LIKE}...) whose operands are being visited, so a {@code CAST} knows it is compared.
+     */
+    private int comparisonDepth;
 
     /**
      * Determines whether the target relationship is allowed to be <code>null</code>.
@@ -547,17 +557,25 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
     @Override
     public void visit(BetweenExpression expression) {
 
-        // First create the Expression for the result expression
-        expression.getExpression().accept(this);
-        Expression resultExpression = queryExpression;
+        Expression resultExpression;
+        Expression lowerBoundExpression;
+        Expression upperBoundExpression;
+        comparisonDepth++;
+        try {
+            // First create the Expression for the result expression
+            expression.getExpression().accept(this);
+            resultExpression = queryExpression;
 
-        // Create the expression for the lower bound expression
-        expression.getLowerBoundExpression().accept(this);
-        Expression lowerBoundExpression = queryExpression;
+            // Create the expression for the lower bound expression
+            expression.getLowerBoundExpression().accept(this);
+            lowerBoundExpression = queryExpression;
 
-        // Create the expression for the upper bound expression
-        expression.getUpperBoundExpression().accept(this);
-        Expression upperBoundExpression = queryExpression;
+            // Create the expression for the upper bound expression
+            expression.getUpperBoundExpression().accept(this);
+            upperBoundExpression = queryExpression;
+        } finally {
+            comparisonDepth--;
+        }
 
         // Create the BETWEEN expression
         if (expression.hasNot()) {
@@ -663,7 +681,9 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         org.eclipse.persistence.jpa.jpql.parser.Expression databaseType = expression.getDatabaseType();
         String castType = databaseType.toParsedText();
         if (queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
-            queryExpression = platform.buildJPQLCast(queryExpression, castType, type[0]);
+            // Some databases cannot compare a CLOB, so the platform is told when one is compared
+            boolean lobComparison = comparisonDepth > 0 && isLobField(expression.getExpression());
+            queryExpression = platform.buildJPQLCast(queryExpression, castType, type[0], lobComparison);
         } else {
             queryExpression = queryExpression.cast(castType);
         }
@@ -671,6 +691,19 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         // Set the expression type: a portable target has a Java type, so an enclosing CAST,
         // such as CAST(CAST(e.text AS INTEGER) AS STRING), knows the type of the value it casts
         type[0] = castResultType(castType);
+    }
+
+    /**
+     * Whether the expression is a state field mapped to a LOB column, such as an {@code @Lob}
+     * {@code String} field.
+     */
+    private boolean isLobField(org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
+        if (!(expression instanceof StateFieldPathExpression)) {
+            return false;
+        }
+        DatabaseMapping mapping = queryContext.resolveMapping(expression);
+        return mapping != null && mapping.isAbstractDirectMapping() && mapping.getField() != null
+                && Helper.isLob(mapping.getField());
     }
 
     /**
@@ -789,13 +822,20 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
 
         ComparisonExpressionVisitor visitor = new ComparisonExpressionVisitor();
 
-        // Create the left side of the comparison expression
-        expression.getLeftExpression().accept(visitor);
-        Expression leftExpression = queryExpression;
+        Expression leftExpression;
+        Expression rightExpression;
+        comparisonDepth++;
+        try {
+            // Create the left side of the comparison expression
+            expression.getLeftExpression().accept(visitor);
+            leftExpression = queryExpression;
 
-        // Create the right side of the comparison expression
-        expression.getRightExpression().accept(visitor);
-        Expression rightExpression = queryExpression;
+            // Create the right side of the comparison expression
+            expression.getRightExpression().accept(visitor);
+            rightExpression = queryExpression;
+        } finally {
+            comparisonDepth--;
+        }
 
         // Now create the comparison expression
         String comparaison = expression.getComparisonOperator();
@@ -1379,16 +1419,21 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
     @Override
     public void visit(InExpression expression) {
 
-        // Visit the left expression
-        InExpressionExpressionBuilder visitor1 = new InExpressionExpressionBuilder();
-        expression.getExpression().accept(visitor1);
+        comparisonDepth++;
+        try {
+            // Visit the left expression
+            InExpressionExpressionBuilder visitor1 = new InExpressionExpressionBuilder();
+            expression.getExpression().accept(visitor1);
 
-        // Visit the IN items
-        InExpressionBuilder visitor2 = new InExpressionBuilder();
-        visitor2.hasNot               = expression.hasNot();
-        visitor2.singleInputParameter = expression.isSingleInputParameter();
-        visitor2.leftExpression       = queryExpression;
-        expression.getInItems().accept(visitor2);
+            // Visit the IN items
+            InExpressionBuilder visitor2 = new InExpressionBuilder();
+            visitor2.hasNot               = expression.hasNot();
+            visitor2.singleInputParameter = expression.isSingleInputParameter();
+            visitor2.leftExpression       = queryExpression;
+            expression.getInItems().accept(visitor2);
+        } finally {
+            comparisonDepth--;
+        }
 
         // Set the expression type
         type[0] = Boolean.class;
@@ -1493,13 +1538,20 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
     @Override
     public void visit(LikeExpression expression) {
 
-        // Create the first expression
-        expression.getStringExpression().accept(this);
-        Expression firstExpression = queryExpression;
+        Expression firstExpression;
+        Expression patternValue;
+        comparisonDepth++;
+        try {
+            // Create the first expression
+            expression.getStringExpression().accept(this);
+            firstExpression = queryExpression;
 
-        // Create the expression for the pattern value
-        expression.getPatternValue().accept(this);
-        Expression patternValue = queryExpression;
+            // Create the expression for the pattern value
+            expression.getPatternValue().accept(this);
+            patternValue = queryExpression;
+        } finally {
+            comparisonDepth--;
+        }
 
         // Create the LIKE expression with the escape character
         if (expression.hasEscapeCharacter()) {

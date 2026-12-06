@@ -39,7 +39,7 @@
 //       - 2776: CAST to STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
-//       - 2776: check MAX_STRING_SIZE again after a failed check, correct the NVARCHAR2 note,
+//       - 2776: check MAX_STRING_SIZE again after a failed check, correct the NVARCHAR2 note, cast a compared CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
@@ -1539,9 +1539,9 @@ public class OraclePlatform extends DatabasePlatform {
      * as {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
      * <p>
      * A character value, such as a {@code VARCHAR2}, {@code NVARCHAR2} or {@code CLOB} field,
-     * is not cast to {@code STRING} at all (see
-     * {@link #buildJPQLCast(org.eclipse.persistence.expressions.Expression, String, Class)}):
-     * a {@code VARCHAR2} counts bytes in the database character set, so an {@code NVARCHAR2}
+     * is not cast to {@code STRING} (see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}): a
+     * {@code VARCHAR2} counts bytes in the database character set, so an {@code NVARCHAR2}
      * value can need more bytes than any {@code VARCHAR2} holds, and Oracle truncates or
      * rejects a value too long for the target. Any other value, such as a number or a date, is
      * cast to {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED} and
@@ -1559,5 +1559,19 @@ public class OraclePlatform extends DatabasePlatform {
             case "DOUBLE" -> "BINARY_DOUBLE";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * Oracle cannot compare a {@code CLOB} (ORA-22848), so a {@code CLOB} field cast to
+     * {@code STRING} in a comparison is still cast to {@code VARCHAR2(4000)}, or
+     * {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED}. A row whose
+     * value is longer than that type then fails the query with ORA-22835, such as a value over
+     * 4000 bytes where {@code MAX_STRING_SIZE} is {@code STANDARD}. In a projection a
+     * {@code CLOB} is returned whole, without a {@code CAST}.
+     */
+    @Override
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
     }
 }

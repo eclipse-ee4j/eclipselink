@@ -44,7 +44,7 @@
 //       - 2776: keep the serialVersionUID of earlier versions, document the STRING default,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
-//       - 2776: CAST to STRING keeps a character value unchanged,
+//       - 2776: CAST to STRING keeps a character value unchanged, unless STRING is unbounded or a CLOB is compared,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
@@ -3386,9 +3386,9 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * {@code BIGINT}, and prints {@code INTEGER}, {@code FLOAT} and {@code DOUBLE} in upper
      * case. Platforms override it where their {@code CAST} syntax differs.
      * <p>
-     * A character value cast to {@code STRING} is not cast at all, see
-     * {@link #buildJPQLCast(Expression, String, Class)}, so this type only has to hold the text
-     * of other values, such as numbers and dates.
+     * Unless {@link #isJPQLCastToStringUnbounded()}, a character value cast to {@code STRING}
+     * is not cast at all, see {@link #buildJPQLCast(Expression, String, Class, boolean)}, so
+     * this type only has to hold the text of other values, such as numbers and dates.
      * <p>
      * {@code STRING} must not truncate the value, so a platform whose character strings can be
      * longer than 4000 characters maps it to a type that holds the longest one, such as an
@@ -3417,18 +3417,20 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * INTERNAL:
      * Builds the expression for a JPQL {@code CAST} of {@code value} to {@code type}.
      * <p>
-     * A character string cast to {@code STRING} is returned unchanged, see
-     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class)}. Otherwise the default
-     * casts to {@link #getJPQLCastType(String)}. A platform overrides it when the expression it
-     * needs also depends on the Java type of the value being cast.
+     * A character string cast to {@code STRING} may be returned unchanged, see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}. Otherwise the
+     * default casts to {@link #getJPQLCastType(String)}. A platform overrides it when the
+     * expression it needs also depends on the Java type of the value being cast.
      *
      * @param value the expression being cast
      * @param type the type as written in the JPQL {@code CAST} expression
      * @param valueType the Java type of the value being cast, or {@code null} if it is unknown
+     * @param lobComparison whether the value is a field mapped to a {@code CLOB} and the
+     * {@code CAST} is an operand of a comparison, such as {@code =}, {@code IN} or {@code LIKE}
      * @return the {@code CAST} expression
      */
-    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
-        if (isJPQLCastToStringUnchanged(value, type, valueType)) {
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        if (isJPQLCastToStringUnchanged(value, type, valueType, lobComparison)) {
             return value;
         }
         return value.cast(getJPQLCastType(type));
@@ -3438,22 +3440,43 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * INTERNAL:
      * Whether a JPQL {@code CAST} of {@code value} to {@code STRING} returns the value unchanged,
      * without a SQL {@code CAST}: the value is a {@code String}, such as a field, a string
-     * function or a {@code CAST} to {@code STRING}. A SQL {@code CAST} to a character type of a
-     * fixed length would shorten or reject a longer value, such as a {@code CLOB}, or an
-     * {@code NVARCHAR2} value that needs more bytes in the database character set.
+     * function or a {@code CAST} to {@code STRING}, and the {@code STRING} type of this platform
+     * has a length limit (see {@link #isJPQLCastToStringUnbounded()}). A SQL {@code CAST} to a
+     * character type of a fixed length would shorten or reject a longer value, such as a
+     * {@code CLOB}, or an {@code NVARCHAR2} value that needs more bytes in the database
+     * character set.
      * <p>
      * A literal or a parameter is still cast, so that the database knows its type, and so is a
      * {@code char}, {@code Character} or {@code char[]} value, whose own Java type would
      * otherwise be returned instead of a {@code String}.
+     * <p>
+     * A platform that cannot compare a {@code CLOB} overrides it to cast a {@code CLOB} field
+     * that is compared ({@code lobComparison}).
      *
      * @param value the expression being cast
      * @param type the type as written in the JPQL {@code CAST} expression
      * @param valueType the Java type of the value being cast, or {@code null} if it is unknown
+     * @param lobComparison whether the value is a field mapped to a {@code CLOB} and the
+     * {@code CAST} is an operand of a comparison
      * @return whether the value is returned without a {@code CAST}
      */
-    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType) {
-        return valueType == String.class && "STRING".equalsIgnoreCase(type)
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        return valueType == String.class && "STRING".equalsIgnoreCase(type) && !isJPQLCastToStringUnbounded()
                 && !value.isConstantExpression() && !value.isParameterExpression();
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the type a JPQL {@code CAST} to {@code STRING} is printed as holds every character
+     * value of the database, including a {@code CLOB}, such as an unsized {@code VARCHAR} or
+     * {@code NVARCHAR(MAX)}. A character value is then cast too, which a database such as
+     * SQL Server needs to compare a {@code CLOB}. {@code false} by default, as
+     * {@code VARCHAR(4000)} has a limit.
+     *
+     * @return whether {@code STRING} holds every character value
+     */
+    public boolean isJPQLCastToStringUnbounded() {
+        return false;
     }
 
     /**

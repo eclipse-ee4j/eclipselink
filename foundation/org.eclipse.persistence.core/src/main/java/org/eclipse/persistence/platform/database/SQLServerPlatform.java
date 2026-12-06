@@ -32,6 +32,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialVersionUID of earlier versions,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1310,5 +1313,17 @@ public class SQLServerPlatform extends DatabasePlatform {
             case "DOUBLE" -> "FLOAT";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * {@code NVARCHAR(MAX)} holds a {@code TEXT} or {@code NVARCHAR(MAX)} value too, and casting
+     * it keeps the whole value, so a character value cast to {@code STRING} is cast too. SQL
+     * Server needs the {@code CAST} to compare a {@code TEXT} value, the type of a {@code @Lob}
+     * {@code String} field, with a character string.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
     }
 }

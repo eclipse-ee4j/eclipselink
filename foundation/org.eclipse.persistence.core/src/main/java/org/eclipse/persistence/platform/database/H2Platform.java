@@ -25,6 +25,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -517,5 +520,15 @@ public class H2Platform extends DatabasePlatform {
             case "STRING" -> "VARCHAR";
             default -> super.getJPQLCastType(type);
         };
+    }
+
+    /**
+     * INTERNAL:
+     * An unsized H2 {@code VARCHAR} holds a {@code CLOB} value too, and casting it
+     * keeps the whole value, so a character value cast to {@code STRING} is cast too.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
     }
 }
