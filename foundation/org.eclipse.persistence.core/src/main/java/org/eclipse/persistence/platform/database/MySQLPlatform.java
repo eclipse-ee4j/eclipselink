@@ -32,6 +32,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING without a collation conflict, keep serialVersionUID,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING keeps a character value unchanged,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/07/2026-6.0 Doug Clarke
 //       - 3060: keep FOR UPDATE on locking sub-selects, still appended after LIMIT on the top-level query;
 //         queries with set operations print as before,
@@ -1120,13 +1123,17 @@ public class MySQLPlatform extends DatabasePlatform {
      * <ul>
      * <li>a number or temporal value becomes a string as coercible as a literal, so a
      * comparison uses the collation of the other operand, as it does for {@code '6'};</li>
-     * <li>a character string keeps its own collation and coercibility, so a comparison is the
-     * same as one without the {@code CAST}.</li>
+     * <li>a character literal or parameter keeps its own collation and coercibility, so a
+     * comparison is the same as one without the {@code CAST}.</li>
      * </ul>
+     * A {@code String} field or function is returned unchanged, as on every platform.
      * Binary values are still cast to {@code CHAR}, as {@code CONCAT} would return a binary string.
      */
     @Override
     public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+        if (isJPQLCastToStringUnchanged(value, type, valueType)) {
+            return value;
+        }
         if ("STRING".equalsIgnoreCase(type) && valueType != byte[].class && valueType != Byte[].class
                 && (valueType == null || !java.sql.Blob.class.isAssignableFrom(valueType))) {
             return value.getFunction("CONCAT");

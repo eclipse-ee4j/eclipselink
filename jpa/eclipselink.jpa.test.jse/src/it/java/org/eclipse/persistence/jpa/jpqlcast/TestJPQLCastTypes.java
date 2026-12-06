@@ -20,6 +20,9 @@
 //     12/04/2026-6.0 Doug Clarke
 //       - 2776: run the long STRING test on Oracle where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING keeps a CLOB and an Oracle NVARCHAR2 value whole,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -31,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.persistence.jpa.JpaHelper;
+import org.eclipse.persistence.jpa.jpqlcast.model.CastLob;
+import org.eclipse.persistence.jpa.jpqlcast.model.CastNationalText;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastText;
 import org.eclipse.persistence.jpa.jpqlcast.model.Fraction;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -59,6 +64,13 @@ public class TestJPQLCastTypes {
     /** Separate, as its table cannot be created on Oracle, see {@link CastText}. */
     @Emf(name = "jpql-cast-long-string", createTables = DDLGen.DROP_CREATE, classes = {CastText.class})
     private EntityManagerFactory textEmf;
+
+    @Emf(name = "jpql-cast-lob", createTables = DDLGen.DROP_CREATE, classes = {CastLob.class})
+    private EntityManagerFactory lobEmf;
+
+    /** Its table is created by {@link #testStringTargetKeepsNationalCharacterValue()}, on Oracle only. */
+    @Emf(name = "jpql-cast-national-text", createTables = DDLGen.NONE, classes = {CastNationalText.class})
+    private EntityManagerFactory nationalEmf;
 
     @Before
     public void seed() {
@@ -234,5 +246,82 @@ public class TestJPQLCastTypes {
         } finally {
             textEmf.runInTransaction(em -> em.createStatement("delete from CastText").execute());
         }
+    }
+
+    /**
+     * CAST to STRING keeps a CLOB longer than the longest Db2 and Derby VARCHAR (32672) and than
+     * any Oracle VARCHAR2 whole. It is a plain projection, so no LOB comparison is involved.
+     */
+    @Test
+    public void testStringTargetKeepsLobValue() {
+        StringBuilder builder = new StringBuilder();
+        while (builder.length() < CastLob.LENGTH) {
+            builder.append(builder.length()).append(' ');
+        }
+        String content = builder.substring(0, CastLob.LENGTH);
+        lobEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastLob").execute();
+            em.persist(new CastLob(1, content));
+        });
+        lobEmf.getCache().evictAll();
+        try (EntityManager em = lobEmf.createEntityManager()) {
+            assertStoredValue(content, em.createQuery("SELECT t.contents FROM CastLob t WHERE t.id = 1")
+                    .getSingleResult(), "SELECT t.contents");
+            assertStoredValue(content, em.createQuery("SELECT CAST(t.contents AS STRING) FROM CastLob t WHERE t.id = 1")
+                    .getSingleResult(), "SELECT CAST(t.contents AS STRING)");
+        } finally {
+            lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
+        }
+    }
+
+    /**
+     * On Oracle, CAST to STRING keeps an NVARCHAR2 value whole, even where it needs more bytes in
+     * the database character set than any VARCHAR2 holds: 1800 Chinese characters take 3600
+     * bytes in NVARCHAR2(1800) but 5400 in AL32UTF8, and a CAST to VARCHAR2(4000) fails with
+     * ORA-01401 on a database whose MAX_STRING_SIZE is STANDARD.
+     */
+    @Test
+    public void testStringTargetKeepsNationalCharacterValue() {
+        Assume.assumeTrue("NVARCHAR2 is an Oracle type",
+                JpaHelper.getDatabaseSession(nationalEmf).getPlatform() instanceof OraclePlatform);
+        StringBuilder builder = new StringBuilder();
+        for (int index = 0; index < CastNationalText.LENGTH; index++) {
+            builder.append((char) (0x4E00 + index));
+        }
+        String content = builder.toString();
+        dropNationalTextTable();
+        nationalEmf.runInTransaction(em -> em.createNativeQuery(CastNationalText.DDL).executeUpdate());
+        try {
+            nationalEmf.runInTransaction(em -> em.persist(new CastNationalText(1, content)));
+            nationalEmf.getCache().evictAll();
+            try (EntityManager em = nationalEmf.createEntityManager()) {
+                assertStoredValue(content, em.createQuery("SELECT t.contents FROM CastNationalText t WHERE t.id = 1")
+                        .getSingleResult(), "SELECT t.contents");
+                assertStoredValue(content, em.createQuery(
+                        "SELECT CAST(t.contents AS STRING) FROM CastNationalText t WHERE t.id = 1")
+                        .getSingleResult(), "SELECT CAST(t.contents AS STRING)");
+                Long count = em.createQuery("SELECT COUNT(t) FROM CastNationalText t"
+                        + " WHERE CAST(t.contents AS STRING) = t.contents", Long.class).getSingleResult();
+                assertEquals(Long.valueOf(1), count);
+            }
+        } finally {
+            dropNationalTextTable();
+        }
+    }
+
+    private void dropNationalTextTable() {
+        try {
+            nationalEmf.runInTransaction(em -> em.createNativeQuery("DROP TABLE JPA_CAST_NTEXT").executeUpdate());
+        } catch (RuntimeException e) {
+            // ORA-00942: the table does not exist yet
+        }
+    }
+
+    /** Compares the whole value, reporting the lengths rather than both strings. */
+    private static void assertStoredValue(String expected, Object value, String query) {
+        assertTrue(query + ": " + (value == null ? "null" : value.getClass().getName()), value instanceof String);
+        String text = (String) value;
+        assertEquals(query + ": length", expected.length(), text.length());
+        assertTrue(query + ": the value differs from the stored value", expected.equals(text));
     }
 }

@@ -14,6 +14,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialized form of the database platforms the portable CAST targets changed,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: HSQLPlatform,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.io.ByteArrayInputStream;
@@ -31,6 +34,7 @@ import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
 import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.platform.database.HSQLPlatform;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.eclipse.persistence.platform.database.PostgreSQLPlatform;
@@ -55,7 +59,7 @@ public class PlatformSerializationTest {
 
     private static final List<Class<? extends DatabasePlatform>> PLATFORMS = List.of(
             DatabasePlatform.class, DB2Platform.class, DerbyPlatform.class, H2Platform.class,
-            MySQLPlatform.class, OraclePlatform.class, PostgreSQLPlatform.class, SQLServerPlatform.class);
+            HSQLPlatform.class, MySQLPlatform.class, OraclePlatform.class, PostgreSQLPlatform.class, SQLServerPlatform.class);
 
     /** The serialVersionUID of each class in master at commit 9dbe97deaa. */
     private static final Map<Class<?>, Long> SERIAL_VERSION_UIDS = new LinkedHashMap<>();
@@ -65,6 +69,7 @@ public class PlatformSerializationTest {
         SERIAL_VERSION_UIDS.put(DB2Platform.class, -4227325558365429520L);
         SERIAL_VERSION_UIDS.put(DerbyPlatform.class, 6168204648645906704L);
         SERIAL_VERSION_UIDS.put(H2Platform.class, -2935483687958482934L);
+        SERIAL_VERSION_UIDS.put(HSQLPlatform.class, -7934385187614387939L);
         SERIAL_VERSION_UIDS.put(MySQLPlatform.class, -155739356739806936L);
         SERIAL_VERSION_UIDS.put(OraclePlatform.class, 2997347762026012048L);
         SERIAL_VERSION_UIDS.put(PostgreSQLPlatform.class, 8702990126597142635L);

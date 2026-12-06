@@ -27,6 +27,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: CAST a double or nested CAST to STRING and a string to DOUBLE or FLOAT, keep serialVersionUID,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING keeps a character value unchanged,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1284,8 +1287,9 @@ public class DerbyPlatform extends DB2Platform {
      * character type to a floating point number, so the value is printed as
      * {@code DOUBLE(value)}, cast to {@code FLOAT} for {@code FLOAT}.</li>
      * </ul>
-     * Any other value is cast to the type {@link #getJPQLCastType(String)} returns, such as
-     * {@code VARCHAR(32672)} for {@code STRING}.
+     * A {@code String} field or function cast to {@code STRING} is returned unchanged, so a
+     * {@code CLOB} keeps its whole value. Any other value is cast to the type
+     * {@link #getJPQLCastType(String)} returns, such as {@code VARCHAR(32672)} for {@code STRING}.
      */
     @Override
     public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {

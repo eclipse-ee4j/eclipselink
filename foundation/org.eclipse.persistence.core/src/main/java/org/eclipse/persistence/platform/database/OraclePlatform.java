@@ -38,6 +38,9 @@
 //     12/04/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: check MAX_STRING_SIZE again after a failed check, correct the NVARCHAR2 note,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -156,7 +159,9 @@ public class OraclePlatform extends DatabasePlatform {
      * Finds out, once, whether the database allows a {@code VARCHAR2} longer than 4000 bytes
      * ({@code MAX_STRING_SIZE = EXTENDED}). It prepares a {@code CAST} to
      * {@code VARCHAR2(4001)}, which needs no privilege and fails with ORA-00910 on a
-     * {@code STANDARD} database. Any failure is taken as {@code STANDARD}.
+     * {@code STANDARD} database. Only that error is taken as {@code STANDARD}: after any other
+     * failure, such as a broken connection, the result stays unknown and the next connection
+     * checks again.
      *
      * @param connection a connection to the database
      * @see #getJPQLCastType(String)
@@ -165,20 +170,21 @@ public class OraclePlatform extends DatabasePlatform {
         if (this.supportsExtendedStringSize != null || connection == null) {
             return;
         }
-        boolean extended;
         try (PreparedStatement statement = connection.prepareStatement("SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL");
              ResultSet result = statement.executeQuery()) {
-            extended = true;
+            this.supportsExtendedStringSize = Boolean.TRUE;
         } catch (SQLException exception) {
-            extended = false;
+            // ORA-00910: specified length too long for its datatype
+            if (exception.getErrorCode() == 910) {
+                this.supportsExtendedStringSize = Boolean.FALSE;
+            }
         }
-        this.supportsExtendedStringSize = extended;
     }
 
     /**
      * INTERNAL:
      * Whether the database allows a {@code VARCHAR2} longer than 4000 bytes
-     * ({@code MAX_STRING_SIZE = EXTENDED}). {@code false} until a connection was made,
+     * ({@code MAX_STRING_SIZE = EXTENDED}). {@code false} until a connection found it out,
      * unless set by {@link #setSupportsExtendedStringSize(boolean)}.
      */
     public boolean supportsExtendedStringSize() {
@@ -1532,12 +1538,15 @@ public class OraclePlatform extends DatabasePlatform {
      * character type, so {@code STRING} is printed as the longest {@code VARCHAR2}, {@code LONG}
      * as {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
      * <p>
-     * Oracle truncates a character value cast to a shorter {@code VARCHAR2}, so {@code STRING}
-     * is {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED} and
+     * A character value, such as a {@code VARCHAR2}, {@code NVARCHAR2} or {@code CLOB} field,
+     * is not cast to {@code STRING} at all (see
+     * {@link #buildJPQLCast(org.eclipse.persistence.expressions.Expression, String, Class)}):
+     * a {@code VARCHAR2} counts bytes in the database character set, so an {@code NVARCHAR2}
+     * value can need more bytes than any {@code VARCHAR2} holds, and Oracle truncates or
+     * rejects a value too long for the target. Any other value, such as a number or a date, is
+     * cast to {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED} and
      * {@code VARCHAR2(4000)} otherwise, where a longer type fails with ORA-00910
-     * (see {@link #supportsExtendedStringSize()}). Either holds any {@code VARCHAR2},
-     * {@code NVARCHAR2}, {@code CHAR} or number value of that database. A longer {@code CLOB}
-     * fails with ORA-22835 rather than being truncated.
+     * (see {@link #supportsExtendedStringSize()}); its text is far shorter.
      */
     @Override
     public String getJPQLCastType(String type) {

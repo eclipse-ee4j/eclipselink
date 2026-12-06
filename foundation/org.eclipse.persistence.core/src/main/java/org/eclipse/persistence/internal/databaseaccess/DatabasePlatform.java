@@ -43,6 +43,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialVersionUID of earlier versions, document the STRING default,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING keeps a character value unchanged,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -3383,6 +3386,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * {@code BIGINT}, and prints {@code INTEGER}, {@code FLOAT} and {@code DOUBLE} in upper
      * case. Platforms override it where their {@code CAST} syntax differs.
      * <p>
+     * A character value cast to {@code STRING} is not cast at all, see
+     * {@link #buildJPQLCast(Expression, String, Class)}, so this type only has to hold the text
+     * of other values, such as numbers and dates.
+     * <p>
      * {@code STRING} must not truncate the value, so a platform whose character strings can be
      * longer than 4000 characters maps it to a type that holds the longest one, such as an
      * unsized {@code VARCHAR} where the database allows it. The default keeps a length because
@@ -3410,8 +3417,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * INTERNAL:
      * Builds the expression for a JPQL {@code CAST} of {@code value} to {@code type}.
      * <p>
-     * The default casts to {@link #getJPQLCastType(String)}. A platform overrides it when
-     * the expression it needs also depends on the Java type of the value being cast.
+     * A character string cast to {@code STRING} is returned unchanged, see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class)}. Otherwise the default
+     * casts to {@link #getJPQLCastType(String)}. A platform overrides it when the expression it
+     * needs also depends on the Java type of the value being cast.
      *
      * @param value the expression being cast
      * @param type the type as written in the JPQL {@code CAST} expression
@@ -3419,7 +3428,32 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @return the {@code CAST} expression
      */
     public Expression buildJPQLCast(Expression value, String type, Class<?> valueType) {
+        if (isJPQLCastToStringUnchanged(value, type, valueType)) {
+            return value;
+        }
         return value.cast(getJPQLCastType(type));
+    }
+
+    /**
+     * INTERNAL:
+     * Whether a JPQL {@code CAST} of {@code value} to {@code STRING} returns the value unchanged,
+     * without a SQL {@code CAST}: the value is a {@code String}, such as a field, a string
+     * function or a {@code CAST} to {@code STRING}. A SQL {@code CAST} to a character type of a
+     * fixed length would shorten or reject a longer value, such as a {@code CLOB}, or an
+     * {@code NVARCHAR2} value that needs more bytes in the database character set.
+     * <p>
+     * A literal or a parameter is still cast, so that the database knows its type, and so is a
+     * {@code char}, {@code Character} or {@code char[]} value, whose own Java type would
+     * otherwise be returned instead of a {@code String}.
+     *
+     * @param value the expression being cast
+     * @param type the type as written in the JPQL {@code CAST} expression
+     * @param valueType the Java type of the value being cast, or {@code null} if it is unknown
+     * @return whether the value is returned without a {@code CAST}
+     */
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType) {
+        return valueType == String.class && "STRING".equalsIgnoreCase(type)
+                && !value.isConstantExpression() && !value.isParameterExpression();
     }
 
     /**

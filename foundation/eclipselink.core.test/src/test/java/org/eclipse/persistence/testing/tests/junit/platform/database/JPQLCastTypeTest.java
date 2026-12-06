@@ -20,6 +20,9 @@
 //     12/04/2026-6.0 Doug Clarke
 //       - 2776: Oracle STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: a character value cast to STRING is not cast, HSQL, Oracle check after a failure,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
@@ -41,6 +44,7 @@ import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
 import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.platform.database.HSQLPlatform;
 import org.eclipse.persistence.platform.database.MariaDBPlatform;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.platform.database.Oracle23Platform;
@@ -73,6 +77,39 @@ public class JPQLCastTypeTest {
     }
 
     @Test
+    public void testHSQL() {
+        assertCastTypes(HSQLPlatform::new, "LONGVARCHAR", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
+    }
+
+    /**
+     * A String field or function cast to STRING is printed without a CAST on every platform, so a
+     * CLOB or an Oracle NVARCHAR2 value is neither shortened nor rejected. A literal, a parameter
+     * and any other value are still cast.
+     */
+    @Test
+    public void testStringValueIsNotCast() {
+        for (Supplier<DatabasePlatform> platform : List.<Supplier<DatabasePlatform>>of(DatabasePlatform::new,
+                DB2Platform::new, DerbyPlatform::new, H2Platform::new, HSQLPlatform::new, MySQLPlatform::new,
+                MariaDBPlatform::new, OraclePlatform::new, PostgreSQLPlatform::new, SQLServerPlatform::new)) {
+            Map<String, String> expected = new LinkedHashMap<>();
+            expected.put("CAST(i.code AS STRING)", "CODE");
+            expected.put("CAST(i.code AS string)", "CODE");
+            expected.put("CAST(CAST(i.code AS STRING) AS STRING)", "CODE");
+            assertSql(platform, expected);
+        }
+
+        String varchar = new PostgreSQLPlatform().getJPQLCastType("STRING");
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("CAST(UPPER(i.code) AS STRING)", "UPPER(CODE)");
+        expected.put("CAST(SUBSTRING(i.code, 2) AS STRING)", "SUBSTR(CODE, 2)");
+        expected.put("CAST('a' AS STRING)", "CAST('a' AS " + varchar + ")");
+        expected.put("CAST(CAST(i.id AS STRING) AS STRING)", "CAST(ID AS " + varchar + ")");
+        expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS " + varchar + ")");
+        expected.put("CAST(i.code AS VARCHAR(10))", "CAST(CODE AS VARCHAR(10))");
+        assertSql(PostgreSQLPlatform::new, expected);
+    }
+
+    @Test
     public void testDB2() {
         assertCastTypes(DB2Platform::new, "VARCHAR(32672)", "INTEGER", "BIGINT", "FLOAT", "DOUBLE");
     }
@@ -84,7 +121,8 @@ public class JPQLCastTypeTest {
 
     /**
      * Derby cannot CAST a number to VARCHAR, or a floating point number to CHAR, so a number cast
-     * to STRING is printed as RTRIM(CHAR(value)); any other value is cast to VARCHAR(32672).
+     * to STRING is printed as RTRIM(CHAR(value)); a string is not cast, and any other value is
+     * cast to VARCHAR(32672).
      */
     @Test
     public void testDerbyString() {
@@ -93,7 +131,7 @@ public class JPQLCastTypeTest {
         expected.put("CAST(i.total AS string)", "RTRIM(CHAR(TOTAL))");
         expected.put("CAST(i.ratio AS String)", "RTRIM(CHAR(RATIO))");
         expected.put("CAST(i.amount AS STRING)", "RTRIM(CHAR(AMOUNT))");
-        expected.put("CAST(i.code AS STRING)", "CAST(CODE AS VARCHAR(32672))");
+        expected.put("CAST(i.code AS STRING)", "CODE");
         expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS VARCHAR(32672))");
         expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "RTRIM(CHAR(CAST(CODE AS INTEGER)))");
         expected.put("CAST(CAST(i.code AS DOUBLE) AS STRING)", "RTRIM(CHAR(DOUBLE(CODE)))");
@@ -120,14 +158,16 @@ public class JPQLCastTypeTest {
 
     /**
      * A CAST(value AS CHAR) has the connection collation, which conflicts with a column of another
-     * collation, so MySQL casts to STRING with CONCAT(value); a binary value is cast to CHAR.
+     * collation, so MySQL casts to STRING with CONCAT(value); a binary value is cast to CHAR, and
+     * a string field is not cast.
      */
     @Test
     public void testMySQLString() {
         Map<String, String> expected = new LinkedHashMap<>();
         expected.put("CAST(i.id AS STRING)", "CONCAT(ID)");
         expected.put("CAST(i.ratio AS string)", "CONCAT(RATIO)");
-        expected.put("CAST(i.code AS String)", "CONCAT(CODE)");
+        expected.put("CAST(i.code AS String)", "CODE");
+        expected.put("CAST('6' AS STRING)", "CONCAT('6')");
         expected.put("CAST(i.created AS STRING)", "CONCAT(CREATED)");
         expected.put("CAST(i.data AS STRING)", "CAST(DATA AS CHAR)");
         expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "CONCAT(CAST(CODE AS SIGNED))");
@@ -174,14 +214,14 @@ public class JPQLCastTypeTest {
     public void testOracleExtendedStringSizeProbe() {
         int[] probes = new int[1];
         OraclePlatform standard = new OraclePlatform();
-        standard.initializeExtendedStringSize(connection(probes, false));
-        standard.initializeExtendedStringSize(connection(probes, true));
+        standard.initializeExtendedStringSize(connection(probes, STANDARD));
+        standard.initializeExtendedStringSize(connection(probes, EXTENDED));
         Assert.assertEquals(1, probes[0]);
         Assert.assertFalse(standard.supportsExtendedStringSize());
         Assert.assertEquals("VARCHAR2(4000)", standard.getJPQLCastType("STRING"));
 
         OraclePlatform extended = new OraclePlatform();
-        extended.initializeExtendedStringSize(connection(probes, true));
+        extended.initializeExtendedStringSize(connection(probes, EXTENDED));
         Assert.assertEquals(2, probes[0]);
         Assert.assertTrue(extended.supportsExtendedStringSize());
         Assert.assertEquals("VARCHAR2(32767)", extended.getJPQLCastType("string"));
@@ -189,15 +229,48 @@ public class JPQLCastTypeTest {
         Assert.assertFalse(new OraclePlatform().supportsExtendedStringSize());
     }
 
-    /** A connection whose CAST(NULL AS VARCHAR2(4001)) query succeeds or fails with ORA-00910. */
-    private static Connection connection(int[] probes, boolean extended) {
+    /**
+     * Any failure other than ORA-00910, such as a broken connection, leaves the result unknown:
+     * STRING is VARCHAR2(4000) meanwhile, and the next connection checks again.
+     */
+    @Test
+    public void testOracleExtendedStringSizeProbeAfterFailure() {
+        int[] probes = new int[1];
+        OraclePlatform platform = new OraclePlatform();
+        platform.initializeExtendedStringSize(connection(probes, BROKEN));
+        Assert.assertEquals(1, probes[0]);
+        Assert.assertFalse(platform.supportsExtendedStringSize());
+        Assert.assertEquals("VARCHAR2(4000)", platform.getJPQLCastType("STRING"));
+
+        platform.initializeExtendedStringSize(connection(probes, EXTENDED));
+        Assert.assertEquals(2, probes[0]);
+        Assert.assertTrue(platform.supportsExtendedStringSize());
+        Assert.assertEquals("VARCHAR2(32767)", platform.getJPQLCastType("STRING"));
+
+        platform.initializeExtendedStringSize(connection(probes, BROKEN));
+        Assert.assertEquals(2, probes[0]);
+        Assert.assertTrue(platform.supportsExtendedStringSize());
+    }
+
+    private static final int STANDARD = 0;
+    private static final int EXTENDED = 1;
+    private static final int BROKEN = 2;
+
+    /**
+     * A connection whose CAST(NULL AS VARCHAR2(4001)) query succeeds (EXTENDED), fails with
+     * ORA-00910 (STANDARD) or fails because the connection was closed (BROKEN).
+     */
+    private static Connection connection(int[] probes, int mode) {
         ResultSet result = (ResultSet) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
                 new Class<?>[] {ResultSet.class}, (proxy, method, args) -> null);
         PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
                 new Class<?>[] {PreparedStatement.class}, (proxy, method, args) -> {
                     if (method.getName().equals("executeQuery")) {
-                        if (!extended) {
+                        if (mode == STANDARD) {
                             throw new SQLException("ORA-00910: specified length too long for its datatype", "42000", 910);
+                        }
+                        if (mode == BROKEN) {
+                            throw new SQLException("ORA-17008: Closed connection", "08003", 17008);
                         }
                         return result;
                     }
@@ -276,7 +349,7 @@ public class JPQLCastTypeTest {
     private static void assertTranslation(DatabasePlatform platform, String written, String databaseType) {
         DatabaseSessionImpl session = session(platform);
         DatabaseQuery query = new HermesParser().buildQuery("SELECT CAST(i.id AS " + written
-                + ") FROM Item i WHERE CAST(i.code AS " + written + ") IS NOT NULL", session);
+                + ") FROM Item i WHERE CAST(i.total AS " + written + ") IS NOT NULL", session);
         query.prepareCall(session, new DatabaseRecord());
         String sql = query.getCall().getSQLString();
         String cast = " AS " + databaseType + ")";
