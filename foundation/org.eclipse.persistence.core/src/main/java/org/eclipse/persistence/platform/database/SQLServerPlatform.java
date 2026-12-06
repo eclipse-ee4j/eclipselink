@@ -23,6 +23,9 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - 963: ORDER BY 1 for SELECT DISTINCT pagination without an ORDER BY,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     11/30/2026-6.0 Doug Clarke
+//       - Forward-port of #3037 (Robert Patrick): order by scalar constants and parameters,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1106,6 +1109,13 @@ public class SQLServerPlatform extends DatabasePlatform {
         List<Expression> orderBy = new ArrayList<>(originalOrderBy);
         statement.setOrderByExpressions(orderBy);
         try {
+            if (!statement.shouldDistinctBeUsed() && !statement.hasUnionExpressions()) {
+                // Bare parameters are invalid ORDER BY terms, and unbound integers are interpreted
+                // as select-list positions. A scalar subquery preserves the original value and binding.
+                for (int i = 0; i < orderBy.size(); i++) {
+                    orderBy.set(i, wrapOrderByValue(orderBy.get(i)));
+                }
+            }
             // SQL Server does not support NULLS FIRST / NULLS LAST syntax. Rewrite each such ORDER BY
             // expression to the equivalent CASE workaround before printing:
             //   col NULLS FIRST  →  (CASE WHEN col IS NULL THEN 0 ELSE 1 END), col
@@ -1190,6 +1200,24 @@ public class SQLServerPlatform extends DatabasePlatform {
         }
         printer.getCall().setIgnoreFirstRowSetting(true);
         printer.getCall().setIgnoreMaxResultsSetting(true);
+    }
+
+    private Expression wrapOrderByValue(Expression expression) {
+        if (expression.isValueExpression()) {
+            return expression.sql("(SELECT ?)", List.of());
+        }
+        if (expression instanceof FunctionExpression function) {
+            int selector = function.getOperator().getSelector();
+            if (selector == ExpressionOperator.Ascending || selector == ExpressionOperator.Descending
+                    || selector == ExpressionOperator.NullsFirst || selector == ExpressionOperator.NullsLast) {
+                Expression base = function.getBaseExpression();
+                Expression value = wrapOrderByValue(base);
+                if (value != base) {
+                    return function.getOperator().expressionForArguments(value, List.of());
+                }
+            }
+        }
+        return expression;
     }
 
     @Override

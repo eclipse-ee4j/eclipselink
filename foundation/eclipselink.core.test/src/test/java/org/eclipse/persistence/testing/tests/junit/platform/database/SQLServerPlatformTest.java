@@ -22,13 +22,16 @@ import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.expressions.ExpressionMath;
 import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall.ParameterType;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.LiteralExpression;
@@ -39,6 +42,7 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.platform.database.SQLServerPlatform;
+import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReportQuery;
@@ -685,6 +689,211 @@ public class SQLServerPlatformTest {
         platform.setShouldBindAllParameters(false);
         platform.setShouldBindLiterals(false);
         return new DatabaseSessionImpl(new DatabaseLogin(platform));
+    }
+
+    @Test
+    public void testOrderByValuesAndDirections() {
+        for (boolean bind : new boolean[] {true, false}) {
+            SQLServerPlatform platform = new SQLServerPlatform();
+            platform.setShouldBindLiterals(bind);
+            DatabaseSessionImpl session = orderSession(platform);
+            ExpressionBuilder builder = orderBuilder(session);
+            for (Object value : Arrays.asList(1, 2, 0, -1, Integer.MIN_VALUE, Integer.MAX_VALUE, 1.5, null)) {
+                Expression literal = builder.value(value);
+                List<Expression> orders = List.of(literal, literal.ascending(), literal.descending());
+                for (int i = 0; i < orders.size(); i++) {
+                    DatabaseCall call = orderStatement(builder, orders.get(i)).buildCall(session, new DataReadQuery());
+                    String direction = i == 0 ? "" : i == 1 ? " ASC" : " DESC";
+                    Assert.assertEquals("SELECT VALUE FROM TEST_TABLE ORDER BY (SELECT "
+                            + (bind ? "?" : value == null ? "NULL" : value) + ")" + direction, call.getSQLString());
+                    Assert.assertEquals(bind ? Arrays.asList(value) : List.of(), call.getParameters());
+                    Assert.assertEquals(bind ? List.of(ParameterType.LITERAL) : List.of(), call.getParameterTypes());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testOrderByParameterTranslationAndReuse() {
+        DatabaseSessionImpl session = orderSession(new SQLServerPlatform());
+        ExpressionBuilder builder = orderBuilder(session);
+        ParameterExpression parameter = (ParameterExpression) builder.getParameter("sort", Integer.class);
+        parameter.getField().setType(Integer.class);
+        Expression original = parameter.descending();
+        SQLSelectStatement statement = orderStatement(builder, original);
+        statement.setWhereClause(builder.getField("VALUE").greaterThan(parameter));
+        String expected = "SELECT VALUE FROM TEST_TABLE WHERE (VALUE > ?) ORDER BY (SELECT ?) DESC";
+        DatabaseCall prepared = statement.buildCall(session, new DataReadQuery());
+        Assert.assertEquals(expected, prepared.getSQLString());
+        Assert.assertEquals(List.of(ParameterType.TRANSLATION, ParameterType.TRANSLATION), prepared.getParameterTypes());
+        Assert.assertSame(parameter, prepared.getParameters().get(0));
+        Assert.assertSame(parameter, prepared.getParameters().get(1));
+        Assert.assertEquals(Arrays.asList(null, null), prepared.getParameterBindings());
+        Assert.assertSame(parameter, ((FunctionExpression) original).getBaseExpression());
+        Assert.assertEquals(expected, statement.buildCall(session, new DataReadQuery()).getSQLString());
+        Assert.assertEquals("SELECT VALUE FROM TEST_TABLE ORDER BY (SELECT ?) DESC",
+                orderStatement(builder, original).buildCall(session, new DataReadQuery()).getSQLString());
+
+        prepared.prepare(session);
+        for (Integer value : Arrays.asList(1, 2, null, -1)) {
+            DatabaseRecord row = new DatabaseRecord();
+            row.put(parameter.getField(), value);
+            DatabaseCall execution = (DatabaseCall) prepared.clone();
+            execution.translate(row, new DatabaseRecord(), session);
+            Assert.assertEquals(expected, execution.getSQLString());
+            if (value == null) {
+                Assert.assertEquals(2, execution.getParameters().size());
+                for (Object bound : execution.getParameters()) {
+                    Assert.assertTrue(bound instanceof DatabaseField);
+                    Assert.assertEquals(Integer.class, ((DatabaseField) bound).getType());
+                }
+            } else {
+                Assert.assertEquals(List.of(value, value), execution.getParameters());
+            }
+            Assert.assertSame(parameter, prepared.getParameters().get(1));
+        }
+    }
+
+    @Test
+    public void testOrderByNullPrecedence() {
+        DatabaseSessionImpl session = orderSession(new SQLServerPlatform());
+        ExpressionBuilder builder = orderBuilder(session);
+        Expression parameter = builder.getParameter("sort", Integer.class);
+        List<Expression> orders = List.of(parameter, parameter.ascending(), parameter.descending());
+        for (boolean first : new boolean[] {true, false}) {
+            for (int i = 0; i < orders.size(); i++) {
+                Expression order = first ? orders.get(i).nullsFirst() : orders.get(i).nullsLast();
+                SQLSelectStatement statement = orderStatement(builder, order);
+                String expected = "SELECT VALUE FROM TEST_TABLE ORDER BY (CASE WHEN (SELECT ?) IS NULL THEN "
+                        + (first ? "0 ELSE 1" : "1 ELSE 0") + " END), (SELECT ?)"
+                        + (i == 0 ? "" : i == 1 ? " ASC" : " DESC");
+                DatabaseCall call = statement.buildCall(session, new DataReadQuery());
+                Assert.assertEquals(expected, call.getSQLString());
+                Assert.assertEquals(List.of(parameter, parameter), call.getParameters());
+                Assert.assertEquals(expected, statement.buildCall(session, new DataReadQuery()).getSQLString());
+                Assert.assertEquals(expected, orderStatement(builder, order).buildCall(session, new DataReadQuery()).getSQLString());
+            }
+        }
+    }
+
+    @Test
+    public void testOrderByPagination() throws Exception {
+        SQLServerPlatform platform = new SQLServerPlatform();
+        DatabaseMetaData metadata = (DatabaseMetaData) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {DatabaseMetaData.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "getDriverName" -> "Microsoft JDBC Driver";
+                    case "getDatabaseMajorVersion" -> 16;
+                    case "getDriverVersion" -> "13.6.2";
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        Connection connection = (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
+                    if ("getMetaData".equals(method.getName())) {
+                        return metadata;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        platform.initializeConnectionData(connection);
+        DatabaseSessionImpl session = orderSession(platform);
+        ExpressionBuilder builder = orderBuilder(session);
+        Expression parameter = builder.getParameter("sort", Integer.class);
+        for (int max : new int[] {0, 3}) {
+            SQLSelectStatement statement = orderStatement(builder, parameter.ascending());
+            statement.getOrderByExpressions().add(builder.getField("VALUE").descending());
+            DataReadQuery query = new DataReadQuery();
+            query.setFirstResult(1);
+            query.setMaxRows(max);
+            statement.setQuery(query);
+            DatabaseCall call = statement.buildCall(session, query);
+            Assert.assertEquals("SELECT VALUE FROM TEST_TABLE ORDER BY (SELECT ?) ASC, VALUE DESC OFFSET ? ROWS"
+                    + (max == 0 ? "" : " FETCH NEXT ? ROWS ONLY"), call.getSQLString());
+            Assert.assertSame(parameter, call.getParameters().get(0));
+            // OFFSET/FETCH values are bound from the row-limit parameters at execution time.
+            Assert.assertEquals(max == 0 ? List.of(DatabaseCall.FIRSTRESULT_FIELD)
+                    : List.of(DatabaseCall.FIRSTRESULT_FIELD, DatabaseCall.MAXROW_FIELD),
+                    paginationFields(call.getParameters().subList(1, call.getParameters().size())));
+            Assert.assertTrue(call.shouldIgnoreFirstRowSetting());
+            Assert.assertTrue(call.shouldIgnoreMaxResultsSetting());
+        }
+        SQLSelectStatement unordered = orderStatement(builder, parameter);
+        unordered.getOrderByExpressions().clear();
+        DataReadQuery query = new DataReadQuery();
+        query.setFirstResult(1);
+        query.setMaxRows(3);
+        unordered.setQuery(query);
+        DatabaseCall call = unordered.buildCall(session, query);
+        Assert.assertEquals("SELECT VALUE FROM TEST_TABLE ORDER BY ROW_NUMBER() OVER (ORDER BY (SELECT null))"
+                + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", call.getSQLString());
+        Assert.assertEquals(List.of(DatabaseCall.FIRSTRESULT_FIELD, DatabaseCall.MAXROW_FIELD),
+                paginationFields(call.getParameters()));
+        Assert.assertTrue(call.shouldIgnoreFirstRowSetting());
+        Assert.assertTrue(call.shouldIgnoreMaxResultsSetting());
+    }
+
+    @Test
+    public void testOrderByExcludedExpressionsAndStatements() {
+        SQLServerPlatform platform = new SQLServerPlatform();
+        DatabaseSessionImpl session = orderSession(platform);
+        ExpressionBuilder builder = orderBuilder(session);
+        Expression parameter = builder.getParameter("sort", Integer.class);
+        Expression field = builder.getField("VALUE");
+        List<Expression> orders = List.of(field, ExpressionMath.abs(parameter),
+                ExpressionMath.add(parameter, field), ExpressionMath.add(field, parameter),
+                ExpressionMath.add(parameter, parameter), builder.literal("1"), parameter.sql("ABS(?)", List.of()));
+        List<String> expected = List.of("VALUE", "ABS(?)", "(? + VALUE)", "(VALUE + ?)", "(? + ?)", "1", "ABS(?)");
+        for (int i = 0; i < orders.size(); i++) {
+            SQLSelectStatement statement = orderStatement(builder, orders.get(i));
+            Assert.assertEquals("SELECT VALUE FROM TEST_TABLE ORDER BY " + expected.get(i),
+                    statement.buildCall(session, new DataReadQuery()).getSQLString());
+            Assert.assertSame(orders.get(i), statement.getOrderByExpressions().get(0));
+        }
+        SQLSelectStatement distinct = orderStatement(builder, parameter.ascending());
+        distinct.useDistinct();
+        Assert.assertEquals("SELECT DISTINCT VALUE FROM TEST_TABLE ORDER BY ? ASC",
+                distinct.buildCall(session, new DataReadQuery()).getSQLString());
+        for (String operation : List.of("UNION", "INTERSECT", "EXCEPT")) {
+            SQLSelectStatement union = orderStatement(builder, parameter.descending());
+            union.setUnionExpressions(List.of(builder.literal(operation + " SELECT VALUE FROM TEST_TABLE")));
+            Assert.assertEquals("(SELECT VALUE FROM TEST_TABLE ORDER BY ? DESC " + operation + " SELECT VALUE FROM TEST_TABLE)",
+                    union.buildCall(session, new DataReadQuery()).getSQLString());
+        }
+        platform.setShouldBindLiterals(false);
+        SQLSelectStatement literalDistinct = orderStatement(builder, builder.value(1));
+        literalDistinct.useDistinct();
+        literalDistinct.addField(builder.value(1));
+        Assert.assertEquals("SELECT DISTINCT VALUE, 1 FROM TEST_TABLE ORDER BY 1",
+                literalDistinct.buildCall(session, new DataReadQuery()).getSQLString());
+    }
+
+    private List<DatabaseField> paginationFields(List<?> parameters) {
+        List<DatabaseField> fields = new ArrayList<>();
+        for (Object parameter : parameters) {
+            fields.add(((ParameterExpression) parameter).getField());
+        }
+        return fields;
+    }
+
+    private DatabaseSessionImpl orderSession(SQLServerPlatform platform) {
+        platform.setShouldBindAllParameters(true);
+        DatabaseLogin login = new DatabaseLogin();
+        login.setPlatform(platform);
+        return new DatabaseSessionImpl(login);
+    }
+
+    private ExpressionBuilder orderBuilder(DatabaseSessionImpl session) {
+        ExpressionBuilder builder = new ExpressionBuilder();
+        builder.setSession(session);
+        return builder;
+    }
+
+    private SQLSelectStatement orderStatement(ExpressionBuilder builder, Expression order) {
+        SQLSelectStatement statement = new SQLSelectStatement();
+        statement.setBuilder(builder);
+        statement.addField(new DatabaseField("VALUE"));
+        statement.addTable(new DatabaseTable("TEST_TABLE"));
+        statement.computeTablesFromTables();
+        statement.getOrderByExpressions().add(order);
+        return statement;
     }
 
     private DatabaseField fieldWithType(Class<?> type) {
