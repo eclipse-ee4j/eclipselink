@@ -18,11 +18,14 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Statement;
 import java.util.Locale;
 import java.util.UUID;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.CreateDropRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -147,6 +150,54 @@ public class TestSchemaManagerCallerTransaction {
         Assert.assertFalse("drop(true) must drop the mapped table", tableExists(TABLE));
         Assert.assertEquals("The unrelated table and its row must survive", 1L, countRows(UNRELATED));
         Assert.assertTrue("A schema that still holds other tables must be kept", schemaExists());
+    }
+
+    // The caller rolls back to its own savepoint after drop(true) was refused, which must undo both its insert and
+    // the table drop. The schema manager's internal savepoint must be gone by then: on PostgreSQL a savepoint
+    // name resolves to the newest savepoint that has it, so a caller savepoint with the same name as the internal
+    // one must still be the one rolled back to.
+    @Test
+    public void dropTrueRefusedLeavesCallerSavepointsIntact() throws SQLException {
+        Assume.assumeFalse("Oracle schemas are users and are not dropped by DROP SCHEMA", platform().isOracle());
+        Assume.assumeFalse("DDL commits the transaction on H2, MySQL and MariaDB",
+                platform().isH2() || schemasAreCatalogs());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "INSERT INTO " + SCHEMA + "." + UNRELATED + " (ID) VALUES (7)");
+
+        for (String name : new String[] {"eclipselink_drop_schema", "caller_savepoint"}) {
+            DatabaseSession session = callerSession();
+            try {
+                new SchemaManager(session).createDefaultTables(true);
+                Assert.assertTrue("Setup: the mapped table must exist", tableExists(TABLE));
+
+                session.beginTransaction();
+                Connection connection = ((DatabaseAccessor) ((AbstractSession) session).getAccessor()).getConnection();
+                Savepoint callerSavepoint = connection.setSavepoint(name);
+                session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+
+                SchemaManager manager = new SchemaManager(session);
+                manager.setCreateDatabaseSchemas(true);
+                manager.dropDefaultTables();
+
+                connection.rollback(callerSavepoint);
+                session.commitTransaction();
+            } finally {
+                if (session.isInTransaction()) {
+                    session.rollbackTransaction();
+                }
+                session.logout();
+            }
+
+            Assert.assertEquals("Rolling back to caller savepoint " + name + " must undo the caller's insert",
+                    0L, countRows(WORK_TABLE));
+            Assert.assertTrue("Rolling back to caller savepoint " + name + " must restore the mapped table",
+                    tableExists(TABLE));
+            Assert.assertEquals("The unrelated table and its row must survive", 1L, countRows(UNRELATED));
+        }
     }
 
     private DatabaseSession callerSession() {

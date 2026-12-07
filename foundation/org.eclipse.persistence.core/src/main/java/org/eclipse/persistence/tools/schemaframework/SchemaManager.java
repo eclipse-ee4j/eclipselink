@@ -25,7 +25,8 @@
 //       - #3076: keep creating an object when its database schema already exists;
 //         never drop a database schema that still holds other tables;
 //         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
-//         schema inside a savepoint so a refused drop keeps the caller's transaction;
+//         schema inside a savepoint, released on both paths, so a refused drop keeps the
+//         caller's transaction and savepoints;
 //         on MySQL and MariaDB keep a database that holds routines or events, and
 //         leave DROP SCHEMA out of drop scripts; on SQL Server, check a schema is empty
 //         before dropping it
@@ -1177,6 +1178,8 @@ public class SchemaManager {
         return false;
     }
 
+    private static final String DROP_SCHEMA_SAVEPOINT = "ECLIPSELINK_DROP_SCHEMA";
+
     private boolean isSchemaADatabase() {
         return getSession().getPlatform().isMySQL() || getSession().getPlatform().isMariaDB();
     }
@@ -1184,21 +1187,24 @@ public class SchemaManager {
     // On PostgreSQL a failed statement aborts the whole transaction it runs in, so a DROP SCHEMA that the
     // database refuses (the schema still holds other objects) would lose the caller's earlier work in that
     // transaction. Inside a transaction, run it in a savepoint and roll back to the savepoint if it fails.
+    // The savepoint is released on both paths: ROLLBACK TO keeps it, and PostgreSQL resolves a savepoint
+    // name to the newest one, so a caller's savepoint of the same name would otherwise resolve to this one.
     private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
         boolean savepoint = getSession().getPlatform().isPostgreSQL() && isInTransaction();
         if (savepoint) {
-            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
         }
         try {
             databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession());
         } catch (DatabaseException exception) {
             if (savepoint) {
-                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
+                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
             }
             throw exception;
         }
         if (savepoint) {
-            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT ECLIPSELINK_DROP_SCHEMA"));
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
         }
     }
 
