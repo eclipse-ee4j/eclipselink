@@ -10,7 +10,7 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
-package org.eclipse.persistence.jpa.test.record.model.customer;
+package org.eclipse.persistence.jpa.test.record.model;
 
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
@@ -26,9 +26,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-@Entity(name = "RecordCustomerOrder")
+@Entity
 @Table(name = "record_customer_orders")
-public class Order {
+public class RecordCustomerOrder {
 
     @Id
     @GeneratedValue(strategy = GenerationType.AUTO)
@@ -37,20 +37,20 @@ public class Order {
     private BigDecimal amount;
 
     @ManyToOne
-    private Customer customer;
+    private RecordCustomer customer;
 
     @ElementCollection
-    private List<OrderItem> orderItems = new ArrayList<>();
+    private List<RecordOrderItem> orderItems = new ArrayList<>();
 
-    protected Order() {
+    protected RecordCustomerOrder() {
     }
 
-    public Order(Customer customer) {
+    public RecordCustomerOrder(RecordCustomer customer) {
         this.customer = customer;
     }
 
-    public void addItem(Product product, int quantity) {
-        orderItems.add(new OrderItem(product, quantity));
+    public void addItem(RecordProduct product, int quantity) {
+        orderItems.add(new RecordOrderItem(product, quantity));
     }
 
     @PrePersist
@@ -69,11 +69,11 @@ public class Order {
         return amount;
     }
 
-    public Customer getCustomer() {
+    public RecordCustomer getCustomer() {
         return customer;
     }
 
-    public List<OrderItem> getOrderItems() {
+    public List<RecordOrderItem> getOrderItems() {
         return orderItems;
     }
 }

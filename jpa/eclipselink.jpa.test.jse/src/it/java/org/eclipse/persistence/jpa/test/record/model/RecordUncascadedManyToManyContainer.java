@@ -10,15 +10,20 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
-package org.eclipse.persistence.jpa.test.record.model.customer;
+package org.eclipse.persistence.jpa.test.record.model;
 
 import jakarta.persistence.Embeddable;
-import jakarta.persistence.ManyToOne;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
+
+import java.util.List;
 
 @Embeddable
-public record OrderItem(
-        @ManyToOne
-        Product product,
-        int quantity
-) {
+public record RecordUncascadedManyToManyContainer(
+        @ManyToMany
+        @JoinTable(name = "record_uncascad_mtm_parent_child",
+                joinColumns = @JoinColumn(name = "parent_id"),
+                inverseJoinColumns = @JoinColumn(name = "child_id"))
+        List<RecordManyToManyChild> children) {
 }
