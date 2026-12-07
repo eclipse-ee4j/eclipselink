@@ -30,6 +30,9 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING keeps a character value unchanged, except a compared CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1321,5 +1324,16 @@ public class DerbyPlatform extends DB2Platform {
     @Override
     protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
         return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * A {@code CLOB} longer than {@code VARCHAR(32672)} is not equal to any value that type holds,
+     * so only a shorter one is cast and compared:
+     * {@code LENGTH(field) <= 32672 AND CAST(field AS VARCHAR(32672)) = value}.
+     */
+    @Override
+    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
+        return lobField.length().lessThanEqual(32672).and(castLobField.equal(value));
     }
 }

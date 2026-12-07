@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 2006, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,7 +13,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation
-//
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: record that the database compares a parsed expression, for a CAST of a CLOB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -423,6 +426,16 @@ final class JPQLQueryContext {
      */
     void disposeSubqueryContext() {
         currentContext = currentContext.parent;
+    }
+
+    /**
+     * Records that the database compares the value of the given parsed expression as it is, such
+     * as a {@code GROUP BY} item, before it is built.
+     *
+     * @param expression The parsed expression, or a list of them
+     */
+    void markCompared(org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
+        expressionBuilder().markCompared(expression);
     }
 
     private ExpressionBuilderVisitor expressionBuilder() {

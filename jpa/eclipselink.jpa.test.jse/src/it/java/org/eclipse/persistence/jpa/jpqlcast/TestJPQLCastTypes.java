@@ -23,15 +23,20 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING keeps a CLOB and an Oracle NVARCHAR2 value whole, and compares a CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: a CLOB cast to STRING in LENGTH, in parentheses, in NULLIF, CASE, ORDER BY and DISTINCT,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastLob;
@@ -41,6 +46,7 @@ import org.eclipse.persistence.jpa.jpqlcast.model.Fraction;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.junit.After;
 import org.junit.Assume;
@@ -317,6 +323,107 @@ public class TestJPQLCastTypes {
         } finally {
             lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
         }
+    }
+
+    /**
+     * A CLOB cast to STRING, in the review of 12/06 and next to it: LENGTH receives the whole
+     * value, parentheses around the field do not change the CAST, NULLIF returns the whole value
+     * and compares it with its second operand, and a simple CASE, ORDER BY and DISTINCT compare it.
+     * <p>
+     * Db2 compares a {@code CLOB} without a {@code CAST}, but not one longer than 32,672
+     * characters (SQLCODE -433), and cannot order or group by one (SQLCODE -134), with or without
+     * the {@code CAST}, so on Db2 only the queries without those run here.
+     * {@code TestJPQLCastStringContexts} checks that Db2 then fails as it does without the {@code CAST}.
+     */
+    @Test
+    public void testStringTargetLobInFunctionsAndNullIf() {
+        String longValue = "b" + "x".repeat(CastLob.LENGTH - 1);
+        lobEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastLob").execute();
+            em.persist(new CastLob(1, "abc"));
+            em.persist(new CastLob(2, "abcd"));
+            em.persist(new CastLob(3, longValue));
+            em.persist(new CastLob(4, null));
+        });
+        lobEmf.getCache().evictAll();
+        boolean db2 = JpaHelper.getDatabaseSession(lobEmf).getPlatform() instanceof DB2Platform;
+        List<String> failures = new ArrayList<>();
+        try (EntityManager em = lobEmf.createEntityManager()) {
+            check(failures, "LENGTH = :n", List.of(3), () -> em.createQuery(
+                    "SELECT t.id FROM CastLob t WHERE LENGTH(CAST(t.contents AS STRING)) = :n")
+                    .setParameter("n", CastLob.LENGTH).getResultList());
+            // The long value cannot be cast on Oracle, see #3111, so these and the CASE leave it out
+            check(failures, "CAST((field)) = 'abc'", List.of(1), () -> em.createQuery(
+                    "SELECT t.id FROM CastLob t WHERE t.id <> 3 AND CAST((t.contents) AS STRING) = 'abc'").getResultList());
+            check(failures, "(CAST(field)) = 'abc'", List.of(1), () -> em.createQuery(
+                    "SELECT t.id FROM CastLob t WHERE t.id <> 3 AND (CAST(t.contents AS STRING)) = 'abc'").getResultList());
+            check(failures, "simple CASE", List.of(1, 0, 0), () -> em.createQuery(
+                    "SELECT CASE CAST(t.contents AS STRING) WHEN 'abc' THEN 1 ELSE 0 END FROM CastLob t"
+                    + " WHERE t.id <> 3 ORDER BY t.id").getResultList());
+            if (!db2) {
+                check(failures, "NULLIF(CAST, 'abc')", Arrays.asList(null, "abcd", longValue, null), () -> em.createQuery(
+                        "SELECT NULLIF(CAST(t.contents AS STRING), 'abc') FROM CastLob t ORDER BY t.id").getResultList());
+                check(failures, "NULLIF(CAST, :p)", Arrays.asList("abc", null, longValue, null), () -> em.createQuery(
+                        "SELECT NULLIF(CAST(t.contents AS STRING), :p) FROM CastLob t ORDER BY t.id")
+                        .setParameter("p", "abcd").getResultList());
+                check(failures, "NULLIF(CAST, :p) IS NULL", List.of(1, 4), () -> em.createQuery(
+                        "SELECT t.id FROM CastLob t WHERE NULLIF(CAST(t.contents AS STRING), :p) IS NULL ORDER BY t.id")
+                        .setParameter("p", "abc").getResultList());
+                check(failures, "ORDER BY CAST", List.of(2, 1), () -> em.createQuery(
+                        "SELECT t.id FROM CastLob t WHERE t.id IN (1, 2) ORDER BY CAST(t.contents AS STRING) DESC")
+                        .getResultList());
+                check(failures, "ORDER BY result variable", List.of("abc", "abcd"), () -> em.createQuery(
+                        "SELECT CAST(t.contents AS STRING) AS c FROM CastLob t WHERE t.id IN (1, 2) ORDER BY c").getResultList());
+                check(failures, "DISTINCT", List.of("abc", "abcd"), () -> sorted(em.createQuery(
+                        "SELECT DISTINCT CAST(t.contents AS STRING) FROM CastLob t WHERE t.id IN (1, 2)").getResultList()));
+                check(failures, "GROUP BY", List.of("abc", "abcd"), () -> sorted(em.createQuery(
+                        "SELECT CAST(t.contents AS STRING) FROM CastLob t WHERE t.id IN (1, 2)"
+                        + " GROUP BY CAST(t.contents AS STRING)").getResultList()));
+            }
+        } finally {
+            lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    private static List<?> sorted(List<?> values) {
+        List<String> result = new ArrayList<>();
+        values.forEach(value -> result.add((String) value));
+        result.sort(null);
+        return result;
+    }
+
+    private static void check(List<String> failures, String name, List<?> expected, Supplier<List<?>> query) {
+        try {
+            List<?> actual = query.get();
+            if (!expected.equals(normalize(actual))) {
+                failures.add(name + ": expected " + abbreviate(expected) + " but was " + abbreviate(actual));
+            }
+        } catch (RuntimeException e) {
+            Throwable cause = e;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            failures.add(name + ": " + cause);
+        }
+    }
+
+    /** Numbers as Integer, as databases return COUNT, CASE and ids as different number types. */
+    private static List<Object> normalize(List<?> values) {
+        List<Object> result = new ArrayList<>();
+        for (Object value : values) {
+            result.add(value instanceof Number number && !(value instanceof Double) ? Integer.valueOf(number.intValue()) : value);
+        }
+        return result;
+    }
+
+    private static String abbreviate(List<?> values) {
+        List<String> result = new ArrayList<>();
+        for (Object value : values) {
+            String text = String.valueOf(value);
+            result.add(text.length() > 20 ? text.substring(0, 10) + "...(" + text.length() + " chars)" : text);
+        }
+        return result.toString();
     }
 
     /**

@@ -41,6 +41,9 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: check MAX_STRING_SIZE again after a failed check, correct the NVARCHAR2 note, cast a compared CLOB,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: compare a whole CLOB with DBMS_LOB.COMPARE for JPQL NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -1573,5 +1576,16 @@ public class OraclePlatform extends DatabasePlatform {
     @Override
     protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
         return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * Compares the whole {@code CLOB} with {@code DBMS_LOB.COMPARE(field, value) = 0}, so a value
+     * longer than {@code VARCHAR2(4000)} does not fail with ORA-22835. {@code DBMS_LOB.COMPARE}
+     * returns {@code null} when either side is {@code null}.
+     */
+    @Override
+    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
+        return lobField.getFunction("DBMS_LOB.COMPARE", value).equal(0);
     }
 }

@@ -23,6 +23,9 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: when a character value cast to STRING is cast, a compared CLOB, HSQL, Oracle check after a failure,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: a CLOB cast in a function, in parentheses, in NULLIF, CASE, ORDER BY, GROUP BY, DISTINCT or a subquery,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
@@ -165,6 +168,73 @@ public class JPQLCastTypeTest {
             assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.code AS STRING) = 'abc'",
                     "SELECT ID FROM ITEM WHERE (CODE = 'abc')");
         });
+    }
+
+    /**
+     * Only a {@code CAST} that the database compares as it is, is cast on Oracle and Derby: not one
+     * in a function such as {@code LENGTH}, or in the SELECT clause of a subquery. Parentheses do
+     * not change that. {@code NULLIF} of such a {@code CAST} returns the whole {@code CLOB}.
+     */
+    @Test
+    public void testComparedLobContexts() {
+        record Case(Supplier<DatabasePlatform> platform, String text, String length, String upper, String nullIf) {
+        }
+        List<Case> cases = List.of(
+                new Case(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))", "LENGTH(TEXT)", "UPPER(TEXT)",
+                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END"),
+                new Case(() -> {
+                    OraclePlatform platform = new OraclePlatform();
+                    platform.setSupportsExtendedStringSize(true);
+                    return platform;
+                }, "CAST(TEXT AS VARCHAR2(32767))", "LENGTH(TEXT)", "UPPER(TEXT)",
+                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END"),
+                new Case(DerbyPlatform::new, "CAST(TEXT AS VARCHAR(32672))", "LENGTH(TEXT)", "UCASE(TEXT)",
+                        "CASE  WHEN ((LENGTH(TEXT) <= 32672) AND (CAST(TEXT AS VARCHAR(32672)) = 'abc')) THEN NULL ELSE TEXT END"),
+                new Case(DB2Platform::new, "TEXT", "CHARACTER_LENGTH(TEXT, CODEUNITS32)", "UCASE(TEXT)",
+                        "NULLIF(TEXT, 'abc')"));
+        for (Case c : cases) {
+            String text = c.text();
+            // a function receives the whole value
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE LENGTH(CAST(i.text AS STRING)) = 5",
+                    "SELECT ID FROM ITEM WHERE (" + c.length() + " = 5)");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE UPPER(CAST(i.text AS STRING)) = 'ABC'",
+                    "SELECT ID FROM ITEM WHERE (" + c.upper() + " = 'ABC')");
+            // parentheses
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST((i.text) AS STRING) = 'abc'",
+                    "SELECT ID FROM ITEM WHERE (" + text + " = 'abc')");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE (CAST(i.text AS STRING)) = 'abc'",
+                    "SELECT ID FROM ITEM WHERE (" + text + " = 'abc')");
+            // NULLIF returns the whole value, unless it is compared itself
+            assertQuery(c.platform(), "SELECT NULLIF(CAST(i.text AS STRING), 'abc') FROM Item i",
+                    "SELECT " + c.nullIf() + " FROM ITEM");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NULLIF(CAST(i.text AS STRING), 'abc') IS NULL",
+                    "SELECT ID FROM ITEM WHERE (" + c.nullIf() + " IS NULL)");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NULLIF(CAST(i.text AS STRING), 'abc') = 'abcd'",
+                    "SELECT ID FROM ITEM WHERE (NULLIF(" + text + ", 'abc') = 'abcd')");
+            assertQuery(c.platform(), "SELECT NULLIF('abc', CAST(i.text AS STRING)) FROM Item i",
+                    "SELECT NULLIF('abc', " + text + ") FROM ITEM");
+            // CASE
+            assertQuery(c.platform(), "SELECT CASE CAST(i.text AS STRING) WHEN 'abc' THEN 1 ELSE 0 END FROM Item i",
+                    "SELECT CASE " + text + " WHEN 'abc' THEN 1 ELSE 0 END FROM ITEM");
+            assertQuery(c.platform(), "SELECT CASE WHEN CAST(i.text AS STRING) = 'abc' THEN 1 ELSE 0 END FROM Item i",
+                    "SELECT CASE  WHEN (" + text + " = 'abc') THEN 1 ELSE 0 END FROM ITEM");
+            // ORDER BY, GROUP BY and DISTINCT
+            assertQuery(c.platform(), "SELECT i.id FROM Item i ORDER BY CAST(i.text AS STRING) DESC",
+                    "SELECT ID FROM ITEM ORDER BY " + text + " DESC");
+            assertQuery(c.platform(), "SELECT CAST(i.text AS STRING) AS t FROM Item i ORDER BY t",
+                    "SELECT TEXT FROM ITEM ORDER BY " + text);
+            assertQuery(c.platform(), "SELECT CAST(i.text AS STRING), COUNT(i) FROM Item i GROUP BY CAST(i.text AS STRING)",
+                    "SELECT " + text + ", COUNT(ID) FROM ITEM GROUP BY " + text);
+            assertQuery(c.platform(), "SELECT DISTINCT CAST(i.text AS STRING) FROM Item i",
+                    "SELECT DISTINCT " + text + " FROM ITEM");
+            // subqueries
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE i.code IN (SELECT CAST(j.text AS STRING) FROM Item j)",
+                    "SELECT t0.ID FROM ITEM t0 WHERE t0.CODE IN (SELECT t1.TEXT FROM ITEM t1)");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE EXISTS (SELECT j FROM Item j WHERE CAST(j.text AS STRING) = 'abc')",
+                    "SELECT t0.ID FROM ITEM t0 WHERE EXISTS (SELECT 1 FROM ITEM t1 WHERE (" + text.replace("TEXT", "t1.TEXT") + " = 'abc'))");
+            // a projection is returned whole
+            assertQuery(c.platform(), "SELECT CAST(i.text AS STRING) FROM Item i", "SELECT TEXT FROM ITEM");
+        }
     }
 
     @Test

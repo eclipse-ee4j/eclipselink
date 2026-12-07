@@ -126,17 +126,36 @@ one exception is a `CLOB` compared on Derby or Oracle, described next.
 
 A `CLOB`, such as a `String` attribute mapped with `@Lob`, cannot be
 compared directly on Derby and Oracle. When such an attribute is cast to
-`STRING` inside a comparison (`=`, `<>`, `<`, `>`, `BETWEEN`, `IN` or
-`LIKE`), it is cast to the `STRING` type of the database so the
-comparison can run:
+`STRING` where the database compares the value as it is, it is cast to
+the `STRING` type of the database so the query can run. That is where
+the `CAST` (with or without parentheses around it or its attribute) is:
 
-* Derby compares only the first 32,672 characters of the value.
-* Oracle compares only values up to 4000 bytes (32,767 bytes with
+* an operand of a comparison (`=`, `<>`, `<`, `<=`, `>`, `>=`), of
+`BETWEEN`, `IN` or `LIKE`;
+* the operand or a `WHEN` value of a simple `CASE`;
+* an `ORDER BY` or `GROUP BY` item, or a select item of a `DISTINCT` or
+grouped query.
+
+A `CAST` inside a function, such as `LENGTH`, `UPPER` or `SUBSTRING`, or
+in the select list of a subquery, receives the whole value.
+`NULLIF(CAST(e.text AS STRING), value)` compares the whole value
+(`DBMS_LOB.COMPARE` on Oracle) and returns the whole value.
+
+Where the `CLOB` is cast, the cast has the limits of the type:
+
+* Derby uses only the first 32,672 characters of the value, so a longer
+value is compared, ordered and grouped by those characters. A `DISTINCT`
+or `GROUP BY` select item longer than 32,672 characters is returned cut
+to its first 32,672 characters, without an error.
+* Oracle accepts only values up to 4000 bytes (32,767 bytes with
 `MAX_STRING_SIZE = EXTENDED`). A row whose value is longer fails the
-query with `ORA-22835`.
+query with `ORA-22835`, including a `DISTINCT` or `GROUP BY` select
+item.
 
-Db2, H2, HSQLDB, MySQL, MariaDB, PostgreSQL and SQL Server compare the
-whole value.
+H2, HSQLDB, MySQL, MariaDB, PostgreSQL and SQL Server use the whole
+value. Db2 does not cast the `CLOB`, so a query behaves as it does
+without the `CAST`: Db2 compares a `CLOB` of up to 32,672 characters, and
+cannot order, group or select `DISTINCT` by a `CLOB`.
 
 *Oracle string size*
 

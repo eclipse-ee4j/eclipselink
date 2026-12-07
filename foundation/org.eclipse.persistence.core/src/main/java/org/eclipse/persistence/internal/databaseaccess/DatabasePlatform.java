@@ -46,6 +46,9 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING keeps a character value unchanged, unless STRING is unbounded or a CLOB is compared,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: compare a CLOB with a value for JPQL NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -3477,6 +3480,22 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      */
     public boolean isJPQLCastToStringUnbounded() {
         return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Builds the condition that a {@code CLOB} field equals a value, for a JPQL {@code NULLIF} that
+     * returns the whole {@code CLOB}: {@code CASE WHEN <condition> THEN NULL ELSE <CLOB> END}.
+     * Only used where a {@code CLOB} field cast to {@code STRING} is cast only to be compared.
+     * By default the field cast to {@code STRING} is compared with the value.
+     *
+     * @param lobField the {@code CLOB} field, not cast
+     * @param castLobField the field cast to the {@code STRING} type of this platform
+     * @param value the value the field is compared with
+     * @return the condition, which is not true when either side is {@code null}
+     */
+    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
+        return castLobField.equal(value);
     }
 
     /**
