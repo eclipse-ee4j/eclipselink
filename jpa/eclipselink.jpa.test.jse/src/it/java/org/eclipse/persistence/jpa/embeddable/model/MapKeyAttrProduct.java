@@ -12,7 +12,7 @@
 
 // Contributors:
 //     12/06/2026: Doug Clarke
-//       - #2856: map-keyed element collection of embeddables with equal values
+//       - #2856: map-keyed element collections of embeddables with equal values
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.jpa.embeddable.model;
 
@@ -25,6 +25,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.MapKeyColumn;
+import jakarta.persistence.MapKeyJoinColumn;
 import jakarta.persistence.Table;
 
 @Entity
@@ -40,6 +41,15 @@ public class MapKeyAttrProduct {
     @CollectionTable(name = "MKA_PRODUCT_ATTR", joinColumns = @JoinColumn(name = "PRODUCT_ID"))
     @MapKeyColumn(name = "ATTR_KEY")
     private Map<String, MapKeyAttr> attributes = new HashMap<>();
+
+    @ElementCollection
+    @CollectionTable(name = "MKA_PRODUCT_CAT_ATTR", joinColumns = @JoinColumn(name = "PRODUCT_ID"))
+    @MapKeyJoinColumn(name = "CATEGORY_ID")
+    private Map<MapKeyAttrCategory, MapKeyAttr> categoryAttributes = new HashMap<>();
+
+    @ElementCollection
+    @CollectionTable(name = "MKA_PRODUCT_CODE_ATTR", joinColumns = @JoinColumn(name = "PRODUCT_ID"))
+    private Map<MapKeyAttrCode, MapKeyAttr> codeAttributes = new HashMap<>();
 
     public MapKeyAttrProduct() {
     }
@@ -59,5 +69,13 @@ public class MapKeyAttrProduct {
 
     public Map<String, MapKeyAttr> getAttributes() {
         return attributes;
+    }
+
+    public Map<MapKeyAttrCategory, MapKeyAttr> getCategoryAttributes() {
+        return categoryAttributes;
+    }
+
+    public Map<MapKeyAttrCode, MapKeyAttr> getCodeAttributes() {
+        return codeAttributes;
     }
 }
