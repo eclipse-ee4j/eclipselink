@@ -105,7 +105,7 @@ import org.eclipse.persistence.annotations.VariableOneToOne;
 import org.eclipse.persistence.exceptions.ValidationException;
 
 import org.eclipse.persistence.internal.helper.Helper;
-import org.eclipse.persistence.internal.jpa.metadata.queries.NativeQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.MethodQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.PropertyMetadata;
 
 import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.ElementCollectionAccessor;
@@ -1272,7 +1272,7 @@ public abstract class ClassAccessor extends MetadataAccessor {
      */
     @Override
     public void process() {
-        NativeQueryMetadata.process(getJavaClass(), this);
+        MethodQueryMetadata.process(getJavaClass(), this);
 
         // Process the attribute override metadata.
         processAttributeOverrides();

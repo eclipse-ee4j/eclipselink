@@ -39,6 +39,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.EclipseLinkException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sequencing.Sequencing;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -344,7 +345,6 @@ public class SchemaManager {
                         // schemas flag is set and the table definition has a schema. Otherwise,
                         // we should not drop sequence tables since they may be re-used across
                         // persistence units (default behavior right now).
-                        // TODO: We should drop them really unless it is the default SEQUENCE table??
                         if (replace) {
                             dropObject(tableDefinition);
                             createObject(tableDefinition);
@@ -414,13 +414,84 @@ public class SchemaManager {
             Set<String> createdSequenceTableNames = new HashSet<>();
             Set<String> droppedSequenceTableNames = new HashSet<>();
 
-            for (SequenceDefinition sequenceDefinition : sequenceDefinitions) {
-                processSequenceDefinition(sequenceDefinition, createSequenceTables, createSequences, replaceSequences, createdSequenceTableNames, droppedSequenceTableNames);
+            // An explicit JPA generator table belongs to the mapped schema. Its DROP
+            // covers every generator row in that table, including implicit and native ones.
+            boolean dropSchema = !createSequences && (!replaceSequences || (createSequenceTables && !shouldWriteToDatabase()));
+            boolean droppedMappedSchema = dropSchema && dropMappedSequenceSchema(sequenceDefinitions);
+            if (!droppedMappedSchema || replaceSequences) {
+                for (SequenceDefinition sequenceDefinition : sequenceDefinitions) {
+                    processSequenceDefinition(sequenceDefinition, createSequenceTables, createSequences || droppedMappedSchema,
+                            replaceSequences, createdSequenceTableNames, droppedSequenceTableNames);
+                }
             }
 
             // Set the log stack trace flag back.
             session.getSessionLog().setShouldLogExceptionStackTrace(shouldLogExceptionStackTrace);
         }
+    }
+
+    private boolean dropMappedSequenceSchema(Set<SequenceDefinition> definitions) {
+        Map<String, TableSequenceDefinition> mappedTables = new HashMap<>();
+        for (SequenceDefinition definition : definitions) {
+            if (definition instanceof TableSequenceDefinition table && table.tableDeclaredInSchema) {
+                mappedTables.putIfAbsent(table.getSequenceTableQualifiedName(), table);
+            }
+        }
+        if (!shouldWriteToDatabase() && !mappedTables.isEmpty()) {
+            // An offline script cannot infer a connection's default schema or identifier
+            // policy. Retain row-level cleanup when different declarations could alias.
+            List<TableSequenceDefinition> declarations = List.copyOf(mappedTables.values());
+            mappedTables.values().removeIf(table -> declarations.stream().anyMatch(other -> table != other
+                    && sequenceTablesMayAlias(table, other)));
+            for (SequenceDefinition definition : definitions) {
+                if (definition instanceof TableSequenceDefinition table && table.deleteSchema
+                        && declarations.stream().anyMatch(other -> sequenceTablesMayAlias(table, other))) {
+                    table.deleteSchema = false; // The per-sequence operation must delete just this row.
+                }
+            }
+        }
+        if (mappedTables.isEmpty()) {
+            return false;
+        }
+        // An unqualified name or a different unquoted spelling may resolve to the
+        // same table. Delete any remaining sequence rows while their tables still exist.
+        Set<String> processedTables = new HashSet<>();
+        Set<String> droppedTables = new HashSet<>();
+        for (SequenceDefinition definition : definitions) {
+            if (!(definition instanceof TableSequenceDefinition table) || !mappedTables.containsKey(table.getSequenceTableQualifiedName())) {
+                processSequenceDefinition(definition, false, false, false, processedTables, droppedTables);
+            }
+        }
+        for (TableSequenceDefinition table : mappedTables.values()) {
+            try {
+                dropObject(table.buildTableDefinition());
+            } catch (DatabaseException ignored) {
+                // An initial schema drop can encounter tables which do not exist yet.
+            }
+        }
+        return true;
+    }
+
+    private boolean sequenceTablesMayAlias(TableSequenceDefinition first, TableSequenceDefinition second) {
+        return sequenceIdentifiersMayAlias(first.getSequenceTableName(), second.getSequenceTableName())
+                && (first.getSequenceTableQualifier().isEmpty() || second.getSequenceTableQualifier().isEmpty()
+                    || sequenceIdentifiersMayAlias(first.getSequenceTableQualifier(), second.getSequenceTableQualifier()));
+    }
+
+    private boolean sequenceIdentifiersMayAlias(String first, String second) {
+        if (first.equals(second)) {
+            return true;
+        }
+        var platform = getSession().getPlatform();
+        DatabaseTable left = new DatabaseTable();
+        DatabaseTable right = new DatabaseTable();
+        left.setName(first, platform.getStartDelimiter(), platform.getEndDelimiter());
+        right.setName(second, platform.getStartDelimiter(), platform.getEndDelimiter());
+        if (left.shouldUseDelimiters() && right.shouldUseDelimiters()
+                && (platform.isPostgreSQL() || platform.isOracle() || platform.isDB2() || platform.isDerby())) {
+            return left.getName().equals(right.getName());
+        }
+        return left.getName().equalsIgnoreCase(right.getName());
     }
 
     /**
@@ -489,6 +560,10 @@ public class SchemaManager {
         if (sequence.isTable() || (defaultSequence != null && defaultSequence.isTable())) {
             TableSequenceDefinition definition = initSequenceDefinition(new TableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
             TableSequence ts = sequence.isTable() ? (TableSequence) sequence : (TableSequence) defaultSequence;
+            if (sequence.isTable()) {
+                definition.setInitialCounterValue(ts.getInitialCounterValue());
+                definition.tableDeclaredInSchema = ts.isTableDeclaredInSchema();
+            }
             definition.setSequenceTableName(ts.getTableName());
             definition.setSequenceTableQualifier(ts.getQualifier());
             definition.setSequenceNameFieldName(ts.getNameFieldName());

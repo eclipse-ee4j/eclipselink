@@ -34,6 +34,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
+import org.eclipse.persistence.internal.descriptors.DescriptorHelper;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
@@ -1126,10 +1127,13 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
         commitManager.markPreModifyCommitInProgress(object);
         DescriptorEventManager eventManager = descriptor.getEventManager();
 
+        // Both callbacks describe the same change, even if a listener later changes the object.
+        boolean inverseRelationshipUpdate = descriptor.hasCMPPolicy() && eventManager.hasAnyEventListeners()
+                && DescriptorHelper.changesOnlyInverseRelationships(changeSet, descriptor);
         if (changeSet.hasChanges()) {
             // PERF: Avoid events if no listeners.
             if (eventManager.hasAnyEventListeners()) {
-                DescriptorEvent event = new DescriptorEvent(DescriptorEventManager.PreUpdateWithChangesEvent, writeQuery);
+                DescriptorEvent event = new DescriptorEvent(DescriptorEventManager.PreUpdateWithChangesEvent, writeQuery, inverseRelationshipUpdate);
                 event.setChangeSet(changeSet);
                 eventManager.executeEvent(event);
 
@@ -1235,7 +1239,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
 
         // PERF: Avoid events if no listeners.
         if (eventManager.hasAnyEventListeners()) {
-            eventManager.executeEvent(new DescriptorEvent(DescriptorEventManager.PostUpdateEvent, writeQuery));
+            eventManager.executeEvent(new DescriptorEvent(DescriptorEventManager.PostUpdateEvent, writeQuery, inverseRelationshipUpdate));
         }
     }
 

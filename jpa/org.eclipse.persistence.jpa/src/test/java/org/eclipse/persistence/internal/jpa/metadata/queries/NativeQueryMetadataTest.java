@@ -27,8 +27,12 @@ import jakarta.persistence.ColumnResult;
 import jakarta.persistence.ConstructorResult;
 import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.QueryHint;
+import jakarta.persistence.query.JakartaQuery;
+import jakarta.persistence.query.JakartaStatement;
 import jakarta.persistence.query.NativeQuery;
+import jakarta.persistence.query.NativeStatement;
 import jakarta.persistence.query.QueryOptions;
+import jakarta.persistence.query.StatementOptions;
 
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.internal.jpa.QueryHintsHandler;
@@ -53,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -90,7 +95,7 @@ class NativeQueryMetadataTest {
 
     @Test
     void explicitMappingDoesNotRequireCollectionInference() {
-        NativeQueryMetadata query = query(Returns.class, "explicit");
+        NamedNativeQueryMetadata query = query(Returns.class, "explicit");
         assertEquals(1, query.getConstructorResults().size());
         assertEquals(List.of("SECOND", "FIRST"), query.getConstructorResults().getFirst().getColumnResults()
                 .stream().map(ColumnResultMetadata::getName).toList());
@@ -105,7 +110,7 @@ class NativeQueryMetadataTest {
     @Test
     void canonicalNamesPreserveOverloadsAndArrayTypes() {
         TestAccessor accessor = accessor(Names.class);
-        NativeQueryMetadata.process(accessor.type, accessor);
+        MethodQueryMetadata.process(accessor.type, accessor);
         String prefix = Names.class.getCanonicalName() + "#";
         assertEquals(Set.of(prefix + "lookup()", prefix + "lookup(int)",
                         prefix + "lookup(java.lang.String,byte[],java.lang.String[][])",
@@ -116,15 +121,15 @@ class NativeQueryMetadataTest {
 
     @Test
     void literalDollarInTopLevelNameIsNotRewritten() {
-        NativeQueryMetadata query = query(Native$QueryType.class, "lookup");
+        NamedNativeQueryMetadata query = query(Native$QueryType.class, "lookup");
         assertEquals(Native$QueryType.class.getCanonicalName() + "#lookup()", query.getName());
     }
 
     @Test
     void syntheticCovariantBridgeDoesNotCreateConflictingQuery() {
         TestAccessor accessor = accessor(Covariant.class);
-        NativeQueryMetadata.process(accessor.type, accessor);
-        NativeQueryMetadata.process(accessor.type, accessor);
+        MethodQueryMetadata.process(accessor.type, accessor);
+        MethodQueryMetadata.process(accessor.type, accessor);
         assertEquals(1, project.getNamedQueries(accessor).size());
         assertEquals("java.lang.String", project.getNamedQueries(accessor).iterator().next().getResultClass().getName());
     }
@@ -133,7 +138,7 @@ class NativeQueryMetadataTest {
     void metadataDiscoveryDoesNotInitializeOrInvokeDeclaringClass() {
         assertFalse(Initialization.initialized);
         TestAccessor accessor = accessor(NoInitialization.class);
-        NativeQueryMetadata.process(accessor.type, accessor);
+        MethodQueryMetadata.process(accessor.type, accessor);
         assertEquals(1, project.getNamedQueries(accessor).size());
         assertFalse(Initialization.initialized);
     }
@@ -549,19 +554,60 @@ class NativeQueryMetadataTest {
         assertTrue(type.getMethods().get("invalidMapping").hasDeclaredAnnotations(accessor));
         accessor.setMetadataComplete(true);
         assertFalse(type.getMethods().get("getMapped").hasDeclaredAnnotations(accessor));
-        NativeQueryMetadata.process(type, accessor);
+        MethodQueryMetadata.process(type, accessor);
         assertTrue(project.getNamedQueries(accessor).isEmpty());
     }
 
-    private static Map<String, String> hints(NativeQueryMetadata query) {
+    @ParameterizedTest
+    @ValueSource(strings = {"multipleQueries", "multipleStatements", "queryAndStatement", "wrongQueryOptions",
+            "wrongNativeQueryOptions", "wrongStatementOptions", "wrongNativeStatementOptions"})
+    void rejectsConflictingDeclarationsAndOptionsWithTheMethodName(String name) {
+        TestAccessor accessor = accessor(InvalidDeclarations.class);
+        MetadataMethod method = accessor.type.getMethods().get(name);
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> MethodQueryMetadata.create(method, accessor));
+        assertTrue(exception.getMessage().contains(InvalidDeclarations.class.getCanonicalName() + "#" + name + "()"));
+    }
+
+    @Test
+    void methodDeclarationsLeaveRealMappingAnnotationsVisibleAndRespectMetadataComplete() {
+        MetadataClass type = factory.getMetadataClass(JakartaDeclarations.class.getName());
+        EntityAccessor accessor = new EntityAccessor(null, type, project);
+        assertFalse(type.getMethods().get("jpqlQuery").hasDeclaredAnnotations(accessor));
+        assertFalse(type.getMethods().get("jpqlStatement").hasDeclaredAnnotations(accessor));
+        assertFalse(type.getMethods().get("nativeStatement").hasDeclaredAnnotations(accessor));
+        assertTrue(type.getMethods().get("getMapped").hasDeclaredAnnotations(accessor));
+        accessor.setMetadataComplete(true);
+        MethodQueryMetadata.process(type, accessor);
+        assertTrue(project.getNamedQueries(accessor).isEmpty());
+    }
+
+    @Test
+    void primitiveJpqlSelectionUsesTheBoxedResultClass() {
+        TestAccessor accessor = accessor(JakartaDeclarations.class);
+        NamedQueryMetadata query = MethodQueryMetadata.create(accessor.type.getMethods().get("jpqlQuery"), accessor);
+        assertEquals(Integer.class.getName(), query.getResultClass().getName());
+    }
+
+    @Test
+    void statementCountReturnTypesDoNotDeclareResultClassesOrQueryOnlyDefaults() {
+        TestAccessor accessor = accessor(JakartaDeclarations.class);
+        for (String name : List.of("jpqlStatement", "nativeStatement")) {
+            NamedQueryMetadata statement = MethodQueryMetadata.create(accessor.type.getMethods().get(name), accessor);
+            assertTrue(statement.getResultClass().isVoid());
+            assertEquals(Map.of(QueryHints.QUERY_TIMEOUT, "51", QueryHints.FLUSH, "true"), hints(statement));
+        }
+    }
+
+    private static Map<String, String> hints(NamedQueryMetadata query) {
         return query.getHints().stream().collect(Collectors.toMap(QueryHintMetadata::getName, QueryHintMetadata::getValue));
     }
 
-    private NativeQueryMetadata query(Class<?> type, String name) {
+    private NamedNativeQueryMetadata query(Class<?> type, String name) {
         TestAccessor accessor = accessor(type);
         MetadataMethod method = accessor.type.getMethods().get(name);
         assertNotNull(method);
-        return new NativeQueryMetadata(method, accessor);
+        return (NamedNativeQueryMetadata) MethodQueryMetadata.create(method, accessor);
     }
 
     private TestAccessor accessor(Class<?> type) {
@@ -593,7 +639,7 @@ class NativeQueryMetadataTest {
 
         @Override
         public void process() {
-            NativeQueryMetadata.process(type, this);
+            MethodQueryMetadata.process(type, this);
         }
     }
 
@@ -664,6 +710,25 @@ class NativeQueryMetadataTest {
                 @QueryHint(name = QueryHints.CACHE_STORE_MODE, value = "BYPASS"),
                 @QueryHint(name = QueryHints.FLUSH, value = "true")})
         String hintOverride();
+    }
+
+    interface InvalidDeclarations {
+        @JakartaQuery("select b from Book b") @NativeQuery("select * from BOOK") String multipleQueries();
+        @JakartaStatement("delete from Book") @NativeStatement("delete from BOOK") int multipleStatements();
+        @JakartaQuery("select b from Book b") @NativeStatement("delete from BOOK") int queryAndStatement();
+        @JakartaStatement("delete from Book") @QueryOptions void wrongQueryOptions();
+        @NativeStatement("delete from BOOK") @QueryOptions void wrongNativeQueryOptions();
+        @JakartaQuery("select b from Book b") @StatementOptions String wrongStatementOptions();
+        @NativeQuery("select TITLE from BOOK") @StatementOptions String wrongNativeStatementOptions();
+    }
+
+    interface JakartaDeclarations {
+        @JakartaQuery("select b.id from Book b") @QueryOptions int jpqlQuery();
+        @JakartaStatement("delete from Book") @StatementOptions(timeout = 51, flush = QueryFlushMode.FLUSH)
+        int jpqlStatement();
+        @NativeStatement("delete from BOOK") @StatementOptions(timeout = 51, flush = QueryFlushMode.FLUSH)
+        long nativeStatement();
+        @JakartaQuery("select b.title from Book b") @Column String getMapped();
     }
 
     interface UndefinedReturns<T> {

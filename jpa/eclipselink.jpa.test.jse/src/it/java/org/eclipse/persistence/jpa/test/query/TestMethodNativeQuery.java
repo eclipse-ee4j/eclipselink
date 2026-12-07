@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.jpa.test.query;
 
+import jakarta.data.page.PageRequest;
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.EntityAgent;
@@ -60,6 +61,7 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.jpa.test.framework.SQLCallListener;
+import org.eclipse.persistence.jpa.test.query.methodnative.BookTitleQueries;
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeBase;
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeBook;
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeDetail;
@@ -72,6 +74,7 @@ import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeResults.O
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeResults.Summary;
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeResults.Text;
 import org.eclipse.persistence.jpa.test.query.methodnative.MethodNativeTracker;
+import org.eclipse.persistence.jpa.test.query.methodnative.MethodQueryRepository;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
@@ -1509,6 +1512,21 @@ public class TestMethodNativeQuery {
     }
 
     @Test
+    public void transientPropertyDeclarationsRegisterQueriesWithoutMappingTheProperties() {
+        var entity = emf.getMetamodel().entity(MethodNativeProperty.class);
+        assertThrows(IllegalArgumentException.class, () -> entity.getAttribute("declaredId"));
+        assertThrows(IllegalArgumentException.class, () -> entity.getAttribute("declaredTitle"));
+        withHandlers(handler -> {
+            var id = handler.createNamedQuery(name(MethodNativeProperty.class, "getDeclaredId"), Integer.class);
+            var title = handler.createNamedQuery(name(MethodNativeProperty.class, "getDeclaredTitle"), String.class);
+            assertEquals(Integer.valueOf(2000), id.getTimeout());
+            assertEquals(Integer.valueOf(3000), title.getTimeout());
+            assertEquals(Integer.valueOf(10), id.getSingleResult());
+            assertEquals("Property", title.getSingleResult());
+        });
+    }
+
+    @Test
     public void privateStaticDeclarationsDoNotInitializeOrInvokeTheirClass() {
         assertEquals(0, MethodNativeTracker.initializations);
         withHandlers(handler -> {
@@ -1610,6 +1628,22 @@ public class TestMethodNativeQuery {
     }
 
     @Test
+    public void transientPropertyDeclarationStillRejectsAColumnMapping() {
+        try (Unit unit = new Unit(MethodNativeInvalidProperty.TransientConflict.class)) {
+            unit.info.setMappingFileNames(List.of("META-INF/method-native-query/transient-conflict.xml"));
+            RuntimeException failure = assertThrows(RuntimeException.class, () -> unit.create().getMetamodel());
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ValidationException validation
+                        && validation.getErrorCode() == ValidationException.MAPPING_ANNOTATIONS_APPLIED_TO_TRANSIENT_ATTRIBUTE
+                        && validation.getMessage().contains("getConflict")) {
+                    return;
+                }
+            }
+            throw new AssertionError("Expected a conflicting mapping on getConflict", failure);
+        }
+    }
+
+    @Test
     public void unlistedDiscoveryAndExclusionRespectUnitMembership() throws Exception {
         try (Archive archive = new Archive(MethodNativeQueries.class)) {
             try (Unit discovered = new Unit(MethodNativeBook.class)) {
@@ -1623,6 +1657,30 @@ public class TestMethodNativeQuery {
                 withHandlers(excluded.create(), handler -> assertThrows(IllegalArgumentException.class,
                         () -> handler.createNamedQuery(name("summaries"))));
             }
+        }
+    }
+
+    @Test
+    public void scannedDataRepositoryDeclaresNamedQueriesForResultElements() throws Exception {
+        var repository = MethodQueryRepository.class;
+        var parent = BookTitleQueries.class;
+        try (Archive archive = new Archive(parent, repository); Unit unit = new Unit(MethodNativeBook.class)) {
+            unit.info.setPersistenceUnitRootUrl(archive.url());
+            unit.info.setExcludeUnlistedClasses(false);
+            withHandlers(unit.create(), handler -> {
+                assertEquals(Long.valueOf(2), handler.createQuery("SELECT COUNT(b) FROM MethodNativeBook b", Long.class).getSingleResult());
+                assertEquals(List.of("Alpha", "Beta"), handler.createNamedQuery(name(parent, "titles", PageRequest.class)).getResultList());
+                assertEquals(List.of("Alpha", "Beta"), handler.createNamedQuery(name(repository, "books", PageRequest.class))
+                        .getResultList().stream().map(b -> ((MethodNativeBook) b).title).toList());
+                assertEquals("Alpha", handler.createNamedQuery(name(parent, "title", int.class))
+                        .setParameter(1, 1).getSingleResult());
+                assertTrue(handler.createNamedQuery(name(parent, "title", int.class)).setParameter(1, 3).getResultList().isEmpty());
+                assertThrows(IllegalArgumentException.class, () -> handler.createNamedQuery(name(repository, "title", int.class)));
+                assertEquals(List.of("Alpha", "Beta"), handler.createNamedQuery(name(repository, "allTitles")).getResultList());
+                assertEquals(SUMMARIES, handler.createNamedQuery(name(repository, "summaries")).getResultList());
+                assertEquals("Beta", handler.createNamedQuery(name(repository, "nativeTitle", int.class))
+                        .setParameter(1, 2).getSingleResult());
+            });
         }
     }
 
@@ -1683,15 +1741,18 @@ public class TestMethodNativeQuery {
     private static final class Archive implements AutoCloseable {
         private final Path file;
 
-        private Archive(Class<?> type) throws Exception {
+        private Archive(Class<?>... types) throws Exception {
             file = Files.createTempFile("method-native-query-", ".jar");
-            String resource = type.getName().replace('.', '/') + ".class";
-            try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(file));
-                    InputStream input = type.getClassLoader().getResourceAsStream(resource)) {
-                assertNotNull(resource, input);
-                output.putNextEntry(new JarEntry(resource));
-                input.transferTo(output);
-                output.closeEntry();
+            try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(file))) {
+                for (Class<?> type : types) {
+                    String resource = type.getName().replace('.', '/') + ".class";
+                    try (InputStream input = type.getClassLoader().getResourceAsStream(resource)) {
+                        assertNotNull(resource, input);
+                        output.putNextEntry(new JarEntry(resource));
+                        input.transferTo(output);
+                        output.closeEntry();
+                    }
+                }
             }
         }
 

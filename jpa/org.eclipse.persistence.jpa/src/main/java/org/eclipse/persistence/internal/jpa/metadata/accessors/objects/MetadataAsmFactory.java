@@ -56,6 +56,8 @@ import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.logging.SessionLogEntry;
 
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.DATA_QUERY_DESCRIPTOR;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.DATA_REPOSITORY_DESCRIPTOR;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JAKARTA_NONNULL_DESCRIPTOR;
 
 /**
@@ -311,12 +313,12 @@ public class MetadataAsmFactory extends MetadataFactory {
                 }
             }
             if (desc.startsWith("Ljakarta")) {
-                //ignore annotations from other then 'jakarta/persistence' namespace
-                    if (desc.regionMatches(9, "persistence", 0, "persistence".length())) {
-                        isJPA = true;
-                    } else {
-                        return null;
-                    }
+                // Repository query methods may use Jakarta Data result containers.
+                if (desc.regionMatches(9, "persistence", 0, "persistence".length()) || DATA_REPOSITORY_DESCRIPTOR.equals(desc)) {
+                    isJPA = true;
+                } else {
+                    return null;
+                }
             }
             if (!this.processedMemeber && this.classMetadata.isLazy()) {
                 this.classMetadata.setIsLazy(false);
@@ -518,7 +520,8 @@ public class MetadataAsmFactory extends MetadataFactory {
         @Override
         public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
             if (desc.startsWith("Ljavax/persistence") || desc.startsWith("Ljakarta/persistence")
-                    || desc.startsWith("Lorg/eclipse/persistence") || JAKARTA_NONNULL_DESCRIPTOR.equals(desc)) {
+                    || desc.startsWith("Lorg/eclipse/persistence") || JAKARTA_NONNULL_DESCRIPTOR.equals(desc)
+                    || DATA_QUERY_DESCRIPTOR.equals(desc)) {
                 return new MetadataAnnotationVisitor(this.method, desc);
             }
             return null;

@@ -41,6 +41,7 @@ import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyConstraint;
 
 import java.util.Iterator;
 import java.util.Vector;
@@ -52,6 +53,8 @@ import java.util.Vector;
  * @since Eclipselink 1.1
  */
 public class UnidirectionalOneToManyMapping extends OneToManyMapping {
+    private static final long serialVersionUID = 5928701478277099061L;
+
     /**
      * Indicates whether target's optimistic locking value should be incremented on
      * target being added to / removed from a source.
@@ -65,6 +68,16 @@ public class UnidirectionalOneToManyMapping extends OneToManyMapping {
      * source delete - in order to verify all targets' versions.
      **/
     protected boolean shouldIncrementTargetLockValueOnDeleteSource;
+
+    private ForeignKeyConstraint foreignKeyConstraint;
+
+    public ForeignKeyConstraint getForeignKeyConstraint() {
+        return foreignKeyConstraint;
+    }
+
+    public void setForeignKeyConstraint(ForeignKeyConstraint constraint) {
+        foreignKeyConstraint = constraint;
+    }
 
     /**
      * PUBLIC:

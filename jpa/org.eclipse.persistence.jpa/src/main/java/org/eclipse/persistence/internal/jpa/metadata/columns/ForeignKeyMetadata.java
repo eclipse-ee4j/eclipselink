@@ -192,11 +192,8 @@ public class ForeignKeyMetadata extends ORMetadata {
      * Process this JPA metadata into an EclipseLink ForeignKeyConstraint.
      */
     public void process(DatabaseTable table, List<String> sourceFields, List<String> targetFields, DatabaseTable targetTable) {
-        if (! isProviderDefaultConstraintMode()) {
-            ForeignKeyConstraint foreignKeyConstraint = new ForeignKeyConstraint();
-            foreignKeyConstraint.setName(getName());
-            foreignKeyConstraint.setForeignKeyDefinition(getForeignKeyDefinition());
-            foreignKeyConstraint.setDisableForeignKey(isNoConstraintMode());
+        ForeignKeyConstraint foreignKeyConstraint = toForeignKeyConstraint();
+        if (foreignKeyConstraint != null) {
             // Bug 441546 - Foreign Key attribute when used in JoinColumn generates wrong DDL statement
             // If foreignKeyDefinition element is not specified, the provider will generate foreign
             // key constraints whose update and delete actions it determines most appropriate for
@@ -214,6 +211,19 @@ public class ForeignKeyMetadata extends ORMetadata {
             }
             table.addForeignKeyConstraint(foreignKeyConstraint);
         }
+    }
+
+    /** Return the declaration to apply to the resolved join columns during schema generation. */
+    public ForeignKeyConstraint toForeignKeyConstraint() {
+        if (isProviderDefaultConstraintMode()) {
+            return null;
+        }
+        ForeignKeyConstraint constraint = new ForeignKeyConstraint();
+        constraint.setName(getName());
+        constraint.setForeignKeyDefinition(getForeignKeyDefinition());
+        constraint.setDisableForeignKey(isNoConstraintMode());
+        constraint.setOptions(getOptions());
+        return constraint;
     }
 
     /**

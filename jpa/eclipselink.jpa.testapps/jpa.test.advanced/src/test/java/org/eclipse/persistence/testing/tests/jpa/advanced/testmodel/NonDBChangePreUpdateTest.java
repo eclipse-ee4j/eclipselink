@@ -14,21 +14,46 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.jpa.advanced.testmodel;
 
+import org.eclipse.persistence.testing.framework.TestErrorException;
+import org.eclipse.persistence.testing.models.jpa.advanced.Employee;
 import org.eclipse.persistence.testing.models.jpa.advanced.EmployeeListener;
+import org.eclipse.persistence.testing.models.jpa.advanced.Project;
 
 /**
- * Tests the @PreUpdate events from an EntityListener. It tests the
- * pre update event on objects that do not have a database changes.
+ * Verifies Employee @PreUpdate callbacks for relationship-only changes.
+ * PhoneNumber owns its employee foreign key. Employee owns its project join table.
  *
  * @author Guy Pelletier
  */
 public class NonDBChangePreUpdateTest extends CallbackEventTest {
+    private int inverseUpdateCount;
+
     @Override
     public void test() {
-        m_beforeEvent = EmployeeListener.PRE_UPDATE_COUNT;
-
+        int beforePhone = EmployeeListener.PRE_UPDATE_COUNT;
         updateEmployeePhoneNumber();
+        inverseUpdateCount = EmployeeListener.PRE_UPDATE_COUNT - beforePhone;
 
+        m_beforeEvent = EmployeeListener.PRE_UPDATE_COUNT;
+        beginTransaction();
+        try {
+            Employee employee = getEntityManager().find(Employee.class, m_employee.getId());
+            Project project = getEntityManager().find(Project.class, m_project.getId());
+            employee.addProject(project);
+            commitTransaction();
+        } catch (RuntimeException ex) {
+            rollbackTransaction();
+            throw ex;
+        }
         m_afterEvent = EmployeeListener.PRE_UPDATE_COUNT;
+    }
+
+    @Override
+    public void verify() {
+        if (inverseUpdateCount != 0) {
+            throw new TestErrorException("Adding a phone number to the inverse collection triggered "
+                    + inverseUpdateCount + " Employee @PreUpdate callbacks");
+        }
+        super.verify();
     }
 }

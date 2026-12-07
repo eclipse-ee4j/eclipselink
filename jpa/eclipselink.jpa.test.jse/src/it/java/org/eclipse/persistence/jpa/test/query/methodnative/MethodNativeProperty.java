@@ -11,13 +11,17 @@
  */
 package org.eclipse.persistence.jpa.test.query.methodnative;
 
+import jakarta.data.repository.Query;
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+import jakarta.persistence.query.JakartaQuery;
 import jakarta.persistence.query.NativeQuery;
+import jakarta.persistence.query.QueryOptions;
 
 @Entity
 @Table(name = "JPA_METHOD_NATIVE_PROPERTY")
@@ -52,6 +56,28 @@ public class MethodNativeProperty {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    @Transient
+    @Query("SELECT p.id FROM MethodNativeProperty p")
+    @QueryOptions(timeout = 2000)
+    public Integer getDeclaredId() {
+        throw new AssertionError("Query declarations must not be invoked");
+    }
+
+    public void setDeclaredId(Integer id) {
+        throw new AssertionError("A transient property must not be written");
+    }
+
+    @Transient
+    @JakartaQuery("SELECT p.title FROM MethodNativeProperty p")
+    @QueryOptions(timeout = 3000)
+    public String getDeclaredTitle() {
+        throw new AssertionError("Query declarations must not be invoked");
+    }
+
+    public void setDeclaredTitle(String title) {
+        throw new AssertionError("A transient property must not be written");
     }
 
     @NativeQuery("SELECT TITLE FROM JPA_METHOD_NATIVE_BOOK WHERE ID = ?1")

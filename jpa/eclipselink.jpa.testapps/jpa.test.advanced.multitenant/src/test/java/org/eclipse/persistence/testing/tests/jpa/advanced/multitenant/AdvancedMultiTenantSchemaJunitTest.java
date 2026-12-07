@@ -283,6 +283,7 @@ public class AdvancedMultiTenantSchemaJunitTest extends JUnitTestCase {
             if (em1.getTransaction().isActive()) {
                 em1.getTransaction().rollback();
             }
+            throw t;
         } finally {
             em1.close();
         }
@@ -310,18 +311,17 @@ public class AdvancedMultiTenantSchemaJunitTest extends JUnitTestCase {
             if (em2.getTransaction().isActive()) {
                 em2.getTransaction().rollback();
             }
+            throw t;
         } finally {
             em2.close();
         }
         int id2 = customer2.getId();
         int id2a = customer2a.getId();
 
-        // cannot rely on any value in schema1 as there may or may not be some tests run earlier
-        // which would move the sequence or maybe failed before preallocating/moving the sequence
-        // but what we know for sure is that IDs in the second schema should start from
-        // the beginning (with 50) regardless of values in the first schema
-        assertEquals(50, id2);
-        assertEquals(51, id2a);
+        // Earlier tests may have allocated IDs in schema1. The new schema starts with
+        // Customer's last-generated counter at 50 and assigns the next two IDs independently.
+        assertEquals(51, id2);
+        assertEquals(52, id2a);
         // and IDs in both schemas should grow by 1
         assertEquals("IDs should grow by 1", id1 + 1, id1a);
         assertEquals("IDs should grow by 1", id2 + 1, id2a);

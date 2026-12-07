@@ -284,8 +284,18 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
             return 0;
         }
 
-        // Nonnull contributes optionality without declaring a persistence mapping.
-        return m_annotations.size() - (m_annotations.containsKey(JAKARTA_NONNULL) ? 1 : 0);
+        int count = 0;
+        for (String annotation : m_annotations.keySet()) {
+            if (isMappingAnnotation(annotation)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Nonnull contributes optionality without declaring a persistence mapping. */
+    protected boolean isMappingAnnotation(String annotation) {
+        return !JAKARTA_NONNULL.equals(annotation);
     }
 
     /**
@@ -489,13 +499,12 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
 
     /**
      * INTERNAL:
-     * Return true if this accessible object has 2 or more declared
-     * persistence annotations.
+     * Check whether any mapping annotation conflicts with Transient.
      */
     public boolean areAnnotationsCompatibleWithTransient(ClassAccessor classAccessor) {
         List<String> annotations = TransientCompatibleAnnotations.getTransientCompatibleAnnotations();
-        for (String key: m_annotations.keySet()){
-            if (!JAKARTA_NONNULL.equals(key) && !key.startsWith(ECLIPSELINK_OXM_PACKAGE_PREFIX) && !annotations.contains(key)){
+        for (String key : m_annotations.keySet()) {
+            if (isMappingAnnotation(key) && !key.startsWith(ECLIPSELINK_OXM_PACKAGE_PREFIX) && !annotations.contains(key)) {
                 return false;
             }
         }

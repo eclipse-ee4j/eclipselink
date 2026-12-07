@@ -38,6 +38,12 @@ import java.util.List;
  * There will be a row in the table for each sequence object.
  */
 public class TableSequence extends QuerySequence {
+    private static final long serialVersionUID = -7744382307001300083L;
+
+    // A JPA table generator specifies the stored counter; a native sequence specifies its first ID.
+    private boolean initialValueIsCounter;
+    private boolean tableDeclaredInSchema;
+
     /** Default sequence table name
      * @deprecated
      * Use an empty string as a default sequence table name instead,
@@ -139,6 +145,38 @@ public class TableSequence extends QuerySequence {
         result = 31 * result + (counterFieldName != null ? counterFieldName.hashCode() : 0);
         result = 31 * result + (nameFieldName != null ? nameFieldName.hashCode() : 0);
         return result;
+    }
+
+    /** Value to store when creating the sequence row. */
+    public int getInitialCounterValue() {
+        return initialValueIsCounter ? initialValue : getInitialValue() - 1;
+    }
+
+    /** Set the last issued value, as specified by a JPA table generator. */
+    public void setInitialCounterValue(int value) {
+        initialValue = value;
+        initialValueIsCounter = true;
+    }
+
+    /** Whether the sequence table itself is part of the application's mapped schema. */
+    public boolean isTableDeclaredInSchema() {
+        return tableDeclaredInSchema;
+    }
+
+    public void setTableDeclaredInSchema(boolean tableDeclaredInSchema) {
+        this.tableDeclaredInSchema = tableDeclaredInSchema;
+    }
+
+    @Override
+    public void setInitialValue(int initialValue) {
+        super.setInitialValue(initialValue);
+        initialValueIsCounter = false;
+    }
+
+    @Override
+    protected long minimumCounterValue() {
+        // An existing row may have been created with a different (negative) JPA seed.
+        return initialValueIsCounter ? Integer.MIN_VALUE : super.minimumCounterValue();
     }
 
     public String getCounterFieldName() {

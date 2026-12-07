@@ -43,6 +43,10 @@ import org.eclipse.persistence.sequencing.TableSequence;
  * </p>
  */
 public class TableSequenceDefinition extends SequenceDefinition {
+    private static final long serialVersionUID = 4489556376799021323L;
+
+    private Integer initialCounterValue;
+    boolean tableDeclaredInSchema;
     protected TableDefinition tableDefinition;
     protected boolean deleteSchema;
     private String sequenceCounterFieldName;
@@ -62,6 +66,10 @@ public class TableSequenceDefinition extends SequenceDefinition {
     @SuppressWarnings({"removal"})
     public TableSequenceDefinition(Sequence sequence, boolean deleteSchema) {
         super(sequence);
+        if (sequence instanceof TableSequence tableSequence) {
+            initialCounterValue = tableSequence.getInitialCounterValue();
+            tableDeclaredInSchema = tableSequence.isTableDeclaredInSchema();
+        }
         this.deleteSchema = deleteSchema;
     }
 
@@ -90,7 +98,8 @@ public class TableSequenceDefinition extends SequenceDefinition {
             writer.write("(" + getSequenceNameFieldName());
             writer.write(", " + getSequenceCounterFieldName());
             writer.write(") values (");
-            writer.write("'" + getName() + "', "  + (getInitialValue() - 1) + ")");
+            int counter = initialCounterValue != null ? initialCounterValue : getInitialValue() - 1;
+            writer.write("'" + getName() + "', " + counter + ")");
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -284,6 +293,16 @@ public class TableSequenceDefinition extends SequenceDefinition {
             return;
         }
         buildTableDefinition().preDropObject(session, dropSchemaWriter, createSQLFiles);
+    }
+
+    void setInitialCounterValue(int initialCounterValue) {
+        this.initialCounterValue = initialCounterValue;
+    }
+
+    @Override
+    public void setInitialValue(int initialValue) {
+        super.setInitialValue(initialValue);
+        initialCounterValue = null;
     }
 
     public void setSequenceCounterFieldName(String sequenceCounterFieldName) {

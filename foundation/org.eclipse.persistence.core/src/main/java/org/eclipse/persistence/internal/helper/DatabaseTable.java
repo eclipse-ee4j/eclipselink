@@ -46,6 +46,11 @@ import java.util.Map;
  *@see DatabaseField
  */
 public class DatabaseTable implements CoreTable, Cloneable, Serializable {
+    private static final long serialVersionUID = -8641737975960112973L;
+
+    /** JOINED inheritance constraint from this table to its parent table. */
+    private ForeignKeyConstraint primaryKeyForeignKey;
+
     protected String name;
     protected String tableQualifier;
     protected String qualifiedName;
@@ -208,6 +213,22 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
      */
     public String getCreationSuffix() {
         return creationSuffix;
+    }
+
+    public ForeignKeyConstraint getPrimaryKeyForeignKey() {
+        // A descriptor customizer can replace or remove the declaration through the live constraint map.
+        return primaryKeyForeignKey != null && foreignKeyConstraints.containsValue(primaryKeyForeignKey)
+                ? primaryKeyForeignKey : null;
+    }
+
+    public void setPrimaryKeyForeignKey(ForeignKeyConstraint constraint) {
+        if (primaryKeyForeignKey != null) {
+            foreignKeyConstraints.values().remove(primaryKeyForeignKey);
+        }
+        primaryKeyForeignKey = constraint;
+        if (constraint != null) {
+            addForeignKeyConstraint(constraint);
+        }
     }
 
     public ForeignKeyConstraint getForeignKeyConstraint(String name) {
