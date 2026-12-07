@@ -22,7 +22,10 @@
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
 //     12/01/2026: Doug Clarke
-//       - #3076: keep creating an object when its database schema already exists;
+//       - #3076: keep creating an object when its database schema already exists, and on
+//         PostgreSQL do not create a schema the catalog already shows; on PostgreSQL, run
+//         schema creation, table existence checks, and each object's create and drop inside a
+//         caller's transaction in a savepoint;
 //         never drop a database schema that still holds other tables;
 //         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
 //         schema inside a savepoint, released on both paths, so a refused drop keeps the
@@ -35,6 +38,7 @@ package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URL;
 import java.util.HashMap;
@@ -246,17 +250,10 @@ public class SchemaManager {
                 // create once and for the first database object definition
                 // that references it.
                 if (shouldCreateDatabaseSchema(databaseObjectDefinition, createdDatabaseSchemasOnDatabase)) {
-                    try {
-                        databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
-                    } catch (DatabaseException exception) {
-                        // The schema most likely exists already. Creating it is only an attempt, so
-                        // carry on and create the object; if the schema is really missing, that fails.
-                        getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
-                                databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
-                    }
+                    createDatabaseSchemaOnDatabase(databaseObjectDefinition);
                 }
 
-                databaseObjectDefinition.createOnDatabase(getSession());
+                inSavepoint(() -> databaseObjectDefinition.createOnDatabase(getSession()));
             } else {
                 // Check if we should create a database schema for this
                 // database object definition on the database. It is only
@@ -563,10 +560,21 @@ public class SchemaManager {
      */
     public boolean checkTableExists(TableDefinition table, final boolean suppressLogging) {
         final boolean loggingOff = session.isLoggingOff();
+        // The check queries the table, which fails when it is missing. On PostgreSQL that failure would
+        // abort a caller's transaction, so inside one the query runs in a savepoint.
+        boolean savepoint = usesSavepoints();
+        boolean exists = false;
+        if (savepoint) {
+            setSavepoint();
+        }
         try {
-            return session.getPlatform().checkTableExists(session, table, suppressLogging);
+            exists = session.getPlatform().checkTableExists(session, table, suppressLogging);
+            return exists;
         } finally {
             session.setLoggingOff(loggingOff);
+            if (savepoint) {
+                releaseSavepoint(!exists);
+            }
         }
     }
 
@@ -661,7 +669,7 @@ public class SchemaManager {
             databaseObjectDefinition.preDropObject(getSession(), getDropSchemaWriter(), this.createSQLFiles);
             if (shouldWriteToDatabase()) {
                 // drop actual object
-                databaseObjectDefinition.dropFromDatabase(getSession());
+                inSavepoint(() -> databaseObjectDefinition.dropFromDatabase(getSession()));
             } else {
                 Writer dropSchemaWriter = getDropSchemaWriter();
 
@@ -1206,36 +1214,105 @@ public class SchemaManager {
                 && tableDefinition.getTable().shouldUseDelimiters()) {
             return schema.replace(end + end, end);
         }
-        return schema;
+        // PostgreSQL stores an undelimited name folded to lower case (ASCII letters only).
+        return getSession().getPlatform().isPostgreSQL() ? foldAsciiToLowerCase(schema) : schema;
     }
 
-    private static final String DROP_SCHEMA_SAVEPOINT = "ECLIPSELINK_DROP_SCHEMA";
+    private static String foldAsciiToLowerCase(String name) {
+        StringBuilder folded = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            folded.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+        }
+        return folded.toString();
+    }
+
+    private static final String SAVEPOINT = "ECLIPSELINK_SCHEMA_MANAGER";
 
     private boolean isSchemaADatabase() {
         return getSession().getPlatform().isMySQL() || getSession().getPlatform().isMariaDB();
     }
 
-    // On PostgreSQL a failed statement aborts the whole transaction it runs in, so a DROP SCHEMA that the
-    // database refuses (the schema still holds other objects) would lose the caller's earlier work in that
-    // transaction. Inside a transaction, run it in a savepoint and roll back to the savepoint if it fails.
-    // The savepoint is released on both paths: ROLLBACK TO keeps it, and PostgreSQL resolves a savepoint
-    // name to the newest one, so a caller's savepoint of the same name would otherwise resolve to this one.
-    private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
-        boolean savepoint = getSession().getPlatform().isPostgreSQL() && isInTransaction();
+    // On PostgreSQL a failed statement aborts the whole transaction it runs in, and the caller's commit then
+    // rolls back its earlier work. Inside a transaction, a statement that may fail runs in a savepoint, which is
+    // rolled back to if it fails. The savepoint is released on both paths: ROLLBACK TO keeps it, and PostgreSQL
+    // resolves a savepoint name to the newest one, so a caller's savepoint of the same name would otherwise
+    // resolve to this one.
+    private boolean usesSavepoints() {
+        return getSession().getPlatform().isPostgreSQL() && isInTransaction();
+    }
+
+    private void setSavepoint() {
+        getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + SAVEPOINT));
+    }
+
+    private void releaseSavepoint(boolean rollback) {
+        if (rollback) {
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + SAVEPOINT));
+        }
+        getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + SAVEPOINT));
+    }
+
+    // Creating the schema is only an attempt: if it fails, the object is still created, and that fails if the
+    // schema is really missing. A schema the catalog already shows is not created again: CREATE SCHEMA IF NOT
+    // EXISTS still needs the database-level privilege to create schemas, which the owner of an existing schema
+    // may not have. An existing schema the account cannot use is not created either, since that cannot make
+    // it usable; creating the object then reports the missing privilege.
+    private void createDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
+        boolean savepoint = usesSavepoints();
+        boolean created = false;
         if (savepoint) {
-            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
+            setSavepoint();
         }
         try {
-            databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession());
-        } catch (DatabaseException exception) {
-            if (savepoint) {
-                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
-                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
+            if (databaseSchemaExists(databaseObjectDefinition)) {
+                getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_exists",
+                        databaseObjectDefinition.getDatabaseSchema());
+                // Record the schema as created, as an attempt would, by building its DDL without running it.
+                databaseObjectDefinition.createDatabaseSchema(getSession(), new StringWriter(), createdDatabaseSchemasOnDatabase);
+            } else {
+                databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
             }
-            throw exception;
+            created = true;
+        } catch (DatabaseException exception) {
+            getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
+                    databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
+        } finally {
+            if (savepoint) {
+                releaseSavepoint(!created);
+            }
         }
-        if (savepoint) {
-            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + DROP_SCHEMA_SAVEPOINT));
+    }
+
+    // Whether the catalog shows the schema. A database without a check here, or a check that fails, answers
+    // false, and the schema is created as before.
+    private boolean databaseSchemaExists(DatabaseObjectDefinition databaseObjectDefinition) {
+        if (getSession().getPlatform().isPostgreSQL()) {
+            // pg_namespace lists every schema to every account.
+            return isOne("SELECT COUNT(*) FROM pg_catalog.pg_namespace WHERE nspname = #SCHEMA_NAME",
+                    catalogSchemaName(databaseObjectDefinition));
+        }
+        return false;
+    }
+
+    private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
+        inSavepoint(() -> databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession()));
+    }
+
+    // Runs DDL that may fail; inside a PostgreSQL transaction, in a savepoint that its failure rolls back to,
+    // so the failure is the statement's alone, as on other databases. The failure is still thrown.
+    private void inSavepoint(Runnable ddl) {
+        if (!usesSavepoints()) {
+            ddl.run();
+            return;
+        }
+        setSavepoint();
+        boolean done = false;
+        try {
+            ddl.run();
+            done = true;
+        } finally {
+            releaseSavepoint(!done);
         }
     }
 

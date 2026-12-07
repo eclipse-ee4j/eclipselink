@@ -168,7 +168,7 @@ public class TestSchemaManagerCallerTransaction {
                 "CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY)",
                 "INSERT INTO " + SCHEMA + "." + UNRELATED + " (ID) VALUES (7)");
 
-        for (String name : new String[] {"eclipselink_drop_schema", "caller_savepoint"}) {
+        for (String name : new String[] {"eclipselink_schema_manager", "caller_savepoint"}) {
             DatabaseSession session = callerSession();
             try {
                 new SchemaManager(session).createDefaultTables(true);
