@@ -198,6 +198,10 @@ public abstract class AggregateMapping extends DatabaseMapping {
             return attributeValue;
         }
 
+        return cloneAggregate(attributeValue, clone, parentCacheKey, refreshCascade, cloningSession);
+    }
+
+    Object cloneAggregate(Object attributeValue, Object clone, CacheKey parentCacheKey, Integer refreshCascade, AbstractSession cloningSession) {
         ObjectBuilder aggregateObjectBuilder = getObjectBuilder(attributeValue, cloningSession);
 
         // bug 2612602 as we are building the working copy make sure that we call to correct clone method.
