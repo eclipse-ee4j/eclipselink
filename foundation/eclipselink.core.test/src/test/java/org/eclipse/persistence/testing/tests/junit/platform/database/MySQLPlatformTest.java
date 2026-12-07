@@ -379,6 +379,118 @@ public class MySQLPlatformTest {
         }
     }
 
+    /**
+     * Issue 3060: a locking IN or EXISTS sub-select keeps its own FOR UPDATE clause on MySQL and MariaDB, while the
+     * top-level clause is still printed last, after LIMIT/OFFSET (bug 380101).
+     */
+    @Test
+    public void testLockingSubSelectKeepsForUpdateClause() {
+        for (MySQLPlatform platform : platforms()) {
+            for (boolean exists : List.of(false, true)) {
+                for (boolean lockOuter : List.of(false, true)) {
+                    for (boolean paged : List.of(false, true)) {
+                        ExpressionBuilder outer = new ExpressionBuilder(Item.class);
+                        ExpressionBuilder sub = new ExpressionBuilder(Item.class);
+                        ReportQuery subQuery = idQuery(sub, exists ? sub.get("id").equal(outer.get("id")) : sub.get("id").equal(1));
+                        subQuery.acquireLocks();
+                        ReadAllQuery query = new ReadAllQuery(Item.class, outer);
+                        query.setSelectionCriteria(exists ? outer.exists(subQuery) : outer.get("id").in(subQuery));
+                        if (lockOuter) {
+                            query.acquireLocks();
+                        }
+                        if (paged) {
+                            query.setFirstResult(1);
+                            query.setMaxRows(4);
+                        }
+                        query.prepareCall(mappedSession(platform), new DatabaseRecord());
+                        String sql = query.getCall().getSQLString();
+                        String message = platform.getClass().getSimpleName() + ", exists=" + exists + ", lockOuter="
+                                + lockOuter + ", paged=" + paged + ": " + sql;
+                        Assert.assertTrue(message, sql.contains(exists
+                                ? " EXISTS (SELECT t1.ID FROM ITEM t1 WHERE (t1.ID = t0.ID) FOR UPDATE)"
+                                : " IN (SELECT t1.ID FROM ITEM t1 WHERE (t1.ID = 1) FOR UPDATE)"));
+                        String tail = (paged ? ") LIMIT ? OFFSET ?" : ")") + (lockOuter ? " FOR UPDATE" : "");
+                        Assert.assertTrue(message, sql.endsWith(tail));
+                        Assert.assertEquals(message, lockOuter ? 2 : 1, sql.split(" FOR UPDATE", -1).length - 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Issue 3060: a query with a set operation anywhere in it prints as before: no statement prints its own locking
+     * clause, and only the top-level clause is appended, after the set operation and LIMIT/OFFSET. Locking the
+     * members of a set operation individually is left to a separate change.
+     */
+    @Test
+    public void testSetOperationLockingUnchanged() {
+        String a = "SELECT t0.ID FROM ITEM t0 WHERE (t0.ID = 1)";
+        String b = "SELECT t1.ID FROM ITEM t1 WHERE (t1.ID = 2)";
+        for (MySQLPlatform platform : platforms()) {
+            // Top-level UNION, with locks on the statement and the member.
+            ExpressionBuilder builder = new ExpressionBuilder(Item.class);
+            ReportQuery query = idQuery(builder, builder.get("id").equal(1));
+            ReportQuery member = idQuery(new ExpressionBuilder(Item.class), 2);
+            member.acquireLocks();
+            query.union(member);
+            query.acquireLocks();
+            query.prepareCall(mappedSession(platform), new DatabaseRecord());
+            Assert.assertEquals("(" + a + " UNION (" + b + ")) FOR UPDATE", query.getCall().getSQLString());
+
+            // Paginated INTERSECT: the clause still follows LIMIT/OFFSET.
+            builder = new ExpressionBuilder(Item.class);
+            query = idQuery(builder, builder.get("id").equal(1));
+            query.intersect(idQuery(new ExpressionBuilder(Item.class), 2));
+            query.acquireLocks();
+            query.setFirstResult(1);
+            query.setMaxRows(4);
+            query.prepareCall(mappedSession(platform), new DatabaseRecord());
+            Assert.assertEquals("(SELECT t0.ID AS a1 FROM ITEM t0 WHERE (t0.ID = 1) INTERSECT (" + b + ")) LIMIT ? OFFSET ? FOR UPDATE",
+                    query.getCall().getSQLString());
+
+            // A locking IN sub-select that is a UNION, and a locking IN sub-select beside it: neither prints a clause.
+            ExpressionBuilder outer = new ExpressionBuilder(Item.class);
+            ExpressionBuilder sub = new ExpressionBuilder(Item.class);
+            ReportQuery unionSubQuery = idQuery(sub, sub.get("id").equal(1));
+            unionSubQuery.union(idQuery(new ExpressionBuilder(Item.class), 2));
+            unionSubQuery.acquireLocks();
+            ExpressionBuilder sub2 = new ExpressionBuilder(Item.class);
+            ReportQuery plainSubQuery = idQuery(sub2, sub2.get("id").equal(3));
+            plainSubQuery.acquireLocks();
+            ReadAllQuery readAll = new ReadAllQuery(Item.class, outer);
+            readAll.setSelectionCriteria(outer.get("id").in(unionSubQuery).or(outer.get("id").in(plainSubQuery)));
+            readAll.prepareCall(mappedSession(platform), new DatabaseRecord());
+            String sql = readAll.getCall().getSQLString();
+            Assert.assertFalse(platform.getClass().getSimpleName() + ": " + sql, sql.contains("FOR UPDATE"));
+        }
+    }
+
+    /**
+     * Issue 3060: MySQLPlatform and SQLSelectStatement keep the serialVersionUID they had before the change, so
+     * instances serialized by an earlier build still deserialize.
+     */
+    @Test
+    public void testSerialVersionUIDsUnchanged() {
+        Assert.assertEquals(-155739356739806936L, java.io.ObjectStreamClass.lookup(MySQLPlatform.class).getSerialVersionUID());
+        Assert.assertEquals(4580036545497034086L, java.io.ObjectStreamClass.lookup(SQLSelectStatement.class).getSerialVersionUID());
+    }
+
+    private static List<MySQLPlatform> platforms() {
+        return List.of(new MySQLPlatform(), new org.eclipse.persistence.platform.database.MariaDBPlatform());
+    }
+
+    private static ReportQuery idQuery(ExpressionBuilder builder, int id) {
+        return idQuery(builder, builder.get("id").equal(id));
+    }
+
+    private static ReportQuery idQuery(ExpressionBuilder builder, Expression criteria) {
+        ReportQuery query = new ReportQuery(Item.class, builder);
+        query.addAttribute("id");
+        query.setSelectionCriteria(criteria);
+        return query;
+    }
+
     private static class CapturingMySQLPlatform extends MySQLPlatform {
         private SQLSelectStatement statement;
         private int originalFieldCount;

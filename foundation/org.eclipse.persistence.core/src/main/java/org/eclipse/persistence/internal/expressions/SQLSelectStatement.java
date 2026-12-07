@@ -22,6 +22,10 @@
 //     11/29/2026-6.0 Doug Clarke
 //       - printSQL(printer, boolean) lets a platform defer only this statement's locking clause,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/09/2026-6.0 Doug Clarke
+//       - 3060: a platform can leave out the locking clauses printed by the statement itself (MySQL, for queries
+//         with set operations), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
+//         generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -84,6 +88,9 @@ import static org.eclipse.persistence.queries.ReadAllQuery.Direction.CHILD_TO_PA
  *    @since TOPLink/Java 1.0
  */
 public class SQLSelectStatement extends SQLStatement {
+
+    @java.io.Serial
+    private static final long serialVersionUID = 4580036545497034086L;
 
     /** Query this statement is associated to (used for SQL query options). */
     protected ReadQuery query;
@@ -1911,7 +1918,8 @@ public class SQLSelectStatement extends SQLStatement {
     }
 
     public void printSQLForUpdateClause(ExpressionSQLPrinter printer) throws IOException {
-        if(printer.getPlatform().shouldPrintLockingClauseAfterWhereClause() && printer.getPlatform().shouldPrintForUpdateClause()) {
+        if(printer.getPlatform().shouldPrintLockingClauseAfterWhereClause() && printer.getPlatform().shouldPrintForUpdateClause()
+                && printer.shouldPrintNestedLockingClauses()) {
             // For pessimistic locking.
             appendForUpdateClause(printer);
         }
