@@ -23,11 +23,22 @@ public class ProtectedEmbedDetails {
     @Column(name = "DETAIL_VALUE")
     private String value;
 
+    @Column(name = "DETAIL_NOTE")
+    private String note;
+
     public String getValue() {
         return value;
     }
 
     public void setValue(String value) {
         this.value = value;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 }

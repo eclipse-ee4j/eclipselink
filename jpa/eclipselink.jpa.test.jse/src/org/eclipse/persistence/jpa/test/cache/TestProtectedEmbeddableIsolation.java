@@ -20,6 +20,7 @@ import java.util.List;
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.copying.PersistenceEntityCopyPolicy;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
@@ -50,6 +51,7 @@ public class TestProtectedEmbeddableIsolation {
             em.createQuery("DELETE FROM ProtectedEmbedOwner o").executeUpdate();
             ProtectedEmbedDetails details = new ProtectedEmbedDetails();
             details.setValue("original");
+            details.setNote("note");
             ProtectedEmbedOwner owner = new ProtectedEmbedOwner();
             owner.setId(1);
             owner.setDetails(details);
@@ -125,6 +127,20 @@ public class TestProtectedEmbeddableIsolation {
             em1.close();
             em2.close();
             em3.close();
+        }
+    }
+
+    @Test
+    public void testPartialFetchEmbeddableUnfetchedAttributeLoads() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            ProtectedEmbedOwner owner = em.createQuery("SELECT o FROM ProtectedEmbedOwner o", ProtectedEmbedOwner.class)
+                    .setHint(QueryHints.FETCH_GROUP_ATTRIBUTE, "details.value")
+                    .getSingleResult();
+            Assert.assertEquals("Fetched embeddable attribute", "original", owner.getDetails().getValue());
+            Assert.assertEquals("Unfetched embeddable attribute must load", "note", owner.getDetails().getNote());
+        } finally {
+            em.close();
         }
     }
 
