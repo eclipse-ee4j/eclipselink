@@ -30,6 +30,8 @@
 //       - 506168: Make sure nestedTranslation map is new reference when cloned
 //     03/22/2018-2.7.2 Lukas Jungmann
 //       - 441498: @ElementCollection on Map<@Embeddable,String> cause NullPointerException when @Embeddable has a FK
+//     12/02/2026 - Jonathan S. Fisher
+//       - 3092: Under PROTECTED isolation, a working copy shares its @Embedded instance with the shared cache original
 package org.eclipse.persistence.mappings;
 
 import java.beans.PropertyChangeListener;
@@ -424,18 +426,29 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
 
-        // Build a new aggregate if the target object does not reference an existing aggregate.
-        // EL Bug 474956 - build a new aggregate if the the target object references an existing aggregate, and 
-        // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
-        if (aggregate == null || (aggregate != null && cacheKey == null)) {
-            aggregate = descriptor.getObjectBuilder().buildNewInstance();
-            refreshing = false;
-        }
-
         ObjectBuildingQuery nestedQuery = prepareNestedQuery(sourceQuery);
         FetchGroup targetFetchGroup =  null;
         if (nestedQuery.isObjectLevelReadQuery()) {
             targetFetchGroup = ((ObjectLevelReadQuery)nestedQuery).getFetchGroup();
+        }
+
+        // Build a new aggregate if the target object does not reference an existing aggregate.
+        // EL Bug 474956 - build a new aggregate if the the target object references an existing aggregate, and 
+        // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
+        // #3092 - also build a new aggregate if a shallow working copy still references the cached owner's aggregate.
+        Object cachedOwner = cacheKey == null ? null : cacheKey.getObject();
+        boolean sharesCachedAggregate = aggregate != null && executionSession.isUnitOfWork() && cachedOwner != targetObject
+                && this.descriptor.getJavaClass().isInstance(cachedOwner)
+                && aggregate == getAttributeValueFromObject(cachedOwner);
+        if (sharesCachedAggregate && targetFetchGroup != null) {
+            // Preserve previously fetched values that the partial row omits.
+            aggregate = cloneAggregate(aggregate, targetObject, cacheKey, null, executionSession);
+        } else if (aggregate == null || cacheKey == null || sharesCachedAggregate) {
+            aggregate = descriptor.getObjectBuilder().buildNewInstance();
+            refreshing = false;
+        }
+
+        if (nestedQuery.isObjectLevelReadQuery()) {
             if (refreshing && descriptor.hasFetchGroupManager()) {
                 descriptor.getFetchGroupManager().unionEntityFetchGroupIntoObject(aggregate, descriptor.getFetchGroupManager().getEntityFetchGroup(targetFetchGroup), executionSession, true);
                 //merge fetchgroup into aggregate fetchgroup that may have been there from previous read.
