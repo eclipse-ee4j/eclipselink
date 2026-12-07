@@ -13,13 +13,19 @@ package org.eclipse.persistence.internal.sessions;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -54,8 +60,14 @@ public class CreateProtectedInstanceReadLockReleaseTest {
 
     /** The shared cache of the parent session: object to cache key. */
     private final Map<Object, CacheKey> sharedCache = new IdentityHashMap<>();
-    /** The read locks the parent's write lock manager hands out for a clone, per object. */
+    /** Per object, the read locks the parent's write lock manager hands out for a clone, in this release order. */
     private final Map<Object, Map<Object, CacheKey>> locksForClone = new IdentityHashMap<>();
+    /**
+     * Per object, the rounds of {@link WriteLockManager#acquireLockAndRelatedLocks} the parent's write lock manager
+     * replays; its real {@link WriteLockManager#acquireLocksForClone} drives them, in no particular release order.
+     */
+    @SuppressWarnings("rawtypes")
+    private final Map<Object, Deque<Function<Map, CacheKey>>> lockRounds = new IdentityHashMap<>();
     private final AbstractSession session = cloningSession();
 
     @AfterEach
@@ -241,6 +253,146 @@ public class CreateProtectedInstanceReadLockReleaseTest {
         assertEventExecuted();
     }
 
+    /**
+     * The nested clone's lock acquisition gives up on a busy key, and releasing the locks it holds before the retry
+     * fails. That happens inside the lock manager, before the nested clone becomes a root clone.
+     */
+    @Test
+    public void nestedRetryReleaseFailureKeepsTheDeferredEventsQueued() {
+        CacheKey first = fixture.locked(1);
+        CacheKey drained = fixture.drained(2);
+        CacheKey last = fixture.locked(3);
+        Item inner = cachedWithLockRounds(
+                lockedObjects -> lock(lockedObjects, fixture.free("busy"), first, drained, last),
+                lockedObjects -> {
+                    throw new AssertionError("no retry after a failed release");
+                });
+        ClassDescriptor innerDescriptor = descriptor(true, cloningSession -> new Item());
+        Item outer = new Item();
+        CacheKey outerKey = sharedCacheKey(outer);
+        ClassDescriptor outerDescriptor = descriptor(false, cloningSession -> {
+            cloningSession.createProtectedInstanceFromCachedData(inner, null, innerDescriptor);
+            return new Item();
+        });
+        session.deferEvent(event(outer, throwingListener()));
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> session.createProtectedInstanceFromCachedData(outer, null, outerDescriptor));
+
+        ConcurrencyException lockFailure = assertInstanceOf(ConcurrencyException.class, failure,
+                "the lock failure reaches the caller");
+        assertEquals(ConcurrencyException.SIGNAL_ATTEMPTED_BEFORE_WAIT, lockFailure.getErrorCode());
+        assertEquals(0, outerKey.getNumberOfReaders());
+        assertArrayEquals(new int[] {0, 0, 0}, readers(first, drained, last), "every key is free");
+        assertEventStillQueued();
+    }
+
+    /**
+     * The nested clone's lock acquisition fails after taking part of the set, and releasing that part fails. That
+     * happens inside the lock manager, before the nested clone becomes a root clone.
+     */
+    @Test
+    public void nestedFailedAcquisitionReleaseFailureKeepsTheDeferredEventsQueued() {
+        CacheKey first = fixture.locked(1);
+        CacheKey drained = fixture.drained(2);
+        CacheKey last = fixture.locked(3);
+        RuntimeException acquisitionFailure = new RuntimeException("acquisition failed");
+        Item inner = cachedWithLockRounds(lockedObjects -> {
+            lock(lockedObjects, null, first, drained, last);
+            throw acquisitionFailure;
+        });
+        ClassDescriptor innerDescriptor = descriptor(true, cloningSession -> new Item());
+        Item outer = new Item();
+        CacheKey outerKey = sharedCacheKey(outer);
+        ClassDescriptor outerDescriptor = descriptor(false, cloningSession -> {
+            cloningSession.createProtectedInstanceFromCachedData(inner, null, innerDescriptor);
+            return new Item();
+        });
+        session.deferEvent(event(outer, throwingListener()));
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> session.createProtectedInstanceFromCachedData(outer, null, outerDescriptor));
+
+        assertSame(acquisitionFailure, failure, "the lock failure reaches the caller");
+        assertReleaseFailureSuppressed(failure);
+        assertEquals(0, outerKey.getNumberOfReaders());
+        assertArrayEquals(new int[] {0, 0, 0}, readers(first, drained, last), "every key is free");
+        assertEventStillQueued();
+    }
+
+    /** An outer clone that handles the nested lock failure and completes runs the deferred event exactly once. */
+    @Test
+    public void outerCloneThatHandlesANestedLockFailureRunsTheDeferredEventsOnce() {
+        RuntimeException acquisitionFailure = new RuntimeException("acquisition failed");
+        Item inner = cachedWithLockRounds(lockedObjects -> {
+            lock(lockedObjects, null, fixture.locked(1), fixture.drained(2));
+            throw acquisitionFailure;
+        });
+        ClassDescriptor innerDescriptor = descriptor(true, cloningSession -> new Item());
+        Item outer = new Item();
+        sharedCacheKey(outer);
+        ClassDescriptor outerDescriptor = descriptor(false, cloningSession -> {
+            assertSame(acquisitionFailure, assertThrows(RuntimeException.class,
+                    () -> cloningSession.createProtectedInstanceFromCachedData(inner, null, innerDescriptor)));
+            return new Item();
+        });
+        session.deferEvent(event(outer, countingListener()));
+
+        session.createProtectedInstanceFromCachedData(outer, null, outerDescriptor);
+
+        assertEventExecuted();
+    }
+
+    /** After handling the nested lock failure, the outer clone fails on its own: the deferred event runs, as on master. */
+    @Test
+    public void outerCloneFailingOnItsOwnAfterAHandledLockFailureRunsTheDeferredEvents() {
+        Item inner = cachedWithLockRounds(lockedObjects -> {
+            lock(lockedObjects, null, fixture.locked(1), fixture.drained(2));
+            throw new RuntimeException("acquisition failed");
+        });
+        ClassDescriptor innerDescriptor = descriptor(true, cloningSession -> new Item());
+        Item outer = new Item();
+        sharedCacheKey(outer);
+        ClassDescriptor outerDescriptor = descriptor(false, cloningSession -> {
+            assertThrows(RuntimeException.class,
+                    () -> cloningSession.createProtectedInstanceFromCachedData(inner, null, innerDescriptor));
+            throw cloneFailure;
+        });
+        session.deferEvent(event(outer, countingListener()));
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> session.createProtectedInstanceFromCachedData(outer, null, outerDescriptor));
+
+        assertSame(cloneFailure, failure);
+        assertEventExecuted();
+    }
+
+    /** A circular cause chain must not keep the clone from completing; every lock is released. */
+    @Test
+    public void circularCauseChainReachesTheCaller() {
+        RuntimeException first = new RuntimeException("first");
+        RuntimeException second = new RuntimeException("second", first);
+        first.initCause(second);
+        Item cached = new Item();
+        CacheKey cacheKey = sharedCacheKey(cached);
+        ClassDescriptor descriptor = descriptor(false, cloningSession -> {
+            throw first;
+        });
+        session.deferEvent(event(cached, countingListener()));
+
+        RuntimeException failure = assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+            // The timeout runs this on another thread: check its root clone state here.
+            RuntimeException thrown = assertThrows(RuntimeException.class,
+                    () -> session.createProtectedInstanceFromCachedData(cached, null, descriptor));
+            assertFalse(ReadLockTestFixture.isRootCloneOpen(), "the root clone is closed");
+            return thrown;
+        });
+
+        assertSame(first, failure);
+        assertEquals(0, cacheKey.getNumberOfReaders());
+        assertEventExecuted();
+    }
+
     /** When both clones and every release succeed, the deferred event runs exactly once. */
     @Test
     public void nestedClonesThatSucceedRunTheDeferredEventsOnce() {
@@ -280,16 +432,33 @@ public class CreateProtectedInstanceReadLockReleaseTest {
         assertEquals(1, session.deferredEvents.size(), "the deferred event stays queued");
     }
 
-    /** An object in the shared cache whose clone takes the given read locks, in the given release order. */
+    /** An object in the shared cache whose clone takes the given, already read-locked keys, in this release order. */
     private Item cachedWithLocks(CacheKey... keys) {
         Item cached = new Item();
         sharedCacheKey(cached);
         Map<Object, CacheKey> lockedObjects = new LinkedHashMap<>();
-        for (CacheKey key : keys) {
-            lockedObjects.put(key.getKey(), key);
-        }
+        lock(lockedObjects, null, keys);
         locksForClone.put(cached, lockedObjects);
         return cached;
+    }
+
+    /** An object in the shared cache whose clone replays the given rounds of lock acquisition. */
+    @SafeVarargs
+    @SuppressWarnings("rawtypes")
+    private Item cachedWithLockRounds(Function<Map, CacheKey>... rounds) {
+        Item cached = new Item();
+        sharedCacheKey(cached);
+        lockRounds.put(cached, new ArrayDeque<>(List.of(rounds)));
+        return cached;
+    }
+
+    /** Put the already read-locked keys into the clone's locks, in the given order, and return the key to wait on. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static CacheKey lock(Map lockedObjects, CacheKey toWaitOn, CacheKey... readLocked) {
+        for (CacheKey key : readLocked) {
+            lockedObjects.put(key.getKey(), key);
+        }
+        return toWaitOn;
     }
 
     private CacheKey sharedCacheKey(Object cached) {
@@ -350,8 +519,8 @@ public class CreateProtectedInstanceReadLockReleaseTest {
     }
 
     /**
-     * A session whose parent holds {@link #sharedCache} and whose write lock manager hands out
-     * {@link #locksForClone}; the session's own cache stays empty.
+     * A session whose parent holds {@link #sharedCache} and whose write lock manager hands out {@link #locksForClone}
+     * or replays {@link #lockRounds}; the session's own cache stays empty.
      */
     private AbstractSession cloningSession() {
         DatabaseSessionImpl parent = new DatabaseSessionImpl(new DatabaseLogin());
@@ -360,7 +529,16 @@ public class CreateProtectedInstanceReadLockReleaseTest {
             @SuppressWarnings("rawtypes")
             public Map acquireLocksForClone(Object objectForClone, ClassDescriptor descriptor, CacheKey cacheKey,
                     AbstractSession cloningSession) {
-                return locksForClone.get(objectForClone);
+                Map lockedObjects = locksForClone.get(objectForClone);
+                return lockedObjects != null ? lockedObjects
+                        : super.acquireLocksForClone(objectForClone, descriptor, cacheKey, cloningSession);
+            }
+
+            @Override
+            @SuppressWarnings("rawtypes")
+            public CacheKey acquireLockAndRelatedLocks(Object objectForClone, Map lockedObjects, Map refreshedObjects,
+                    CacheKey cacheKey, ClassDescriptor descriptor, AbstractSession cloningSession) {
+                return lockRounds.get(objectForClone).removeFirst().apply(lockedObjects);
             }
         };
         parent.identityMapAccessor = new IdentityMapAccessor(parent) {

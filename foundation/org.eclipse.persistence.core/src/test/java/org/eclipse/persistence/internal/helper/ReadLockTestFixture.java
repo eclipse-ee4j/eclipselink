@@ -74,6 +74,11 @@ public final class ReadLockTestFixture {
         }
     }
 
+    /** Whether a root clone is open on the current thread - for tests that clone on another thread. */
+    public static boolean isRootCloneOpen() {
+        return ReadLockReleaser.isInRootClone();
+    }
+
     private <T extends CacheKey> T track(T key) {
         keys.add(key);
         return key;

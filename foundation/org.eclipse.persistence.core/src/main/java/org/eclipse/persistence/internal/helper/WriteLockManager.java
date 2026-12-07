@@ -163,7 +163,12 @@ public class WriteLockManager {
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
                 // Never retry with a lock that could not be released: it might still hold a reader.
-                ReadLockReleaser.throwIfFailed(ReadLockReleaser.releaseAll(lockedObjects.values()), null);
+                RuntimeException releaseFailure = ReadLockReleaser.releaseAll(lockedObjects.values());
+                if (releaseFailure != null) {
+                    // An enclosing clone must not run its deferred events while unwinding from it.
+                    ReadLockReleaser.recordReleaseFailure(releaseFailure);
+                    throw releaseFailure;
+                }
 
                 // of the concurrency manager that we use for creating the massive log dump
                 // to indicate that the current thread is now stuck trying to acquire some arbitrary
@@ -213,7 +218,12 @@ public class WriteLockManager {
                 lastCacheKeyWeNeededToWaitToAcquire.removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
             }
             if (!successful) {//did not acquire locks but we are exiting
-                ReadLockReleaser.throwIfFailed(ReadLockReleaser.releaseAll(lockedObjects.values()), failure);
+                RuntimeException releaseFailure = ReadLockReleaser.releaseAll(lockedObjects.values());
+                if (releaseFailure != null) {
+                    // An enclosing clone must not run its deferred events while unwinding from it.
+                    ReadLockReleaser.recordReleaseFailure(failure != null ? failure : releaseFailure);
+                }
+                ReadLockReleaser.throwIfFailed(releaseFailure, failure);
             }
         }
         return lockedObjects;

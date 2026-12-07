@@ -13,8 +13,11 @@ package org.eclipse.persistence.internal.helper;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 
 /**
  * INTERNAL:
@@ -35,8 +38,10 @@ import java.util.List;
  * unwinds from a failed release would replace the exception the caller must see. So a root clone whose release failed
  * does not run them, and neither does an outer root clone - whose own release may well have succeeded - while it
  * unwinds with that same exception, or one caused by it. The events stay queued. Any other failure unwinds as before:
- * the deferred events run. The state is kept per thread, as a clone and all of its nested clones run on one thread,
- * and is dropped when the outermost root clone exits.
+ * the deferred events run. A release that fails before a nested clone becomes a root clone - in the cleanup of
+ * {@link WriteLockManager#acquireLocksForClone} - is reported with {@link #recordReleaseFailure(Throwable)}. The state
+ * is kept per thread, as a clone and all of its nested clones run on one thread, and is dropped when the outermost
+ * root clone exits.
  *
  * @see <a href="https://github.com/eclipse-ee4j/eclipselink/issues/2609">issue 2609</a>
  */
@@ -81,22 +86,40 @@ public final class ReadLockReleaser {
             // unmatched exit; nothing is known about nested clones
             return releaseCompleted && releaseFailure == null;
         }
-        boolean mayRunDeferredEvents;
-        if (!releaseCompleted) {
-            // the exception cutting the release short is not known here; treat any failure as carrying it
-            rootClones.releaseAborted = true;
-            mayRunDeferredEvents = false;
-        } else if (releaseFailure != null) {
-            // whatever propagates from this clone now carries the release failure
-            rootClones.failuresCarryingReleaseFailure.add(failure != null ? failure : releaseFailure);
-            mayRunDeferredEvents = false;
-        } else {
-            mayRunDeferredEvents = failure == null || !rootClones.carriesReleaseFailure(failure);
+        try {
+            if (!releaseCompleted) {
+                // the exception cutting the release short is not known here; treat any failure as carrying it
+                rootClones.releaseAborted = true;
+                return false;
+            }
+            if (releaseFailure != null) {
+                // whatever propagates from this clone now carries the release failure
+                rootClones.record(failure != null ? failure : releaseFailure);
+                return false;
+            }
+            return failure == null || !rootClones.carriesReleaseFailure(failure);
+        } finally {
+            // whatever happened above, the state of a pooled thread must not outlive its outermost root clone
+            if (--rootClones.depth <= 0) {
+                ROOT_CLONES.remove();
+            }
         }
-        if (--rootClones.depth <= 0) {
-            ROOT_CLONES.remove();
+    }
+
+    /**
+     * INTERNAL:
+     * Record that {@code propagating} carries a failure releasing read locks outside of a root clone's own release,
+     * such as the cleanup in {@link WriteLockManager#acquireLocksForClone}. The root clones in progress on the current
+     * thread then do not run the deferred events while they unwind with it. Outside of a root clone nothing happens:
+     * there are no deferred events about to run.
+     *
+     * @param propagating the exception that propagates and carries the release failure
+     */
+    public static void recordReleaseFailure(Throwable propagating) {
+        RootClones rootClones = ROOT_CLONES.get();
+        if (rootClones != null && propagating != null) {
+            rootClones.record(propagating);
         }
-        return mayRunDeferredEvents;
     }
 
     /** Whether a root clone is in progress on the current thread; for tests. */
@@ -166,16 +189,31 @@ public final class ReadLockReleaser {
     private static final class RootClones {
         /** The number of root clones in progress on the thread. */
         int depth;
-        /** The exceptions that propagated from root clones whose release failed. */
+        /** The exceptions that propagated from a failed release of read locks. */
         final List<Throwable> failuresCarryingReleaseFailure = new ArrayList<>(1);
         /** Whether the release of a root clone was cut short by an exception not known here. */
         boolean releaseAborted;
 
+        void record(Throwable carrier) {
+            for (Throwable recorded : failuresCarryingReleaseFailure) {
+                if (recorded == carrier) {
+                    return;
+                }
+            }
+            failuresCarryingReleaseFailure.add(carrier);
+        }
+
+        /** Whether {@code failure}, or any exception in its cause chain, carries a release failure. */
         boolean carriesReleaseFailure(Throwable failure) {
             if (releaseAborted) {
                 return true;
             }
-            for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (failuresCarryingReleaseFailure.isEmpty()) {
+                return false;
+            }
+            // A cause chain may be circular.
+            Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Throwable cause = failure; cause != null && visited.add(cause); cause = cause.getCause()) {
                 for (Throwable carrier : failuresCarryingReleaseFailure) {
                     if (cause == carrier) {
                         return true;

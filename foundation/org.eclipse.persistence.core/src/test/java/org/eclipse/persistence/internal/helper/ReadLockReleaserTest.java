@@ -20,11 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -224,6 +226,75 @@ public class ReadLockReleaserTest {
         assertFalse(ReadLockReleaser.exitRootClone(null, null, false), "an Error cut the release short");
 
         assertFalse(ReadLockReleaser.exitRootClone(new OutOfMemoryError("release"), null, true));
+        assertFalse(ReadLockReleaser.isInRootClone());
+    }
+
+    @Test
+    public void circularCauseChainIsSearchedOnlyOnce() {
+        RuntimeException first = new RuntimeException("first");
+        RuntimeException second = new RuntimeException("second", first);
+        first.initCause(second);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+            ReadLockReleaser.enterRootClone();
+            ReadLockReleaser.enterRootClone();
+            assertFalse(ReadLockReleaser.exitRootClone(new RuntimeException("nested"), new IllegalStateException("release"), true));
+            assertTrue(ReadLockReleaser.exitRootClone(first, null, true), "the circular chain carries no release failure");
+            assertFalse(ReadLockReleaser.isInRootClone());
+        });
+    }
+
+    @Test
+    public void releaseFailureIsFoundInACircularCauseChain() {
+        RuntimeException first = new RuntimeException("first");
+        RuntimeException second = new RuntimeException("second", first);
+        first.initCause(second);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+            ReadLockReleaser.enterRootClone();
+            ReadLockReleaser.recordReleaseFailure(second);
+            assertFalse(ReadLockReleaser.exitRootClone(first, null, true));
+            assertFalse(ReadLockReleaser.isInRootClone());
+        });
+    }
+
+    @Test
+    public void recordedReleaseFailureKeepsTheRootCloneUnwindingFromItFromRunningTheDeferredEvents() {
+        RuntimeException lockFailure = new RuntimeException("lock");
+
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.recordReleaseFailure(lockFailure);
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(new RuntimeException("other"), null, true));
+
+        assertFalse(ReadLockReleaser.exitRootClone(lockFailure, null, true));
+    }
+
+    @Test
+    public void releaseFailureRecordedOutsideOfARootCloneIsIgnored() {
+        RuntimeException lockFailure = new RuntimeException("lock");
+        ReadLockReleaser.recordReleaseFailure(lockFailure);
+
+        assertFalse(ReadLockReleaser.isInRootClone());
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(lockFailure, null, true));
+    }
+
+    @Test
+    public void outermostExitDropsTheThreadStateEvenWhenItFails() {
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.recordReleaseFailure(new RuntimeException("lock"));
+        Throwable failingCause = new RuntimeException("failure") {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public synchronized Throwable getCause() {
+                throw new IllegalStateException("getCause failed");
+            }
+        };
+
+        assertThrows(IllegalStateException.class, () -> ReadLockReleaser.exitRootClone(failingCause, null, true));
+
         assertFalse(ReadLockReleaser.isInRootClone());
     }
 
