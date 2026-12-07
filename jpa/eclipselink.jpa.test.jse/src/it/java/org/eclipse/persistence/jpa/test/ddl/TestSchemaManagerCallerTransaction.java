@@ -113,6 +113,69 @@ public class TestSchemaManagerCallerTransaction {
         Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
     }
 
+    // As above, but with the table-exists check that create(true) runs by default. The check queries the missing
+    // table, and must not take the caller's transaction with it (on PostgreSQL it aborted the transaction).
+    @Test
+    public void createTrueWithExistenceCheckKeepsCallerWorkWhenTableIsMissing() {
+        Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform().isOracle());
+        Assume.assumeTrue("The existence check is on by default", TableCreator.CHECK_EXISTENCE);
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)");
+
+        DatabaseSession session = callerSession();
+        try {
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+
+            SchemaManager manager = new SchemaManager(session);
+            manager.setCreateDatabaseSchemas(true);
+            manager.createDefaultTables(true);
+
+            session.commitTransaction();
+        } finally {
+            if (session.isInTransaction()) {
+                session.rollbackTransaction();
+            }
+            session.logout();
+        }
+
+        Assert.assertTrue("The schema manager must create the table in the existing schema", tableExists(TABLE));
+        Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
+    }
+
+    // drop(true) of a mapped table that is not there: the table-exists check fails, and the schema still holds
+    // another table. Neither may take the caller's transaction with it.
+    @Test
+    public void dropTrueKeepsCallerWorkWhenMappedTableIsMissing() {
+        Assume.assumeFalse("Oracle schemas are users and are not dropped by DROP SCHEMA", platform().isOracle());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)");
+
+        DatabaseSession session = callerSession();
+        try {
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+
+            SchemaManager manager = new SchemaManager(session);
+            manager.setCreateDatabaseSchemas(true);
+            manager.dropDefaultTables();
+
+            session.commitTransaction();
+        } finally {
+            if (session.isInTransaction()) {
+                session.rollbackTransaction();
+            }
+            session.logout();
+        }
+
+        Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
+        Assert.assertTrue("A schema that still holds another table must be kept", schemaExists());
+    }
+
     // A native session, mapping one table in the run-unique schema, whose transaction the test owns.
     // drop(true) on a schema that still holds a table the unit does not map: the database refuses DROP SCHEMA
     // (MySQL and MariaDB are not asked), and on PostgreSQL that refusal must not abort the caller's transaction.
