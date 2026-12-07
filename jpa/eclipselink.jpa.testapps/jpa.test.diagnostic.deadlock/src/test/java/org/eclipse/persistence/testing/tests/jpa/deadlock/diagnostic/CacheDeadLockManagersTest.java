@@ -15,18 +15,21 @@
 //     11/27/2026-6.0 Doug Clarke
 //       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - A shared-cache merge failure after the database commit no longer fails the commit; the test checks the
+//         row with an independent JDBC read (suggested in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.jpa.deadlock.diagnostic;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.Query;
-import jakarta.persistence.RollbackException;
 import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.config.MergeManagerOperationMode;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
-import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
@@ -43,6 +46,10 @@ import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.CacheDeadL
 import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.CacheDeadLockDetectionMaster;
 import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.DeadLockDiagnosticTableCreator;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -256,13 +263,15 @@ public class CacheDeadLockManagersTest extends JUnitTestCase {
                 em.persist(cacheDeadLockDetectionDetail2);
                 // Allow diagnostic logging again after the preceding test's deadlock report.
                 Thread.sleep(1000);
-                try {
-                    em.getTransaction().commit();
-                    fail("The merge must fail while the other thread keeps the cache key locked");
-                } catch (RollbackException e) {
-                    assertTrue(e.getCause() instanceof ConcurrencyException);
-                    assertEquals(ConcurrencyException.WAIT_WAS_INTERRUPTED, ((ConcurrencyException) e.getCause()).getErrorCode());
-                }
+                // The insert is committed before the shared-cache merge runs. A concurrency failure in that
+                // merge must not be reported as a rollback: the caller could retry work that is already in the database.
+                em.getTransaction().commit();
+                assertEquals("The committed row must be in the database", "D2222", readDetailNameDirectly(DETAIL_ID_2));
+                assertTrue("The merge failure must be logged",
+                        logWrapper.getMessageCount("merging its changes into the shared cache failed") >= 1);
+                CacheKey detailCacheKey = identityMapAccessor.getCacheKeyForObject(cacheDeadLockDetectionDetail2);
+                assertTrue("The partially merged object must be invalidated",
+                        detailCacheKey == null || detailCacheKey.getInvalidationState() == CacheKey.CACHE_KEY_INVALID);
                 assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
                 assertFalse(AbstractSession.getThreadsToWaitMergeManagerWaitingDeferredCacheKeysSnapshot().containsKey(Thread.currentThread()));
                 assertTrue(logWrapper.getMessageCount("Page 08 start") >= 1);
@@ -296,6 +305,22 @@ public class CacheDeadLockManagersTest extends JUnitTestCase {
             em.persist(cacheDeadLockDetectionMaster);
             em.persist(cacheDeadLockDetectionDetail1);
             em.persist(cacheDeadLockDetectionDetail2);
+        }
+    }
+
+    /**
+     * Read a detail row through a separate JDBC connection, outside EclipseLink and its cache,
+     * so the test sees what is actually committed in the database.
+     */
+    private static String readDetailNameDirectly(long id) throws Exception {
+        Map<String, String> properties = JUnitTestCaseHelper.getDatabaseProperties();
+        try (Connection connection = DriverManager.getConnection(properties.get(PersistenceUnitProperties.JDBC_URL),
+                properties.get(PersistenceUnitProperties.JDBC_USER), properties.get(PersistenceUnitProperties.JDBC_PASSWORD));
+             PreparedStatement statement = connection.prepareStatement("SELECT NAME FROM CACHEDEADLOCK_DETAIL WHERE ID = ?")) {
+            statement.setLong(1, id);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : null;
+            }
         }
     }
 }
