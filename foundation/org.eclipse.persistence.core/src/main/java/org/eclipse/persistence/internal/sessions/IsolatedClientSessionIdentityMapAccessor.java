@@ -329,6 +329,10 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
         }
         Throwable failure = null;
         try {
+            if (rootOfCloneRecursion) {
+                // Inside the try, so that the read locks just acquired are released whatever happens.
+                ReadLockReleaser.enterRootClone();
+            }
             // bug:6167576   Must acquire the lock before cloning.
             workingClone = builder.instantiateWorkingCopyClone(objectFromCache, session);
             // PERF: Cache the primary key if implements PersistenceEntity.
@@ -349,7 +353,7 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
             if (concreteDescriptor.hasFetchGroupManager()) {
                 concreteDescriptor.getFetchGroupManager().copyFetchGroupInto(objectFromCache, workingClone, session);
             }
-        } catch (RuntimeException | Error exception) {
+        } catch (Throwable exception) {
             failure = exception;
             throw exception;
         } finally {
@@ -361,21 +365,29 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
             } else {
                 if (rootOfCloneRecursion) {
                     RuntimeException releaseFailure = null;
-                    if (this.objectsLockedForClone == null) {
-                        try {
-                            cacheKey.releaseReadLock();
-                        } catch (RuntimeException exception) {
-                            releaseFailure = exception;
+                    boolean releaseCompleted = false;
+                    boolean mayRunDeferredEvents;
+                    try {
+                        if (this.objectsLockedForClone == null) {
+                            try {
+                                cacheKey.releaseReadLock();
+                            } catch (RuntimeException exception) {
+                                releaseFailure = exception;
+                            }
+                        } else {
+                            // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                            Map lockedForClone = this.objectsLockedForClone;
+                            this.objectsLockedForClone = null;
+                            releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                         }
-                    } else {
-                        // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
-                        Map lockedForClone = this.objectsLockedForClone;
-                        this.objectsLockedForClone = null;
-                        releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
+                        releaseCompleted = true;
+                    } finally {
+                        mayRunDeferredEvents = ReadLockReleaser.exitRootClone(failure, releaseFailure, releaseCompleted);
                     }
                     ReadLockReleaser.throwIfFailed(releaseFailure, failure);
-                    // A listener failing now would replace both the clone failure and the release failure.
-                    if (releaseFailure == null) {
+                    // Not while unwinding from a failed release, here or in a nested clone: a failing listener would replace the
+                    // exception the caller must see. The events stay queued.
+                    if (mayRunDeferredEvents) {
                         session.executeDeferredEvents();
                     }
                 }

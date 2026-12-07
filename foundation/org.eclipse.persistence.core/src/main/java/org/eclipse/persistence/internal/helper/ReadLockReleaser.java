@@ -11,8 +11,10 @@
  */
 package org.eclipse.persistence.internal.helper;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
 
 /**
  * INTERNAL:
@@ -27,13 +29,84 @@ import java.util.Iterator;
  * hands the failure back afterwards. It does not log, because a failing log would interrupt the cleanup just the
  * same. {@link #throwIfFailed(RuntimeException, Throwable)} then reports the failure without hiding an exception that
  * is already on its way to the caller.
+ * <p>
+ * {@link #enterRootClone()} and {@link #exitRootClone(Throwable, RuntimeException, boolean)} decide whether a root
+ * clone may run the deferred descriptor events once its locks are released. A listener failing while the stack
+ * unwinds from a failed release would replace the exception the caller must see. So a root clone whose release failed
+ * does not run them, and neither does an outer root clone - whose own release may well have succeeded - while it
+ * unwinds with that same exception, or one caused by it. The events stay queued. Any other failure unwinds as before:
+ * the deferred events run. The state is kept per thread, as a clone and all of its nested clones run on one thread,
+ * and is dropped when the outermost root clone exits.
  *
  * @see <a href="https://github.com/eclipse-ee4j/eclipselink/issues/2609">issue 2609</a>
  */
 public final class ReadLockReleaser {
 
+    /** The root clones in progress on the current thread; {@code null} outside of any root clone. */
+    private static final ThreadLocal<RootClones> ROOT_CLONES = new ThreadLocal<>();
+
     private ReadLockReleaser() {
         // no instance please
+    }
+
+    /**
+     * INTERNAL:
+     * Record that a root clone - one that acquired the read locks for its object graph - starts on the current thread.
+     * Every call must be matched by exactly one {@link #exitRootClone(Throwable, RuntimeException, boolean)}.
+     */
+    public static void enterRootClone() {
+        RootClones rootClones = ROOT_CLONES.get();
+        if (rootClones == null) {
+            rootClones = new RootClones();
+            ROOT_CLONES.set(rootClones);
+        }
+        rootClones.depth++;
+    }
+
+    /**
+     * INTERNAL:
+     * Record that a root clone ends, after it attempted to release its read locks, and decide whether it may run the
+     * deferred events: not if its own release failed, nor if it is unwinding with an exception that carries a release
+     * failure of this or a nested root clone.
+     *
+     * @param failure the exception the root clone is propagating, or {@code null}
+     * @param releaseFailure the failure releasing its read locks, or {@code null}
+     * @param releaseCompleted {@code false} if the release was cut short by an exception that is now propagating
+     *                         instead, such as an {@link Error}
+     * @return whether the root clone may run the deferred events
+     */
+    public static boolean exitRootClone(Throwable failure, RuntimeException releaseFailure, boolean releaseCompleted) {
+        RootClones rootClones = ROOT_CLONES.get();
+        if (rootClones == null) {
+            // unmatched exit; nothing is known about nested clones
+            return releaseCompleted && releaseFailure == null;
+        }
+        boolean mayRunDeferredEvents;
+        if (!releaseCompleted) {
+            // the exception cutting the release short is not known here; treat any failure as carrying it
+            rootClones.releaseAborted = true;
+            mayRunDeferredEvents = false;
+        } else if (releaseFailure != null) {
+            // whatever propagates from this clone now carries the release failure
+            rootClones.failuresCarryingReleaseFailure.add(failure != null ? failure : releaseFailure);
+            mayRunDeferredEvents = false;
+        } else {
+            mayRunDeferredEvents = failure == null || !rootClones.carriesReleaseFailure(failure);
+        }
+        if (--rootClones.depth <= 0) {
+            ROOT_CLONES.remove();
+        }
+        return mayRunDeferredEvents;
+    }
+
+    /** Whether a root clone is in progress on the current thread; for tests. */
+    static boolean isInRootClone() {
+        return ROOT_CLONES.get() != null;
+    }
+
+    /** Drop the root clone state of the current thread; for tests. */
+    static void clearRootClones() {
+        ROOT_CLONES.remove();
     }
 
     /**
@@ -87,6 +160,29 @@ public final class ReadLockReleaser {
         }
         if (primary != releaseFailure) {
             primary.addSuppressed(releaseFailure);
+        }
+    }
+
+    private static final class RootClones {
+        /** The number of root clones in progress on the thread. */
+        int depth;
+        /** The exceptions that propagated from root clones whose release failed. */
+        final List<Throwable> failuresCarryingReleaseFailure = new ArrayList<>(1);
+        /** Whether the release of a root clone was cut short by an exception not known here. */
+        boolean releaseAborted;
+
+        boolean carriesReleaseFailure(Throwable failure) {
+            if (releaseAborted) {
+                return true;
+            }
+            for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+                for (Throwable carrier : failuresCarryingReleaseFailure) {
+                    if (cause == carrier) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 }

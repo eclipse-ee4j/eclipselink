@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.helper;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -154,6 +155,95 @@ public class ReadLockReleaserTest {
 
         assertNotNull(failure, "the failure is handed back, not lost");
         assertArrayEquals(new int[] {0, 0, 0}, readers(first, drained, last));
+    }
+
+    @Test
+    public void rootCloneMayRunTheDeferredEventsUnlessItsReleaseFailed() {
+        RuntimeException cloneFailure = new RuntimeException("clone");
+        RuntimeException releaseFailure = new IllegalStateException("release");
+
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(null, null, true), "completed clone");
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(cloneFailure, null, true), "failed clone, as on master");
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(cloneFailure, releaseFailure, true), "failed release");
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(null, releaseFailure, true), "failed release of a completed clone");
+    }
+
+    @Test
+    public void outerRootCloneUnwindingFromANestedReleaseFailureMayNotRunTheDeferredEvents() {
+        RuntimeException cloneFailure = new RuntimeException("clone");
+
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(cloneFailure, new IllegalStateException("release"), true));
+        assertFalse(ReadLockReleaser.exitRootClone(cloneFailure, null, true), "the outer clone unwinds from it");
+
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(cloneFailure, null, true), "the next clone starts afresh");
+    }
+
+    @Test
+    public void outerRootCloneThatCompletesAfterANestedReleaseFailureMayRunTheDeferredEvents() {
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(new RuntimeException("clone"), new IllegalStateException("release"), true));
+
+        assertTrue(ReadLockReleaser.exitRootClone(null, null, true), "the outer clone handled the failure and completed");
+    }
+
+    @Test
+    public void outerRootCloneUnwindingFromAWrappedNestedReleaseFailureMayNotRunTheDeferredEvents() {
+        RuntimeException cloneFailure = new RuntimeException("clone");
+
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(cloneFailure, new IllegalStateException("release"), true));
+
+        assertFalse(ReadLockReleaser.exitRootClone(new RuntimeException("wrapped", cloneFailure), null, true));
+    }
+
+    @Test
+    public void outerRootCloneUnwindingFromAnotherFailureMayRunTheDeferredEvents() {
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(new RuntimeException("clone"), new IllegalStateException("release"), true));
+
+        ReadLockReleaser.enterRootClone();
+        assertTrue(ReadLockReleaser.exitRootClone(new RuntimeException("sibling"), null, true),
+                "a sibling failing on its own, after the first failure was handled, runs them as on master");
+        assertTrue(ReadLockReleaser.exitRootClone(new RuntimeException("outer"), null, true));
+    }
+
+    @Test
+    public void outerRootCloneUnwindingFromAnAbortedNestedReleaseMayNotRunTheDeferredEvents() {
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        assertFalse(ReadLockReleaser.exitRootClone(null, null, false), "an Error cut the release short");
+
+        assertFalse(ReadLockReleaser.exitRootClone(new OutOfMemoryError("release"), null, true));
+        assertFalse(ReadLockReleaser.isInRootClone());
+    }
+
+    @Test
+    public void unmatchedExitOnlyLooksAtItsOwnRelease() {
+        assertTrue(ReadLockReleaser.exitRootClone(new RuntimeException("clone"), null, true));
+        assertFalse(ReadLockReleaser.exitRootClone(null, new IllegalStateException("release"), true));
+        assertFalse(ReadLockReleaser.exitRootClone(null, null, false));
+    }
+
+    @Test
+    public void outermostExitDropsTheThreadState() {
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.enterRootClone();
+        ReadLockReleaser.exitRootClone(null, new IllegalStateException("release"), true);
+        assertTrue(ReadLockReleaser.isInRootClone());
+
+        ReadLockReleaser.exitRootClone(null, null, true);
+
+        assertFalse(ReadLockReleaser.isInRootClone());
     }
 
     @Test

@@ -205,7 +205,7 @@ public class WriteLockManager {
             ConcurrencyException maxTriesExceeded = ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
             failure = maxTriesExceeded;
             throw maxTriesExceeded;
-        } catch (RuntimeException | Error exception) {
+        } catch (Throwable exception) {
             failure = exception;
             throw exception;
         } finally {

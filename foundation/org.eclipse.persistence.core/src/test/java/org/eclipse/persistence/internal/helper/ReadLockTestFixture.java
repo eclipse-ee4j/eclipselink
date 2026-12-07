@@ -19,6 +19,7 @@ import org.eclipse.persistence.internal.identitymaps.CacheKey;
 /**
  * Creates read-locked cache keys for one test and takes every one of them down again afterwards, together with
  * the per-thread tracking state their locks left behind, so that no test leaks a reader into the next one.
+ * {@link #cleanUp()} fails if a root clone was left open on the thread.
  */
 public final class ReadLockTestFixture {
 
@@ -66,6 +67,11 @@ public final class ReadLockTestFixture {
         }
         keys.clear();
         ConcurrencyManager.getReadLockManagers().remove(Thread.currentThread());
+        boolean rootCloneLeftOpen = ReadLockReleaser.isInRootClone();
+        ReadLockReleaser.clearRootClones();
+        if (rootCloneLeftOpen) {
+            throw new AssertionError("a root clone was left open on the thread");
+        }
     }
 
     private <T extends CacheKey> T track(T key) {
