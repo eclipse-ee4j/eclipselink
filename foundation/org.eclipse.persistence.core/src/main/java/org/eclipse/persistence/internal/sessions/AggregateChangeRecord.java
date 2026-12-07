@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -16,10 +17,15 @@
 //       - 496836: NullPointerException on ObjectChangeSet.mergeObjectChanges
 package org.eclipse.persistence.internal.sessions;
 
+import java.io.Serial;
+
 /**
  * This change Record is used to record the changes for AggregateObjectMapping.
  */
 public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.persistence.sessions.changesets.AggregateChangeRecord {
+    @Serial
+    private static final long serialVersionUID = 7204466280278446841L;
+
     protected org.eclipse.persistence.sessions.changesets.ObjectChangeSet changedObject;
     protected transient Object oldValue;
     // assign NULL to oldValue to indicate that it has been set to null.
@@ -37,6 +43,18 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
      */
     public AggregateChangeRecord(ObjectChangeSet owner) {
         this.owner = owner;
+    }
+
+    @Override
+    protected void copyMutableState(UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
+        super.copyMutableState(mergeTo, mergeFrom);
+        ObjectChangeSet original = (ObjectChangeSet)changedObject;
+        if (changedObject != null) {
+            changedObject = mergeTo.mergeObjectChanges(original, mergeFrom);
+        }
+        if (oldValue instanceof ObjectChangeSet oldChanges) {
+            oldValue = oldChanges == original ? changedObject : mergeTo.mergeObjectChanges(oldChanges, mergeFrom);
+        }
     }
 
     /**

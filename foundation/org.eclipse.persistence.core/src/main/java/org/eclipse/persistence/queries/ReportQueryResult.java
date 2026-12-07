@@ -283,9 +283,13 @@ public class ReportQueryResult implements Serializable, Map {
                             batchFetchPolicy.setReportItemRows(item, subRows);
                         }
 
-                        // The mappings can be shared with another item, so the sub-rows of this item have to be set for each row.
                         for (DatabaseMapping subMapping : descriptor.getMappings()) {
-                            batchFetchPolicy.setDataResults(subMapping, subRows.getRows());
+                            // PERF: Only supply the sub-rows if the mapping does not have them, they are copied (n vs n^2).
+                            // A mapping can be shared with another item, then its sub-rows have to be replaced for each row.
+                            if (batchFetchPolicy.getReportItemRows(subMapping) != subRows) {
+                                batchFetchPolicy.setAllDataResults(subMapping, subRows.getRows(), query.getContainerPolicy().isCursorPolicy());
+                                batchFetchPolicy.setReportItemRows(subMapping, subRows);
+                            }
                         }
 
                         subRow = subRows.getRow(row);

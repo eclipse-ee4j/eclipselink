@@ -20,7 +20,6 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
-import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -52,8 +51,13 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     protected List<String> attributes;
     /** Stores temporary list of rows from parent batch query per batched mapping. */
     protected transient Map<Object, List<AbstractRecord>> dataResults;
-    /** PERF: Stores the rows of a report query limited to the fields of a report item, to build them once per item. */
-    protected transient Map<ReportItem, ReportItemRows> reportItemRows;
+    /** Complete rows in each mapping's layout, independent of batch consumption. */
+    private transient Map<DatabaseMapping, List<AbstractRecord>> mappingDataResults;
+    /**
+     * PERF: Stores the rows of a report query limited to the fields of a report item, to build them once per item.
+     * Kept by the report item, and by each mapping they were last supplied to.
+     */
+    protected transient Map<Object, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
 
@@ -82,7 +86,6 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
             dataResults.put(clone, list);
         }
         clone.setDataResults(dataResults);
-        clone.reportItemRows = null;
         if(this.attributeExpressions != null) {
             clone.attributeExpressions = new ArrayList<>(this.attributeExpressions);
         }
@@ -252,9 +255,42 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
      * This is used for IN batching in batches.
      */
     public void addDataResults(AbstractRecord row) {
-        for (List<AbstractRecord> results : this.dataResults.values()) {
-            results.add(row);
+        for (Map.Entry<Object, List<AbstractRecord>> entry : this.dataResults.entrySet()) {
+            // Report mappings receive their trimmed rows when the report item is built.
+            if (this.mappingDataResults == null || !this.mappingDataResults.containsKey(entry.getKey())) {
+                entry.getValue().add(row);
+            }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Supply complete rows in a mapping-specific layout, before any batch consumes them.
+     * Cursor results append newly built rows; materialized results replace the full list.
+     * Keep separate list containers so cursor additions and remaining-row updates cannot
+     * modify the complete rows needed by another UnitOfWork.
+     */
+    public void setAllDataResults(DatabaseMapping mapping, List<AbstractRecord> rows, boolean append) {
+        if (this.mappingDataResults == null) {
+            this.mappingDataResults = new HashMap<>();
+        }
+        List<AbstractRecord> allRows = this.mappingDataResults.get(mapping);
+        if (append && allRows != null) {
+            allRows.addAll(rows);
+            this.dataResults.get(mapping).addAll(rows);
+        } else {
+            this.mappingDataResults.put(mapping, new ArrayList<>(rows));
+            this.dataResults.put(mapping, new ArrayList<>(rows));
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return all source rows, including consumed batches, in the mapping's row layout.
+     */
+    public List<AbstractRecord> getAllDataResults(DatabaseMapping mapping) {
+        List<AbstractRecord> rows = this.mappingDataResults == null ? null : this.mappingDataResults.get(mapping);
+        return rows == null ? getAllDataResults() : rows;
     }
 
     /**
@@ -282,26 +318,28 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
 
     /**
      * INTERNAL:
-     * Return the rows of the report query limited to the fields of the report item, null if not built yet.
+     * Return the rows of the report query limited to the fields of a report item, null if not set.
+     * The key is the report item, or a mapping the rows were last supplied to.
      * This is used for IN batching in report queries.
      */
-    public ReportItemRows getReportItemRows(ReportItem item) {
+    public ReportItemRows getReportItemRows(Object key) {
         if (this.reportItemRows == null) {
             return null;
         }
-        return this.reportItemRows.get(item);
+        return this.reportItemRows.get(key);
     }
 
     /**
      * INTERNAL:
-     * Set the rows of the report query limited to the fields of the report item.
+     * Set the rows of the report query limited to the fields of a report item.
+     * The key is the report item, or a mapping the rows are supplied to.
      * This is used for IN batching in report queries.
      */
-    public void setReportItemRows(ReportItem item, ReportItemRows rows) {
+    public void setReportItemRows(Object key, ReportItemRows rows) {
         if (this.reportItemRows == null) {
             this.reportItemRows = new HashMap<>();
         }
-        this.reportItemRows.put(item, rows);
+        this.reportItemRows.put(key, rows);
     }
 
     /**
@@ -312,6 +350,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     public void setDataResults(List<AbstractRecord> rows) {
         this.dataResults = new HashMap<>();
         this.dataResults.put(this, rows);
+        this.mappingDataResults = null;
+        this.reportItemRows = null;
     }
 
     /**
@@ -339,6 +379,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
      */
     public void setDataResults(Map<Object, List<AbstractRecord>> dataResults) {
         this.dataResults = dataResults;
+        this.mappingDataResults = null;
+        this.reportItemRows = null;
     }
 
     /**
