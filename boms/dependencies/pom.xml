@@ -78,7 +78,7 @@
         <junit5.version>6.1.3</junit5.version>
         <junit.version>4.13.2</junit.version>
         <archunit.version>1.5.1</archunit.version>
-        <el-api.version>6.1.0-M2</el-api.version>
+        <el-api.version>6.1.0-M3</el-api.version>
         <weld-se.version>7.0.0.Final</weld-se.version>
         <expressly.version>6.0.0</expressly.version>
         <jersey.version> 5.0.0-M1</jersey.version>
