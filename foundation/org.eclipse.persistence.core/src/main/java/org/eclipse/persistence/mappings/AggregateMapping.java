@@ -62,6 +62,7 @@ import org.eclipse.persistence.queries.WriteObjectQuery;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
+import java.io.Serial;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.Map;
@@ -76,6 +77,9 @@ import java.util.Map;
  * @since TopLink for Java 1.0
  */
 public abstract class AggregateMapping extends DatabaseMapping {
+
+    @Serial
+    private static final long serialVersionUID = 8039303549072596186L;
 
     /** Stores a reference class */
     protected Class<?> referenceClass;
@@ -222,6 +226,10 @@ public abstract class AggregateMapping extends DatabaseMapping {
             return attributeValue;
         }
 
+        return cloneAggregate(attributeValue, clone, parentCacheKey, refreshCascade, cloningSession);
+    }
+
+    Object cloneAggregate(Object attributeValue, Object clone, CacheKey parentCacheKey, Integer refreshCascade, AbstractSession cloningSession) {
         ObjectBuilder aggregateObjectBuilder = getObjectBuilder(attributeValue, cloningSession);
 
         // bug 2612602 as we are building the working copy make sure that we call to correct clone method.
