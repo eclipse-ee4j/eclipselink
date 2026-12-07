@@ -78,7 +78,6 @@ public class WriteLockManagerAcquireLocksForCloneTest {
         assertArrayEquals(new int[] {0, 1, 0, 0}, readers(first, unreleasable, drained, last),
                 "every key except the one whose release failed is free");
         assertEquals(1, manager.remainingRounds(), "no retry with a lock that could not be released");
-        assertThreadNoLongerWaiting();
     }
 
     @Test

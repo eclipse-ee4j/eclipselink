@@ -1277,14 +1277,24 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             throw exception;
         } finally {
             if (rootOfCloneRecursion){
+                RuntimeException releaseFailure = null;
                 if (this.objectsLockedForClone == null && cacheKey != null) {
-                    cacheKey.releaseReadLock();
+                    try {
+                        cacheKey.releaseReadLock();
+                    } catch (RuntimeException exception) {
+                        releaseFailure = exception;
+                    }
                 } else {
-                    RuntimeException releaseFailure = ReadLockReleaser.releaseAll(this.objectsLockedForClone.values());
+                    // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                    Map lockedForClone = this.objectsLockedForClone;
                     this.objectsLockedForClone = null;
-                    ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                    releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                 }
-                executeDeferredEvents();
+                ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                // A listener failing now would replace both the clone failure and the release failure.
+                if (releaseFailure == null) {
+                    executeDeferredEvents();
+                }
             }
         }
     }

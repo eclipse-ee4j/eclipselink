@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -359,14 +360,24 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                 parentIdentityMapAccessor.releaseWriteLock();
             } else {
                 if (rootOfCloneRecursion) {
+                    RuntimeException releaseFailure = null;
                     if (this.objectsLockedForClone == null) {
-                        cacheKey.releaseReadLock();
+                        try {
+                            cacheKey.releaseReadLock();
+                        } catch (RuntimeException exception) {
+                            releaseFailure = exception;
+                        }
                     } else {
-                        RuntimeException releaseFailure = ReadLockReleaser.releaseAll(this.objectsLockedForClone.values());
+                        // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                        Map lockedForClone = this.objectsLockedForClone;
                         this.objectsLockedForClone = null;
-                        ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                        releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                     }
-                    session.executeDeferredEvents();
+                    ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                    // A listener failing now would replace both the clone failure and the release failure.
+                    if (releaseFailure == null) {
+                        session.executeDeferredEvents();
+                    }
                 }
             }
         }

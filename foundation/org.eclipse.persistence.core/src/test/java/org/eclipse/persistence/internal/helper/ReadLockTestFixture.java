@@ -20,12 +20,12 @@ import org.eclipse.persistence.internal.identitymaps.CacheKey;
  * Creates read-locked cache keys for one test and takes every one of them down again afterwards, together with
  * the per-thread tracking state their locks left behind, so that no test leaks a reader into the next one.
  */
-final class ReadLockTestFixture {
+public final class ReadLockTestFixture {
 
     private final List<CacheKey> keys = new ArrayList<>();
 
     /** A cache key read-locked once by the current thread. */
-    CacheKey locked(Object primaryKey) {
+    public CacheKey locked(Object primaryKey) {
         CacheKey key = track(new CacheKey(primaryKey));
         key.acquireReadLock();
         return key;
@@ -35,26 +35,26 @@ final class ReadLockTestFixture {
      * A cache key that was read-locked for the clone, but has meanwhile been taken down to zero readers by
      * somebody else. Releasing it once more raises {@code ConcurrencyException.signalAttemptedBeforeWait()}.
      */
-    CacheKey drained(Object primaryKey) {
+    public CacheKey drained(Object primaryKey) {
         CacheKey key = locked(primaryKey);
         key.releaseReadLock();
         return key;
     }
 
     /** A read-locked cache key whose release fails before it takes the reader away. */
-    UnreleasableCacheKey unreleasable(Object primaryKey) {
+    public UnreleasableCacheKey unreleasable(Object primaryKey) {
         UnreleasableCacheKey key = track(new UnreleasableCacheKey(primaryKey));
         key.acquireReadLock();
         return key;
     }
 
     /** A cache key nobody holds; waiting on it returns at once. */
-    CacheKey free(Object primaryKey) {
+    public CacheKey free(Object primaryKey) {
         return track(new CacheKey(primaryKey));
     }
 
     /** Release every reader the keys still have and drop the current thread's read lock tracking. */
-    void cleanUp() {
+    public void cleanUp() {
         for (CacheKey key : keys) {
             while (key.getNumberOfReaders() > 0) {
                 if (key instanceof UnreleasableCacheKey unreleasable) {
@@ -73,11 +73,11 @@ final class ReadLockTestFixture {
         return key;
     }
 
-    static final class UnreleasableCacheKey extends CacheKey {
+    public static final class UnreleasableCacheKey extends CacheKey {
 
         private static final long serialVersionUID = 1L;
 
-        static final String MESSAGE = "release failed before unlocking";
+        public static final String MESSAGE = "release failed before unlocking";
 
         UnreleasableCacheKey(Object primaryKey) {
             super(primaryKey);
