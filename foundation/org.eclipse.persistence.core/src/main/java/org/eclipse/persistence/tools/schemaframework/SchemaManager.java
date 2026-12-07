@@ -32,7 +32,9 @@
 //         caller's transaction and savepoints;
 //         on MySQL and MariaDB never drop the database a schema names, directly or
 //         from a drop script; on SQL Server, check a schema is empty
-//         before dropping it, and keep it when that cannot be established
+//         before dropping it, and keep it when that cannot be established, never drop
+//         a schema inside a transaction, do not create a schema the catalog shows, and
+//         inside a transaction run each statement that may fail with XACT_ABORT OFF
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -253,7 +255,7 @@ public class SchemaManager {
                     createDatabaseSchemaOnDatabase(databaseObjectDefinition);
                 }
 
-                inSavepoint(() -> databaseObjectDefinition.createOnDatabase(getSession()));
+                guarded(() -> databaseObjectDefinition.createOnDatabase(getSession()));
             } else {
                 // Check if we should create a database schema for this
                 // database object definition on the database. It is only
@@ -560,21 +562,16 @@ public class SchemaManager {
      */
     public boolean checkTableExists(TableDefinition table, final boolean suppressLogging) {
         final boolean loggingOff = session.isLoggingOff();
-        // The check queries the table, which fails when it is missing. On PostgreSQL that failure would
-        // abort a caller's transaction, so inside one the query runs in a savepoint.
-        boolean savepoint = usesSavepoints();
+        // The check queries the table, which fails when it is missing. Inside a caller's transaction that
+        // failure must not roll the transaction back (see openGuard()).
+        Guard guard = openGuard();
         boolean exists = false;
-        if (savepoint) {
-            setSavepoint();
-        }
         try {
             exists = session.getPlatform().checkTableExists(session, table, suppressLogging);
             return exists;
         } finally {
             session.setLoggingOff(loggingOff);
-            if (savepoint) {
-                releaseSavepoint(!exists);
-            }
+            closeGuard(guard, !exists);
         }
     }
 
@@ -669,7 +666,7 @@ public class SchemaManager {
             databaseObjectDefinition.preDropObject(getSession(), getDropSchemaWriter(), this.createSQLFiles);
             if (shouldWriteToDatabase()) {
                 // drop actual object
-                inSavepoint(() -> databaseObjectDefinition.dropFromDatabase(getSession()));
+                guarded(() -> databaseObjectDefinition.dropFromDatabase(getSession()));
             } else {
                 Writer dropSchemaWriter = getDropSchemaWriter();
 
@@ -1149,9 +1146,9 @@ public class SchemaManager {
         }
     }
 
-    // Whether the schema still holds objects, checked before DROP SCHEMA where issuing it is not safe:
-    // on SQL Server a refused DROP SCHEMA (error 3729) rolls back the whole transaction it runs in, so
-    // inside a caller's transaction the caller's earlier work would be lost.
+    // Whether the schema still holds objects, checked on SQL Server before DROP SCHEMA, which only runs
+    // outside a transaction (see isSQLServerTransactionOpen()); a refused drop (error 3729) is then
+    // handled like any other, but is not attempted when the catalog already shows why it would be.
     // Elsewhere the database refuses to drop a schema that is not empty, and that refusal is handled
     // (MySQL and MariaDB databases are never dropped, see dropDatabaseSchemas()).
     // Whenever the check cannot establish that the schema is empty (the catalog cannot find the schema
@@ -1182,6 +1179,19 @@ public class SchemaManager {
         return false;
     }
 
+    // On SQL Server a refused DROP SCHEMA (error 3729) with XACT_ABORT ON rolls back the whole transaction it
+    // runs in, and a catalog check cannot prove a schema empty: an object-level DENY VIEW DEFINITION hides a
+    // table even when VIEW DEFINITION on the schema is effective. So a schema is never dropped inside a
+    // transaction: the session's own, an external one, or one opened on the connection the session does not
+    // know about (BEGIN TRANSACTION, or IMPLICIT_TRANSACTIONS ON). If that cannot be checked, it is assumed.
+    private boolean isSQLServerTransactionOpen() {
+        if (isInTransaction()) {
+            return true;
+        }
+        return !(queryCatalog("SELECT CASE WHEN @@TRANCOUNT > 0 OR (@@OPTIONS & 2) <> 0 THEN 1 ELSE 0 END", null)
+                instanceof Number open && open.intValue() == 0);
+    }
+
     private boolean isOne(String sql, String schema) {
         return queryCatalog(sql, schema) instanceof Number number && number.longValue() == 1;
     }
@@ -1190,9 +1200,11 @@ public class SchemaManager {
     // answers null, which the callers read as "cannot tell".
     private Object queryCatalog(String sql, String schema) {
         ValueReadQuery query = new ValueReadQuery(sql);
-        query.addArgument("SCHEMA_NAME");
+        if (schema != null) {
+            query.addArgument("SCHEMA_NAME");
+        }
         try {
-            return getSession().executeQuery(query, List.of(schema));
+            return getSession().executeQuery(query, schema == null ? List.of() : List.of(schema));
         } catch (DatabaseException exception) {
             getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_check_failed",
                     schema, exception.getLocalizedMessage());
@@ -1233,54 +1245,91 @@ public class SchemaManager {
         return getSession().getPlatform().isMySQL() || getSession().getPlatform().isMariaDB();
     }
 
-    // On PostgreSQL a failed statement aborts the whole transaction it runs in, and the caller's commit then
-    // rolls back its earlier work. Inside a transaction, a statement that may fail runs in a savepoint, which is
-    // rolled back to if it fails. The savepoint is released on both paths: ROLLBACK TO keeps it, and PostgreSQL
-    // resolves a savepoint name to the newest one, so a caller's savepoint of the same name would otherwise
-    // resolve to this one.
-    private boolean usesSavepoints() {
-        return getSession().getPlatform().isPostgreSQL() && isInTransaction();
-    }
+    // A statement the schema manager may see fail must not take a caller's transaction with it, so that its
+    // failure is the statement's alone, as on most databases, and is handled as before.
+    // - On PostgreSQL a failed statement aborts the whole transaction, and the caller's commit then rolls back
+    //   its earlier work. Inside a transaction the statement runs in a savepoint, which is rolled back to when
+    //   it fails and released on both paths: ROLLBACK TO keeps it, and PostgreSQL resolves a savepoint name to
+    //   the newest one, so a caller's savepoint of the same name would otherwise resolve to this one.
+    // - On SQL Server with XACT_ABORT ON a failed statement rolls back the whole transaction, and with implicit
+    //   transactions (as the JDBC driver uses outside autocommit) the next statement silently starts a new one.
+    //   Inside a transaction the statement runs with XACT_ABORT OFF, and the caller's setting is restored.
+    private enum Guard { NONE, SAVEPOINT, XACT_ABORT_OFF }
 
-    private void setSavepoint() {
-        getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + SAVEPOINT));
-    }
-
-    private void releaseSavepoint(boolean rollback) {
-        if (rollback) {
-            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + SAVEPOINT));
+    private Guard openGuard() {
+        if (getSession().getPlatform().isPostgreSQL() && isInTransaction()) {
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + SAVEPOINT));
+            return Guard.SAVEPOINT;
         }
-        getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + SAVEPOINT));
+        if (suspendsXactAbort()) {
+            setXactAbort("OFF");
+            return Guard.XACT_ABORT_OFF;
+        }
+        return Guard.NONE;
+    }
+
+    private void closeGuard(Guard guard, boolean failed) {
+        if (guard == Guard.SAVEPOINT) {
+            if (failed) {
+                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + SAVEPOINT));
+            }
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + SAVEPOINT));
+        } else if (guard == Guard.XACT_ABORT_OFF) {
+            setXactAbort("ON");
+        }
+    }
+
+    // Unbound, so that it runs as a plain statement: a SET in a prepared statement runs inside sp_prepexec, and
+    // SQL Server restores the option when that call returns.
+    private void setXactAbort(String value) {
+        SQLCall call = new SQLCall("SET XACT_ABORT " + value);
+        call.setUsesBinding(false);
+        getSession().priviledgedExecuteNonSelectingCall(call);
+    }
+
+    // Whether XACT_ABORT is ON in a transaction on the connection the DDL runs on. A server session runs each
+    // statement on a pooled connection of its own, so there it is only checked inside an external transaction.
+    private boolean suspendsXactAbort() {
+        if (!getSession().getPlatform().isSQLServer() || (getSession().isServerSession() && !isInTransaction())) {
+            return false;
+        }
+        return isOne("SELECT CASE WHEN (@@OPTIONS & 16384) <> 0 AND (@@TRANCOUNT > 0 OR (@@OPTIONS & 2) <> 0)"
+                + " THEN 1 ELSE 0 END", null);
+    }
+
+    // Runs DDL that may fail inside the guard; the failure is still thrown.
+    private void guarded(Runnable ddl) {
+        Guard guard = openGuard();
+        boolean done = false;
+        try {
+            ddl.run();
+            done = true;
+        } finally {
+            closeGuard(guard, !done);
+        }
     }
 
     // Creating the schema is only an attempt: if it fails, the object is still created, and that fails if the
-    // schema is really missing. A schema the catalog already shows is not created again: CREATE SCHEMA IF NOT
-    // EXISTS still needs the database-level privilege to create schemas, which the owner of an existing schema
-    // may not have. An existing schema the account cannot use is not created either, since that cannot make
-    // it usable; creating the object then reports the missing privilege.
+    // schema is really missing. A schema the catalog already shows is not created again: on PostgreSQL CREATE
+    // SCHEMA IF NOT EXISTS still needs the database-level privilege to create schemas, which the owner of an
+    // existing schema may not have, and on SQL Server CREATE SCHEMA fails for an existing schema. An existing
+    // schema the account cannot use is not created either, since that cannot make it usable; creating the
+    // object then reports the missing privilege.
     private void createDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
-        boolean savepoint = usesSavepoints();
-        boolean created = false;
-        if (savepoint) {
-            setSavepoint();
-        }
         try {
-            if (databaseSchemaExists(databaseObjectDefinition)) {
-                getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_exists",
-                        databaseObjectDefinition.getDatabaseSchema());
-                // Record the schema as created, as an attempt would, by building its DDL without running it.
-                databaseObjectDefinition.createDatabaseSchema(getSession(), new StringWriter(), createdDatabaseSchemasOnDatabase);
-            } else {
-                databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
-            }
-            created = true;
+            guarded(() -> {
+                if (databaseSchemaExists(databaseObjectDefinition)) {
+                    getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_exists",
+                            databaseObjectDefinition.getDatabaseSchema());
+                    // Record the schema as created, as an attempt would, by building its DDL without running it.
+                    databaseObjectDefinition.createDatabaseSchema(getSession(), new StringWriter(), createdDatabaseSchemasOnDatabase);
+                } else {
+                    databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                }
+            });
         } catch (DatabaseException exception) {
             getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
                     databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
-        } finally {
-            if (savepoint) {
-                releaseSavepoint(!created);
-            }
         }
     }
 
@@ -1292,29 +1341,19 @@ public class SchemaManager {
             return isOne("SELECT COUNT(*) FROM pg_catalog.pg_namespace WHERE nspname = #SCHEMA_NAME",
                     catalogSchemaName(databaseObjectDefinition));
         }
+        if (getSession().getPlatform().isSQLServer()) {
+            // A refused CREATE SCHEMA with XACT_ABORT ON rolls back a caller's transaction. A schema the
+            // login cannot see answers NULL, and is still created.
+            return isOne("SELECT CASE WHEN SCHEMA_ID(#SCHEMA_NAME) IS NULL THEN 0 ELSE 1 END",
+                    catalogSchemaName(databaseObjectDefinition));
+        }
         return false;
     }
 
     private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
-        inSavepoint(() -> databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession()));
+        guarded(() -> databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession()));
     }
 
-    // Runs DDL that may fail; inside a PostgreSQL transaction, in a savepoint that its failure rolls back to,
-    // so the failure is the statement's alone, as on other databases. The failure is still thrown.
-    private void inSavepoint(Runnable ddl) {
-        if (!usesSavepoints()) {
-            ddl.run();
-            return;
-        }
-        setSavepoint();
-        boolean done = false;
-        try {
-            ddl.run();
-            done = true;
-        } finally {
-            releaseSavepoint(!done);
-        }
-    }
 
     // Whether the DDL runs inside a transaction: the session's own, or an active external (JTA) one.
     private boolean isInTransaction() {
@@ -1343,7 +1382,10 @@ public class SchemaManager {
                 // A schema that still holds other objects is kept: most databases refuse to drop it,
                 // and one failure must not stop the other schemas from being dropped.
                 try {
-                    if (schemaHoldsObjects(dod)) {
+                    if (getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen()) {
+                        getSession().log(SessionLog.FINE, SessionLog.DDL, "schema_drop_database_schema_kept_in_transaction",
+                                dod.getDatabaseSchema());
+                    } else if (schemaHoldsObjects(dod)) {
                         getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
                                 dod.getDatabaseSchema());
                     } else {
