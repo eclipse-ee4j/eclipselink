@@ -41,6 +41,7 @@ public class DatabaseSchemaDdlTest {
         assertEquals("DROP SCHEMA S", new DatabasePlatform().getDropDatabaseSchemaString("S"));
         assertEquals("DROP SCHEMA S RESTRICT", new DB2Platform().getDropDatabaseSchemaString("S"));
         assertEquals("DROP SCHEMA S RESTRICT", new DerbyPlatform().getDropDatabaseSchemaString("S"));
+        assertEquals("DROP SCHEMA S RESTRICT", new H2Platform().getDropDatabaseSchemaString("S"));
         assertEquals("DROP SCHEMA IF EXISTS S", new MySQLPlatform().getDropDatabaseSchemaString("S"));
         assertEquals("DROP SCHEMA IF EXISTS S", new MariaDBPlatform().getDropDatabaseSchemaString("S"));
     }

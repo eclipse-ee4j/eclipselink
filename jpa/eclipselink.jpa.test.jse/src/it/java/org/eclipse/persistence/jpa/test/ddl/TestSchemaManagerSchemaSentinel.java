@@ -66,6 +66,13 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
 
     private boolean ownsSchema;
 
+    // The factory the helpers work on: the unit's own, or one on a database with different settings.
+    private EntityManagerFactory target;
+
+    private EntityManagerFactory factory() {
+        return target != null ? target : emf;
+    }
+
     @Override
     public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
         return Map.<String, Object>of(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
@@ -77,6 +84,12 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
 
     @After
     public void cleanUp() {
+        if (target != null) {
+            // A private in-memory database: closing its factory discards it.
+            target.close();
+            target = null;
+            return;
+        }
         if (!ownsSchema) {
             return;
         }
@@ -95,19 +108,47 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
         Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform().isOracle());
         Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
         ownsSchema = true;
+        assertDropKeepsUnrelatedTableAndItsSchema(emf);
+    }
 
-        emf.getSchemaManager().create(true);
+    // H2 run with DROP_RESTRICT=FALSE drops everything in a schema on a plain DROP SCHEMA. The same scenario,
+    // on a private in-memory H2 database with that setting, must still keep the unrelated table and its row.
+    @Test
+    public void dropKeepsUnrelatedTableAndItsSchemaWhenH2DropsCascade() {
+        Assume.assumeTrue("DROP_RESTRICT is an H2 setting", platform().isH2());
+        target = createFactory("SchemaSentinelCascade", Map.of(PersistenceUnitProperties.JDBC_URL,
+                "jdbc:h2:mem:" + SCHEMA.toLowerCase(Locale.ROOT) + ";DROP_RESTRICT=FALSE"));
+        Assert.assertEquals("Setup: the database must drop with CASCADE by default", 1L,
+                count("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'DROP_RESTRICT'"
+                        + " AND SETTING_VALUE = 'FALSE'"));
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        assertDropKeepsUnrelatedTableAndItsSchema(target);
+    }
+
+    // A drop script for H2 must refuse a schema that still holds objects, whatever the database's settings.
+    @Test
+    public void dropScriptRestrictsTheSchemaDropOnH2() {
+        Assume.assumeTrue("DROP_RESTRICT is an H2 setting", platform().isH2());
+        String script = generateDropScript();
+        String upper = script.toUpperCase(Locale.ROOT);
+        Assert.assertTrue("The drop script must drop the schema: " + script, upper.contains("DROP SCHEMA " + SCHEMA));
+        Assert.assertTrue("The drop script must drop the schema with RESTRICT: " + script,
+                upper.contains("DROP SCHEMA " + SCHEMA + " RESTRICT"));
+    }
+
+    private void assertDropKeepsUnrelatedTableAndItsSchema(EntityManagerFactory unit) {
+        unit.getSchemaManager().create(true);
         Assert.assertTrue(tableExists(TABLE));
         execute("CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY, NOTE VARCHAR(20))",
                 "INSERT INTO " + SCHEMA + "." + UNRELATED + " (ID, NOTE) VALUES (1, 'unrelated')");
 
-        emf.getSchemaManager().drop(false);
+        unit.getSchemaManager().drop(false);
         Assert.assertFalse("drop(false) must drop the unit's table", tableExists(TABLE));
         assertUnrelated("drop(false)");
 
-        emf.getSchemaManager().create(false);
+        unit.getSchemaManager().create(false);
         Assert.assertTrue(tableExists(TABLE));
-        emf.getSchemaManager().drop(true);
+        unit.getSchemaManager().drop(true);
         Assert.assertFalse("drop(true) must drop the unit's table", tableExists(TABLE));
         assertUnrelated("drop(true)");
         Assert.assertTrue("drop(true) must keep a schema that still holds other tables", schemaExists());
@@ -169,16 +210,39 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
 
     // The drop script for this unit, generated with create-database-schemas, as an application would.
     private String generateDropScript() {
+        StringWriter script = new StringWriter();
+        Map<String, Object> bootstrap = new HashMap<>();
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET, script);
+        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_DATABASE_SCHEMAS, "true");
+        EntityManagerFactory generator = createFactory("SchemaSentinelScript", bootstrap);
+        try {
+            // Deploy now, if creating the factory did not.
+            generator.createEntityManager().close();
+        } finally {
+            generator.close();
+        }
+        return script.toString();
+    }
+
+    // A factory for this unit with the unit's own settings, overridden by the given properties.
+    private EntityManagerFactory createFactory(String name, Map<String, Object> overrides) {
         Properties properties = new Properties();
-        emf.getProperties().forEach((name, value) -> {
-            if (value instanceof String && !name.startsWith("jakarta.persistence.schema-generation")
-                    && !name.startsWith("eclipselink.ddl-generation")) {
-                properties.put(name, value);
+        emf.getProperties().forEach((key, value) -> {
+            if (value instanceof String && !key.startsWith("jakarta.persistence.schema-generation")
+                    && !key.startsWith("eclipselink.ddl-generation")) {
+                properties.put(key, value);
+            }
+        });
+        overrides.forEach((key, value) -> {
+            if (value instanceof String) {
+                properties.put(key, value);
             }
         });
         SEPersistenceUnitInfo unit = new SEPersistenceUnitInfo();
         unit.setClassLoader(Thread.currentThread().getContextClassLoader());
-        unit.setPersistenceUnitName("SchemaSentinelScript");
+        unit.setPersistenceUnitName(name);
         unit.setManagedClassNames(List.of(SchemaCreateDropRecord.class.getName()));
         try {
             unit.setPersistenceUnitRootUrl(new File(".").toURI().toURL());
@@ -187,22 +251,10 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
         }
         unit.setProperties(properties);
 
-        StringWriter script = new StringWriter();
-        Map<String, Object> bootstrap = new HashMap<>();
+        Map<String, Object> bootstrap = new HashMap<>(overrides);
         bootstrap.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unit);
         bootstrap.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
-        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION);
-        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
-        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET, script);
-        bootstrap.put(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_DATABASE_SCHEMAS, "true");
-        EntityManagerFactory generator = Persistence.createEntityManagerFactory(unit.getPersistenceUnitName(), bootstrap);
-        try {
-            // Deploy now, if creating the factory did not.
-            generator.createEntityManager().close();
-        } finally {
-            generator.close();
-        }
-        return script.toString();
+        return Persistence.createEntityManagerFactory(name, bootstrap);
     }
 
     private long count(String sql) {
@@ -228,7 +280,7 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
     }
 
     private DatabasePlatform platform() {
-        return ((JpaEntityManagerFactory) emf).getDatabaseSession().getPlatform();
+        return ((JpaEntityManagerFactory) factory()).getDatabaseSession().getPlatform();
     }
 
     // MySQL and MariaDB treat a schema as a database, which JDBC reports as a catalog.
@@ -275,7 +327,7 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
     }
 
     private void execute(String... statements) {
-        try (EntityManager em = emf.createEntityManager()) {
+        try (EntityManager em = factory().createEntityManager()) {
             em.getTransaction().begin();
             try (Statement statement = em.unwrap(Connection.class).createStatement()) {
                 for (String sql : statements) {
@@ -297,7 +349,7 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
     }
 
     private <T> T metadata(MetadataQuery<T> query) {
-        try (EntityManager em = emf.createEntityManager()) {
+        try (EntityManager em = factory().createEntityManager()) {
             em.getTransaction().begin();
             try {
                 return query.query(em.unwrap(Connection.class).getMetaData());
