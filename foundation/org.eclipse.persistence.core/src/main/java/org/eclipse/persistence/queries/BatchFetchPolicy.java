@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -19,6 +20,8 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
@@ -49,6 +52,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     protected List<String> attributes;
     /** Stores temporary list of rows from parent batch query per batched mapping. */
     protected transient Map<Object, List<AbstractRecord>> dataResults;
+    /** PERF: Stores the rows of a report query limited to the fields of a report item, to build them once per item. */
+    protected transient Map<ReportItem, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
 
@@ -77,6 +82,7 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
             dataResults.put(clone, list);
         }
         clone.setDataResults(dataResults);
+        clone.reportItemRows = null;
         if(this.attributeExpressions != null) {
             clone.attributeExpressions = new ArrayList<>(this.attributeExpressions);
         }
@@ -272,6 +278,30 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
      */
     public void setDataResults(DatabaseMapping mapping, List<AbstractRecord> rows) {
         this.dataResults.put(mapping, rows);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the rows of the report query limited to the fields of the report item, null if not built yet.
+     * This is used for IN batching in report queries.
+     */
+    public ReportItemRows getReportItemRows(ReportItem item) {
+        if (this.reportItemRows == null) {
+            return null;
+        }
+        return this.reportItemRows.get(item);
+    }
+
+    /**
+     * INTERNAL:
+     * Set the rows of the report query limited to the fields of the report item.
+     * This is used for IN batching in report queries.
+     */
+    public void setReportItemRows(ReportItem item, ReportItemRows rows) {
+        if (this.reportItemRows == null) {
+            this.reportItemRows = new HashMap<>();
+        }
+        this.reportItemRows.put(item, rows);
     }
 
     /**
