@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+
+-->
+
+<entity-mappings version="2.5"
+     xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:schemaLocation="http://www.eclipse.org/eclipselink/xsds/persistence/orm http://www.eclipse.org/eclipselink/xsds/eclipselink_orm_2_5.xsd">
+     <entity class="org.eclipse.persistence.jpa.test.cacheindex.model.CacheIndexXmlEntity" access="FIELD">
+          <table name="CACHE_INDEX_XML"/>
+          <cache-index>
+               <column-name>CODE</column-name>
+          </cache-index>
+          <attributes>
+               <id name="id">
+                    <column name="ID"/>
+               </id>
+               <basic name="name">
+                    <column name="ITEM_NAME"/>
+                    <cache-index/>
+               </basic>
+               <basic name="code">
+                    <column name="CODE"/>
+               </basic>
+          </attributes>
+     </entity>
+</entity-mappings>

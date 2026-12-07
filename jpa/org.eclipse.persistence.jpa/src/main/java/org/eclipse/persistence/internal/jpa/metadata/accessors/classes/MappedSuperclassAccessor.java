@@ -752,6 +752,7 @@ public class MappedSuperclassAccessor extends ClassAccessor {
         initXMLObject(m_multitenant, accessibleObject);
 
         // Initialize lists of objects.
+        initXMLObjects(m_cacheIndexes, accessibleObject);
         initXMLObjects(m_entityListeners, accessibleObject);
         initXMLObjects(m_fetchGroups, accessibleObject);
         initXMLObjects(m_namedStatements, accessibleObject);
