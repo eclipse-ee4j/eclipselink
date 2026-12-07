@@ -18,6 +18,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -91,6 +92,10 @@ public class TestSchemaManagerCreateDrop implements PUPropertiesProvider {
         plain.getSchemaManager().drop(false);
         if (ownsSchema) {
             named.getSchemaManager().drop(true);
+            // drop(true) never drops a MySQL or MariaDB database; remove the one this test created.
+            if (schemasAreCatalogs(named) && schemaExists(named, SCHEMA)) {
+                dropDatabase(named, SCHEMA);
+            }
         }
     }
 
@@ -127,7 +132,7 @@ public class TestSchemaManagerCreateDrop implements PUPropertiesProvider {
 
         named.getSchemaManager().drop(true);
         Assert.assertFalse("drop(true) must drop the tables", tableExists(named, SCHEMA, SCHEMA_TABLE));
-        Assert.assertFalse("drop(true) must drop the schema", schemaExists(named, SCHEMA));
+        assertDropTrueDroppedSchema("drop(true)");
     }
 
     @Test
@@ -177,7 +182,30 @@ public class TestSchemaManagerCreateDrop implements PUPropertiesProvider {
             Assert.assertTrue("Pass " + i + ": create(true) must create the tables",
                     tableExists(named, SCHEMA, SCHEMA_TABLE));
             named.getSchemaManager().drop(true);
-            Assert.assertFalse("Pass " + i + ": drop(true) must drop the schema", schemaExists(named, SCHEMA));
+            assertDropTrueDroppedSchema("Pass " + i + ": drop(true)");
+        }
+    }
+
+    // drop(true) drops the schema, except on MySQL and MariaDB, where the schema is a whole database that
+    // may hold objects the unit does not map, and is never dropped.
+    private void assertDropTrueDroppedSchema(String operation) {
+        if (schemasAreCatalogs(named)) {
+            Assert.assertTrue(operation + " must not drop a MySQL or MariaDB database", schemaExists(named, SCHEMA));
+        } else {
+            Assert.assertFalse(operation + " must drop the schema", schemaExists(named, SCHEMA));
+        }
+    }
+
+    private static void dropDatabase(EntityManagerFactory factory, String database) {
+        try (EntityManager em = factory.createEntityManager()) {
+            em.getTransaction().begin();
+            try (Statement statement = em.unwrap(Connection.class).createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Cannot drop test database " + database, failure);
+            } finally {
+                em.getTransaction().rollback();
+            }
         }
     }
 

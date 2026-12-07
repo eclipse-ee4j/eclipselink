@@ -38,6 +38,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.After;
 import org.junit.Assert;
@@ -176,6 +177,82 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
                 count("SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '" + SCHEMA + "'"));
     }
 
+    // information_schema shows an account only the routines and events it has privileges on. An account that may
+    // drop the database but not see what else it holds must not drop it with drop(true).
+    @Test
+    public void dropTrueByAnotherAccountKeepsDatabaseWithRoutinesAndEvents() {
+        Assume.assumeTrue("A schema is a database only on MySQL and MariaDB", schemasAreCatalogs());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        emf.getSchemaManager().create(true);
+        execute("CREATE PROCEDURE " + SCHEMA + ".SM_UNRELATED_PROC() SELECT 1",
+                "CREATE EVENT " + SCHEMA + ".SM_UNRELATED_EVENT ON SCHEDULE EVERY 1 DAY DO SELECT 1");
+
+        String account = SCHEMA.toLowerCase(Locale.ROOT);
+        String password = "Pw_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            execute("CREATE USER '" + account + "'@'%' IDENTIFIED BY '" + password + "'");
+        } catch (IllegalStateException failure) {
+            Assume.assumeNoException("The test account cannot create another account", failure);
+        }
+        try {
+            execute("GRANT SELECT, CREATE, DROP ON " + SCHEMA + ".* TO '" + account + "'@'%'");
+            String url = ((DatabaseLogin) ((JpaEntityManagerFactory) emf).getServerSession().getDatasourceLogin())
+                    .getURL().replaceFirst("^(jdbc:[a-z]+://[^/]+/)[^?;]*", "$1" + SCHEMA);
+            try (EntityManagerFactory other = createFactory("SchemaSentinelOtherAccount", Map.of(
+                    PersistenceUnitProperties.JDBC_URL, url,
+                    PersistenceUnitProperties.JDBC_USER, account,
+                    PersistenceUnitProperties.JDBC_PASSWORD, password))) {
+                other.getSchemaManager().drop(true);
+            }
+        } finally {
+            execute("DROP USER '" + account + "'@'%'");
+        }
+
+        Assert.assertFalse("drop(true) must drop the unit's table", tableExists(TABLE));
+        Assert.assertTrue("drop(true) must not drop the database", schemaExists());
+        Assert.assertEquals("The unrelated procedure must survive", 1L,
+                count("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '" + SCHEMA + "'"));
+        Assert.assertEquals("The unrelated event must survive", 1L,
+                count("SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '" + SCHEMA + "'"));
+    }
+
+    // A database whose name holds a backtick, written doubled inside the backticks in the mapping. drop(true)
+    // must not drop it with an unrelated table and its row.
+    @Test
+    public void dropTrueKeepsDatabaseWithABacktickInItsName() {
+        Assume.assumeTrue("A schema is a database only on MySQL and MariaDB", schemasAreCatalogs());
+        String database = "SM3076K`" + SCHEMA.substring(SCHEMA.indexOf('_'));
+        String quoted = "`" + database.replace("`", "``") + "`";
+        String literal = "'" + database + "'";
+        Assert.assertEquals("Database " + database + " already exists; refusing to touch it", 0L,
+                count("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = " + literal));
+        SessionCustomizer customizer = session -> session.getDescriptor(SchemaCreateDropRecord.class).setTableQualifier(quoted);
+        try (EntityManagerFactory unit = createFactory("SchemaSentinelBacktick",
+                Map.of(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer))) {
+            try {
+                unit.getSchemaManager().create(true);
+                Assert.assertEquals("Setup: create(true) must create the unit's table", 1L, count(
+                        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = " + literal
+                                + " AND TABLE_NAME = '" + TABLE + "'"));
+                execute("CREATE TABLE " + quoted + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY, NOTE VARCHAR(20))",
+                        "INSERT INTO " + quoted + "." + UNRELATED + " (ID, NOTE) VALUES (1, 'unrelated')");
+
+                unit.getSchemaManager().drop(true);
+
+                Assert.assertEquals("drop(true) must drop the unit's table", 0L, count(
+                        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = " + literal
+                                + " AND TABLE_NAME = '" + TABLE + "'"));
+                Assert.assertEquals("drop(true) must not drop the database", 1L,
+                        count("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = " + literal));
+                Assert.assertEquals("The unrelated row must survive", 1L,
+                        count("SELECT COUNT(*) FROM " + quoted + "." + UNRELATED + " WHERE NOTE = 'unrelated'"));
+            } finally {
+                execute("DROP DATABASE IF EXISTS " + quoted);
+            }
+        }
+    }
+
     // A drop script cannot check the database when it runs, so on MySQL and MariaDB it must never drop the
     // database. Running the generated statements must leave an unrelated table and its row.
     @Test
@@ -253,7 +330,7 @@ public class TestSchemaManagerSchemaSentinel implements PUPropertiesProvider {
 
         Map<String, Object> bootstrap = new HashMap<>(overrides);
         bootstrap.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unit);
-        bootstrap.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
+        bootstrap.putIfAbsent(PersistenceUnitProperties.SESSION_CUSTOMIZER, qualifier());
         return Persistence.createEntityManagerFactory(name, bootstrap);
     }
 

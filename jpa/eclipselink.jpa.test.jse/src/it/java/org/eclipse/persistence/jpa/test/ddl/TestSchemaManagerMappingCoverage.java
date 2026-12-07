@@ -23,6 +23,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -81,6 +82,7 @@ public class TestSchemaManagerMappingCoverage {
     public void cleanUp() {
         if (ownsSchemas) {
             emf.getSchemaManager().drop(true);
+            dropDatabasesLeftByDropTrue();
         }
     }
 
@@ -112,7 +114,11 @@ public class TestSchemaManagerMappingCoverage {
 
         schemaManager.drop(true);
         for (String schema : MapSchemas.TABLES.keySet()) {
-            Assert.assertFalse("drop(true) must drop schema " + schema, schemaExists(schema));
+            if (schemasAreCatalogs()) {
+                Assert.assertTrue("drop(true) must not drop MySQL or MariaDB database " + schema, schemaExists(schema));
+            } else {
+                Assert.assertFalse("drop(true) must drop schema " + schema, schemaExists(schema));
+            }
         }
     }
 
@@ -121,6 +127,7 @@ public class TestSchemaManagerMappingCoverage {
         emf.getSchemaManager().create(true);
         Map<String, Set<String>> created = tables();
         emf.getSchemaManager().drop(true);
+        dropDatabasesLeftByDropTrue();
         for (String schema : MapSchemas.TABLES.keySet()) {
             Assert.assertFalse(schemaExists(schema));
         }
@@ -287,6 +294,27 @@ public class TestSchemaManagerMappingCoverage {
             }
             return tables;
         });
+    }
+
+    // drop(true) never drops a MySQL or MariaDB database; remove the ones this test created.
+    private void dropDatabasesLeftByDropTrue() {
+        if (!schemasAreCatalogs()) {
+            return;
+        }
+        for (String schema : MapSchemas.TABLES.keySet()) {
+            if (schemaExists(schema)) {
+                try (EntityManager em = emf.createEntityManager()) {
+                    em.getTransaction().begin();
+                    try (Statement statement = em.unwrap(Connection.class).createStatement()) {
+                        statement.execute("DROP DATABASE " + schema);
+                    } catch (SQLException failure) {
+                        throw new IllegalStateException("Cannot drop test database " + schema, failure);
+                    } finally {
+                        em.getTransaction().rollback();
+                    }
+                }
+            }
+        }
     }
 
     private interface MetadataQuery<T> {

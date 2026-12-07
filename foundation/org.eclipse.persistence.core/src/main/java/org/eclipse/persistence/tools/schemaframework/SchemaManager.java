@@ -27,8 +27,8 @@
 //         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
 //         schema inside a savepoint, released on both paths, so a refused drop keeps the
 //         caller's transaction and savepoints;
-//         on MySQL and MariaDB keep a database that holds routines or events, and
-//         leave DROP SCHEMA out of drop scripts; on SQL Server, check a schema is empty
+//         on MySQL and MariaDB never drop the database a schema names, directly or
+//         from a drop script; on SQL Server, check a schema is empty
 //         before dropping it, and keep it when that cannot be established
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
@@ -1142,22 +1142,16 @@ public class SchemaManager {
     }
 
     // Whether the schema still holds objects, checked before DROP SCHEMA where issuing it is not safe:
-    // - On MySQL and MariaDB a schema is a database, and DROP SCHEMA drops every table, view, stored routine
-    //   and event in it, where other databases refuse to drop a schema that is not empty.
-    // - On SQL Server a refused DROP SCHEMA (error 3729) rolls back the whole transaction it runs in, so
-    //   inside a caller's transaction the caller's earlier work would be lost.
-    // Elsewhere the database refuses to drop a schema that is not empty, and that refusal is handled.
+    // on SQL Server a refused DROP SCHEMA (error 3729) rolls back the whole transaction it runs in, so
+    // inside a caller's transaction the caller's earlier work would be lost.
+    // Elsewhere the database refuses to drop a schema that is not empty, and that refusal is handled
+    // (MySQL and MariaDB databases are never dropped, see dropDatabaseSchemas()).
     // Whenever the check cannot establish that the schema is empty (the catalog cannot find the schema
     // by its name, the login may not see everything in it, or a query fails), the schema is kept.
     private boolean schemaHoldsObjects(DatabaseObjectDefinition databaseObjectDefinition) {
         String schema = catalogSchemaName(databaseObjectDefinition);
         String[] queries;
-        if (isSchemaADatabase()) {
-            queries = new String[] {
-                    "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = #SCHEMA_NAME",
-                    "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = #SCHEMA_NAME",
-                    "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = #SCHEMA_NAME"};
-        } else if (getSession().getPlatform().isSQLServer()) {
+        if (getSession().getPlatform().isSQLServer()) {
             // The login sees only the objects it has some permission on; VIEW DEFINITION on the schema
             // (implied by CONTROL, which DROP SCHEMA needs) covers everything in it. A schema the catalog
             // cannot find by this name gives NULL, and is kept.
@@ -1260,7 +1254,15 @@ public class SchemaManager {
      */
     public void dropDatabaseSchemas() {
         for (DatabaseObjectDefinition dod : dropDatabaseSchemas.values()) {
-            if (shouldWriteToDatabase()) {
+            if (isSchemaADatabase()) {
+                // On MySQL and MariaDB a schema is a database, and DROP SCHEMA drops everything in it.
+                // information_schema shows an account only the objects it has privileges on, so it cannot
+                // prove a database empty, and a script cannot check the database when it runs. Neither
+                // drops the database.
+                getSession().log(SessionLog.FINE, SessionLog.DDL, shouldWriteToDatabase()
+                        ? "schema_drop_database_schema_not_dropped" : "schema_drop_database_schema_not_scripted",
+                        dod.getDatabaseSchema());
+            } else if (shouldWriteToDatabase()) {
                 // A schema that still holds other objects is kept: most databases refuse to drop it,
                 // and one failure must not stop the other schemas from being dropped.
                 try {
@@ -1274,11 +1276,6 @@ public class SchemaManager {
                     getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_failed",
                             dod.getDatabaseSchema(), exception.getLocalizedMessage());
                 }
-            } else if (isSchemaADatabase()) {
-                // A script cannot check the database when it runs, and on MySQL and MariaDB dropping the
-                // schema would drop the whole database with whatever else it holds. Leave it out.
-                getSession().log(SessionLog.FINE, SessionLog.DDL, "schema_drop_database_schema_not_scripted",
-                        dod.getDatabaseSchema());
             } else {
                 dod.dropDatabaseSchema(getSession(), getDropSchemaWriter());
                 appendToDDLWriter(getDropSchemaWriter(), "\n");
