@@ -47,6 +47,7 @@ import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -184,6 +185,33 @@ public class CacheKeyConcurrencyTest {
         }
     }
 
+    /**
+     * The clone readers check invalidation before they wait for the writer. The entry can be invalidated
+     * during that wait; unless the caller accepts invalidated objects, the reader must then return nothing
+     * so the object is read from the database. (Case reported in review by Robert Patrick.)
+     */
+    @ParameterizedTest(name = "{0}, returnInvalidated={1}")
+    @CsvSource({"UNIT_OF_WORK, true", "UNIT_OF_WORK, false", "ISOLATED_CLIENT, true", "ISOLATED_CLIENT, false"})
+    public void cloneReadChecksInvalidationAgainAfterTheWait(Route route, boolean returnInvalidated) throws Exception {
+        try (Fixture fixture = new Fixture(route)) {
+            fixture.returnInvalidated = returnInvalidated;
+            // There is no database: hand an invalidated object to the clone as it is instead of refreshing it.
+            fixture.descriptor.getCacheInvalidationPolicy().setShouldRefreshInvalidObjectsOnClone(false);
+            Future<Object> read = fixture.start();
+            fixture.awaitWaitingOrCompletion();
+            fixture.referenceKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+            fixture.finishConstruction(true);
+            Object value = read.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+            if (returnInvalidated) {
+                fixture.assertResult(value);
+            } else {
+                assertNull(value, "An entry invalidated during the wait must not be returned");
+            }
+            fixture.referenceKey.setInvalidationState(CacheKey.CHECK_INVALIDATION_POLICY);
+            fixture.assertReleased();
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = Route.class, names = {"SESSION_ORIGIN"})
     public void originMergeNoticesAReleaseThatIsNotSignalled(Route route) throws Exception {
@@ -216,6 +244,7 @@ public class CacheKeyConcurrencyTest {
         volatile boolean interruptedOnExit;
         boolean readOnly;
         boolean appendLock;
+        boolean returnInvalidated = true;
         Future<Object> result;
 
         Fixture(Route route) {
@@ -254,11 +283,11 @@ public class CacheKeyConcurrencyTest {
                             if (readOnly) {
                                 unit.addReadOnlyClass(Entity.class);
                             }
-                            return new TestUnitOfWorkAccessor(unit).read(descriptor);
+                            return new TestUnitOfWorkAccessor(unit).read(descriptor, returnInvalidated);
                         }
                         IsolatedClientSession client = new IsolatedClientSession(session,
                                 new ConnectionPolicy(session.getDatasourceLogin()));
-                        return new TestIsolatedAccessor(client).read(descriptor);
+                        return new TestIsolatedAccessor(client).read(descriptor, returnInvalidated);
                     }
                     WriteLockManager locks = session.getIdentityMapAccessorInstance().getWriteLockManager();
                     MergeManager merge = new MergeManager(session);
@@ -569,8 +598,8 @@ public class CacheKeyConcurrencyTest {
             super(unit, unit.getIdentityMapAccessorInstance().getIdentityMapManager());
         }
 
-        Object read(ClassDescriptor descriptor) {
-            return getAndCloneCacheKeyFromParent(2, null, Entity.class, true, descriptor);
+        Object read(ClassDescriptor descriptor, boolean returnInvalidated) {
+            return getAndCloneCacheKeyFromParent(2, null, Entity.class, returnInvalidated, descriptor);
         }
     }
 
@@ -579,8 +608,8 @@ public class CacheKeyConcurrencyTest {
             super(session);
         }
 
-        Object read(ClassDescriptor descriptor) {
-            return getAndCloneCacheKeyFromParent(2, null, Entity.class, true, descriptor);
+        Object read(ClassDescriptor descriptor, boolean returnInvalidated) {
+            return getAndCloneCacheKeyFromParent(2, null, Entity.class, returnInvalidated, descriptor);
         }
     }
 }

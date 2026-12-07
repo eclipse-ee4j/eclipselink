@@ -16,6 +16,10 @@
 //     11/27/2026-6.0 Doug Clarke
 //       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - Check cache invalidation again after waiting for another writer (follow-up to issue 2861, reported in
+//         review by Robert Patrick), developed with assistance from Claude Code (Anthropic), per the Eclipse
+//         Foundation generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.descriptors.CacheIndex;
@@ -284,7 +288,10 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                 if (objectFromCache == null) {
                     try {
                         cacheKey.waitWhileAcquiredByAnotherWriter();
-                        objectFromCache = cacheKey.getObject();
+                        // The entry may have been invalidated while this thread waited.
+                        if (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey)) {
+                            objectFromCache = cacheKey.getObject();
+                        }
                     } catch (InterruptedException ex) {
                         // Return no object, but keep the interrupt visible to the caller.
                         ConcurrencyManager.restoreConsumedInterrupt();
