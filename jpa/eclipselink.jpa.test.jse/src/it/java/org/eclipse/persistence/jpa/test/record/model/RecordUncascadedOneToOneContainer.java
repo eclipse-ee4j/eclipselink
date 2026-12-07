@@ -10,25 +10,15 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
-package org.eclipse.persistence.jpa.test.record.model.customer;
+package org.eclipse.persistence.jpa.test.record.model;
 
 import jakarta.persistence.Embeddable;
-import jakarta.persistence.OneToMany;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToOne;
 
 @Embeddable
-public record OrderHistory(
-        @OneToMany(mappedBy = "customer")
-        List<Order> orders
-) {
-    public static final OrderHistory EMPTY = new OrderHistory(Collections.emptyList());
-
-    public OrderHistory {
-        if (orders == null) {
-            orders = new ArrayList<>();
-        }
-    }
+public record RecordUncascadedOneToOneContainer(
+        @OneToOne
+        @JoinColumn(name = "uncascad_oto_child_id")
+        RecordOneToOneChild child) {
 }

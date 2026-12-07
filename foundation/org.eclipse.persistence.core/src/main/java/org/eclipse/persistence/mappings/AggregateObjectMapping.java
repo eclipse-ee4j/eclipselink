@@ -39,6 +39,8 @@ import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
+import org.eclipse.persistence.descriptors.copying.CopyPolicy;
+import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
@@ -755,8 +757,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         Object aggregateClone = buildClonePart(original, clone, cacheKey, attributeValue, refreshCascade, cloningSession);
 
         if (aggregateClone != null && cloningSession.isUnitOfWork()) {
-            ClassDescriptor descriptor = getReferenceDescriptor(aggregateClone, cloningSession);
-            descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, aggregateClone, (UnitOfWorkImpl)cloningSession, descriptor, getAttributeName());
+            assignAggregateChangeListener(clone, aggregateClone, (UnitOfWorkImpl) cloningSession);
         }
 
         setAttributeValueInObject(clone, aggregateClone);
@@ -770,8 +771,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     public Object buildElementClone(Object attributeValue, Object parent, CacheKey parentCacheKey, Integer refreshCascade, AbstractSession cloningSession, boolean isExisting, boolean isFromSharedCache){
         Object aggregateClone = buildClonePart(attributeValue, parent, parentCacheKey, refreshCascade, cloningSession, !isExisting);
         if (aggregateClone != null && cloningSession.isUnitOfWork()) {
-            ClassDescriptor descriptor = getReferenceDescriptor(aggregateClone, cloningSession);
-            descriptor.getObjectChangePolicy().setAggregateChangeListener(parent, aggregateClone, (UnitOfWorkImpl)cloningSession, descriptor, getAttributeName());
+            assignAggregateChangeListener(parent, aggregateClone, (UnitOfWorkImpl) cloningSession);
         }
         return aggregateClone;
     }
@@ -797,6 +797,24 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
+     * Records are not {@link ChangeTracker}s, so the descriptor change policy cannot attach
+     * a listener to the embeddable. A woven parent still needs each collection inside the
+     * record wired, including when the parent is cloned from the shared cache. Otherwise
+     * {@code orders().add} is invisible and the cache keeps the empty list.
+     */
+    protected void assignAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow) {
+        ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
+        if (aggregate instanceof Record && parent instanceof ChangeTracker) {
+            PropertyChangeListener parentListener = ((ChangeTracker) parent)._persistence_getPropertyChangeListener();
+            if (parentListener != null) {
+                wireRecordCollectionChangeListeners(aggregate, descriptor, parentListener, uow);
+                return;
+            }
+        }
+        descriptor.getObjectChangePolicy().setAggregateChangeListener(parent, aggregate, uow, descriptor, getAttributeName());
+    }
+
+    /**
      * Wire {@link CollectionChangeTracker}s held by a record embeddable to the parent's
      * attribute-change listener. Without this, GlassFish (weaving / attribute change
      * tracking) never sees nested collection mutations and the shared cache keeps a
@@ -815,6 +833,13 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 if (collection instanceof CollectionChangeTracker) {
                     ((CollectionChangeTracker) collection).setTrackedAttributeName(mapping.getAttributeName());
                     ((CollectionChangeTracker) collection)._persistence_setPropertyChangeListener(aggregateListener);
+                }
+            } else if (mapping.isAggregateObjectMapping()) {
+                Object nested = mapping.getAttributeValueFromObject(record);
+                if (nested instanceof Record) {
+                    ((AggregateObjectMapping) mapping).wireRecordCollectionChangeListeners(
+                            nested, ((AggregateObjectMapping) mapping).getReferenceDescriptor(nested, uow),
+                            aggregateListener, uow);
                 }
             }
         }
@@ -844,8 +869,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         // Ensure that the shared CacheKey is passed, as this will be set to null for a refresh of an invalid object.
         Object clonedAttributeValue = buildAggregateFromRow(databaseRow, clone, sharedCacheKey, joinManager, sourceQuery, false, executionSession, true);
         if (clonedAttributeValue != null) {
-            ClassDescriptor descriptor = getReferenceDescriptor(clonedAttributeValue, unitOfWork);
-            descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, clonedAttributeValue, unitOfWork, descriptor, getAttributeName());
+            assignAggregateChangeListener(clone, clonedAttributeValue, unitOfWork);
         }
         setAttributeValueInObject(clone, clonedAttributeValue);
     }
@@ -902,12 +926,29 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * INTERNAL:
+     * Cascade discover and persist new objects during commit.
+     * The aggregate is not an entity, so the parent's relationship walk must enter it;
+     * otherwise a transient target of a record {@code @OneToMany} without cascade persist
+     * is never reported and flush succeeds.
+     */
+    @Override
+    public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
+        cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+    }
+
+    /**
+     * INTERNAL:
      * Cascade discover and persist new objects during commit to the map key
      */
     @Override
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, boolean getAttributeValueFromObject, Set cascadeErrors){
-        ObjectBuilder builder = getReferenceDescriptor(object.getClass(), uow).getObjectBuilder();
-        builder.cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        Object objectReferenced = getAttributeValueFromObject ? getAttributeValueFromObject(object) : object;
+        if (objectReferenced == null || visitedObjects.containsKey(objectReferenced)) {
+            return;
+        }
+        visitedObjects.put(objectReferenced, objectReferenced);
+        ObjectBuilder builder = getReferenceDescriptor(objectReferenced, uow).getObjectBuilder();
+        builder.cascadeDiscoverAndPersistUnregisteredNewObjects(objectReferenced, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
     }
 
     /**
@@ -1012,20 +1053,41 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * Rebuild a record embeddable when any collection component is not yet an {@link IndirectContainer}.
-     * {@code RecordCopyPolicy} clones collection mappings through {@code buildCloneForPartObject},
-     * which materializes a mutable managed container (e.g. from {@code Collections.emptyList()}).
+     * The replacement wraps those collections in managed containers (so {@code Collections.emptyList()}
+     * becomes mutable) but keeps the application instances. Cloning the elements here would register
+     * a different child, so a later edit of the supplied child would be lost and a relationship
+     * without cascade persist would be inserted anyway.
      */
     protected Object replaceRecordCollectionsIfRequired(Record record, UnitOfWorkImpl uow) {
         ClassDescriptor descriptor = getReferenceDescriptor(record.getClass(), uow);
+        if (!recordCollectionsNeedWrapping(record, descriptor)) {
+            return record;
+        }
+        CopyPolicy policy = descriptor.getCopyPolicy();
+        if (policy instanceof RecordCopyPolicy recordCopyPolicy) {
+            return recordCopyPolicy.buildClonePreservingReferences(record, uow);
+        }
+        return policy.buildClone(record, uow);
+    }
+
+    private boolean recordCollectionsNeedWrapping(Record record, ClassDescriptor descriptor) {
         for (DatabaseMapping mapping : descriptor.getMappings()) {
             if (mapping.isCollectionMapping()) {
                 Object value = mapping.getAttributeValueFromObject(record);
                 if (!(value instanceof IndirectContainer)) {
-                    return descriptor.getCopyPolicy().buildClone(record, uow);
+                    return true;
+                }
+            } else if (mapping.isAggregateObjectMapping()) {
+                Object nested = mapping.getAttributeValueFromObject(record);
+                if (nested instanceof Record nestedRecord) {
+                    ClassDescriptor nestedDescriptor = ((AggregateObjectMapping) mapping).getReferenceDescriptor();
+                    if (nestedDescriptor != null && recordCollectionsNeedWrapping(nestedRecord, nestedDescriptor)) {
+                        return true;
+                    }
                 }
             }
         }
-        return record;
+        return false;
     }
 
     /**

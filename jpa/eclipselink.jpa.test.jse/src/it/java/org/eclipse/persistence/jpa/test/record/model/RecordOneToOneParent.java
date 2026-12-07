@@ -10,45 +10,34 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
-package org.eclipse.persistence.jpa.test.record.model.customer;
+package org.eclipse.persistence.jpa.test.record.model;
 
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-
-import java.math.BigDecimal;
 
 @Entity
-@Table(name = "products")
-public class Product {
+public class RecordOneToOneParent {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.AUTO)
     private Long id;
 
-    private String name;
+    @Embedded
+    private RecordOneToOneContainer container;
 
-    private BigDecimal price;
-
-    protected Product() {
+    protected RecordOneToOneParent() {
     }
 
-    public Product(String name, BigDecimal price) {
-        this.name = name;
-        this.price = price;
+    public RecordOneToOneParent(Long id, RecordOneToOneContainer container) {
+        this.id = id;
+        this.container = container;
     }
 
     public Long getId() {
         return id;
     }
 
-    public String getName() {
-        return name;
-    }
-
-    public BigDecimal getPrice() {
-        return price;
+    public RecordOneToOneContainer getContainer() {
+        return container;
     }
 }

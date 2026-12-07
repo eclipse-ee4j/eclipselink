@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 public class RecordPersistenceWeaverTest {
 
     @Test
-    void recordIsNotWovenAndDoesNotThrow() throws Exception {
+    void testRecordIsNotWovenAndDoesNotThrow() throws Exception {
         String binaryName = WeaverRecordFixture.class.getName().replace('.', '/');
         byte[] bytes;
         try (InputStream in = WeaverRecordFixture.class.getClassLoader().getResourceAsStream(binaryName + ".class")) {

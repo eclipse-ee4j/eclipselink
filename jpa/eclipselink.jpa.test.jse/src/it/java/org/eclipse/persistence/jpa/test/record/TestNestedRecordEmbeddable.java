@@ -39,7 +39,7 @@ public class TestNestedRecordEmbeddable {
     private EntityManagerFactory emf;
 
     @Test
-    public void testPersistNestedEmbeddedRecord() {
+    public void testPersistAndFindNestedEmbeddable() {
         EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
@@ -62,15 +62,12 @@ public class TestNestedRecordEmbeddable {
             assertEquals("kind-1", found.getParent().child().kind());
             assertEquals("value-1", found.getParent().child().simple().getValue());
         } finally {
-            if (em.getTransaction().isActive()) {
-                em.getTransaction().rollback();
-            }
-            em.close();
+            close(em);
         }
     }
 
     @Test
-    public void testPersistLoadedToOneReference() {
+    public void testPersistLoadedToOneDoesNotDuplicate() {
         EntityManager em = emf.createEntityManager();
         try {
             // Persist a simple entity, then an entity whose nested record references it.
@@ -96,10 +93,14 @@ public class TestNestedRecordEmbeddable {
             assertNotNull("Simple should be found", found);
             assertEquals("value-2", found.getValue());
         } finally {
-            if (em.getTransaction().isActive()) {
-                em.getTransaction().rollback();
-            }
-            em.close();
+            close(em);
         }
+    }
+
+    private static void close(EntityManager em) {
+        if (em.getTransaction().isActive()) {
+            em.getTransaction().rollback();
+        }
+        em.close();
     }
 }
