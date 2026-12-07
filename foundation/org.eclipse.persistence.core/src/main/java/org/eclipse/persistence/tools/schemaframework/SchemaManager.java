@@ -24,8 +24,9 @@
 //     12/01/2026: Doug Clarke
 //       - #3076: keep creating an object when its database schema already exists, and on
 //         PostgreSQL do not create a schema the catalog already shows; on PostgreSQL, run
-//         schema creation, table existence checks, and each object's create and drop inside a
-//         caller's transaction in a savepoint;
+//         schema creation, table existence checks, each object's create and drop, each
+//         constraint statement, and each sequence existence check inside a caller's
+//         transaction in a savepoint;
 //         never drop a database schema that still holds other tables;
 //         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
 //         schema inside a savepoint, released on both paths, so a refused drop keeps the
@@ -35,6 +36,7 @@
 //         before dropping it, and keep it when that cannot be established, never drop
 //         a schema inside a transaction, do not create a schema the catalog shows, and
 //         inside a transaction run each statement that may fail with XACT_ABORT OFF
+//         and do not drop a constraint the catalog does not show
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -203,7 +205,8 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                tableDefinition.createConstraintsOnDatabase(getSession());
+                createUniqueConstraintsOnDatabase(tableDefinition);
+                createForeignConstraintsOnDatabase(tableDefinition);
             } else {
                 tableDefinition.setCreateSQLFiles(createSQLFiles);
                 tableDefinition.createConstraints(getSession(), createSchemaWriter);
@@ -217,7 +220,7 @@ public class SchemaManager {
 
     void createUniqueConstraints(TableDefinition tableDefinition) throws EclipseLinkException {
         if (shouldWriteToDatabase()) {
-            tableDefinition.createUniqueConstraintsOnDatabase(getSession());
+            createUniqueConstraintsOnDatabase(tableDefinition);
         } else {
             tableDefinition.setCreateSQLFiles(createSQLFiles);
             tableDefinition.createUniqueConstraints(getSession(), createSchemaWriter);
@@ -226,7 +229,7 @@ public class SchemaManager {
 
     void createForeignConstraints(TableDefinition tableDefinition) throws EclipseLinkException {
         if (shouldWriteToDatabase()) {
-            tableDefinition.createForeignConstraintsOnDatabase(getSession());
+            createForeignConstraintsOnDatabase(tableDefinition);
         } else {
             tableDefinition.setCreateSQLFiles(createSQLFiles);
             tableDefinition.createForeignConstraints(getSession(), createSchemaWriter);
@@ -255,7 +258,11 @@ public class SchemaManager {
                     createDatabaseSchemaOnDatabase(databaseObjectDefinition);
                 }
 
-                guarded(() -> databaseObjectDefinition.createOnDatabase(getSession()));
+                if (databaseObjectDefinition instanceof SequenceDefinition sequenceDefinition) {
+                    createSequenceOnDatabase(sequenceDefinition);
+                } else {
+                    guarded(() -> databaseObjectDefinition.createOnDatabase(getSession()));
+                }
             } else {
                 // Check if we should create a database schema for this
                 // database object definition on the database. It is only
@@ -635,7 +642,7 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                tableDefinition.dropConstraintsOnDatabase(getSession());
+                dropConstraintsOnDatabase(tableDefinition);
             } else {
                 tableDefinition.setCreateSQLFiles(createSQLFiles);
                 tableDefinition.dropConstraints(getSession(), getDropSchemaWriter());
@@ -1309,6 +1316,115 @@ public class SchemaManager {
         }
     }
 
+    private void executeGuarded(String sql) {
+        guarded(() -> getSession().priviledgedExecuteNonSelectingCall(new SQLCall(sql)));
+    }
+
+    // The constraint statements TableDefinition runs, but each in a guard of its own: a statement that fails then
+    // undoes only itself inside a caller's transaction, as it does outside one. Creation stops at the first
+    // failure, and drop goes on past failures (the constraint may not exist), as in TableDefinition.
+    private void createUniqueConstraintsOnDatabase(TableDefinition tableDefinition) {
+        if (!getSession().getPlatform().supportsUniqueKeyConstraints()
+                || getSession().getPlatform().requiresUniqueConstraintCreationOnTableCreate()) {
+            return;
+        }
+        for (UniqueKeyConstraint uniqueKey : tableDefinition.getUniqueKeys()) {
+            executeGuarded(tableDefinition.buildUniqueConstraintCreationWriter(getSession(), uniqueKey, new StringWriter()).toString());
+        }
+    }
+
+    private void createForeignConstraintsOnDatabase(TableDefinition tableDefinition) {
+        if (!getSession().getPlatform().supportsForeignKeyConstraints()) {
+            return;
+        }
+        for (ForeignKeyConstraint foreignKey : tableDefinition.getForeignKeyMap().values()) {
+            if (!foreignKey.disableForeignKey()) {
+                executeGuarded(tableDefinition.buildConstraintCreationWriter(getSession(), foreignKey, new StringWriter()).toString());
+            }
+        }
+    }
+
+    private void dropConstraintsOnDatabase(TableDefinition tableDefinition) {
+        boolean skipMissing = getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen();
+        if (getSession().getPlatform().supportsForeignKeyConstraints()) {
+            for (ForeignKeyConstraint foreignKey : tableDefinition.getForeignKeyMap().values()) {
+                if (skipMissing && sqlServerConstraintMissing(tableDefinition, foreignKey.getName())) {
+                    continue;
+                }
+                try {
+                    executeGuarded(tableDefinition.buildConstraintDeletionWriter(getSession(), foreignKey, new StringWriter()).toString());
+                } catch (DatabaseException ignored) {
+                    // The constraint may not exist.
+                }
+            }
+        }
+        if (getSession().getPlatform().supportsUniqueKeyConstraints()
+                && !getSession().getPlatform().requiresUniqueConstraintCreationOnTableCreate()) {
+            for (UniqueKeyConstraint uniqueKey : tableDefinition.getUniqueKeys()) {
+                if (skipMissing && sqlServerConstraintMissing(tableDefinition, uniqueKey.getName())) {
+                    continue;
+                }
+                try {
+                    executeGuarded(tableDefinition.buildUniqueConstraintDeletionWriter(getSession(), uniqueKey, new StringWriter()).toString());
+                } catch (DatabaseException ignored) {
+                    // The constraint may not exist.
+                }
+            }
+        }
+    }
+
+    // On SQL Server a failed ALTER TABLE ... DROP CONSTRAINT (3728, or 4902 for a missing table) rolls back the
+    // caller's transaction even with XACT_ABORT OFF, so inside a transaction a constraint the catalog does not
+    // show on the table is not dropped. When the check cannot run, the drop is attempted, as before.
+    private boolean sqlServerConstraintMissing(TableDefinition tableDefinition, String constraint) {
+        String start = getSession().getPlatform().getStartDelimiter();
+        String end = getSession().getPlatform().getEndDelimiter();
+        String name = constraint;
+        if (name.length() > start.length() + end.length() && name.startsWith(start) && name.endsWith(end)) {
+            name = name.substring(start.length(), name.length() - end.length()).replace(end + end, end);
+        }
+        ValueReadQuery query = new ValueReadQuery("SELECT COUNT(*) FROM sys.objects"
+                + " WHERE parent_object_id = OBJECT_ID(#TABLE_NAME) AND name = #CONSTRAINT_NAME");
+        query.addArgument("TABLE_NAME");
+        query.addArgument("CONSTRAINT_NAME");
+        try {
+            Object count = getSession().executeQuery(query, List.of(tableDefinition.getFullName(), name));
+            return count instanceof Number number && number.longValue() == 0;
+        } catch (DatabaseException exception) {
+            return false;
+        }
+    }
+
+    // What SequenceDefinition.createOnDatabase does, with the existence check and the DDL each in a guard of its
+    // own. The check fails when the sequence object or the sequence table is missing (a sequence object is checked
+    // by selecting its next value), and inside a caller's transaction on PostgreSQL that failure would otherwise
+    // abort the transaction before the sequence is created.
+    private void createSequenceOnDatabase(SequenceDefinition sequenceDefinition) {
+        final AbstractSession session = getSession();
+        final boolean loggingOff = session.isLoggingOff();
+        Guard guard = openGuard();
+        boolean exists = false;
+        try {
+            exists = session.getPlatform().checkSequenceExists(session, sequenceDefinition, true);
+        } finally {
+            session.setLoggingOff(loggingOff);
+            closeGuard(guard, !exists);
+        }
+        if (exists) {
+            if (sequenceDefinition.isAlterSupported(session)) {
+                guarded(() -> sequenceDefinition.alterOnDatabase(session));
+            }
+        } else {
+            guarded(() -> {
+                session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildCreationWriter(session, new StringWriter()).toString()));
+                if (sequenceDefinition.shouldCreateVPDCalls(session)) {
+                    session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildVPDCreationPolicyWriter(session, new StringWriter()).toString()));
+                    session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildVPDCreationFunctionWriter(session, new StringWriter()).toString()));
+                }
+            });
+        }
+    }
+
     // Creating the schema is only an attempt: if it fails, the object is still created, and that fails if the
     // schema is really missing. A schema the catalog already shows is not created again: on PostgreSQL CREATE
     // SCHEMA IF NOT EXISTS still needs the database-level privilege to create schemas, which the owner of an
@@ -1543,7 +1659,7 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                sequenceDefinition.alterOnDatabase(getSession());
+                guarded(() -> sequenceDefinition.alterOnDatabase(getSession()));
             } else {
                 sequenceDefinition.alter(getSession(), createSchemaWriter);
             }

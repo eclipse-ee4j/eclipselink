@@ -20,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Statement;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.UUID;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
@@ -34,8 +35,14 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sessions.server.ServerSession;
+import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyConstraint;
 import org.eclipse.persistence.tools.schemaframework.SchemaManager;
+import org.eclipse.persistence.tools.schemaframework.SequenceObjectDefinition;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 import org.eclipse.persistence.tools.schemaframework.TableCreator;
 import org.junit.After;
 import org.junit.Assert;
@@ -58,17 +65,22 @@ public class TestSchemaManagerCallerTransaction {
     private static final String WORK_TABLE = "SM_CALLER_WORK";
     private static final String TABLE = "SM_CALLER_RECORD";
     private static final String UNRELATED = "SM_CALLER_UNRELATED";
+    private static final String SEQUENCE = "SM_CALLER_SEQ";
 
     // Supplies the connection settings; its own tables are never created.
     @Emf(name = "CallerTransaction", classes = {CreateDropRecord.class}, createTables = DDLGen.NONE)
     private EntityManagerFactory emf;
 
     private boolean ownsSchema;
+    private boolean ownsSequence;
 
     @After
     public void cleanUp() {
         if (!ownsSchema) {
             return;
+        }
+        if (ownsSequence) {
+            dropSequence();
         }
         for (String table : new String[] {TABLE, WORK_TABLE, UNRELATED}) {
             if (tableExists(table)) {
@@ -332,6 +344,128 @@ public class TestSchemaManagerCallerTransaction {
                     execute(platform().getDropDatabaseSchemaString(schema));
                 }
             }
+        }
+    }
+
+    // Constraint statements inside a caller's transaction: dropping a constraint that is not there fails, and
+    // drop goes on to the next one; creating one that is already there fails, and the caller handles the failure.
+    // Each failure must undo only its own statement: on PostgreSQL it otherwise aborted the caller's transaction,
+    // so the other constraint was not dropped and the caller's commit rolled back its earlier work. SQL Server
+    // rolls the transaction back on a failed drop, so there the missing constraint must not be dropped at all.
+    @Test
+    public void constraintFailuresKeepCallerWork() {
+        Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform().isOracle());
+        Assume.assumeTrue("Foreign key constraints", platform().supportsForeignKeyConstraints());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "CREATE TABLE " + SCHEMA + "." + TABLE + " (RECORD_ID INTEGER NOT NULL PRIMARY KEY,"
+                        + " WORK_ID INTEGER, UNRELATED_ID INTEGER)",
+                "ALTER TABLE " + SCHEMA + "." + TABLE + " ADD CONSTRAINT SM_CALLER_FK_WORK"
+                        + " FOREIGN KEY (WORK_ID) REFERENCES " + SCHEMA + "." + WORK_TABLE + " (ID)");
+        TableDefinition record = recordTable("SM_CALLER_FK_GONE", "SM_CALLER_FK_WORK");
+
+        DatabaseSession session = callerSession();
+        try {
+            // Drop: the first constraint is not there, the second is.
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+            new SchemaManager(session).dropConstraints(record);
+            session.commitTransaction();
+            Assert.assertEquals("The caller's insert before the drop must survive", 1L, countRows(WORK_TABLE));
+            Assert.assertFalse("The constraint that was there must be dropped", insertBreaksConstraint());
+
+            // Create: the first constraint is created, the second is already there. SQL Server rolls back the
+            // transaction when a constraint cannot be created, whatever XACT_ABORT is, so it is not asked to.
+            if (platform().isSQLServer()) {
+                return;
+            }
+            execute("ALTER TABLE " + SCHEMA + "." + TABLE + " ADD CONSTRAINT SM_CALLER_FK_WORK"
+                    + " FOREIGN KEY (WORK_ID) REFERENCES " + SCHEMA + "." + WORK_TABLE + " (ID)");
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (2)");
+            try {
+                new SchemaManager(session).createConstraints(recordTable("SM_CALLER_FK_GONE", "SM_CALLER_FK_WORK"));
+                Assert.fail("Creating a constraint that is already there must fail");
+            } catch (DatabaseException expected) {
+                // The caller carries on and commits.
+            }
+            session.commitTransaction();
+        } finally {
+            if (session.isInTransaction()) {
+                session.rollbackTransaction();
+            }
+            session.logout();
+        }
+        Assert.assertEquals("The caller's insert before the failed create must survive", 2L, countRows(WORK_TABLE));
+    }
+
+    // A sequence object created inside a caller's transaction. The existence check selects the next value of the
+    // missing sequence and fails: on PostgreSQL that failure aborted the transaction, so the sequence was never
+    // created and the caller's commit rolled back its earlier work.
+    @Test
+    public void createSequenceKeepsCallerWorkAndCreatesTheSequence() {
+        Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform().isOracle());
+        Assume.assumeTrue("Sequence objects", platform().supportsSequenceObjects());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)");
+
+        DatabaseSession session = callerSession();
+        try {
+            session.beginTransaction();
+            session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+            ownsSequence = true;
+            new SchemaManager(session).createObject(
+                    new SequenceObjectDefinition(new NativeSequence(SCHEMA + "." + SEQUENCE, 1)));
+            session.commitTransaction();
+        } finally {
+            if (session.isInTransaction()) {
+                session.rollbackTransaction();
+            }
+            session.logout();
+        }
+
+        Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
+        Assert.assertTrue("The schema manager must create the sequence", dropSequence());
+        ownsSequence = false;
+    }
+
+    // The mapped table with two foreign keys, in the order they are dropped and created.
+    private TableDefinition recordTable(String first, String second) {
+        TableDefinition table = new TableDefinition();
+        table.setName(SCHEMA + "." + TABLE);
+        table.addField(new FieldDefinition("RECORD_ID", Integer.class));
+        table.addField(new FieldDefinition("WORK_ID", Integer.class));
+        table.addField(new FieldDefinition("UNRELATED_ID", Integer.class));
+        table.setForeignKeyMap(new LinkedHashMap<>());
+        table.addForeignKeyConstraint(first, "UNRELATED_ID", "ID", SCHEMA + "." + UNRELATED);
+        table.addForeignKeyConstraint(second, "WORK_ID", "ID", SCHEMA + "." + WORK_TABLE);
+        return table;
+    }
+
+    // Whether a row that breaks SM_CALLER_FK_WORK is refused (the constraint is there); the row is not kept.
+    private boolean insertBreaksConstraint() {
+        try {
+            execute("INSERT INTO " + SCHEMA + "." + TABLE + " (RECORD_ID, WORK_ID) VALUES (1, 99)",
+                    "DELETE FROM " + SCHEMA + "." + TABLE);
+            return false;
+        } catch (IllegalStateException refused) {
+            return true;
+        }
+    }
+
+    // Drops the sequence, and answers whether it was there.
+    private boolean dropSequence() {
+        try {
+            // Derby requires RESTRICT.
+            execute("DROP SEQUENCE " + SCHEMA + "." + SEQUENCE + (platform().isDerby() ? " RESTRICT" : ""));
+            return true;
+        } catch (IllegalStateException missing) {
+            return false;
         }
     }
 
