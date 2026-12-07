@@ -29,7 +29,7 @@
 //         caller's transaction and savepoints;
 //         on MySQL and MariaDB keep a database that holds routines or events, and
 //         leave DROP SCHEMA out of drop scripts; on SQL Server, check a schema is empty
-//         before dropping it
+//         before dropping it, and keep it when that cannot be established
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -1147,7 +1147,10 @@ public class SchemaManager {
     // - On SQL Server a refused DROP SCHEMA (error 3729) rolls back the whole transaction it runs in, so
     //   inside a caller's transaction the caller's earlier work would be lost.
     // Elsewhere the database refuses to drop a schema that is not empty, and that refusal is handled.
-    private boolean schemaHoldsObjects(String schema) {
+    // Whenever the check cannot establish that the schema is empty (the catalog cannot find the schema
+    // by its name, the login may not see everything in it, or a query fails), the schema is kept.
+    private boolean schemaHoldsObjects(DatabaseObjectDefinition databaseObjectDefinition) {
+        String schema = catalogSchemaName(databaseObjectDefinition);
         String[] queries;
         if (isSchemaADatabase()) {
             queries = new String[] {
@@ -1155,6 +1158,12 @@ public class SchemaManager {
                     "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = #SCHEMA_NAME",
                     "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = #SCHEMA_NAME"};
         } else if (getSession().getPlatform().isSQLServer()) {
+            // The login sees only the objects it has some permission on; VIEW DEFINITION on the schema
+            // (implied by CONTROL, which DROP SCHEMA needs) covers everything in it. A schema the catalog
+            // cannot find by this name gives NULL, and is kept.
+            if (!isOne("SELECT HAS_PERMS_BY_NAME(QUOTENAME(#SCHEMA_NAME), 'SCHEMA', 'VIEW DEFINITION')", schema)) {
+                return true;
+            }
             queries = new String[] {
                     "SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(#SCHEMA_NAME)",
                     "SELECT COUNT(*) FROM sys.types WHERE schema_id = SCHEMA_ID(#SCHEMA_NAME)",
@@ -1162,20 +1171,48 @@ public class SchemaManager {
         } else {
             return false;
         }
-        // A qualifier written with delimiters in the mapping keeps them; the catalog holds the bare name.
-        String start = getSession().getPlatform().getStartDelimiter();
-        String end = getSession().getPlatform().getEndDelimiter();
-        String name = schema.length() > start.length() + end.length() && schema.startsWith(start) && schema.endsWith(end)
-                ? schema.substring(start.length(), schema.length() - end.length()) : schema;
         for (String sql : queries) {
-            ValueReadQuery query = new ValueReadQuery(sql);
-            query.addArgument("SCHEMA_NAME");
-            Object count = getSession().executeQuery(query, List.of(name));
-            if (count instanceof Number number && number.longValue() > 0) {
+            Object count = queryCatalog(sql, schema);
+            if (!(count instanceof Number number) || number.longValue() > 0) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isOne(String sql, String schema) {
+        return queryCatalog(sql, schema) instanceof Number number && number.longValue() == 1;
+    }
+
+    // Runs a catalog query about the schema, bound to its name as the catalog holds it. A query that fails
+    // answers null, which the callers read as "cannot tell".
+    private Object queryCatalog(String sql, String schema) {
+        ValueReadQuery query = new ValueReadQuery(sql);
+        query.addArgument("SCHEMA_NAME");
+        try {
+            return getSession().executeQuery(query, List.of(schema));
+        } catch (DatabaseException exception) {
+            getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_check_failed",
+                    schema, exception.getLocalizedMessage());
+            return null;
+        }
+    }
+
+    // The schema's name as the catalog holds it. Inside delimiters a doubled end delimiter stands for one
+    // character: [a]]b] and "a""b" name a]b and a"b. A qualifier keeps the delimiters it was written with, unless
+    // the mapping parsed them off (a delimited table); either way the text inside them is still escaped.
+    private String catalogSchemaName(DatabaseObjectDefinition databaseObjectDefinition) {
+        String schema = databaseObjectDefinition.getDatabaseSchema();
+        String start = getSession().getPlatform().getStartDelimiter();
+        String end = getSession().getPlatform().getEndDelimiter();
+        if (schema.length() > start.length() + end.length() && schema.startsWith(start) && schema.endsWith(end)) {
+            return schema.substring(start.length(), schema.length() - end.length()).replace(end + end, end);
+        }
+        if (databaseObjectDefinition instanceof TableDefinition tableDefinition && tableDefinition.getTable() != null
+                && tableDefinition.getTable().shouldUseDelimiters()) {
+            return schema.replace(end + end, end);
+        }
+        return schema;
     }
 
     private static final String DROP_SCHEMA_SAVEPOINT = "ECLIPSELINK_DROP_SCHEMA";
@@ -1227,7 +1264,7 @@ public class SchemaManager {
                 // A schema that still holds other objects is kept: most databases refuse to drop it,
                 // and one failure must not stop the other schemas from being dropped.
                 try {
-                    if (schemaHoldsObjects(dod.getDatabaseSchema())) {
+                    if (schemaHoldsObjects(dod)) {
                         getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
                                 dod.getDatabaseSchema());
                     } else {

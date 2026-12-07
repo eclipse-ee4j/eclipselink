@@ -200,11 +200,126 @@ public class TestSchemaManagerCallerTransaction {
         }
     }
 
+    // A delimited schema name that holds the platform's end delimiter, written doubled inside the delimiters
+    // ([a]]b] on SQL Server, "a""b" elsewhere), both as a raw qualifier and as one parsed into delimiters, as JPA
+    // mappings are. Where the schema manager checks a schema is empty before dropping it (SQL Server), the check
+    // must find the schema by its real name: otherwise it reads the schema as empty, issues DROP SCHEMA, and SQL
+    // Server's refusal rolls back the caller's transaction. Once the schema is empty, drop(true) drops it.
+    @Test
+    public void dropTrueKeepsCallerWorkWhenSchemaNameHoldsADelimiter() {
+        Assume.assumeFalse("Oracle schemas are users and are not dropped by DROP SCHEMA", platform().isOracle());
+        Assume.assumeFalse("drop(true) never drops a MySQL or MariaDB database", schemasAreCatalogs());
+        for (boolean parsed : new boolean[] {false, true}) {
+            String start = platform().getStartDelimiter();
+            String end = platform().getEndDelimiter();
+            String name = "Sm3076" + end + (parsed ? "P" : "R") + SCHEMA.substring(SCHEMA.indexOf('_'));
+            String schema = start + name.replace(end, end + end) + end;
+            // A qualifier parsed into delimiters makes the whole table name delimited.
+            String mapped = parsed ? start + TABLE + end : TABLE;
+            Assert.assertFalse("Schema " + name + " already exists; refusing to touch it", exactSchemaExists(name));
+            try {
+                execute("CREATE SCHEMA " + schema,
+                        "CREATE TABLE " + schema + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                        "CREATE TABLE " + schema + "." + UNRELATED + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                        "INSERT INTO " + schema + "." + UNRELATED + " (ID) VALUES (7)");
+                DatabaseSession session = callerSession(schema + "." + TABLE);
+                if (parsed) {
+                    session.getDescriptor(CreateDropRecord.class).getTables().get(0).setTableQualifier(schema, start, end);
+                }
+                try {
+                    new SchemaManager(session).createDefaultTables(true);
+                    Assert.assertTrue("Setup: the mapped table must exist", exactTableExists(name, TABLE));
+
+                    session.beginTransaction();
+                    session.executeNonSelectingSQL("INSERT INTO " + schema + "." + WORK_TABLE + " (ID) VALUES (1)");
+                    SchemaManager manager = new SchemaManager(session);
+                    manager.setCreateDatabaseSchemas(true);
+                    manager.dropDefaultTables();
+                    session.commitTransaction();
+
+                    Assert.assertEquals("The caller's earlier insert must survive", 1L,
+                            count("SELECT COUNT(*) FROM " + schema + "." + WORK_TABLE));
+                    Assert.assertFalse("drop(true) must drop the mapped table", exactTableExists(name, TABLE));
+                    Assert.assertEquals("The unrelated table and its row must survive", 1L,
+                            count("SELECT COUNT(*) FROM " + schema + "." + UNRELATED));
+                    Assert.assertTrue("A schema that still holds other tables must be kept", exactSchemaExists(name));
+
+                    execute("DROP TABLE " + schema + "." + WORK_TABLE, "DROP TABLE " + schema + "." + UNRELATED);
+                    new SchemaManager(session).createDefaultTables(true);
+                    SchemaManager emptying = new SchemaManager(session);
+                    emptying.setCreateDatabaseSchemas(true);
+                    emptying.dropDefaultTables();
+                    Assert.assertFalse("drop(true) must drop the schema once it is empty", exactSchemaExists(name));
+                } finally {
+                    if (session.isInTransaction()) {
+                        session.rollbackTransaction();
+                    }
+                    session.logout();
+                }
+            } finally {
+                if (exactTableExists(name, TABLE)) {
+                    execute("DROP TABLE " + schema + "." + mapped);
+                }
+                for (String table : new String[] {WORK_TABLE, UNRELATED}) {
+                    if (exactTableExists(name, table)) {
+                        execute("DROP TABLE " + schema + "." + table);
+                    }
+                }
+                if (exactSchemaExists(name)) {
+                    execute(platform().getDropDatabaseSchemaString(schema));
+                }
+            }
+        }
+    }
+
+    private boolean exactSchemaExists(String name) {
+        return metadata(md -> {
+            try (ResultSet schemas = md.getSchemas()) {
+                while (schemas.next()) {
+                    if (name.equals(schemas.getString("TABLE_SCHEM"))) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+    }
+
+    // The table, as the database stores an undelimited name or exactly as written.
+    private boolean exactTableExists(String schemaName, String table) {
+        return metadata(md -> {
+            for (String stored : new String[] {stored(md, table), table}) {
+                try (ResultSet tables = md.getTables(null, null, stored, null)) {
+                    while (tables.next()) {
+                        if (schemaName.equals(tables.getString("TABLE_SCHEM"))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        });
+    }
+
+    private long count(String sql) {
+        return metadata(md -> {
+            try (Statement statement = md.getConnection().createStatement();
+                 ResultSet rows = statement.executeQuery(sql)) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
+    }
+
     private DatabaseSession callerSession() {
+        return callerSession(SCHEMA + "." + TABLE);
+    }
+
+    private DatabaseSession callerSession(String table) {
         ServerSession server = ((JpaEntityManagerFactory) emf).getServerSession();
         RelationalDescriptor descriptor = new RelationalDescriptor();
         descriptor.setJavaClass(CreateDropRecord.class);
-        descriptor.setTableName(SCHEMA + "." + TABLE);
+        descriptor.setTableName(table);
         descriptor.addPrimaryKeyFieldName("RECORD_ID");
         descriptor.addDirectMapping("id", "RECORD_ID");
         descriptor.addDirectMapping("value", "RECORD_VALUE");
