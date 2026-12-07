@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.JDBCType;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -33,6 +35,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -355,6 +358,11 @@ public class TableCreator {
 
     /**
      * Truncate all tables in the database.
+     * <p>
+     * The tables are emptied by the strategy of the platform, see
+     * {@link DatabasePlatform#truncateTables(List, ForeignKeyReferences, AbstractSession)}.
+     * No constraint DDL is issued: foreign keys created outside of EclipseLink,
+     * with custom names or delete rules, survive the truncation as they are.
      *
      * @param session current database session
      * @param schemaManager database schema manager
@@ -363,27 +371,36 @@ public class TableCreator {
     void truncateTables(DatabaseSession session, SchemaManager schemaManager, boolean generateFKConstraints) {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
-        List<TableDefinition> tables = tableCreator.getTableDefinitions();
-        dropConstraints(session, schemaManager, false);
-        for (TableDefinition table : tables) {
+        List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
+        for (TableDefinition table : tableCreator.getTableDefinitions()) {
             if (!table.getName().equals(sequenceTableName)) {
-                try {
-                    Writer stmtWriter = new StringWriter();
-                    session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
-                    ((AbstractSession) session)
-                            .priviledgedExecuteNonSelectingCall(
-                                    new SQLCall(stmtWriter.toString()));
-                } catch (DatabaseException ex) {
-                    if (!shouldIgnoreDatabaseException()) {
-                        throw ex;
-                    }
-                // stmtWriter is StringWriter so this is not expected to happen
-                } catch (IOException ex) {
-                    throw ValidationException.tablesTruncationFailed(ex);
-                }
+                tables.add(table);
             }
         }
-        createConstraints(tables, session, schemaManager, false);
+        if (tables.isEmpty()) {
+            return;
+        }
+        session.getPlatform().truncateTables(tables, readForeignKeyReferences(session, tables), (AbstractSession) session);
+    }
+
+    // Read the foreign key constraints of the tables from the database. They
+    // decide the order and the statement of the truncation, so they must be
+    // the real ones, not the ones the mapping would generate.
+    private static ForeignKeyReferences readForeignKeyReferences(DatabaseSession session, List<TableDefinition> tables) {
+        if (!(((AbstractSession) session).getAccessor() instanceof DatabaseAccessor)) {
+            // No JDBC metadata to read: treat the tables as if no constraint referenced them.
+            return ForeignKeyReferences.empty();
+        }
+        DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
+        List<String> tableNames = new ArrayList<>(tables.size());
+        for (TableDefinition table : tables) {
+            tableNames.add(table.getTable() == null ? table.getName() : table.getTable().getName());
+        }
+        try {
+            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(), tableNames);
+        } catch (SQLException ex) {
+            throw DatabaseException.sqlException(ex, accessor, (AbstractSession) session, false);
+        }
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -75,6 +76,14 @@ class SchemaManagerImpl implements SchemaManager {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The tables are emptied without modifying the foreign key constraints of
+     * the schema. If a table cannot be emptied the remaining tables are still
+     * attempted and a {@link PersistenceException} is thrown. The truncation is
+     * not transactional: tables already emptied are not restored.
+     */
     @Override
     public void truncate() {
         try {

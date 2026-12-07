@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -28,6 +29,7 @@
 //       - New Jakarta Persistence 3.2 Features
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
@@ -46,9 +48,11 @@ import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
@@ -68,6 +72,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Vector;
 
 /**
  * <p><b>Purpose</b>: Provides MySQL specific behavior.
@@ -971,6 +976,67 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     public boolean supportsFractionalTime() {
         return isFractionalTimeSupported;
+    }
+
+    /**
+     * INTERNAL:
+     * Empty the tables with {@code TRUNCATE TABLE} statements while the foreign
+     * key checks of this connection are off: MySQL rejects truncating a table
+     * referenced by a foreign key, and deleting a self referencing table that
+     * still has rows, unless the checks are suspended.
+     * <p>
+     * With the checks off a truncation that leaves referencing rows behind does
+     * not fail, so the suspension is only used when no table outside of the
+     * given set references one of the truncated tables. Otherwise the default
+     * strategy of the platform is used.
+     * <p>
+     * {@code FOREIGN_KEY_CHECKS} is a connection setting, so the whole sequence
+     * relies on the session executing every statement on one and the same
+     * connection. The original value of the setting is read first and restored
+     * in a {@code finally} block; failing to restore it is reported like a
+     * failing truncation, because a connection returned to a pool with the
+     * checks off stops enforcing foreign keys for its next user.
+     *
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @param session the session executing the statements
+     */
+    @Override
+    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
+        if (foreignKeys.hasExternalReferences()) {
+            super.truncateTables(tables, foreignKeys, session);
+            return;
+        }
+        String originalChecks = readForeignKeyChecks(session);
+        DatabaseException failure = null;
+        try {
+            failure = executeTruncationStatement("SET FOREIGN_KEY_CHECKS = 0", session, failure);
+            for (TableDefinition table : tables) {
+                failure = truncateTable(table, session, failure);
+            }
+        } finally {
+            failure = executeTruncationStatement("SET FOREIGN_KEY_CHECKS = " + (originalChecks == null ? "1" : originalChecks), session, failure);
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    // Current value of the FOREIGN_KEY_CHECKS setting of the connection,
+    // null when it cannot be read and the default of the database applies.
+    private String readForeignKeyChecks(AbstractSession session) {
+        try {
+            Vector<?> rows = session.priviledgedExecuteSelectingCall(new SQLCall("SELECT @@FOREIGN_KEY_CHECKS AS EL_FK_CHECKS"));
+            if (!rows.isEmpty()) {
+                Object value = ((AbstractRecord) rows.get(0)).get(new DatabaseField("EL_FK_CHECKS"));
+                if (value != null) {
+                    return value.toString();
+                }
+            }
+        } catch (DatabaseException ex) {
+            // The checks are on unless the application said otherwise: fall back to restoring the default.
+        }
+        return null;
     }
 
 }
