@@ -23,6 +23,7 @@ import javax.persistence.EntityManagerFactory;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.copying.PersistenceEntityCopyPolicy;
+import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.cache.model.ProtectedEmbedDetails;
 import org.eclipse.persistence.jpa.test.cache.model.ProtectedEmbedOwner;
@@ -134,14 +135,61 @@ public class TestProtectedEmbeddableIsolation {
     public void testPartialFetchEmbeddableUnfetchedAttributeLoads() {
         EntityManager em = emf.createEntityManager();
         try {
-            ProtectedEmbedOwner owner = em.createQuery("SELECT o FROM ProtectedEmbedOwner o", ProtectedEmbedOwner.class)
-                    .setHint(QueryHints.FETCH_GROUP_ATTRIBUTE, "details.value")
-                    .getSingleResult();
+            ProtectedEmbedOwner owner = readPartialOwner(em);
             Assert.assertEquals("Fetched embeddable attribute", "original", owner.getDetails().getValue());
             Assert.assertEquals("Unfetched embeddable attribute must load", "note", owner.getDetails().getNote());
         } finally {
             em.close();
         }
+    }
+
+    @Test
+    public void testPartialFetchEmbeddableUnfetchedAttributeChangeIsWritten() {
+        EntityManager em1 = emf.createEntityManager();
+        EntityManager em2 = emf.createEntityManager();
+        try {
+            em1.getTransaction().begin();
+            readPartialOwner(em1).getDetails().setNote("changed");
+            sql.clear();
+            em1.getTransaction().commit();
+
+            boolean foundUpdate = false;
+            for (int i = 0; i < sql.size(); i++) {
+                if (sql.get(i).startsWith("UPDATE")) {
+                    foundUpdate = true;
+                }
+            }
+            Assert.assertTrue("Commit should issue an UPDATE. All SQL: " + sql, foundUpdate);
+
+            emf.getCache().evictAll();
+            Assert.assertEquals("The embeddable change must be in the database", "changed", readOwner(em2).getDetails().getNote());
+        } finally {
+            if (em1.getTransaction().isActive()) {
+                em1.getTransaction().rollback();
+            }
+            em1.close();
+            em2.close();
+        }
+    }
+
+    @Test
+    public void testPartialReadKeepsReadOnlyEmbeddablePrivate() {
+        EntityManager em1 = emf.createEntityManager();
+        EntityManager em2 = emf.createEntityManager();
+        try {
+            em1.unwrap(JpaEntityManager.class).getUnitOfWork().addReadOnlyClass(ProtectedEmbedDetails.class);
+            em2.unwrap(JpaEntityManager.class).getUnitOfWork().addReadOnlyClass(ProtectedEmbedDetails.class);
+            Assert.assertNotSame(readPartialOwner(em1).getDetails(), readPartialOwner(em2).getDetails());
+        } finally {
+            em1.close();
+            em2.close();
+        }
+    }
+
+    private ProtectedEmbedOwner readPartialOwner(EntityManager em) {
+        return em.createQuery("SELECT o FROM ProtectedEmbedOwner o", ProtectedEmbedOwner.class)
+                .setHint(QueryHints.FETCH_GROUP_ATTRIBUTE, "details.value")
+                .getSingleResult();
     }
 
     private ProtectedEmbedOwner readOwner(EntityManager em) {
