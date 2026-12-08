@@ -207,6 +207,17 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     /** Allow concrete subclasses calls to be prepared and cached for inheritance queries. */
     protected Map<Class<?>, DatabaseCall> concreteSubclassCalls;
 
+    /**
+     * Allow the concrete subclasses call cache to be disabled for inheritance queries.
+     * A cached call for a long-lived shared query (such as a named query) retains a
+     * reference to whichever unit of work first triggered its build, which can pin that
+     * unit of work in memory for as long as the query is cached; disabling the cache
+     * avoids this at the cost of rebuilding the call on every execution.
+     * {@code null} when not set on this query, which means enabled. This also applies to
+     * queries serialized before this setting existed.
+     */
+    protected Boolean shouldCacheConcreteSubclassCalls;
+
     /** Allow concrete subclasses queries to be prepared and cached for inheritance queries. */
     protected Map<Class<?>, DatabaseQuery> concreteSubclassQueries;
 
@@ -2183,6 +2194,20 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             this.defaultBuilder = readQuery.defaultBuilder;
             this.distinctState = readQuery.distinctState;
             this.shouldUseSerializedObjectPolicy = readQuery.shouldUseSerializedObjectPolicy;
+            this.shouldCacheConcreteSubclassCalls = readQuery.shouldCacheConcreteSubclassCalls;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Apply the settings of this query to the clone of a descriptor query that is
+     * executed in its place.
+     */
+    @Override
+    protected void prepareCustomQuery(DatabaseQuery customQuery) {
+        super.prepareCustomQuery(customQuery);
+        if (this.shouldCacheConcreteSubclassCalls != null) {
+            ((ObjectLevelReadQuery) customQuery).shouldCacheConcreteSubclassCalls = this.shouldCacheConcreteSubclassCalls;
         }
     }
 
@@ -3226,6 +3251,30 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         this.fetchGroupName = null;
         // Force prepare again so executeFetchGroup is calculated
         setIsPrePrepared(false);
+    }
+
+    /**
+     * PUBLIC:
+     * Return if the concrete subclasses calls cache is enabled for inheritance queries.
+     * Enabled by default. Disabling this avoids retaining a reference to whichever unit
+     * of work first triggers the cached call to be built, at the cost of rebuilding the
+     * call on every execution.
+     * @see #getConcreteSubclassCalls()
+     */
+    public boolean shouldCacheConcreteSubclassCalls() {
+        return shouldCacheConcreteSubclassCalls == null || shouldCacheConcreteSubclassCalls;
+    }
+
+    /**
+     * PUBLIC:
+     * Set if the concrete subclasses calls cache is enabled for inheritance queries.
+     * Enabled by default. Disabling this avoids retaining a reference to whichever unit
+     * of work first triggers the cached call to be built, at the cost of rebuilding the
+     * call on every execution.
+     * @see #getConcreteSubclassCalls()
+     */
+    public void setShouldCacheConcreteSubclassCalls(boolean shouldCacheConcreteSubclassCalls) {
+        this.shouldCacheConcreteSubclassCalls = shouldCacheConcreteSubclassCalls;
     }
 
     /**
