@@ -506,7 +506,7 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>org.wildfly.plugins</groupId>
                     <artifactId>wildfly-maven-plugin</artifactId>
-                    <version>6.2.0.Final</version>
+                    <version>6.2.1.Final</version>
                 </plugin>
             </plugins>
         </pluginManagement>
