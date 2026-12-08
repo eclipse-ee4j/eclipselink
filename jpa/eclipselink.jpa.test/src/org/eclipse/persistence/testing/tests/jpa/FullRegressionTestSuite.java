@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2020 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,7 +61,6 @@ import org.eclipse.persistence.testing.tests.jpa.advanced.concurrency.LifecycleJ
 import org.eclipse.persistence.testing.tests.jpa.advanced.fetchgroup.AdvancedFetchGroupJunitTest;
 import org.eclipse.persistence.testing.tests.jpa.advanced.multitenant.AdvancedMultiTenantJunitTest;
 import org.eclipse.persistence.testing.tests.jpa.advanced.multitenant.AdvancedMultiTenantSchemaJunitTest;
-import org.eclipse.persistence.testing.tests.jpa.batchfetch.BatchFetchCacheJUnitTest;
 import org.eclipse.persistence.testing.tests.jpa.batchfetch.BatchFetchJUnitTest;
 import org.eclipse.persistence.testing.tests.jpa.cacheable.CacheableModelJunitTest;
 import org.eclipse.persistence.testing.tests.jpa.cacheable.CacheableModelJunitTestEnableSelective;
@@ -377,7 +376,6 @@ public class FullRegressionTestSuite extends TestSuite {
 
         // Batchfetch tests
         fullSuite.addTest(BatchFetchJUnitTest.suite());
-        fullSuite.addTest(BatchFetchCacheJUnitTest.suite());
 
         return fullSuite;
     }

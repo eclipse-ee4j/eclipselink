@@ -25,9 +25,9 @@ import org.eclipse.persistence.testing.models.jpa.batchfetch.Child;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Parent;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 public class BatchFetchCacheJUnitTest extends JUnitTestCase {
 
@@ -87,25 +87,31 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
 
     public void testSelectChildren() {
         EntityManager em = createEntityManager();
-        em.getEntityManagerFactory().getCache().evictAll();
-
         try {
+            em.getEntityManagerFactory().getCache().evictAll();
             TypedQuery<Child> q = em.createQuery("SELECT c FROM Child c", Child.class);
             q.setHint(QueryHints.BATCH_SIZE, 1);
             List<Child> result = q.getResultList();
             assertEquals("Not all rows are selected", 3, result.size());
-            List<Parent> parents = result.stream().map(Child::getParent).filter(Objects::nonNull).collect(
-                    Collectors.toList());
-            assertEquals("Not all rows have parents", 3, parents.size());
-            List<Child> childrenOfParents = parents.stream()
-                                                   .map(Parent::getChildren)
-                                                   .flatMap(Collection::stream)
-                                                   .filter(Objects::nonNull)
-                                                   .collect(Collectors.toList());
-            assertEquals("Not all parents have children", 3, childrenOfParents.size());
-        } catch (RuntimeException e) {
+
+            // Child id of each parent's only child, keyed by parent id
+            Map<Long, Long> childIdByParentId = new HashMap<>();
+            for (Child child : result) {
+                Parent parent = child.getParent();
+                assertNotNull("Child " + child.getId() + " has no parent", parent);
+                Collection<Child> children = parent.getChildren();
+                assertEquals("Parent " + parent.getId() + " must have exactly one child", 1, children.size());
+                childIdByParentId.put(parent.getId(), children.iterator().next().getId());
+            }
+
+            // Fixture from createRecords(): Parent N owns only Child N
+            Map<Long, Long> expected = new HashMap<>();
+            expected.put(1L, 1L);
+            expected.put(2L, 2L);
+            expected.put(3L, 3L);
+            assertEquals("Parents have the wrong children", expected, childIdByParentId);
+        } finally {
             closeEntityManager(em);
-            throw e;
         }
     }
 

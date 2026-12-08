@@ -47,6 +47,7 @@ public class BatchFetchJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchJUnitTest("testSelectRoot"));
         suite.addTest(new BatchFetchJUnitTest("testSelectNonRoot"));
         suite.addTest(new BatchFetchJUnitTest("testSelectNonRootWithOffsetAndLimit"));
+        suite.addTest(BatchFetchCacheJUnitTest.suite());
         return suite;
     }
 
