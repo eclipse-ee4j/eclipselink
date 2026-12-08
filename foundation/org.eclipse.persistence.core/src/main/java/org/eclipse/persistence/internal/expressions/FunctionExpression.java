@@ -16,6 +16,7 @@
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
 //     12/06/2026 - Doug Clarke
 //       - Issue 3049: share the all-values binding check with ArgumentListFunctionExpression,
+//         pin serialVersionUID to its earlier computed value,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
@@ -53,6 +54,13 @@ import java.util.Map;
  * These include not, between and all functions.
  */
 public class FunctionExpression extends BaseExpression {
+
+    /**
+     * Pinned to the value computed for the class before issue 3049, so that serialized
+     * queries stay readable across versions when non-private members are added.
+     */
+    private static final long serialVersionUID = 4805230343843516409L;
+
     protected List<Expression> children;
     protected ExpressionOperator operator;
     protected transient ExpressionOperator platformOperator;
