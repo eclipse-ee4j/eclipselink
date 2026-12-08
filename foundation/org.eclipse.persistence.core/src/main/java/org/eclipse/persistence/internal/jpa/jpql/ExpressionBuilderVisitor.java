@@ -44,6 +44,10 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: =, <>, IN and NOT IN compare the whole CLOB cast to STRING, and LIKE matches it without a CAST,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: also compare the whole CLOB with another CLOB and a compared NULLIF, and cast a converted
+//         attribute such as an ordinal enum by the type of its column,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -175,6 +179,7 @@ import org.eclipse.persistence.jpa.jpql.parser.ValueExpression;
 import org.eclipse.persistence.jpa.jpql.parser.WhenClause;
 import org.eclipse.persistence.jpa.jpql.parser.WhereClause;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.mappings.querykeys.ForeignReferenceQueryKey;
 import org.eclipse.persistence.mappings.querykeys.QueryKey;
 import org.eclipse.persistence.queries.ReportQuery;
@@ -229,11 +234,14 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
             Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
-     * The CLOB field expressions, by the parsed {@code CAST} of the field to {@code STRING}, that were
-     * cast only because the {@code CAST} is compared. {@code =}, {@code <>}, {@code IN} and
-     * {@code NOT IN} use them to compare the whole value, and {@code NULLIF} to return it.
+     * The whole CLOB values, by the parsed expression that the database compares only through a
+     * {@code CAST} of a CLOB field to {@code STRING}: the field, not cast, by the {@code CAST} of the
+     * field; and by a compared {@code NULLIF} of such a {@code CAST}, the {@code NULLIF} written as
+     * {@code CASE WHEN <field equals the second operand> THEN NULL ELSE <field> END}. {@code =},
+     * {@code <>}, {@code IN} and {@code NOT IN} use them to compare the whole value, and
+     * {@code NULLIF} to return it.
      */
-    private final Map<CastExpression, Expression> comparedLobFields = new IdentityHashMap<>();
+    private final Map<org.eclipse.persistence.jpa.jpql.parser.Expression, Expression> comparedLobFields = new IdentityHashMap<>();
 
     /**
      * Determines whether the target relationship is allowed to be <code>null</code>.
@@ -712,9 +720,10 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
             // Some databases cannot compare a CLOB, so the platform is told when one is compared
             boolean lobComparison = comparedExpressions.contains(expression) && isLobField(expression.getExpression());
             Expression value = queryExpression;
-            queryExpression = platform.buildJPQLCast(value, castType, type[0], lobComparison);
+            Class<?> valueType = castValueType(expression.getExpression(), type[0]);
+            queryExpression = platform.buildJPQLCast(value, castType, valueType, lobComparison);
             if (lobComparison && queryExpression != value
-                    && platform.buildJPQLCast(value, castType, type[0], false) == value) {
+                    && platform.buildJPQLCast(value, castType, valueType, false) == value) {
                 comparedLobFields.put(expression, value);
             }
         } else {
@@ -724,6 +733,29 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         // Set the expression type: a portable target has a Java type, so an enclosing CAST,
         // such as CAST(CAST(e.text AS INTEGER) AS STRING), knows the type of the value it casts
         type[0] = castResultType(castType);
+    }
+
+    /**
+     * Returns the Java type of the value that the database casts: the type of the column for a state
+     * field whose mapping converts its value, such as {@code Integer} for an enum stored by its
+     * ordinal, unless the column holds a character string; otherwise the given type of the
+     * expression. A {@code CAST} receives the column value, not the converted attribute.
+     */
+    private Class<?> castValueType(org.eclipse.persistence.jpa.jpql.parser.Expression expression, Class<?> type) {
+        expression = withoutParentheses(expression);
+        if (expression instanceof StateFieldPathExpression) {
+            DatabaseMapping mapping = queryContext.resolveMapping(expression);
+            if (mapping != null && mapping.isAbstractDirectMapping()
+                    && ((AbstractDirectMapping) mapping).hasConverter() && mapping.getField() != null) {
+                Class<?> columnType = mapping.getField().getType();
+                if (columnType != null && columnType != String.class && columnType != Character.class
+                        && columnType != char[].class && columnType != Character[].class
+                        && !Helper.isLob(mapping.getField())) {
+                    return columnType;
+                }
+            }
+        }
+        return type;
     }
 
     /**
@@ -741,29 +773,32 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
     }
 
     /**
-     * Returns the CLOB field that the given parsed expression casts to {@code STRING} only to be
-     * compared, otherwise {@code null}. Parentheses around it are ignored.
+     * Returns the whole CLOB value of the given parsed expression when the database compares it only
+     * through a {@code CAST} of a CLOB field to {@code STRING} (see {@link #comparedLobFields}),
+     * otherwise {@code null}. Parentheses around it are ignored.
      */
     private Expression comparedLobField(org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
-        return withoutParentheses(expression) instanceof CastExpression cast ? comparedLobFields.get(cast) : null;
+        expression = withoutParentheses(expression);
+        return expression == null ? null : comparedLobFields.get(expression);
     }
 
     /**
      * Builds {@code =} or {@code <>} of a CLOB field cast to {@code STRING} only to be compared
      * ({@code lob}) and a value, so that the whole CLOB is compared, see
-     * {@link DatabasePlatform#buildJPQLLobComparison}. Returns {@code null} when {@code lob} is no
-     * such {@code CAST}, or the value is one too, or a subquery, which the comparison would repeat;
-     * the comparison of the cast field is then used.
+     * {@link DatabasePlatform#buildJPQLLobComparison}. When the value is such a CLOB too, its whole
+     * value is compared. Returns {@code null} when {@code lob} is no such expression, or the value
+     * is a subquery, which the comparison would repeat; the comparison of the cast field is then used.
      */
     private Expression buildLobComparison(org.eclipse.persistence.jpa.jpql.parser.Expression lob, Expression castLobField,
                                           org.eclipse.persistence.jpa.jpql.parser.Expression value, Expression valueExpression,
                                           boolean not) {
         Expression lobField = comparedLobField(lob);
-        if (lobField == null || comparedLobField(value) != null || isSubquery(value)
+        if (lobField == null || isSubquery(value)
                 || !(queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform)) {
             return null;
         }
-        return platform.buildJPQLLobComparison(lobField, castLobField, List.of(valueExpression),
+        Expression lobValue = comparedLobField(value);
+        return platform.buildJPQLLobComparison(lobField, castLobField, List.of(lobValue != null ? lobValue : valueExpression),
                 castLobField.equal(valueExpression), castLobField.notEqual(valueExpression), not);
     }
 
@@ -1572,7 +1607,7 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
             Expression negative;
             List<Expression> values;
             if (visitor2.items != null) {
-                values = new ArrayList<>(visitor2.items);
+                values = new ArrayList<>(visitor2.itemValues);
                 positive = castLobField.in(visitor2.items);
                 negative = castLobField.notIn(visitor2.items);
             } else {
@@ -2023,17 +2058,26 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         // Now create the NULLIF expression
         Expression lobField = withoutParentheses(expression.getFirstExpression()) instanceof CastExpression cast
                 ? comparedLobFields.get(cast) : null;
-        if (lobField != null && !comparedExpressions.contains(expression)
-                && queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
-            // The first operand is a CLOB that is cast only to be compared: return the whole value,
-            // as CASE WHEN <first operand equals the second> THEN NULL ELSE <CLOB> END
+        if (lobField != null && queryContext.getSession().getDatasourcePlatform() instanceof DatabasePlatform platform) {
+            // The first operand is a CLOB that is cast only to be compared: its whole value is
+            // CASE WHEN <first operand equals the second> THEN NULL ELSE <CLOB> END
+            Expression lobValue = comparedLobField(expression.getSecondExpression());
             Map<Expression, Object> whenClauses = new LinkedHashMap<>();
             ConstantExpression nullExpression = new ConstantExpression(null, queryContext.getBaseExpression());
-            whenClauses.put(platform.buildJPQLLobComparison(lobField, firstExpression, List.of(secondExpression),
+            whenClauses.put(platform.buildJPQLLobComparison(lobField, firstExpression,
+                    List.of(lobValue != null ? lobValue : secondExpression),
                     firstExpression.equal(secondExpression), firstExpression.notEqual(secondExpression), false),
                     nullExpression);
-            queryExpression = queryContext.getBaseExpression().caseStatement(whenClauses, lobField);
+            Expression wholeValue = queryContext.getBaseExpression().caseStatement(whenClauses, lobField);
             keepCaseNullLiteral(nullExpression);
+            if (comparedExpressions.contains(expression)) {
+                // The NULLIF is compared: =, <>, IN and NOT IN compare its whole value, any other
+                // comparison the NULLIF of the cast field
+                comparedLobFields.put(expression, wholeValue);
+                queryExpression = firstExpression.nullIf(secondExpression);
+            } else {
+                queryExpression = wholeValue;
+            }
         } else {
             queryExpression = firstExpression.nullIf(secondExpression);
         }
@@ -2671,10 +2715,15 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
 
         /**
          * The IN items, one by one, when they are neither a collection-valued parameter nor a
-         * subquery, and none is a CLOB field cast to {@code STRING} only to be compared;
-         * otherwise {@code null}.
+         * subquery, otherwise {@code null}.
          */
         private Collection<Expression> items;
+
+        /**
+         * The values {@link #items} compare, where an item that is a CLOB compared only through a
+         * {@code CAST} is its whole value, otherwise {@code null}.
+         */
+        private Collection<Expression> itemValues;
 
         /**
          * The collection-valued parameter whose values are the IN items, otherwise {@code null}.
@@ -2694,13 +2743,17 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
             Collection<Expression> expressions = new ArrayList<>();
             InItemExpressionVisitor visitor = new InItemExpressionVisitor();
 
-            boolean lobItem = false;
+            Collection<Expression> values = new ArrayList<>();
+            boolean subquery = false;
             for (org.eclipse.persistence.jpa.jpql.parser.Expression child : expression.children()) {
                 child.accept(visitor);
                 expressions.add(queryExpression);
-                lobItem |= comparedLobField(child) != null || isSubquery(child);
+                Expression lobValue = comparedLobField(child);
+                values.add(lobValue != null ? lobValue : queryExpression);
+                subquery |= isSubquery(child);
             }
-            items = lobItem ? null : expressions;
+            items = subquery ? null : expressions;
+            itemValues = subquery ? null : values;
 
             if (hasNot) {
                 queryExpression = leftExpression.notIn(expressions);
@@ -2765,7 +2818,9 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
 
             Collection<Expression> expressions = new ArrayList<>();
             expressions.add(queryExpression);
-            items = comparedLobField(expression) != null || isSubquery(expression) ? null : expressions;
+            Expression lobValue = comparedLobField(expression);
+            items = isSubquery(expression) ? null : expressions;
+            itemValues = items == null ? null : List.of(lobValue != null ? lobValue : queryExpression);
 
             // Now create the IN expression
             if (hasNot) {

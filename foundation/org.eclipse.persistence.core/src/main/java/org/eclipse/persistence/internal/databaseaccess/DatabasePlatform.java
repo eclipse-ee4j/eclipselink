@@ -52,6 +52,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: compare a whole CLOB cast to STRING for JPQL =, <>, IN and NOT IN,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: the values of a JPQL CLOB comparison may be a whole CLOB, and a compared NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -3491,7 +3494,9 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * cast to {@code STRING}, where this platform casts the field only because it is compared (see
      * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}). It is also used
      * for a JPQL {@code NULLIF} that returns the whole {@code CLOB}, as the condition of
-     * {@code CASE WHEN <condition> THEN NULL ELSE <CLOB> END}.
+     * {@code CASE WHEN <condition> THEN NULL ELSE <CLOB> END}, and for {@code =}, {@code <>},
+     * {@code IN} and {@code NOT IN} of such a {@code NULLIF}, with that {@code CASE} as
+     * {@code lobField}.
      * <p>
      * The default returns the comparison of the cast field, {@code positive} or {@code negative}.
      * A platform whose {@code STRING} type cannot hold every {@code CLOB} value overrides it to
@@ -3503,8 +3508,9 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @param lobField the {@code CLOB} field, not cast
      * @param castLobField the field cast to the {@code STRING} type of this platform
      * @param values the values the field is compared with, one by one: one value for {@code =}
-     * and {@code <>}, the items for {@code IN}; empty when they are only known when the query
-     * runs, such as the values of a collection-valued parameter
+     * and {@code <>}, the items for {@code IN}, where a value that is itself a {@code CLOB} cast
+     * only to be compared is that {@code CLOB}, not cast; empty when they are only known when the
+     * query runs, such as the values of a collection-valued parameter
      * @param positive the comparison of {@code castLobField}: {@code = value} or {@code IN (items)}
      * @param negative the opposite comparison of {@code castLobField}: {@code <> value} or
      * {@code NOT IN (items)}

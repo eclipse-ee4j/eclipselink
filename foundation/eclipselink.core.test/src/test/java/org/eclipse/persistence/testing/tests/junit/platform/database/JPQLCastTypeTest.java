@@ -29,6 +29,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: =, <>, IN and NOT IN of a compared CLOB compare the whole value, LIKE is not cast, Oracle check before 12c,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: Derby compares the whole CLOB with LENGTH and LOCATE, two CLOBs and a compared NULLIF, ordinal enum,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
@@ -43,12 +46,14 @@ import java.sql.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BinaryOperator;
 import java.util.function.Supplier;
 
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
+import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
@@ -143,9 +148,9 @@ public class JPQLCastTypeTest {
      * Oracle and Derby cannot compare a CLOB, so a CLOB field cast to STRING in a comparison is
      * still cast to the sized STRING type, while a projection, and any other string value, is not.
      * {@code =}, {@code <>}, {@code IN} and {@code NOT IN} still compare the whole value: with
-     * {@code DBMS_LOB.COMPARE} on Oracle, and on Derby with the length of the CLOB, so that a value
-     * longer than {@code VARCHAR(32672)} is not equal to its first 32,672 characters. {@code LIKE}
-     * matches the CLOB without a CAST. Db2 compares a CLOB, so it is not cast there.
+     * {@code DBMS_LOB.COMPARE} on Oracle, and on Derby with {@code LENGTH} and {@code LOCATE}, so
+     * that a value longer than {@code VARCHAR(32672)} is compared whole, also with another CLOB.
+     * {@code LIKE} matches the CLOB without a CAST. Db2 compares a CLOB, so it is not cast there.
      */
     @Test
     public void testComparedLobIsCast() {
@@ -153,6 +158,7 @@ public class JPQLCastTypeTest {
                     String notIn, String inParameter) {
         }
         String derby = "CAST(TEXT AS VARCHAR(32672))";
+        BinaryOperator<String> derbyEqual = JPQLCastTypeTest::derbyEqual;
         List<Case> cases = List.of(
                 new Case(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))",
                         "(DBMS_LOB.COMPARE(TEXT, 'abc') = 0)",
@@ -171,10 +177,10 @@ public class JPQLCastTypeTest {
                         "((DBMS_LOB.COMPARE(TEXT, 'a') <> 0) AND (DBMS_LOB.COMPARE(TEXT, 'b') <> 0))",
                         "(CAST(TEXT AS VARCHAR2(32767)) IN ?)"),
                 new Case(DerbyPlatform::new, derby,
-                        "((" + derby + " = 'abc') AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " <> 'abc')))",
-                        "((" + derby + " <> 'abc') OR ((LENGTH(TEXT) > 32672) AND (" + derby + " = 'abc')))",
-                        "((" + derby + " IN ('a', 'b')) AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " NOT IN ('a', 'b'))))",
-                        "((" + derby + " NOT IN ('a', 'b')) OR ((LENGTH(TEXT) > 32672) AND (" + derby + " IN ('a', 'b'))))",
+                        derbyEqual.apply("TEXT", "'abc'"),
+                        "NOT (" + derbyEqual.apply("TEXT", "'abc'") + ")",
+                        "(" + derbyEqual.apply("TEXT", "'a'") + " OR " + derbyEqual.apply("TEXT", "'b'") + ")",
+                        "(NOT (" + derbyEqual.apply("TEXT", "'a'") + ") AND NOT (" + derbyEqual.apply("TEXT", "'b'") + "))",
                         "((" + derby + " IN ?) AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " NOT IN ?)))"),
                 new Case(DB2Platform::new, "TEXT", "(TEXT = 'abc')", "(TEXT <> 'abc')", "(TEXT IN ('a', 'b'))",
                         "(TEXT NOT IN ('a', 'b'))", "(TEXT IN ?)"));
@@ -205,9 +211,12 @@ public class JPQLCastTypeTest {
                     "SELECT ID FROM ITEM WHERE (" + text + " BETWEEN 'a' AND 'b')");
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) > 'a'",
                     "SELECT ID FROM ITEM WHERE (" + text + " > 'a')");
-            // two CLOBs, and a subquery, are compared cast
+            // two CLOBs are compared whole, also as an IN item
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) = CAST(i.text AS STRING)",
-                    "SELECT ID FROM ITEM WHERE (" + text + " = " + text + ")");
+                    "SELECT ID FROM ITEM WHERE " + c.equal().replace("'abc'", "TEXT"));
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) IN (CAST(i.text AS STRING), 'b')",
+                    "SELECT ID FROM ITEM WHERE " + c.in().replace("'a'", "TEXT"));
+            // a subquery is compared cast
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) = (SELECT MAX(j.code) FROM Item j)",
                     "SELECT t0.ID FROM ITEM t0 WHERE (" + text.replace("TEXT", "t0.TEXT") + " = (SELECT MAX(t1.CODE) FROM ITEM t1))");
             // a string that is not a LOB is not cast
@@ -223,22 +232,25 @@ public class JPQLCastTypeTest {
      */
     @Test
     public void testComparedLobContexts() {
-        record Case(Supplier<DatabasePlatform> platform, String text, String length, String upper, String nullIf) {
+        record Case(Supplier<DatabasePlatform> platform, String text, String length, String upper, String nullIf,
+                    BinaryOperator<String> equal) {
         }
         List<Case> cases = List.of(
                 new Case(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))", "LENGTH(TEXT)", "UPPER(TEXT)",
-                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END"),
+                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END",
+                        (lob, value) -> "(DBMS_LOB.COMPARE(" + lob + ", " + value + ") = 0)"),
                 new Case(() -> {
                     OraclePlatform platform = new OraclePlatform();
                     platform.setSupportsExtendedStringSize(true);
                     return platform;
                 }, "CAST(TEXT AS VARCHAR2(32767))", "LENGTH(TEXT)", "UPPER(TEXT)",
-                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END"),
+                        "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END",
+                        (lob, value) -> "(DBMS_LOB.COMPARE(" + lob + ", " + value + ") = 0)"),
                 new Case(DerbyPlatform::new, "CAST(TEXT AS VARCHAR(32672))", "LENGTH(TEXT)", "UCASE(TEXT)",
-                        "CASE  WHEN ((CAST(TEXT AS VARCHAR(32672)) = 'abc') AND ((LENGTH(TEXT) <= 32672)"
-                                + " OR (CAST(TEXT AS VARCHAR(32672)) <> 'abc'))) THEN NULL ELSE TEXT END"),
+                        "CASE  WHEN " + derbyEqual("TEXT", "'abc'") + " THEN NULL ELSE TEXT END",
+                        JPQLCastTypeTest::derbyEqual),
                 new Case(DB2Platform::new, "TEXT", "CHARACTER_LENGTH(TEXT, CODEUNITS32)", "UCASE(TEXT)",
-                        "NULLIF(TEXT, 'abc')"));
+                        "NULLIF(TEXT, 'abc')", (lob, value) -> "(" + lob + " = " + value + ")"));
         for (Case c : cases) {
             String text = c.text();
             // = compares the whole value, as the condition of NULLIF does
@@ -260,8 +272,11 @@ public class JPQLCastTypeTest {
                     "SELECT " + c.nullIf() + " FROM ITEM");
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NULLIF(CAST(i.text AS STRING), 'abc') IS NULL",
                     "SELECT ID FROM ITEM WHERE (" + c.nullIf() + " IS NULL)");
+            // a compared NULLIF is compared whole with =, and as the NULLIF of the cast field otherwise
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NULLIF(CAST(i.text AS STRING), 'abc') = 'abcd'",
-                    "SELECT ID FROM ITEM WHERE (NULLIF(" + text + ", 'abc') = 'abcd')");
+                    "SELECT ID FROM ITEM WHERE " + c.equal().apply(text.equals("TEXT") ? "NULLIF(TEXT, 'abc')" : c.nullIf(), "'abcd'"));
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NULLIF(CAST(i.text AS STRING), 'abc') > 'abcd'",
+                    "SELECT ID FROM ITEM WHERE (NULLIF(" + text + ", 'abc') > 'abcd')");
             assertQuery(c.platform(), "SELECT NULLIF('abc', CAST(i.text AS STRING)) FROM Item i",
                     "SELECT NULLIF('abc', " + text + ") FROM ITEM");
             // CASE
@@ -314,6 +329,9 @@ public class JPQLCastTypeTest {
         expected.put("CAST(i.created AS STRING)", "CAST(CREATED AS VARCHAR(32672))");
         expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "RTRIM(CHAR(CAST(CODE AS INTEGER)))");
         expected.put("CAST(CAST(i.code AS DOUBLE) AS STRING)", "RTRIM(CHAR(DOUBLE(CODE)))");
+        // an enum is cast by its column: an ordinal is a number
+        expected.put("CAST(i.status AS STRING)", "RTRIM(CHAR(STATUS))");
+        expected.put("CAST(i.statusName AS STRING)", "CAST(STATUS_NAME AS VARCHAR(32672))");
         assertSql(DerbyPlatform::new, expected);
     }
 
@@ -599,6 +617,11 @@ public class JPQLCastTypeTest {
         descriptor.addDirectMapping("data", "ITEM.DATA");
         // an @Lob String
         ((DirectToFieldMapping) descriptor.addDirectMapping("text", "ITEM.TEXT")).setFieldClassification(Clob.class);
+        // an enum by its ordinal and by its name
+        DirectToFieldMapping status = (DirectToFieldMapping) descriptor.addDirectMapping("status", "ITEM.STATUS");
+        status.setConverter(new EnumTypeConverter(status, Status.class, true));
+        DirectToFieldMapping statusName = (DirectToFieldMapping) descriptor.addDirectMapping("statusName", "ITEM.STATUS_NAME");
+        statusName.setConverter(new EnumTypeConverter(statusName, Status.class, false));
         session.addDescriptor(descriptor);
         session.initializeDescriptors();
         return session;
@@ -613,8 +636,21 @@ public class JPQLCastTypeTest {
         public Date created;
         public byte[] data;
         public String text;
+        public Status status;
+        public Status statusName;
 
         public Item() {
         }
+    }
+
+    public enum Status { OPEN, CLOSED }
+
+    /**
+     * The Derby comparison of the whole CLOB {@code lob} with {@code value}, see
+     * {@link DerbyPlatform#buildJPQLLobComparison}.
+     */
+    private static String derbyEqual(String lob, String value) {
+        return "((LENGTH(" + lob + ") = LENGTH(CAST(" + value + " AS CLOB))) AND (CASE WHEN 1 = 1 THEN LOCATE(CAST("
+                + value + " AS CLOB), " + lob + ") ELSE CAST(NULL AS INTEGER) END = 1))";
     }
 }

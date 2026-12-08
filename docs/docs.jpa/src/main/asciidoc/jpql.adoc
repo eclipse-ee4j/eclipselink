@@ -122,6 +122,11 @@ type, a `CLOB` mapped with `@Lob`, or an Oracle `NVARCHAR2` value, is not
 cut short or converted. A string literal or parameter is still cast. The
 one exception is a `CLOB` compared on Derby or Oracle, described next.
 
+An attribute whose mapping converts its value, such as an enum, is cast
+by the value of its column: `CAST(e.status AS STRING)` gives the digits
+of the ordinal of an `@Enumerated(ORDINAL)` enum, and the name of an
+`@Enumerated(STRING)` one.
+
 *Comparing a CLOB cast to STRING*
 
 A `CLOB`, such as a `String` attribute mapped with `@Lob`, cannot be
@@ -140,28 +145,36 @@ grouped query.
 These compare the whole value:
 
 * `=` and `<>` with a value, and `IN` and `NOT IN` with a list of
-values. Oracle uses `DBMS_LOB.COMPARE(e.text, value) = 0` (or `<> 0`), one
-for each `IN` item. Derby casts to `VARCHAR(32672)` and also checks the
-length, so a value longer than 32,672 characters is not equal to its
-first 32,672 characters:
-`CAST(e.text AS VARCHAR(32672)) = value AND (LENGTH(e.text) <= 32672 OR CAST(e.text AS VARCHAR(32672)) <> value)`.
-A `null` on either side makes the comparison unknown, as it does for
-any other value, so `NOT` selects the same rows as the opposite
-operator.
+values, including another `CLOB` cast to `STRING`. Oracle uses
+`DBMS_LOB.COMPARE(e.text, value) = 0` (or `<> 0`), one for each `IN`
+item. Derby compares the length and the position of the value:
+`LENGTH(e.text) = LENGTH(CAST(value AS CLOB)) AND LOCATE(CAST(value AS CLOB), e.text) = 1`,
+one for each `IN` item, so a value of any length, including a bound
+parameter longer than 32,672 characters, is compared whole. Unlike `=`
+of two `VARCHAR` values on Derby, trailing spaces are not ignored. A
+`null` on either side makes the comparison unknown, as it does for any
+other value, so `NOT` selects the same rows as the opposite operator,
+and `NOT IN` with a `null` item is never true.
 * `LIKE` and `NOT LIKE`: Derby and Oracle match a `CLOB` with `LIKE`, so
 the attribute is not cast and the whole value is matched, with or
 without `ESCAPE`.
 * `NULLIF(CAST(e.text AS STRING), value)` compares as `=` does and
-returns the whole value.
+returns the whole value. When the `NULLIF` is itself compared with
+`=`, `<>`, `IN` or `NOT IN`, its whole value is compared too.
 * A `CAST` inside a function, such as `LENGTH`, `UPPER` or `SUBSTRING`,
 or in the select list of a subquery, receives the whole value.
 
 The other places compare the value cast to the `STRING` type, which has
 the limits of that type: `<`, `<=`, `>`, `>=`, `BETWEEN`, a simple
 `CASE`, `ORDER BY`, `GROUP BY` and `DISTINCT`; also `=`, `<>`, `IN` and
-`NOT IN` where the other side is a subquery or another `CLOB` cast to
-`STRING`, and, on Oracle, `IN` with a collection-valued parameter, whose
-values are only known when the query runs.
+`NOT IN` where the other side is a subquery, and `IN` with a
+collection-valued parameter, whose values are only known when the query
+runs. On Derby, `IN` with a collection-valued parameter compares items
+as `VARCHAR(32672)` values, ignoring trailing spaces, and treats a value
+longer than 32,672 characters as unequal to every item. An item longer
+than 32,672 characters then matches no value, and `NOT IN` is true for a
+longer value when the items include its first 32,672 characters and a
+`null`.
 
 * Derby uses only the first 32,672 characters of the value, so a longer
 value is ordered and grouped by those characters. A `DISTINCT` or
@@ -171,6 +184,18 @@ its first 32,672 characters, without an error.
 `MAX_STRING_SIZE = EXTENDED`). A row whose value is longer fails the
 query with `ORA-22835`, including a `DISTINCT` or `GROUP BY` select
 item.
+
+On Oracle, a string bound as a query parameter can be at most 32,767
+bytes long, with or without a `CAST`: a longer one fails the query with
+`ORA-01460`.
+
+Derby receives the parameters of a query that has a `CASE`,
+including a compared `NULLIF` of a `CLOB` cast to `STRING`, as SQL
+literals, so a parameter longer than 32,672 characters fails that query.
+
+The result of a string function of a `CLOB`, such as `UPPER`, `TRIM`,
+`SUBSTRING` or `COALESCE`, is a `CLOB` on Derby and Oracle, so comparing
+it with `=` fails, with or without the `CAST`.
 
 H2, HSQLDB, MySQL, MariaDB, PostgreSQL and SQL Server use the whole
 value. Db2 does not cast the `CLOB`, so a query behaves as it does

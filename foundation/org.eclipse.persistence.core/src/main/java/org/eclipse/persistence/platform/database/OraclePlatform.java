@@ -47,6 +47,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: DBMS_LOB.COMPARE for JPQL =, <>, IN and NOT IN; no MAX_STRING_SIZE check before 12c, log it at FINE,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: document DBMS_LOB.COMPARE of two CLOBs and the ORA-01460 limit on a bound string,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -1622,7 +1625,9 @@ public class OraclePlatform extends DatabasePlatform {
      * {@code STRING} type does not fail with ORA-22835: {@code DBMS_LOB.COMPARE(field, value) = 0}
      * for {@code =}, {@code <> 0} for {@code <>}, and for {@code IN} and {@code NOT IN} one
      * such comparison for each item, joined with {@code OR} and {@code AND}.
-     * {@code DBMS_LOB.COMPARE} returns {@code null} when either side is {@code null}.
+     * {@code DBMS_LOB.COMPARE} returns {@code null} when either side is {@code null}, and compares
+     * two {@code CLOB} values too. Oracle rejects a string longer than 32,767 bytes bound as a
+     * parameter (ORA-01460), with or without the comparison.
      * The items of a collection-valued parameter are only known when the query runs, so they are
      * compared with the field cast to {@code STRING}.
      */

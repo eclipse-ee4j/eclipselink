@@ -30,6 +30,9 @@
 //       - 2776: =, <>, IN, NOT IN and LIKE of a CLOB longer than the STRING type compare the whole value, run the
 //         Db2-only skips on Db2 only (not on Derby),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: bind the whole stored value, NOT IN with a null item, a compared NULLIF, two CLOBs, an ordinal enum,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -46,6 +49,7 @@ import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastLob;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastNationalText;
+import org.eclipse.persistence.jpa.jpqlcast.model.CastStatus;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastText;
 import org.eclipse.persistence.jpa.jpqlcast.model.Fraction;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -79,6 +83,9 @@ public class TestJPQLCastTypes {
 
     @Emf(name = "jpql-cast-lob", createTables = DDLGen.DROP_CREATE, classes = {CastLob.class})
     private EntityManagerFactory lobEmf;
+
+    @Emf(name = "jpql-cast-status", createTables = DDLGen.DROP_CREATE, classes = {CastStatus.class})
+    private EntityManagerFactory statusEmf;
 
     /** Its table is created by {@link #testStringTargetKeepsNationalCharacterValue()}, on Oracle only. */
     @Emf(name = "jpql-cast-national-text", createTables = DDLGen.NONE, classes = {CastNationalText.class})
@@ -336,7 +343,12 @@ public class TestJPQLCastTypes {
      * STRING compare the whole value, also where the CLOB is longer than the STRING type of Derby
      * ({@code VARCHAR(32672)}) or Oracle ({@code VARCHAR2(4000)}): such a value is not equal to its
      * first characters, a {@code null} value is in neither {@code =} nor {@code <>}, and
-     * {@code LIKE} matches the end of a 33,000-character value.
+     * {@code LIKE} matches the end of a 33,000-character value. A parameter bound to the whole stored
+     * value finds it, {@code NOT IN} with a {@code null} item is never true, a compared
+     * {@code NULLIF} compares the whole value, and so do two CLOBs.
+     * <p>
+     * Oracle rejects a bound string longer than 32,767 bytes (ORA-01460), with or without the
+     * {@code CAST}, so the 33,000-character value is not bound there.
      * <p>
      * Db2 compares a {@code CLOB} without a {@code CAST}, but not one longer than 32,672 characters
      * (SQLCODE -433), with or without the {@code CAST}, so this test does not run there. On Oracle
@@ -393,6 +405,62 @@ public class TestJPQLCastTypes {
                     .setParameter("pattern", "%!%end").getResultList());
             check(failures, "NOT LIKE 'p%'", List.of(1, 5), () -> em.createQuery(
                     select + "CAST(t.contents AS STRING) NOT LIKE 'p%' ORDER BY t.id").getResultList());
+            // the whole stored value bound as the parameter
+            check(failures, "= :p (whole value)", List.of(3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", longer).getResultList());
+            check(failures, "<> :p (whole value)", List.of(1, 2, 5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", longer).getResultList());
+            check(failures, "IN (:p, 'abc') (whole value)", List.of(1, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) IN (:p, 'abc') ORDER BY t.id").setParameter("p", longer).getResultList());
+            if (!oracle) {
+                check(failures, "= :p (33,000 characters)", List.of(5), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", longest).getResultList());
+                check(failures, ":p = CAST (33,000 characters)", List.of(5), () -> em.createQuery(
+                        select + ":p = CAST(t.contents AS STRING) ORDER BY t.id").setParameter("p", longest).getResultList());
+                check(failures, "<> :p (33,000 characters)", List.of(1, 2, 3), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", longest).getResultList());
+                check(failures, "NOT IN (:p, 'abc') (33,000 characters)", List.of(2, 3), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) NOT IN (:p, 'abc') ORDER BY t.id")
+                        .setParameter("p", longest).getResultList());
+            }
+            // a null item: NOT IN is never true, IN only for an equal item
+            check(failures, "IN (:p, :missing)", List.of(2), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) IN (:p, :missing) ORDER BY t.id")
+                    .setParameter("p", prefix).setParameter("missing", null).getResultList());
+            check(failures, "NOT IN (:p, :missing)", List.of(), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN (:p, :missing) ORDER BY t.id")
+                    .setParameter("p", prefix).setParameter("missing", null).getResultList());
+            check(failures, "NOT IN ('abc', :missing)", List.of(), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN ('abc', :missing) ORDER BY t.id")
+                    .setParameter("missing", null).getResultList());
+            // a compared NULLIF compares the whole value
+            check(failures, "NULLIF(CAST, 'short') = :p", List.of(2), () -> em.createQuery(
+                    select + "NULLIF(CAST(t.contents AS STRING), 'short') = :p ORDER BY t.id")
+                    .setParameter("p", prefix).getResultList());
+            check(failures, "NULLIF(CAST, 'abc') <> :p", List.of(3, 5), () -> em.createQuery(
+                    select + "NULLIF(CAST(t.contents AS STRING), 'abc') <> :p ORDER BY t.id")
+                    .setParameter("p", prefix).getResultList());
+            // Derby receives the parameters of a query with a CASE as literals, at most 32,672 characters
+            boolean derby = platform instanceof DerbyPlatform;
+            check(failures, "NULLIF(CAST, :p) IN ('abc', :q)", derby ? List.of(1, 2) : List.of(1, 3), () -> em.createQuery(
+                    select + "NULLIF(CAST(t.contents AS STRING), :p) IN ('abc', :q) ORDER BY t.id")
+                    .setParameter("p", derby ? "short" : prefix).setParameter("q", derby ? prefix : longer).getResultList());
+            if (derby) {
+                try {
+                    List<?> rows = em.createQuery(select + "NULLIF(CAST(t.contents AS STRING), :p) IN ('abc', :q) ORDER BY t.id")
+                            .setParameter("p", prefix).setParameter("q", longer).getResultList();
+                    failures.add("NULLIF(CAST, :p) IN ('abc', :q) longer than a Derby literal: expected an error but was " + rows);
+                } catch (RuntimeException expected) {
+                    // the query fails: Derby rejects a string literal longer than 32,672 characters
+                }
+            }
+            // two CLOBs
+            check(failures, "CAST = CAST", List.of(3), () -> em.createQuery(
+                    "SELECT t.id FROM CastLob t, CastLob u WHERE u.id = 3"
+                    + " AND CAST(t.contents AS STRING) = CAST(u.contents AS STRING) ORDER BY t.id").getResultList());
+            check(failures, "CAST NOT IN (CAST, 'abc')", List.of(3, 5), () -> em.createQuery(
+                    "SELECT t.id FROM CastLob t, CastLob u WHERE u.id = 2"
+                    + " AND CAST(t.contents AS STRING) NOT IN (CAST(u.contents AS STRING), 'abc') ORDER BY t.id").getResultList());
         } finally {
             lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
         }
@@ -464,6 +532,37 @@ public class TestJPQLCastTypes {
     /** Db2 LUW, not Derby, whose platform extends the Db2 platform. */
     private static boolean isDb2(DatabasePlatform platform) {
         return platform instanceof DB2Platform && !(platform instanceof DerbyPlatform);
+    }
+
+    /**
+     * Jakarta Persistence allows a CAST of any scalar expression to STRING, so an enum field is cast
+     * by the value of its column: the ordinal of an {@code ORDINAL} enum, an {@code INTEGER}, gives
+     * its digits, and a {@code STRING} enum gives its name. Derby casts a number to a string with
+     * {@code CHAR}, so it must know that the column of the enum holds a number.
+     */
+    @Test
+    public void testStringTargetOfEnum() {
+        statusEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastStatus").execute();
+            em.persist(new CastStatus(1, CastStatus.Status.CLOSED));
+            em.persist(new CastStatus(2, CastStatus.Status.ARCHIVED));
+            em.persist(new CastStatus(3, CastStatus.Status.OPEN));
+            em.persist(new CastStatus(4, null));
+        });
+        List<String> failures = new ArrayList<>();
+        try (EntityManager em = statusEmf.createEntityManager()) {
+            check(failures, "CAST(ordinal AS STRING)", Arrays.asList("1", "2", "0", null), () -> em.createQuery(
+                    "SELECT CAST(t.status AS STRING) FROM CastStatus t ORDER BY t.id").getResultList());
+            check(failures, "CAST(name AS STRING)", Arrays.asList("CLOSED", "ARCHIVED", "OPEN", null), () -> em.createQuery(
+                    "SELECT CAST(t.statusName AS STRING) FROM CastStatus t ORDER BY t.id").getResultList());
+            check(failures, "CAST(ordinal AS STRING) = '2'", List.of(2), () -> em.createQuery(
+                    "SELECT t.id FROM CastStatus t WHERE CAST(t.status AS STRING) = '2'").getResultList());
+            check(failures, "CAST(ordinal AS INTEGER) + 1", Arrays.asList(2, 3, 1), () -> em.createQuery(
+                    "SELECT CAST(t.status AS INTEGER) + 1 FROM CastStatus t WHERE t.id < 4 ORDER BY t.id").getResultList());
+        } finally {
+            statusEmf.runInTransaction(em -> em.createStatement("delete from CastStatus").execute());
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
     }
 
     private static List<?> sorted(List<?> values) {

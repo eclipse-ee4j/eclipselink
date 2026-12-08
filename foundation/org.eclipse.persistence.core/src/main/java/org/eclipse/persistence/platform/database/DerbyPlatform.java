@@ -36,6 +36,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL =, <>, IN and NOT IN,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: compare the whole CLOB with LENGTH and LOCATE, so a value of any length is compared exactly,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1321,7 +1324,7 @@ public class DerbyPlatform extends DB2Platform {
      * INTERNAL:
      * Derby cannot compare a {@code CLOB}, so a {@code CLOB} field cast to
      * {@code STRING} in a comparison is still cast to {@code VARCHAR(32672)}. {@code =},
-     * {@code <>}, {@code IN} and {@code NOT IN} still compare the whole value, see
+     * {@code <>}, {@code IN} and {@code NOT IN} with values still compare the whole value, see
      * {@link #buildJPQLLobComparison(Expression, Expression, List, Expression, Expression, boolean)},
      * but {@code <}, {@code >}, {@code BETWEEN}, {@code ORDER BY}, {@code GROUP BY} and
      * {@code DISTINCT} only use the first 32,672 characters of a longer value. A {@code CLOB}
@@ -1335,24 +1338,50 @@ public class DerbyPlatform extends DB2Platform {
 
     /**
      * INTERNAL:
-     * A {@code CLOB} cast to {@code VARCHAR(32672)} only keeps its first 32,672 characters, and a
-     * {@code CLOB} longer than that is not equal to any value that type holds. So {@code =} and
-     * {@code IN} are only true for a shorter value, and {@code <>} and {@code NOT IN} are also
-     * true for a longer one. The comparison is still {@code null} where SQL compares a
-     * {@code null}, as the comparison of the whole values would be:
+     * Derby cannot compare a {@code CLOB} with {@code =}, and a {@code CLOB} cast to
+     * {@code VARCHAR(32672)} only keeps its first 32,672 characters, so the whole value is compared
+     * with functions that accept a {@code CLOB}: the value equals the field when both have the same
+     * length and the value starts at the first character of the field.
      * <ul>
-     * <li>{@code =} or {@code IN}: {@code <positive> AND (LENGTH(field) <= 32672 OR <negative>)}</li>
-     * <li>{@code <>} or {@code NOT IN}: {@code <negative> OR (LENGTH(field) > 32672 AND <positive>)}</li>
+     * <li>{@code =}: {@code LENGTH(field) = LENGTH(CAST(value AS CLOB)) AND LOCATE(CAST(value AS CLOB), field) = 1}</li>
+     * <li>{@code <>}: {@code NOT} of that</li>
+     * <li>{@code IN} and {@code NOT IN}: one {@code =} for each item, joined with {@code OR}, or one
+     * {@code <>} for each item, joined with {@code AND}</li>
      * </ul>
-     * where {@code <positive>} is {@code CAST(field AS VARCHAR(32672)) = value}, or {@code IN}
-     * the items, and {@code <negative>} its opposite.
+     * The value is cast to {@code CLOB} because Derby does not accept a parameter in
+     * {@code LENGTH}, and so that a value longer than 32,672 characters is not cut. A {@code null}
+     * on either side makes {@code LENGTH} and {@code LOCATE} {@code null}, so the comparison is
+     * {@code null} (unknown), as SQL compares a {@code null}. Unlike {@code =} of two
+     * {@code VARCHAR} values in Derby, trailing spaces are not ignored.
+     * <p>
+     * The items of a collection-valued parameter are only known when the query runs, so they are
+     * compared with the field cast to {@code VARCHAR(32672)}, and a longer field is treated as
+     * unequal to all of them:
+     * <ul>
+     * <li>{@code IN}: {@code <positive> AND (LENGTH(field) <= 32672 OR <negative>)}</li>
+     * <li>{@code NOT IN}: {@code <negative> OR (LENGTH(field) > 32672 AND <positive>)}</li>
+     * </ul>
+     * where {@code <positive>} is {@code CAST(field AS VARCHAR(32672)) IN} the items and
+     * {@code <negative>} its opposite. This is not exact for an item longer than 32,672 characters,
+     * or for {@code NOT IN} with a {@code null} item and an item equal to the first 32,672
+     * characters of a longer field.
      */
     @Override
     public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
                                              Expression positive, Expression negative, boolean not) {
-        if (not) {
-            return negative.or(lobField.length().greaterThan(32672).and(positive));
+        if (values.isEmpty()) {
+            if (not) {
+                return negative.or(lobField.length().greaterThan(32672).and(positive));
+            }
+            return positive.and(lobField.length().lessThanEqual(32672).or(negative));
         }
-        return positive.and(lobField.length().lessThanEqual(32672).or(negative));
+        Expression comparison = null;
+        for (Expression value : values) {
+            Expression clob = value.cast("CLOB");
+            Expression equal = lobField.length().equal(clob.length()).and(lobField.locate(clob).equal(1));
+            Expression item = not ? equal.not() : equal;
+            comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
+        }
+        return comparison;
     }
 }
