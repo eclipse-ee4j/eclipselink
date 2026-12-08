@@ -60,17 +60,17 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     @Override
     public Object buildClone(Object domainObject, Session session) throws DescriptorException {
-        return copyRecord((Record) domainObject, session, false);
+        return cloneRecord((Record) domainObject, session, false);
     }
 
     /**
-     * Copy a new record for {@code persist()}. Collection components become managed containers
+     * Clone a new record for {@code persist()}. Collection components become managed containers
      * (so {@code Collections.emptyList()} can be mutated), but element identity is preserved.
      * Cascade persist then registers the application instances. Without cascade, those instances
      * stay transient and flush fails instead of inserting a clone (Jakarta Persistence 3.2 §3.3.4).
      */
     public Object buildClonePreservingReferences(Object domainObject, Session session) throws DescriptorException {
-        return copyRecord((Record) domainObject, session, true);
+        return cloneRecord((Record) domainObject, session, true);
     }
 
     @Override
@@ -79,17 +79,17 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     }
 
     //There is limited functionality some complex nested objects shouldn't be cloned.
-    private <R extends Record> R copyRecord(R template, Session session, boolean preserveReferences) {
-        return copyRecord(template, session, preserveReferences, null);
+    private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences) {
+        return cloneRecord(template, session, preserveReferences, null);
     }
 
     /**
-     * @param nestedDescriptor when copying a nested embeddable record, the
+     * @param nestedDescriptor when cloning a nested embeddable record, the
      *        AggregateObjectMapping's initialized (cloned) reference descriptor.
      *        {@code session.getDescriptor(nestedClass)} is the uninitialized template
      *        and would skip mutable temporal cloning.
      */
-    private <R extends Record> R copyRecord(R template, Session session, boolean preserveReferences,
+    private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences,
             ClassDescriptor nestedDescriptor) {
         try {
             ArrayList<Class<?>> types = new ArrayList<>();
@@ -105,7 +105,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                     if (mapping != null && mapping.isAggregateObjectMapping()) {
                         childDescriptor = mapping.getReferenceDescriptor();
                     }
-                    value = copyRecord(nested, session, preserveReferences, childDescriptor);
+                    value = cloneRecord(nested, session, preserveReferences, childDescriptor);
                 } else if (mapping != null) {
                     value = preserveReferences
                             ? wrapCollection(value, mapping, session)
