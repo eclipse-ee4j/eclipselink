@@ -15,6 +15,8 @@ package org.eclipse.persistence.queries;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
+
 import org.junit.jupiter.api.Test;
 
 class ObjectLevelReadQueryConcreteSubclassCallsCacheTest {
@@ -22,6 +24,18 @@ class ObjectLevelReadQueryConcreteSubclassCallsCacheTest {
     @Test
     void shouldCacheConcreteSubclassCallsDefaultsToTrue() {
         ReadAllQuery query = new ReadAllQuery();
+
+        assertTrue(query.shouldCacheConcreteSubclassCalls());
+    }
+
+    @Test
+    void queryDeserializedWithoutTheSettingIsEnabled() throws Exception {
+        // Deserialization does not run field initializers, so a query serialized before the
+        // setting existed is left with the field's Java default
+        Field field = ObjectLevelReadQuery.class.getDeclaredField("shouldCacheConcreteSubclassCalls");
+        ReadAllQuery query = new ReadAllQuery();
+
+        field.set(query, null);
 
         assertTrue(query.shouldCacheConcreteSubclassCalls());
     }

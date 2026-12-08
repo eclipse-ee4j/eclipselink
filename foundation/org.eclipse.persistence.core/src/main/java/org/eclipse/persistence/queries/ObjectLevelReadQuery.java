@@ -209,13 +209,14 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * Allow the concrete subclasses call cache to be disabled for inheritance queries.
-     * Enabled (true) by default, matching the existing behavior. A cached call for a
-     * long-lived shared query (such as a named query) retains a reference to whichever
-     * unit of work first triggered its build, which can pin that unit of work in memory
-     * for as long as the query is cached; disabling the cache avoids this at the cost of
-     * rebuilding the call on every execution.
+     * A cached call for a long-lived shared query (such as a named query) retains a
+     * reference to whichever unit of work first triggered its build, which can pin that
+     * unit of work in memory for as long as the query is cached; disabling the cache
+     * avoids this at the cost of rebuilding the call on every execution.
+     * {@code null} when not set on this query, which means enabled. This also applies to
+     * queries serialized before this setting existed.
      */
-    protected boolean shouldCacheConcreteSubclassCalls = true;
+    protected Boolean shouldCacheConcreteSubclassCalls;
 
     /** Allow concrete subclasses queries to be prepared and cached for inheritance queries. */
     protected Map<Class<?>, DatabaseQuery> concreteSubclassQueries;
@@ -2199,6 +2200,19 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
+     * Apply the settings of this query to the clone of a descriptor query that is
+     * executed in its place.
+     */
+    @Override
+    protected void prepareCustomQuery(DatabaseQuery customQuery) {
+        super.prepareCustomQuery(customQuery);
+        if (this.shouldCacheConcreteSubclassCalls != null) {
+            ((ObjectLevelReadQuery) customQuery).shouldCacheConcreteSubclassCalls = this.shouldCacheConcreteSubclassCalls;
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Prepare the query from the prepared query.
      * This allows a dynamic query to prepare itself directly from a prepared query instance.
      * This is used in the EJBQL parse cache to allow preparsed queries to be used to prepare
@@ -3248,7 +3262,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      * @see #getConcreteSubclassCalls()
      */
     public boolean shouldCacheConcreteSubclassCalls() {
-        return shouldCacheConcreteSubclassCalls;
+        return shouldCacheConcreteSubclassCalls == null || shouldCacheConcreteSubclassCalls;
     }
 
     /**
