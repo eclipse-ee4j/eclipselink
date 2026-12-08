@@ -15,6 +15,8 @@
 //       - 1728: Original reproducer, https://github.com/thehpi/eclipselink-cache-evict-bug
 //     12/01/2026 - Jonathan S. Fisher
 //       - 1728: Cacheable child for the child eviction test
+//     12/08/2026 - Jonathan S. Fisher
+//       - 1728: Protected foreign key to a non-cacheable tag
 package org.eclipse.persistence.jpa.test.cache;
 
 import javax.persistence.Entity;
@@ -30,4 +32,7 @@ public class EvictionChild {
 
     @ManyToOne
     EvictionParent parent;
+
+    @ManyToOne
+    IsolatedTag tag;
 }
