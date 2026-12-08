@@ -51,6 +51,9 @@ import java.util.ArrayList;
  * and be invisible to change detection.
  */
 public class RecordCopyPolicy extends AbstractCopyPolicy {
+
+    private static final long serialVersionUID = -2974884101866255026L;
+
     public RecordCopyPolicy() {
         super();
     }
@@ -77,22 +80,36 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     //There is limited functionality some complex nested objects shouldn't be cloned.
     private <R extends Record> R copyRecord(R template, Session session, boolean preserveReferences) {
+        return copyRecord(template, session, preserveReferences, null);
+    }
+
+    /**
+     * @param nestedDescriptor when copying a nested embeddable record, the
+     *        AggregateObjectMapping's initialized (cloned) reference descriptor.
+     *        {@code session.getDescriptor(nestedClass)} is the uninitialized template
+     *        and would skip mutable temporal cloning.
+     */
+    private <R extends Record> R copyRecord(R template, Session session, boolean preserveReferences,
+            ClassDescriptor nestedDescriptor) {
         try {
             ArrayList<Class<?>> types = new ArrayList<>();
             ArrayList<Object> values = new ArrayList<>();
-            ClassDescriptor descriptor = descriptorFor(template, session);
+            ClassDescriptor descriptor = nestedDescriptor != null ? nestedDescriptor : descriptorFor(template, session);
             for (RecordComponent component : template.getClass().getRecordComponents()) {
                 types.add(component.getType());
                 Object value = component.getAccessor().invoke(template);
-                if (value instanceof Record) {
-                    value = copyRecord((Record) value, session, preserveReferences);
-                } else if (descriptor != null) {
-                    DatabaseMapping mapping = descriptor.getMappingForAttributeName(component.getName());
-                    if (mapping != null) {
-                        value = preserveReferences
-                                ? wrapCollection(value, mapping, session)
-                                : cloneMappedValue(value, mapping, session);
+                DatabaseMapping mapping = descriptor != null
+                        ? descriptor.getMappingForAttributeName(component.getName()) : null;
+                if (value instanceof Record nested) {
+                    ClassDescriptor childDescriptor = null;
+                    if (mapping != null && mapping.isAggregateObjectMapping()) {
+                        childDescriptor = mapping.getReferenceDescriptor();
                     }
+                    value = copyRecord(nested, session, preserveReferences, childDescriptor);
+                } else if (mapping != null) {
+                    value = preserveReferences
+                            ? wrapCollection(value, mapping, session)
+                            : cloneMappedValue(value, mapping, session);
                 }
                 values.add(value);
             }
@@ -141,9 +158,12 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             }
             ContainerPolicy containerPolicy = collectionMapping.getContainerPolicy();
             Object container = containerPolicy.containerInstance(containerPolicy.sizeFor(value));
+            // Mapped-key maps need key+value; entity keys use the managed working copy.
             for (Object iterator = containerPolicy.iteratorFor(value); containerPolicy.hasNext(iterator);) {
                 Object element = containerPolicy.next(iterator, unitOfWork);
-                containerPolicy.addInto(existingWorkingCopy(element, unitOfWork), container, unitOfWork);
+                Object key = containerPolicy.keyFromIterator(iterator);
+                containerPolicy.addInto(existingWorkingCopy(key, unitOfWork),
+                        existingWorkingCopy(element, unitOfWork), container, unitOfWork);
             }
             return container;
         }
@@ -195,9 +215,17 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     }
 
     private Object copyCollectionContainer(Object value, CollectionMapping mapping, AbstractSession session) {
+        ContainerPolicy containerPolicy = mapping.getContainerPolicy();
         if (value == null) {
-            return mapping.getContainerPolicy().containerInstance();
+            return containerPolicy.containerInstance();
         }
-        return mapping.buildContainerClone(value, session);
+        // Keep map keys; buildContainerClone drops them for MappedKeyMapContainerPolicy.
+        Object container = containerPolicy.containerInstance(containerPolicy.sizeFor(value));
+        for (Object iterator = containerPolicy.iteratorFor(value); containerPolicy.hasNext(iterator);) {
+            Object element = containerPolicy.next(iterator, session);
+            Object key = containerPolicy.keyFromIterator(iterator);
+            containerPolicy.addInto(key, element, container, session);
+        }
+        return container;
     }
 }

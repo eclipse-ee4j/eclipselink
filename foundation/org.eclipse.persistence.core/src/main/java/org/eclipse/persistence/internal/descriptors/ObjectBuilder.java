@@ -146,6 +146,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * @since TOPLink/Java 1.0
  */
 public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSession, DatabaseField, DatabaseMapping> implements Cloneable, Serializable {
+
+    private static final long serialVersionUID = -1015680718847155509L;
+
     protected ClassDescriptor descriptor;
     /** Mappings keyed by attribute name. */
     protected Map<String, DatabaseMapping> mappingsByAttribute;
