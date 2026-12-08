@@ -929,13 +929,19 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     /**
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
-     * The aggregate is not an entity, so the parent's relationship walk must enter it;
-     * otherwise a transient target of a record {@code @OneToMany} without cascade persist
-     * is never reported and flush succeeds.
+     * <p>
+     * Only record embeddables are entered here. Classic (mutable) aggregates historically
+     * used {@link DatabaseMapping}'s no-op for this overload; walking them discovers
+     * targets of {@code orphanRemoval} / private-owned collections that lack
+     * {@code cascade=PERSIST} and breaks {@code testORInEmbeddedEntityWithToMany}.
+     * Records still need the walk so a transient child of a record {@code @OneToMany}
+     * without cascade persist is reported on flush.
      */
     @Override
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
-        cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        if (this.getReferenceClass() != null && this.getReferenceClass().isRecord()) {
+            cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        }
     }
 
     /**
