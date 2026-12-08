@@ -57,6 +57,7 @@ import javax.persistence.TypedQuery;
 
 import junit.framework.*;
 
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Session;
@@ -161,6 +162,7 @@ public class AdvancedMultiTenantJunitTest extends JUnitTestCase {
         suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantAQueries"));
         suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantB"));
         suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantBQueries"));
+        suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantExpressionQueryCacheIsolation"));
         suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantC"));
         suite.addTest(new AdvancedMultiTenantJunitTest("testTablePerTenantCQueries"));
 
@@ -428,6 +430,43 @@ public class AdvancedMultiTenantJunitTest extends JUnitTestCase {
             throw e;
         } finally {
             if (isTransactionActive(em)){
+                rollbackTransaction(em);
+            }
+
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * Each tenant uses a clone of the descriptor. The clones must not share the expression query cache,
+     * otherwise tenant B reuses the SQL prepared for tenant A's table and reads tenant A's rows.
+     */
+    public void testTablePerTenantExpressionQueryCacheIsolation() {
+        List<String> tenantANames = readCandidateNamesWithExpressionQuery("A");
+        List<String> tenantBNames = readCandidateNamesWithExpressionQuery("B");
+
+        assertTrue("Tenant A did not read its candidate: " + tenantANames, tenantANames.contains("CA"));
+        assertFalse("Tenant A read tenant B's candidate: " + tenantANames, tenantANames.contains("CB"));
+        assertTrue("Tenant B did not read its candidate: " + tenantBNames, tenantBNames.contains("CB"));
+        assertFalse("Tenant B read tenant A's candidate: " + tenantBNames, tenantBNames.contains("CA"));
+    }
+
+    private List<String> readCandidateNamesWithExpressionQuery(String tenant) {
+        EntityManager em = createTableTenantEntityManager();
+        try {
+            beginTransaction(em);
+            em.setProperty(EntityManagerProperties.MULTITENANT_PROPERTY_DEFAULT, tenant);
+
+            List<Candidate> candidates = ((JpaEntityManager) em).createQuery(new ReadAllQuery(Candidate.class)).getResultList();
+            List<String> names = new ArrayList<String>();
+            for (Candidate candidate : candidates) {
+                names.add(candidate.getName());
+            }
+
+            commitTransaction(em);
+            return names;
+        } finally {
+            if (isTransactionActive(em)) {
                 rollbackTransaction(em);
             }
 

@@ -12,6 +12,12 @@
 
 package org.eclipse.persistence.testing.tests.junit.descriptors;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+
 import java.util.Vector;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -21,6 +27,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.persistence.descriptors.DescriptorQueryManager;
+import org.eclipse.persistence.internal.helper.ConcurrentFixedCache;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.junit.Test;
@@ -28,6 +35,29 @@ import org.junit.Test;
 public class DescriptorQueryManagerTest {
 
     private static final int MAX_ATTEMPTS = 100000;
+
+    @Test
+    public void cloneGetsIndependentEmptyCachesWithConfiguredSizes() {
+        TestDescriptorQueryManager original = new TestDescriptorQueryManager();
+        original.setExpressionQueryCacheMaxSize(7);
+        original.setUpdateCallCacheSize(3);
+        ReadAllQuery query = new ReadAllQuery();
+        original.putCachedExpressionQuery(query);
+        Vector<DatabaseField> updateFields = new Vector<>();
+        updateFields.add(new DatabaseField("id"));
+        original.putCachedUpdateCalls(updateFields, new Vector());
+
+        TestDescriptorQueryManager clone = (TestDescriptorQueryManager) original.clone();
+
+        assertNotSame(original.expressionQueryCache(), clone.expressionQueryCache());
+        assertNotSame(original.updateCallCache(), clone.updateCallCache());
+        assertEquals(7, clone.getExpressionQueryCacheMaxSize());
+        assertEquals(3, clone.getUpdateCallCacheSize());
+        assertNull(clone.getCachedExpressionQuery(query));
+        assertNull(clone.getCachedUpdateCalls(updateFields));
+        assertSame(query, original.getCachedExpressionQuery(query));
+        assertNotNull(original.getCachedUpdateCalls(updateFields));
+    }
 
     @Test
     public void concurrentWritesToExpressionQueryCacheDoNotThrowNullPointerException() throws Exception {
@@ -99,6 +129,14 @@ public class DescriptorQueryManagerTest {
 
         private void dropUpdateCallCache() {
             this.cachedUpdateCalls = null;
+        }
+
+        private ConcurrentFixedCache expressionQueryCache() {
+            return this.cachedExpressionQueries;
+        }
+
+        private ConcurrentFixedCache updateCallCache() {
+            return this.cachedUpdateCalls;
         }
     }
 }

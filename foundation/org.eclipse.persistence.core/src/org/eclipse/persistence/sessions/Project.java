@@ -83,6 +83,8 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * @see DatabaseLogin
  */
 public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession> implements Serializable, Cloneable {
+    private static final long serialVersionUID = -8755832338662929398L;
+
     protected String name;
     protected Login datasourceLogin;
     protected Map<Class, ClassDescriptor> descriptors;

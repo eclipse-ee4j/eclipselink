@@ -97,6 +97,8 @@ import org.eclipse.persistence.queries.WriteObjectQuery;
  * @see ClassDescriptor
  */
 public class DescriptorQueryManager implements Cloneable, Serializable {
+    private static final long serialVersionUID = 1174149219779593160L;
+
     protected InsertObjectQuery insertQuery;
     protected UpdateObjectQuery updateQuery;
     protected ReadObjectQuery readObjectQuery;
@@ -281,6 +283,10 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
         } catch (Exception exception) {
             throw new AssertionError(exception);
         }
+        // Each clone needs its own caches. A shared cache would let one clone (e.g. a
+        // table per tenant descriptor) reuse SQL that was prepared for another clone's tables.
+        manager.cachedUpdateCalls = new ConcurrentFixedCache(getUpdateCallCacheSize());
+        manager.cachedExpressionQueries = new ConcurrentFixedCache(getExpressionQueryCacheMaxSize());
 
         // Bug 3037701 - clone the queries
         manager.setQueries(new LinkedHashMap(getQueries().size()));//bug5677655
