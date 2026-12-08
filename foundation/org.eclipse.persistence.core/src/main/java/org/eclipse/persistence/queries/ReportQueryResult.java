@@ -45,6 +45,7 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedInvokeConstructor;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
@@ -274,18 +275,24 @@ public class ReportQueryResult implements Serializable, Map {
                     BatchFetchPolicy batchFetchPolicy = query.getBatchFetchPolicy();
                     if (batchFetchPolicy != null && batchFetchPolicy.isIN()) {
 
-                        List<AbstractRecord> subRows = new ArrayList<>(toManyData.size());
-                        for (AbstractRecord parentRow : (Vector<AbstractRecord>) toManyData) {
-                            Vector<DatabaseField> trimedParentFields = new NonSynchronizedSubVector<>(parentRow.getFields(), itemIndex, subRowEnd);
-                            Vector trimedParentValues = new NonSynchronizedSubVector<>(parentRow.getValues(), itemIndex, subRowEnd);
-                            subRows.add(new DatabaseRecord(trimedParentFields, trimedParentValues));
+                        // PERF: Only build the sub-rows if unset, must only occur once per item, not per row (n vs n^2).
+                        ReportItemRows subRows = batchFetchPolicy.getReportItemRows(item);
+                        if (subRows == null || subRows.getParentRows() != toManyData) {
+                            subRows = new ReportItemRows((Vector<AbstractRecord>) toManyData, itemIndex, subRowEnd);
+                            batchFetchPolicy.setReportItemRows(item, subRows);
+                            for (DatabaseMapping subMapping : descriptor.getMappings()) {
+                                if (query.getContainerPolicy().isCursorPolicy()) {
+                                    // A cursor builds each result with only its own row.
+                                    batchFetchPolicy.setDataResults(subMapping, subRows.getRows());
+                                } else {
+                                    // A mapping can be shared with another item, and a lazy one is fetched after all items are built.
+                                    // So the sub-rows are added to the rows of the mapping and do not replace those of another item.
+                                    batchFetchPolicy.addDataResults(subMapping, subRows.getRows());
+                                }
+                            }
                         }
 
-                        for (DatabaseMapping subMapping : descriptor.getMappings()) {
-                            batchFetchPolicy.setDataResults(subMapping, subRows);
-                        }
-
-                        subRow = subRows.get(toManyData.indexOf(row));
+                        subRow = subRows.getRow(row);
                     } else {
                         Vector<DatabaseField> trimedFields = new NonSynchronizedSubVector<>(row.getFields(), itemIndex, subRowEnd);
                         Vector trimedValues = new NonSynchronizedSubVector(row.getValues(), itemIndex, subRowEnd);
