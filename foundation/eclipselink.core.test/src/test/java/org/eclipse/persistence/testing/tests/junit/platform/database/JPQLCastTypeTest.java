@@ -32,6 +32,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: Derby compares the whole CLOB with LENGTH and LOCATE, two CLOBs and a compared NULLIF, ordinal enum,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: Oracle binds a string longer than 32,767 bytes compared with DBMS_LOB.COMPARE as a CLOB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
@@ -50,6 +53,10 @@ import java.util.function.BinaryOperator;
 import java.util.function.Supplier;
 
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.internal.databaseaccess.ClobBindCallCustomParameter;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
+import org.eclipse.persistence.internal.expressions.ParameterExpression;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
@@ -223,6 +230,102 @@ public class JPQLCastTypeTest {
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.code AS STRING) = 'abc'",
                     "SELECT ID FROM ITEM WHERE (CODE = 'abc')");
         }
+    }
+
+    /**
+     * Oracle rejects a string longer than 32,767 bytes bound in SQL (ORA-01460), so a parameter
+     * compared with {@code DBMS_LOB.COMPARE} binds a longer string, counted in UTF-8 bytes, as a
+     * {@code CLOB}; a shorter one, and a {@code null}, as before. Other parameters, and the
+     * parameters of other databases, are not changed.
+     */
+    @Test
+    public void testOracleBindsLongStringComparedWithLobAsClob() {
+        String[] compared = {
+                "CAST(i.text AS STRING) = :p",
+                ":p = CAST(i.text AS STRING)",
+                "CAST(i.text AS STRING) <> :p",
+                "CAST(i.text AS STRING) IN ('a', :p)",
+                "CAST(i.text AS STRING) NOT IN (:p, 'a')",
+                "NULLIF(CAST(i.text AS STRING), :p) IS NULL",
+                "NULLIF(CAST(i.text AS STRING), 'a') = :p"};
+        for (String where : compared) {
+            List<Bound> parameters = parameters(OraclePlatform::new, where);
+            Assert.assertFalse(where, parameters.isEmpty());
+            for (Bound bound : parameters) {
+                ParameterExpression parameter = bound.parameter();
+                Assert.assertTrue(where, parameter.getType() instanceof ParameterExpression.ClobComparedType);
+                // up to 32,767 UTF-8 bytes: the string itself; longer: a CLOB
+                Assert.assertEquals(where, "a".repeat(32767), value(bound, "a".repeat(32767)));
+                assertClob(where, bound, "a".repeat(32768));
+                assertClob(where, bound, "b" + "x".repeat(39995) + "%end");
+                Assert.assertEquals(where, "\u4e2d".repeat(10922), value(bound, "\u4e2d".repeat(10922)));
+                assertClob(where, bound, "\u4e2d".repeat(10923));
+                Assert.assertEquals(where, "\u00e9".repeat(16383), value(bound, "\u00e9".repeat(16383)));
+                assertClob(where, bound, "\u00e9".repeat(16384));
+                Assert.assertEquals(where, "\ud83d\ude00".repeat(8191), value(bound, "\ud83d\ude00".repeat(8191)));
+                assertClob(where, bound, "\ud83d\ude00".repeat(8192));
+                Assert.assertNull(where, value(bound, null));
+                // a null is typed as it would be without the CLOB binding
+                ParameterExpression plain = (ParameterExpression) parameter.shallowClone();
+                plain.setType(((ParameterExpression.ClobComparedType) parameter.getType()).type());
+                DatabaseField nullField = parameter.getNullValueField(new DatabaseRecord());
+                DatabaseField plainNullField = plain.getNullValueField(new DatabaseRecord());
+                Assert.assertEquals(where, plainNullField.getType(), nullField.getType());
+                Assert.assertEquals(where, plainNullField.getSqlType(), nullField.getSqlType());
+            }
+        }
+        // not compared with DBMS_LOB.COMPARE, or not on Oracle: unchanged
+        String longString = "a".repeat(40000);
+        for (String where : new String[] {"CAST(i.text AS STRING) > :p", "CAST(i.text AS STRING) LIKE :p",
+                "CAST(i.text AS STRING) IN :p", "i.code = :p", "CAST(i.code AS STRING) = :p"}) {
+            for (Bound bound : parameters(OraclePlatform::new, where)) {
+                Assert.assertFalse(where, bound.parameter().getType() instanceof ParameterExpression.ClobComparedType);
+                Assert.assertSame(where, longString, value(bound, longString));
+            }
+        }
+        for (Supplier<DatabasePlatform> platform : List.<Supplier<DatabasePlatform>>of(DerbyPlatform::new, DB2Platform::new,
+                H2Platform::new, HSQLPlatform::new, MySQLPlatform::new, PostgreSQLPlatform::new, SQLServerPlatform::new)) {
+            for (String where : compared) {
+                for (Bound bound : parameters(platform, where)) {
+                    Assert.assertFalse(where, bound.parameter().getType() instanceof ParameterExpression.ClobComparedType);
+                    Assert.assertSame(where, longString, value(bound, longString));
+                }
+            }
+        }
+    }
+
+    private static void assertClob(String where, Bound bound, String string) {
+        Object value = value(bound, string);
+        Assert.assertTrue(where + ": " + string.length(), value instanceof ClobBindCallCustomParameter);
+        Assert.assertEquals(where, string, value.toString());
+    }
+
+    /** A parameter of a query and the session of the query. */
+    private record Bound(ParameterExpression parameter, DatabaseSessionImpl session) {
+    }
+
+    /** The value bound for the parameter. */
+    private static Object value(Bound bound, Object value) {
+        DatabaseRecord row = new DatabaseRecord();
+        row.put(bound.parameter().getField(), value);
+        return bound.parameter().getValue(row, null, bound.session());
+    }
+
+    /** The parameters of the query, as its call binds them. */
+    private static List<Bound> parameters(Supplier<? extends DatabasePlatform> platform, String where) {
+        DatabaseSessionImpl session = session(platform.get());
+        session.getPlatform().setShouldBindAllParameters(true);
+        DatabaseQuery query = new HermesParser().buildQuery("SELECT i.id FROM Item i WHERE " + where, session);
+        DatabaseRecord row = new DatabaseRecord();
+        row.put("p", "a");
+        query.prepareCall(session, row);
+        List<Bound> parameters = new java.util.ArrayList<>();
+        for (Object parameter : ((DatasourceCall) query.getCall()).getParameters()) {
+            if (parameter instanceof ParameterExpression expression) {
+                parameters.add(new Bound(expression, session));
+            }
+        }
+        return parameters;
     }
 
     /**

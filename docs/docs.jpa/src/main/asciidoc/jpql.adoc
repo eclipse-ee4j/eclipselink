@@ -186,8 +186,13 @@ query with `ORA-22835`, including a `DISTINCT` or `GROUP BY` select
 item.
 
 On Oracle, a string bound as a query parameter can be at most 32,767
-bytes long, with or without a `CAST`: a longer one fails the query with
-`ORA-01460`.
+bytes long: a longer one fails the query with `ORA-01460`. A parameter
+compared with `DBMS_LOB.COMPARE` (`=`, `<>`, `IN`, `NOT IN` and
+`NULLIF` above) is therefore bound as a `CLOB` when its value is longer
+than 32,767 bytes in UTF-8, so it is compared whole; a shorter value is
+bound as a string. The limit counts bytes, not characters: a value of
+11,000 Chinese characters is 33,000 bytes. Elsewhere, including `LIKE`,
+a longer string still fails with `ORA-01460`, with or without a `CAST`.
 
 Derby receives the parameters of a query that has a `CASE`,
 including a compared `NULLIF` of a `CLOB` cast to `STRING`, as SQL

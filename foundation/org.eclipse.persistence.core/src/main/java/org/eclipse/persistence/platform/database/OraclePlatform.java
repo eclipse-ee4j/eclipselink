@@ -50,6 +50,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: document DBMS_LOB.COMPARE of two CLOBs and the ORA-01460 limit on a bound string,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: bind a string compared with DBMS_LOB.COMPARE as a CLOB when it is longer than 32,767 bytes,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -62,6 +65,7 @@ import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.ExtractOperator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.RelationExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -1627,7 +1631,8 @@ public class OraclePlatform extends DatabasePlatform {
      * such comparison for each item, joined with {@code OR} and {@code AND}.
      * {@code DBMS_LOB.COMPARE} returns {@code null} when either side is {@code null}, and compares
      * two {@code CLOB} values too. Oracle rejects a string longer than 32,767 bytes bound as a
-     * parameter (ORA-01460), with or without the comparison.
+     * string (ORA-01460), so a parameter compared here is bound as a {@code CLOB} when its value
+     * is longer than 32,767 bytes in UTF-8; a shorter value is bound as a string.
      * The items of a collection-valued parameter are only known when the query runs, so they are
      * compared with the field cast to {@code STRING}.
      */
@@ -1639,10 +1644,26 @@ public class OraclePlatform extends DatabasePlatform {
         }
         Expression comparison = null;
         for (Expression value : values) {
-            Expression compare = lobField.getFunction("DBMS_LOB.COMPARE", value);
+            Expression compare = lobField.getFunction("DBMS_LOB.COMPARE", clobComparedParameter(value));
             Expression item = not ? compare.notEqual(0) : compare.equal(0);
             comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
         }
         return comparison;
     }
+
+    /**
+     * A copy of a parameter that binds a string longer than Oracle binds in SQL as a {@code CLOB};
+     * any other value unchanged. The copy is used only in {@code DBMS_LOB.COMPARE}.
+     */
+    private static Expression clobComparedParameter(Expression value) {
+        if (value instanceof ParameterExpression parameter && !(parameter.getType() instanceof ParameterExpression.ClobComparedType)) {
+            ParameterExpression clob = (ParameterExpression) parameter.shallowClone();
+            clob.setType(new ParameterExpression.ClobComparedType(parameter.getType(), MAX_BOUND_STRING_BYTES));
+            return clob;
+        }
+        return value;
+    }
+
+    /** The longest string, in bytes, that Oracle binds in a SQL statement. */
+    private static final int MAX_BOUND_STRING_BYTES = 32767;
 }

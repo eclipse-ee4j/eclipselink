@@ -33,6 +33,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: bind the whole stored value, NOT IN with a null item, a compared NULLIF, two CLOBs, an ordinal enum,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: bind a value longer than 32,767 bytes, ASCII and multi-byte, also on Oracle,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -347,9 +350,6 @@ public class TestJPQLCastTypes {
      * value finds it, {@code NOT IN} with a {@code null} item is never true, a compared
      * {@code NULLIF} compares the whole value, and so do two CLOBs.
      * <p>
-     * Oracle rejects a bound string longer than 32,767 bytes (ORA-01460), with or without the
-     * {@code CAST}, so the 33,000-character value is not bound there.
-     * <p>
      * Db2 compares a {@code CLOB} without a {@code CAST}, but not one longer than 32,672 characters
      * (SQLCODE -433), with or without the {@code CAST}, so this test does not run there. On Oracle
      * the items of a collection-valued parameter are only known when the query runs, so
@@ -412,17 +412,15 @@ public class TestJPQLCastTypes {
                     select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", longer).getResultList());
             check(failures, "IN (:p, 'abc') (whole value)", List.of(1, 3), () -> em.createQuery(
                     select + "CAST(t.contents AS STRING) IN (:p, 'abc') ORDER BY t.id").setParameter("p", longer).getResultList());
-            if (!oracle) {
-                check(failures, "= :p (33,000 characters)", List.of(5), () -> em.createQuery(
-                        select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", longest).getResultList());
-                check(failures, ":p = CAST (33,000 characters)", List.of(5), () -> em.createQuery(
-                        select + ":p = CAST(t.contents AS STRING) ORDER BY t.id").setParameter("p", longest).getResultList());
-                check(failures, "<> :p (33,000 characters)", List.of(1, 2, 3), () -> em.createQuery(
-                        select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", longest).getResultList());
-                check(failures, "NOT IN (:p, 'abc') (33,000 characters)", List.of(2, 3), () -> em.createQuery(
-                        select + "CAST(t.contents AS STRING) NOT IN (:p, 'abc') ORDER BY t.id")
-                        .setParameter("p", longest).getResultList());
-            }
+            check(failures, "= :p (33,000 characters)", List.of(5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", longest).getResultList());
+            check(failures, ":p = CAST (33,000 characters)", List.of(5), () -> em.createQuery(
+                    select + ":p = CAST(t.contents AS STRING) ORDER BY t.id").setParameter("p", longest).getResultList());
+            check(failures, "<> :p (33,000 characters)", List.of(1, 2, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", longest).getResultList());
+            check(failures, "NOT IN (:p, 'abc') (33,000 characters)", List.of(2, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN (:p, 'abc') ORDER BY t.id")
+                    .setParameter("p", longest).getResultList());
             // a null item: NOT IN is never true, IN only for an equal item
             check(failures, "IN (:p, :missing)", List.of(2), () -> em.createQuery(
                     select + "CAST(t.contents AS STRING) IN (:p, :missing) ORDER BY t.id")
@@ -461,6 +459,87 @@ public class TestJPQLCastTypes {
             check(failures, "CAST NOT IN (CAST, 'abc')", List.of(3, 5), () -> em.createQuery(
                     "SELECT t.id FROM CastLob t, CastLob u WHERE u.id = 2"
                     + " AND CAST(t.contents AS STRING) NOT IN (CAST(u.contents AS STRING), 'abc') ORDER BY t.id").getResultList());
+        } finally {
+            lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /**
+     * A string longer than 32,767 bytes bound as a parameter, compared with a CLOB cast to STRING:
+     * Oracle binds it as a CLOB, as it rejects a longer string (ORA-01460), counted in bytes, so a
+     * multi-byte value fails below 32,767 characters (a Chinese one on Oracle only, as a SQL Server
+     * {@code TEXT} column keeps only the characters of its code page). Short and long values are bound in one
+     * query, and in one statement one after the other. Db2 cannot compare a CLOB this long.
+     */
+    @Test
+    public void testStringTargetComparesLongBoundValue() {
+        DatabasePlatform platform = JpaHelper.getDatabaseSession(lobEmf).getPlatform();
+        Assume.assumeFalse("Db2 cannot compare a CLOB longer than 32672 characters", isDb2(platform));
+        boolean derby = platform instanceof DerbyPlatform;
+        boolean oracle = platform instanceof OraclePlatform;
+        String ascii = "b" + "x".repeat(39995) + "%end";
+        // two UTF-8 bytes a character, in the character set of each database (SQL Server TEXT included)
+        String accented = "\u00e9".repeat(16500);
+        String accentedShorter = "\u00e9".repeat(16383);
+        // three UTF-8 bytes a character, Oracle only
+        String chinese = "\u4e2d".repeat(11000);
+        lobEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastLob").execute();
+            em.persist(new CastLob(1, "abc"));
+            em.persist(new CastLob(2, ascii));
+            em.persist(new CastLob(3, accented));
+            em.persist(new CastLob(4, null));
+            em.persist(new CastLob(5, accentedShorter));
+            if (oracle) {
+                em.persist(new CastLob(6, chinese));
+            }
+        });
+        lobEmf.getCache().evictAll();
+        List<String> failures = new ArrayList<>();
+        try (EntityManager em = lobEmf.createEntityManager()) {
+            String select = "SELECT t.id FROM CastLob t WHERE ";
+            check(failures, "= :p (40,000 ASCII characters)", List.of(2), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", ascii).getResultList());
+            check(failures, "= :p (16,500 characters, 33,000 bytes)", List.of(3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", accented).getResultList());
+            check(failures, "= :p (16,383 characters, 32,766 bytes)", List.of(5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", accentedShorter).getResultList());
+            if (oracle) {
+                check(failures, "= :p (11,000 characters, 33,000 bytes)", List.of(6), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", chinese).getResultList());
+            }
+            check(failures, ":p = CAST (40,000)", List.of(2), () -> em.createQuery(
+                    select + ":p = CAST(t.contents AS STRING) ORDER BY t.id").setParameter("p", ascii).getResultList());
+            check(failures, "<> :p (33,000 bytes)", oracle ? List.of(1, 2, 5, 6) : List.of(1, 2, 5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", accented).getResultList());
+            check(failures, "IN ('abc', :p, :q) (two long)", List.of(1, 2, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) IN ('abc', :p, :q) ORDER BY t.id")
+                    .setParameter("p", ascii).setParameter("q", accented).getResultList());
+            check(failures, "IN (:s, :p) (short and long)", List.of(1, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) IN (:s, :p) ORDER BY t.id")
+                    .setParameter("s", "abc").setParameter("p", accented).getResultList());
+            check(failures, "NOT IN (:p, :q)", oracle ? List.of(1, 3, 6) : List.of(1, 3), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN (:p, :q) ORDER BY t.id")
+                    .setParameter("p", ascii).setParameter("q", accentedShorter).getResultList());
+            check(failures, "NOT IN (:p, :missing)", List.of(), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN (:p, :missing) ORDER BY t.id")
+                    .setParameter("p", ascii).setParameter("missing", null).getResultList());
+            check(failures, "NULLIF(CAST, 'abc') = :p", List.of(3), () -> em.createQuery(
+                    select + "NULLIF(CAST(t.contents AS STRING), 'abc') = :p ORDER BY t.id")
+                    .setParameter("p", accented).getResultList());
+            if (!derby) {
+                // Derby receives the parameters of a query with a CASE as literals, at most 32,672 characters
+                check(failures, "NULLIF(CAST, :p) IS NULL", List.of(2, 4), () -> em.createQuery(
+                        select + "NULLIF(CAST(t.contents AS STRING), :p) IS NULL ORDER BY t.id")
+                        .setParameter("p", ascii).getResultList());
+            }
+            // one statement, bound with a short, a long, and a short value again
+            for (String value : List.of("abc", ascii, "abc", accented, accentedShorter)) {
+                List<Integer> expected = List.of(value.equals("abc") ? 1 : value.equals(ascii) ? 2 : value.equals(accented) ? 3 : 5);
+                check(failures, "= :p, statement reused (" + value.length() + ")", expected, () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", value).getResultList());
+            }
         } finally {
             lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
         }
