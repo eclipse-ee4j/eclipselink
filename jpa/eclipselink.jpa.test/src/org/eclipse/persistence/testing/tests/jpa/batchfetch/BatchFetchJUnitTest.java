@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -47,6 +47,7 @@ public class BatchFetchJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchJUnitTest("testSelectRoot"));
         suite.addTest(new BatchFetchJUnitTest("testSelectNonRoot"));
         suite.addTest(new BatchFetchJUnitTest("testSelectNonRootWithOffsetAndLimit"));
+        suite.addTest(BatchFetchCacheJUnitTest.suite());
         return suite;
     }
 
@@ -55,7 +56,7 @@ public class BatchFetchJUnitTest extends JUnitTestCase {
      */
     public void testSetup() {
         new BatchFetchTableCreator().replaceTables(JUnitTestCase.getServerSession(
-                "batchfetch"));
+                getPersistenceUnitName()));
         EntityManager em = createEntityManager();
         createRecords(em);
     }
