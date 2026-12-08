@@ -20,6 +20,8 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
@@ -36,6 +38,8 @@ import java.util.Map;
  * @author James Sutherland
  */
 public class BatchFetchPolicy implements Serializable, Cloneable {
+    private static final long serialVersionUID = 3560266156909095104L;
+
     /** Define the type of batch fetching to use. */
     protected BatchFetchType type;
     /** Define the batch size for IN style batch fetching. */
@@ -52,6 +56,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     protected transient Map<Object, List<AbstractRecord>> dataResults;
     /** Complete rows in each mapping's layout, independent of batch consumption. */
     private transient Map<DatabaseMapping, List<AbstractRecord>> mappingDataResults;
+    /** PERF: Stores the rows of a report query limited to the fields of a report item, to build them once per item. */
+    protected transient Map<ReportItem, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
 
@@ -312,6 +318,30 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
 
     /**
      * INTERNAL:
+     * Return the rows of the report query limited to the fields of the report item, null if not built yet.
+     * This is used for IN batching in report queries.
+     */
+    public ReportItemRows getReportItemRows(ReportItem item) {
+        if (this.reportItemRows == null) {
+            return null;
+        }
+        return this.reportItemRows.get(item);
+    }
+
+    /**
+     * INTERNAL:
+     * Set the rows of the report query limited to the fields of the report item.
+     * This is used for IN batching in report queries.
+     */
+    public void setReportItemRows(ReportItem item, ReportItemRows rows) {
+        if (this.reportItemRows == null) {
+            this.reportItemRows = new HashMap<>();
+        }
+        this.reportItemRows.put(item, rows);
+    }
+
+    /**
+     * INTERNAL:
      * Set the rows to the set of data results for each mapping.
      * This is used for IN batching in batches.
      */
@@ -319,6 +349,7 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
         this.dataResults = new HashMap<>();
         this.dataResults.put(this, rows);
         this.mappingDataResults = null;
+        this.reportItemRows = null;
     }
 
     /**
@@ -347,6 +378,7 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     public void setDataResults(Map<Object, List<AbstractRecord>> dataResults) {
         this.dataResults = dataResults;
         this.mappingDataResults = null;
+        this.reportItemRows = null;
     }
 
     /**
