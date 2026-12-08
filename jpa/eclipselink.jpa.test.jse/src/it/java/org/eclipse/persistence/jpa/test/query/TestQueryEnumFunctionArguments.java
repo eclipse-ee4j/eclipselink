@@ -212,7 +212,7 @@ public class TestQueryEnumFunctionArguments {
         int rows = executeUpdate("UPDATE EnumFunctionEntity e SET e.ordinalStatus = CASE WHEN e.id = 1 THEN "
                 + STATUS + "DONE ELSE " + STATUS + "PENDING END", null);
         Assert.assertEquals(3, rows);
-        assertColumn("STATUS_ORD", 1, 0, 0);
+        assertOrdinals(1, 0, 0);
     }
 
     @Test
@@ -249,6 +249,46 @@ public class TestQueryEnumFunctionArguments {
     public void testSelectNullIfIntegerComparedWithIntegerLiteral() {
         List<Integer> ids = selectIds("SELECT e FROM EnumFunctionEntity e WHERE NULLIF(e.id, 1) IS NULL", null);
         Assert.assertEquals(Collections.singletonList(1), ids);
+    }
+
+    @Test
+    public void testUpdateWhereNullIfIntegerWithDecimalParameter() {
+        // The review's wrong-row update: converting the Double through the integer mapping binds
+        // 1, so NULLIF(id, 1) IS NULL matches row 1 and the update silently clears its status.
+        // Bound unchanged the database promotes the number, 1 is not 1.5, and no row matches;
+        // Derby coerces the decimal and matches row 1 with and without this change.
+        int rows = executeUpdate("UPDATE EnumFunctionEntity e SET e.status = NULL WHERE NULLIF(e.id, :status) IS NULL", 1.5);
+        if (isDerby()) {
+            Assert.assertEquals(1, rows);
+            assertStatusColumn(null, "PENDING", "DONE");
+        } else {
+            Assert.assertEquals(0, rows);
+            assertStatusColumn("PENDING", "PENDING", "DONE");
+        }
+    }
+
+    @Test
+    public void testUpdateWhereNullIfIntegerWithIntegerParameter() {
+        // Control: a parameter of the mapped class still matches row 2 and clears its status.
+        int rows = executeUpdate("UPDATE EnumFunctionEntity e SET e.status = NULL WHERE NULLIF(e.id, :status) IS NULL", 2);
+        Assert.assertEquals(1, rows);
+        assertStatusColumn("PENDING", null, "DONE");
+    }
+
+    @Test
+    public void testSelectComparedWithSearchedCaseDecimalLiterals() {
+        // The decimals are arguments of the CASE: converted through the integer attribute they
+        // are truncated to the ids 1 and 2 (the review's regression); bound unchanged, as on
+        // master, no row matches on any tested database.
+        Assert.assertEquals(Collections.emptyList(), selectIds("SELECT e FROM EnumFunctionEntity e WHERE e.id = CASE WHEN e.id = 1 THEN 1.5 ELSE 2.5 END", null));
+    }
+
+    @Test
+    public void testSelectComparedWithCoalesceOfLengthAndInteger() {
+        // The integer attribute the COALESCE is compared with must not convert the string
+        // argument of LENGTH: LENGTH('abc') is 3, so only row 3 matches.
+        Assert.assertEquals(Collections.singletonList(3),
+                selectIds("SELECT e FROM EnumFunctionEntity e WHERE e.id = COALESCE(LENGTH('abc'), e.id)", null));
     }
 
     private int executeUpdate(String jpql, Object value) {
@@ -349,6 +389,27 @@ public class TestQueryEnumFunctionArguments {
         try {
             List<?> rows = em.createNativeQuery("SELECT " + column + " FROM ENUM_FUNCTION_ENTITY ORDER BY ID").getResultList();
             Assert.assertEquals(Arrays.asList(expected), rows);
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * Compares the numbers by value: a native query returns the ordinals as BigDecimal on Oracle.
+     */
+    private void assertOrdinals(int... expected) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            List<?> rows = em.createNativeQuery("SELECT STATUS_ORD FROM ENUM_FUNCTION_ENTITY ORDER BY ID").getResultList();
+            List<Integer> values = new ArrayList<>(rows.size());
+            for (Object row : rows) {
+                values.add(row == null ? null : ((Number) row).intValue());
+            }
+            List<Integer> expectedValues = new ArrayList<>(expected.length);
+            for (int value : expected) {
+                expectedValues.add(value);
+            }
+            Assert.assertEquals(expectedValues, values);
         } finally {
             em.close();
         }

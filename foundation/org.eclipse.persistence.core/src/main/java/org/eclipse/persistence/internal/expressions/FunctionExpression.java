@@ -51,6 +51,10 @@ import java.util.Map;
  * These include not, between and all functions.
  */
 public class FunctionExpression extends BaseExpression {
+    // Explicit value: the computed default changed with the CASE, COALESCE and NULLIF conversion
+    // methods, which made queries serialized before that change fail to load (review of PR #2850).
+    private static final long serialVersionUID = 4805230343843516409L;
+
     protected List<Expression> children;
     protected ExpressionOperator operator;
     protected transient ExpressionOperator platformOperator;
@@ -649,10 +653,16 @@ public class FunctionExpression extends BaseExpression {
         for (int index = 0; index < this.children.size(); index++) {
             if (isResultArgument(index)) {
                 Expression child = this.children.get(index);
-                if (child.isValueExpression() && !convertsFaithfully(conversionBase, child)) {
-                    continue;
+                if (child.isValueExpression()) {
+                    if (convertsFaithfully(conversionBase, child)) {
+                        child.setLocalBase(conversionBase);
+                    }
+                } else if (child.isFunctionExpression() && ((FunctionExpression) child).returnsArgument()) {
+                    // A nested CASE, COALESCE or NULLIF carries the mapping to its own result
+                    // arguments. Another function, e.g. LENGTH, has arguments of its own type: the
+                    // enclosing attribute must not reach them.
+                    child.setLocalBase(conversionBase);
                 }
-                child.setLocalBase(conversionBase);
             }
         }
     }
@@ -697,9 +707,6 @@ public class FunctionExpression extends BaseExpression {
             return;
         }
         Expression conversionBase = conversionBase(this);
-        if (conversionBase == null) {
-            return;
-        }
         for (int index = 0; index < this.children.size(); index++) {
             Expression child = this.children.get(index);
             if (!isResultArgument(index)) {
@@ -708,7 +715,7 @@ public class FunctionExpression extends BaseExpression {
             if (child.isValueExpression()) {
                 Expression wiredBase = conversionBase(localBaseOf(child));
                 if (wiredBase == null) {
-                    if (convertsFaithfully(conversionBase, child)) {
+                    if (conversionBase != null && convertsFaithfully(conversionBase, child)) {
                         child.setLocalBase(conversionBase);
                     }
                 } else if (!convertsFaithfully(wiredBase, child)) {
@@ -719,8 +726,8 @@ public class FunctionExpression extends BaseExpression {
                         child.setLocalBase(builder);
                     }
                 }
-            } else if (child.isFunctionExpression() && ((FunctionExpression) child).returnsArgument()
-                    && conversionBase(child) == null) {
+            } else if (conversionBase != null && child.isFunctionExpression()
+                    && ((FunctionExpression) child).returnsArgument() && conversionBase(child) == null) {
                 // A nested CASE, COALESCE or NULLIF without an attribute result argument converts
                 // through the attribute of the enclosing function, its setLocalBase carries the
                 // mapping through its own result branches, e.g.
@@ -746,8 +753,13 @@ public class FunctionExpression extends BaseExpression {
      * NULLIF is compared with or assigned to without changing the result. The database promotes
      * numbers, so 1.5 is never equal to 1, while converting through the mapping of a number
      * attribute truncates the value: WHERE COALESCE(e.id, 0) = 1.5 must not bind 1.
+     * A parameter must not reach a number mapping either: its class is only known when it is
+     * bound, so NULLIF(e.id, 1.5) would bind 1 and match row 1.
      */
     static boolean convertsFaithfully(Expression conversionBase, Expression value) {
+        if (value.isParameterExpression() && isNumber(attributeClass(conversionBase))) {
+            return false;
+        }
         return preservesNumericPromotion(conversionBase, valueClass(value));
     }
 
