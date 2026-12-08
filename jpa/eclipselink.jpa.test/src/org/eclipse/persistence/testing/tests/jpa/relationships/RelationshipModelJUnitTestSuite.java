@@ -107,6 +107,7 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
         suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithUnmanagedCustomerAfterFlush"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testReadUnmanagedCustomerThroughOrderAfterFlush"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithNestedUnmanagedCustomer"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderCardWithNestedUnmanagedCustomer"));
 
         return suite;
     }
@@ -195,6 +196,71 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
             assertEquals("Nested customer name returned by find after persisting the order",
                     storedNestedName, em.find(Customer.class, nestedId).getName());
             assertEquals("Customer name returned by find after persisting the order",
+                    storedName, em.find(Customer.class, customerId).getName());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /** Issue #1811: an unmanaged customer referenced only through an unmanaged order (single-valued references) must not reach the shared cache. */
+    public void testPersistOrderCardWithNestedUnmanagedCustomer() {
+        String storedName = "Best customer";
+        String storedAddress = "Stored address";
+        Customer customer = new Customer();
+        customer.setName(storedName);
+        Order order = new Order();
+        order.setShippingAddress(storedAddress);
+        order.setCustomer(customer);
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            em.persist(customer);
+            em.persist(order);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        Integer customerId = customer.getCustomerId();
+        Integer orderId = order.getOrderId();
+        em = createEntityManager();
+        try {
+            getServerSession().getIdentityMapAccessor().removeFromIdentityMap(customerId, Customer.class);
+            getServerSession().getIdentityMapAccessor().removeFromIdentityMap(orderId, Order.class);
+            assertNull(getServerSession().getIdentityMapAccessor().getFromIdentityMap(customerId, Customer.class));
+            assertNull(getServerSession().getIdentityMapAccessor().getFromIdentityMap(orderId, Order.class));
+
+            Customer unmanagedCustomer = new Customer();
+            unmanagedCustomer.setCustomerId(customerId);
+            unmanagedCustomer.setName("Undesirable customer");
+            Order unmanagedOrder = new Order();
+            unmanagedOrder.setOrderId(orderId);
+            unmanagedOrder.setShippingAddress("Undesirable address");
+            unmanagedOrder.setCustomer(unmanagedCustomer);
+            OrderCard card = new OrderCard();
+            card.setOrder(unmanagedOrder);
+            beginTransaction(em);
+            em.persist(card);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        em = createEntityManager();
+        try {
+            String databaseName = em.createQuery(
+                    "select c.name from Customer c where c.customerId = :customerId", String.class)
+                    .setParameter("customerId", customerId).getSingleResult();
+            assertEquals("Customer name in the database", storedName, databaseName);
+            assertEquals("Order shipping address returned by find after persisting the order card",
+                    storedAddress, em.find(Order.class, orderId).getShippingAddress());
+            assertEquals("Customer name returned by find after persisting the order card",
                     storedName, em.find(Customer.class, customerId).getName());
         } finally {
             closeEntityManager(em);
