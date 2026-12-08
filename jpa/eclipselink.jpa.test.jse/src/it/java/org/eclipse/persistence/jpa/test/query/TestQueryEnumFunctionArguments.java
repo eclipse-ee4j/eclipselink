@@ -27,6 +27,7 @@ import jakarta.persistence.criteria.CriteriaUpdate;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 
+import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -59,6 +60,7 @@ public class TestQueryEnumFunctionArguments {
                 + STATUS + "DONE ELSE " + STATUS + "PENDING END", null);
         Assert.assertEquals(3, rows);
         assertStatusColumn("DONE", "PENDING", "PENDING");
+        assertStatusRoundTrip("DONE", "PENDING", "PENDING");
     }
 
     @Test
@@ -205,6 +207,7 @@ public class TestQueryEnumFunctionArguments {
                         + STATUS + "DONE ELSE " + STATUS + "PENDING END)").executeUpdate());
         Assert.assertEquals(4, rows);
         assertStatusColumn("PENDING", "PENDING", "PENDING", "DONE");
+        assertStatusRoundTrip("PENDING", "PENDING", "PENDING", "DONE");
     }
 
     @Test
@@ -382,6 +385,29 @@ public class TestQueryEnumFunctionArguments {
      */
     private void assertStatusColumn(String... expected) {
         assertColumn("STATUS", expected);
+    }
+
+    /**
+     * Reloads the entities after clearing the persistence context and evicting the shared
+     * cache: a stored value the conversion cannot read back - a Db2 CASE result unified to
+     * CHAR keeps the shorter branch name padded with blanks (review of PR #2850) - is
+     * rejected here, although the native comparison above may still pass.
+     */
+    private void assertStatusRoundTrip(String... expected) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.clear();
+            emf.unwrap(EntityManagerFactoryImpl.class).getDatabaseSession()
+                    .getIdentityMapAccessor().initializeAllIdentityMaps();
+            List<String> names = new ArrayList<>();
+            for (int id = 1; id <= expected.length; id++) {
+                EnumFunctionStatus status = em.find(EnumFunctionEntity.class, id).getStatus();
+                names.add(status == null ? null : status.name());
+            }
+            Assert.assertEquals(Arrays.asList(expected), names);
+        } finally {
+            em.close();
+        }
     }
 
     private void assertColumn(String column, Object... expected) {
