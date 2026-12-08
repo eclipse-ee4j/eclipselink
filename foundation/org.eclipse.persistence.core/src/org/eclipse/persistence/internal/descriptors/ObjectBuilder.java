@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -27,6 +28,10 @@
 //       - 499335: Multiple embeddable fields can't reference same object
 //     02/20/2018-2.7 Will Dazey
 //       - 529602: Added support for CLOBs in DELETE statements for Oracle
+//     12/01/2026 - Jonathan S. Fisher
+//       - 1728: Refresh an invalid shared object when a protected object is built from it
+//     12/08/2026 - Jonathan S. Fisher
+//       - 1728: Refresh the cached protected foreign keys when a protected object is refreshed
 package org.eclipse.persistence.internal.descriptors;
 
 import java.io.*;
@@ -1089,6 +1094,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 // fight to overwrite the object ( this also will avoid potential deadlock situations
                 if ((cacheKey.getActiveThread() == Thread.currentThread()) && ((query.shouldRefreshIdentityMapResult() || concreteDescriptor.shouldAlwaysRefreshCache() || isInvalidated ) && ((cacheKey.getLastUpdatedQueryId() != query.getQueryId()) && !cacheKey.isLockedByMergeManager()))) {
                     cacheHit = refreshObjectIfRequired(concreteDescriptor, cacheKey, cacheKey.getObject(), query, joinManager, databaseRow, session, false);
+                    // A refreshed protected object must also refresh the foreign keys that are cached for its non-cacheable mappings.
+                    if (isProtected && !cacheHit) {
+                        cacheForeignKeyValues(databaseRow, cacheKey, session);
+                    }
                 } else if ((concreteFetchGroupManager != null) && (concreteFetchGroupManager.isPartialObject(domainObject) && (!concreteFetchGroupManager.isObjectValidForFetchGroup(domainObject, concreteFetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
                     cacheHit = false;
                     // The fetched object is not sufficient for the fetch group of the query
@@ -1205,7 +1214,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    if (sharedCacheKey.getObject() == null){
+                    // Refresh an invalid shared object before copying its attributes into the client object.
+                    if (sharedCacheKey.getObject() == null
+                            || concreteDescriptor.getCacheInvalidationPolicy().isInvalidated(sharedCacheKey, query.getExecutionTime())) {
                         sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
                         cachedObject = sharedCacheKey.getObject();
                     }
@@ -1249,6 +1260,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
 
                     //need to refresh. shared cache instance
                     cacheHit = refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, cachedObject, query, joinManager, databaseRow, session.getParent(), true);
+                    if (!cacheHit) {
+                        cacheForeignKeyValues(databaseRow, sharedCacheKey, session.getParent());
+                    }
                     //shared cache was refreshed and a refresh has been requested so lets refresh the protected object as well
                     refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, protectedObject, query, joinManager, databaseRow, session, true);
                 } else if (fetchGroupManager != null && (fetchGroupManager.isPartialObject(protectedObject) && (!fetchGroupManager.isObjectValidForFetchGroup(protectedObject, fetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
@@ -2546,9 +2560,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         if (foreignKeys.isEmpty()) {
             return;
         }
+        AbstractRecord previous = cacheKey.getProtectedForeignKeys();
         DatabaseRecord cacheRecord = new DatabaseRecord(foreignKeys.size());
         for (DatabaseField field : foreignKeys) {
-            cacheRecord.put(field, databaseRecord.get(field));
+            // A partial row can omit the column. A selected SQL NULL clears the relationship.
+            Object value = previous != null && !databaseRecord.containsKey(field)
+                    ? previous.get(field) : databaseRecord.get(field);
+            cacheRecord.put(field, value);
         }
         cacheKey.setProtectedForeignKeys(cacheRecord);
 
