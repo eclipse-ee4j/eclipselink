@@ -44,6 +44,9 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: compare a whole CLOB with DBMS_LOB.COMPARE for JPQL NULLIF,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: DBMS_LOB.COMPARE for JPQL =, <>, IN and NOT IN; no MAX_STRING_SIZE check before 12c, log it at FINE,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -63,7 +66,10 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
+import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
@@ -141,6 +147,9 @@ public class OraclePlatform extends DatabasePlatform {
      */
     protected transient Boolean supportsExtendedStringSize;
 
+    /** The statement that fails with ORA-00910 unless {@code MAX_STRING_SIZE} is {@code EXTENDED}. */
+    private static final String EXTENDED_STRING_SIZE_CHECK = "SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL";
+
     public OraclePlatform(){
         super();
         this.cursorCode = -10;
@@ -165,6 +174,11 @@ public class OraclePlatform extends DatabasePlatform {
      * {@code STANDARD} database. Only that error is taken as {@code STANDARD}: after any other
      * failure, such as a broken connection, the result stays unknown and the next connection
      * checks again.
+     * <p>
+     * Nothing is checked when the result is already known, including when it was set with
+     * {@link #setSupportsExtendedStringSize(boolean)} before the first connection, such as in a
+     * session customizer, or when the database is older than Oracle Database 12c, which has no
+     * {@code EXTENDED} size. The check and its result are logged at {@code FINE}.
      *
      * @param connection a connection to the database
      * @see #getJPQLCastType(String)
@@ -173,15 +187,35 @@ public class OraclePlatform extends DatabasePlatform {
         if (this.supportsExtendedStringSize != null || connection == null) {
             return;
         }
-        try (PreparedStatement statement = connection.prepareStatement("SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL");
+        SessionLog log = AbstractSessionLog.getLog();
+        try {
+            int majorVersion = connection.getMetaData().getDatabaseMajorVersion();
+            if (majorVersion > 0 && majorVersion < 12) {
+                this.supportsExtendedStringSize = Boolean.FALSE;
+                log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                        "oracle_extended_string_size_not_checked", new Object[] {majorVersion}));
+                return;
+            }
+        } catch (SQLException | RuntimeException | AbstractMethodError exception) {
+            // The version is unknown, so the database is checked
+        }
+        try (PreparedStatement statement = connection.prepareStatement(EXTENDED_STRING_SIZE_CHECK);
              ResultSet result = statement.executeQuery()) {
             this.supportsExtendedStringSize = Boolean.TRUE;
         } catch (SQLException exception) {
             // ORA-00910: specified length too long for its datatype
             if (exception.getErrorCode() == 910) {
                 this.supportsExtendedStringSize = Boolean.FALSE;
+            } else {
+                log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                        "oracle_extended_string_size_check_failed",
+                        new Object[] {EXTENDED_STRING_SIZE_CHECK, exception.getErrorCode(), exception.getMessage()}));
+                return;
             }
         }
+        boolean extended = this.supportsExtendedStringSize;
+        log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                "oracle_extended_string_size_checked", new Object[] {EXTENDED_STRING_SIZE_CHECK, extended ? "EXTENDED" : "STANDARD"}));
     }
 
     /**
@@ -1570,8 +1604,12 @@ public class OraclePlatform extends DatabasePlatform {
      * {@code STRING} in a comparison is still cast to {@code VARCHAR2(4000)}, or
      * {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED}. A row whose
      * value is longer than that type then fails the query with ORA-22835, such as a value over
-     * 4000 bytes where {@code MAX_STRING_SIZE} is {@code STANDARD}. In a projection a
-     * {@code CLOB} is returned whole, without a {@code CAST}.
+     * 4000 bytes where {@code MAX_STRING_SIZE} is {@code STANDARD}, in {@code <}, {@code >},
+     * {@code BETWEEN}, {@code ORDER BY}, {@code GROUP BY} and {@code DISTINCT}. {@code =},
+     * {@code <>}, {@code IN} and {@code NOT IN} compare the whole value, see
+     * {@link #buildJPQLLobComparison(Expression, Expression, List, Expression, Expression, boolean)}.
+     * A {@code CLOB} operand of {@code LIKE}, and one in a projection, is not cast, so it is
+     * matched or returned whole.
      */
     @Override
     protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
@@ -1580,12 +1618,26 @@ public class OraclePlatform extends DatabasePlatform {
 
     /**
      * INTERNAL:
-     * Compares the whole {@code CLOB} with {@code DBMS_LOB.COMPARE(field, value) = 0}, so a value
-     * longer than {@code VARCHAR2(4000)} does not fail with ORA-22835. {@code DBMS_LOB.COMPARE}
-     * returns {@code null} when either side is {@code null}.
+     * Compares the whole {@code CLOB} with {@code DBMS_LOB.COMPARE}, so a value longer than the
+     * {@code STRING} type does not fail with ORA-22835: {@code DBMS_LOB.COMPARE(field, value) = 0}
+     * for {@code =}, {@code <> 0} for {@code <>}, and for {@code IN} and {@code NOT IN} one
+     * such comparison for each item, joined with {@code OR} and {@code AND}.
+     * {@code DBMS_LOB.COMPARE} returns {@code null} when either side is {@code null}.
+     * The items of a collection-valued parameter are only known when the query runs, so they are
+     * compared with the field cast to {@code STRING}.
      */
     @Override
-    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
-        return lobField.getFunction("DBMS_LOB.COMPARE", value).equal(0);
+    public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
+                                             Expression positive, Expression negative, boolean not) {
+        if (values.isEmpty()) {
+            return super.buildJPQLLobComparison(lobField, castLobField, values, positive, negative, not);
+        }
+        Expression comparison = null;
+        for (Expression value : values) {
+            Expression compare = lobField.getFunction("DBMS_LOB.COMPARE", value);
+            Expression item = not ? compare.notEqual(0) : compare.equal(0);
+            comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
+        }
+        return comparison;
     }
 }

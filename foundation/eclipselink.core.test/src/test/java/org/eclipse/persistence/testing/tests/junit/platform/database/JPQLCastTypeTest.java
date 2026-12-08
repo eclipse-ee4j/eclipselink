@@ -26,12 +26,16 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: a CLOB cast in a function, in parentheses, in NULLIF, CASE, ORDER BY, GROUP BY, DISTINCT or a subquery,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: =, <>, IN and NOT IN of a compared CLOB compare the whole value, LIKE is not cast, Oracle check before 12c,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.Clob;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -138,36 +142,78 @@ public class JPQLCastTypeTest {
     /**
      * Oracle and Derby cannot compare a CLOB, so a CLOB field cast to STRING in a comparison is
      * still cast to the sized STRING type, while a projection, and any other string value, is not.
-     * Db2 compares a CLOB, so it is not cast there.
+     * {@code =}, {@code <>}, {@code IN} and {@code NOT IN} still compare the whole value: with
+     * {@code DBMS_LOB.COMPARE} on Oracle, and on Derby with the length of the CLOB, so that a value
+     * longer than {@code VARCHAR(32672)} is not equal to its first 32,672 characters. {@code LIKE}
+     * matches the CLOB without a CAST. Db2 compares a CLOB, so it is not cast there.
      */
     @Test
     public void testComparedLobIsCast() {
-        Map<Supplier<DatabasePlatform>, String> platforms = new LinkedHashMap<>();
-        platforms.put(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))");
-        platforms.put(() -> {
-            OraclePlatform platform = new OraclePlatform();
-            platform.setSupportsExtendedStringSize(true);
-            return platform;
-        }, "CAST(TEXT AS VARCHAR2(32767))");
-        platforms.put(DerbyPlatform::new, "CAST(TEXT AS VARCHAR(32672))");
-        platforms.put(DB2Platform::new, "TEXT");
-        platforms.forEach((platform, text) -> {
-            assertQuery(platform, "SELECT CAST(i.text AS STRING) FROM Item i WHERE CAST(i.text AS STRING) = 'abc'",
-                    "SELECT TEXT FROM ITEM WHERE (" + text + " = 'abc')");
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE 'abc' = CAST(i.text AS STRING)",
-                    "SELECT ID FROM ITEM WHERE ('abc' = " + text + ")");
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) <> 'abc'",
-                    "SELECT ID FROM ITEM WHERE (" + text + " <> 'abc')");
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) LIKE 'a%'",
-                    "SELECT ID FROM ITEM WHERE " + text + " LIKE 'a%'");
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) IN ('a', 'b')",
-                    "SELECT ID FROM ITEM WHERE (" + text + " IN ('a', 'b'))");
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) BETWEEN 'a' AND 'b'",
+        record Case(Supplier<DatabasePlatform> platform, String text, String equal, String notEqual, String in,
+                    String notIn, String inParameter) {
+        }
+        String derby = "CAST(TEXT AS VARCHAR(32672))";
+        List<Case> cases = List.of(
+                new Case(OraclePlatform::new, "CAST(TEXT AS VARCHAR2(4000))",
+                        "(DBMS_LOB.COMPARE(TEXT, 'abc') = 0)",
+                        "(DBMS_LOB.COMPARE(TEXT, 'abc') <> 0)",
+                        "((DBMS_LOB.COMPARE(TEXT, 'a') = 0) OR (DBMS_LOB.COMPARE(TEXT, 'b') = 0))",
+                        "((DBMS_LOB.COMPARE(TEXT, 'a') <> 0) AND (DBMS_LOB.COMPARE(TEXT, 'b') <> 0))",
+                        "(CAST(TEXT AS VARCHAR2(4000)) IN ?)"),
+                new Case(() -> {
+                    OraclePlatform platform = new OraclePlatform();
+                    platform.setSupportsExtendedStringSize(true);
+                    return platform;
+                }, "CAST(TEXT AS VARCHAR2(32767))",
+                        "(DBMS_LOB.COMPARE(TEXT, 'abc') = 0)",
+                        "(DBMS_LOB.COMPARE(TEXT, 'abc') <> 0)",
+                        "((DBMS_LOB.COMPARE(TEXT, 'a') = 0) OR (DBMS_LOB.COMPARE(TEXT, 'b') = 0))",
+                        "((DBMS_LOB.COMPARE(TEXT, 'a') <> 0) AND (DBMS_LOB.COMPARE(TEXT, 'b') <> 0))",
+                        "(CAST(TEXT AS VARCHAR2(32767)) IN ?)"),
+                new Case(DerbyPlatform::new, derby,
+                        "((" + derby + " = 'abc') AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " <> 'abc')))",
+                        "((" + derby + " <> 'abc') OR ((LENGTH(TEXT) > 32672) AND (" + derby + " = 'abc')))",
+                        "((" + derby + " IN ('a', 'b')) AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " NOT IN ('a', 'b'))))",
+                        "((" + derby + " NOT IN ('a', 'b')) OR ((LENGTH(TEXT) > 32672) AND (" + derby + " IN ('a', 'b'))))",
+                        "((" + derby + " IN ?) AND ((LENGTH(TEXT) <= 32672) OR (" + derby + " NOT IN ?)))"),
+                new Case(DB2Platform::new, "TEXT", "(TEXT = 'abc')", "(TEXT <> 'abc')", "(TEXT IN ('a', 'b'))",
+                        "(TEXT NOT IN ('a', 'b'))", "(TEXT IN ?)"));
+        for (Case c : cases) {
+            String text = c.text();
+            assertQuery(c.platform(), "SELECT CAST(i.text AS STRING) FROM Item i WHERE CAST(i.text AS STRING) = 'abc'",
+                    "SELECT TEXT FROM ITEM WHERE " + c.equal());
+            // the CLOB is compared first where it is compared whole, and otherwise as written
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE 'abc' = CAST(i.text AS STRING)",
+                    "SELECT ID FROM ITEM WHERE " + (text.equals("TEXT") ? "('abc' = TEXT)" : c.equal()));
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) <> 'abc'",
+                    "SELECT ID FROM ITEM WHERE " + c.notEqual());
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE NOT (CAST(i.text AS STRING) = 'abc')",
+                    "SELECT ID FROM ITEM WHERE NOT (" + c.equal() + ")");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) IN ('a', 'b')",
+                    "SELECT ID FROM ITEM WHERE " + c.in());
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) NOT IN ('a', 'b')",
+                    "SELECT ID FROM ITEM WHERE " + c.notIn());
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) IN :codes",
+                    "SELECT ID FROM ITEM WHERE " + c.inParameter());
+            // LIKE matches the whole CLOB
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) LIKE 'a%'",
+                    "SELECT ID FROM ITEM WHERE TEXT LIKE 'a%'");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) NOT LIKE 'a!%%' ESCAPE '!'",
+                    "SELECT ID FROM ITEM WHERE NOT (TEXT LIKE 'a!%%' ESCAPE '!')");
+            // other comparisons compare the cast value
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) BETWEEN 'a' AND 'b'",
                     "SELECT ID FROM ITEM WHERE (" + text + " BETWEEN 'a' AND 'b')");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) > 'a'",
+                    "SELECT ID FROM ITEM WHERE (" + text + " > 'a')");
+            // two CLOBs, and a subquery, are compared cast
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) = CAST(i.text AS STRING)",
+                    "SELECT ID FROM ITEM WHERE (" + text + " = " + text + ")");
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.text AS STRING) = (SELECT MAX(j.code) FROM Item j)",
+                    "SELECT t0.ID FROM ITEM t0 WHERE (" + text.replace("TEXT", "t0.TEXT") + " = (SELECT MAX(t1.CODE) FROM ITEM t1))");
             // a string that is not a LOB is not cast
-            assertQuery(platform, "SELECT i.id FROM Item i WHERE CAST(i.code AS STRING) = 'abc'",
+            assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST(i.code AS STRING) = 'abc'",
                     "SELECT ID FROM ITEM WHERE (CODE = 'abc')");
-        });
+        }
     }
 
     /**
@@ -189,11 +235,16 @@ public class JPQLCastTypeTest {
                 }, "CAST(TEXT AS VARCHAR2(32767))", "LENGTH(TEXT)", "UPPER(TEXT)",
                         "CASE  WHEN (DBMS_LOB.COMPARE(TEXT, 'abc') = 0) THEN NULL ELSE TEXT END"),
                 new Case(DerbyPlatform::new, "CAST(TEXT AS VARCHAR(32672))", "LENGTH(TEXT)", "UCASE(TEXT)",
-                        "CASE  WHEN ((LENGTH(TEXT) <= 32672) AND (CAST(TEXT AS VARCHAR(32672)) = 'abc')) THEN NULL ELSE TEXT END"),
+                        "CASE  WHEN ((CAST(TEXT AS VARCHAR(32672)) = 'abc') AND ((LENGTH(TEXT) <= 32672)"
+                                + " OR (CAST(TEXT AS VARCHAR(32672)) <> 'abc'))) THEN NULL ELSE TEXT END"),
                 new Case(DB2Platform::new, "TEXT", "CHARACTER_LENGTH(TEXT, CODEUNITS32)", "UCASE(TEXT)",
                         "NULLIF(TEXT, 'abc')"));
         for (Case c : cases) {
             String text = c.text();
+            // = compares the whole value, as the condition of NULLIF does
+            String equal = c.nullIf().startsWith("CASE  WHEN ")
+                    ? c.nullIf().substring("CASE  WHEN ".length(), c.nullIf().indexOf(" THEN NULL"))
+                    : "(" + text + " = 'abc')";
             // a function receives the whole value
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE LENGTH(CAST(i.text AS STRING)) = 5",
                     "SELECT ID FROM ITEM WHERE (" + c.length() + " = 5)");
@@ -201,9 +252,9 @@ public class JPQLCastTypeTest {
                     "SELECT ID FROM ITEM WHERE (" + c.upper() + " = 'ABC')");
             // parentheses
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE CAST((i.text) AS STRING) = 'abc'",
-                    "SELECT ID FROM ITEM WHERE (" + text + " = 'abc')");
+                    "SELECT ID FROM ITEM WHERE " + equal);
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE (CAST(i.text AS STRING)) = 'abc'",
-                    "SELECT ID FROM ITEM WHERE (" + text + " = 'abc')");
+                    "SELECT ID FROM ITEM WHERE " + equal);
             // NULLIF returns the whole value, unless it is compared itself
             assertQuery(c.platform(), "SELECT NULLIF(CAST(i.text AS STRING), 'abc') FROM Item i",
                     "SELECT " + c.nullIf() + " FROM ITEM");
@@ -217,7 +268,7 @@ public class JPQLCastTypeTest {
             assertQuery(c.platform(), "SELECT CASE CAST(i.text AS STRING) WHEN 'abc' THEN 1 ELSE 0 END FROM Item i",
                     "SELECT CASE " + text + " WHEN 'abc' THEN 1 ELSE 0 END FROM ITEM");
             assertQuery(c.platform(), "SELECT CASE WHEN CAST(i.text AS STRING) = 'abc' THEN 1 ELSE 0 END FROM Item i",
-                    "SELECT CASE  WHEN (" + text + " = 'abc') THEN 1 ELSE 0 END FROM ITEM");
+                    "SELECT CASE  WHEN " + equal + " THEN 1 ELSE 0 END FROM ITEM");
             // ORDER BY, GROUP BY and DISTINCT
             assertQuery(c.platform(), "SELECT i.id FROM Item i ORDER BY CAST(i.text AS STRING) DESC",
                     "SELECT ID FROM ITEM ORDER BY " + text + " DESC");
@@ -231,7 +282,7 @@ public class JPQLCastTypeTest {
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE i.code IN (SELECT CAST(j.text AS STRING) FROM Item j)",
                     "SELECT t0.ID FROM ITEM t0 WHERE t0.CODE IN (SELECT t1.TEXT FROM ITEM t1)");
             assertQuery(c.platform(), "SELECT i.id FROM Item i WHERE EXISTS (SELECT j FROM Item j WHERE CAST(j.text AS STRING) = 'abc')",
-                    "SELECT t0.ID FROM ITEM t0 WHERE EXISTS (SELECT 1 FROM ITEM t1 WHERE (" + text.replace("TEXT", "t1.TEXT") + " = 'abc'))");
+                    "SELECT t0.ID FROM ITEM t0 WHERE EXISTS (SELECT 1 FROM ITEM t1 WHERE " + equal.replace("TEXT", "t1.TEXT") + ")");
             // a projection is returned whole
             assertQuery(c.platform(), "SELECT CAST(i.text AS STRING) FROM Item i", "SELECT TEXT FROM ITEM");
         }
@@ -380,6 +431,31 @@ public class JPQLCastTypeTest {
         Assert.assertTrue(platform.supportsExtendedStringSize());
     }
 
+    /**
+     * Oracle Database 11g has no EXTENDED size, so it is not checked; and a result set before the
+     * first connection, such as by a session customizer, is not checked either.
+     */
+    @Test
+    public void testOracleExtendedStringSizeNotChecked() {
+        int[] probes = new int[1];
+        OraclePlatform oracle11 = new OraclePlatform();
+        oracle11.initializeExtendedStringSize(connection(probes, EXTENDED, 11));
+        Assert.assertEquals(0, probes[0]);
+        Assert.assertFalse(oracle11.supportsExtendedStringSize());
+        Assert.assertEquals("VARCHAR2(4000)", oracle11.getJPQLCastType("STRING"));
+
+        OraclePlatform set = new OraclePlatform();
+        set.setSupportsExtendedStringSize(true);
+        set.initializeExtendedStringSize(connection(probes, STANDARD));
+        Assert.assertEquals(0, probes[0]);
+        Assert.assertTrue(set.supportsExtendedStringSize());
+
+        OraclePlatform oracle12 = new OraclePlatform();
+        oracle12.initializeExtendedStringSize(connection(probes, EXTENDED, 12));
+        Assert.assertEquals(1, probes[0]);
+        Assert.assertTrue(oracle12.supportsExtendedStringSize());
+    }
+
     private static final int STANDARD = 0;
     private static final int EXTENDED = 1;
     private static final int BROKEN = 2;
@@ -389,6 +465,14 @@ public class JPQLCastTypeTest {
      * ORA-00910 (STANDARD) or fails because the connection was closed (BROKEN).
      */
     private static Connection connection(int[] probes, int mode) {
+        return connection(probes, mode, 19);
+    }
+
+    /** As {@link #connection(int[], int)}, to an Oracle Database of the given major version. */
+    private static Connection connection(int[] probes, int mode, int majorVersion) {
+        DatabaseMetaData metaData = (DatabaseMetaData) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
+                new Class<?>[] {DatabaseMetaData.class},
+                (proxy, method, args) -> method.getName().equals("getDatabaseMajorVersion") ? majorVersion : null);
         ResultSet result = (ResultSet) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
                 new Class<?>[] {ResultSet.class}, (proxy, method, args) -> null);
         PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
@@ -406,6 +490,9 @@ public class JPQLCastTypeTest {
                 });
         return (Connection) Proxy.newProxyInstance(JPQLCastTypeTest.class.getClassLoader(),
                 new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getMetaData")) {
+                        return metaData;
+                    }
                     if (method.getName().equals("prepareStatement")) {
                         probes[0]++;
                         Assert.assertEquals("SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL", args[0]);

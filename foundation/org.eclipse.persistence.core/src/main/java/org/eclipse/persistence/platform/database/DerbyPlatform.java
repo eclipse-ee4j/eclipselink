@@ -33,6 +33,9 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL NULLIF,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL =, <>, IN and NOT IN,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -1317,9 +1320,13 @@ public class DerbyPlatform extends DB2Platform {
     /**
      * INTERNAL:
      * Derby cannot compare a {@code CLOB}, so a {@code CLOB} field cast to
-     * {@code STRING} in a comparison is still cast to {@code VARCHAR(32672)}. The comparison
-     * then only uses the first 32,672 characters of a longer value. In a projection a
-     * {@code CLOB} is returned whole, without a {@code CAST}.
+     * {@code STRING} in a comparison is still cast to {@code VARCHAR(32672)}. {@code =},
+     * {@code <>}, {@code IN} and {@code NOT IN} still compare the whole value, see
+     * {@link #buildJPQLLobComparison(Expression, Expression, List, Expression, Expression, boolean)},
+     * but {@code <}, {@code >}, {@code BETWEEN}, {@code ORDER BY}, {@code GROUP BY} and
+     * {@code DISTINCT} only use the first 32,672 characters of a longer value. A {@code CLOB}
+     * operand of {@code LIKE}, and one in a projection, is not cast, so it is matched or returned
+     * whole.
      */
     @Override
     protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
@@ -1328,12 +1335,24 @@ public class DerbyPlatform extends DB2Platform {
 
     /**
      * INTERNAL:
-     * A {@code CLOB} longer than {@code VARCHAR(32672)} is not equal to any value that type holds,
-     * so only a shorter one is cast and compared:
-     * {@code LENGTH(field) <= 32672 AND CAST(field AS VARCHAR(32672)) = value}.
+     * A {@code CLOB} cast to {@code VARCHAR(32672)} only keeps its first 32,672 characters, and a
+     * {@code CLOB} longer than that is not equal to any value that type holds. So {@code =} and
+     * {@code IN} are only true for a shorter value, and {@code <>} and {@code NOT IN} are also
+     * true for a longer one. The comparison is still {@code null} where SQL compares a
+     * {@code null}, as the comparison of the whole values would be:
+     * <ul>
+     * <li>{@code =} or {@code IN}: {@code <positive> AND (LENGTH(field) <= 32672 OR <negative>)}</li>
+     * <li>{@code <>} or {@code NOT IN}: {@code <negative> OR (LENGTH(field) > 32672 AND <positive>)}</li>
+     * </ul>
+     * where {@code <positive>} is {@code CAST(field AS VARCHAR(32672)) = value}, or {@code IN}
+     * the items, and {@code <negative>} its opposite.
      */
     @Override
-    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
-        return lobField.length().lessThanEqual(32672).and(castLobField.equal(value));
+    public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
+                                             Expression positive, Expression negative, boolean not) {
+        if (not) {
+            return negative.or(lobField.length().greaterThan(32672).and(positive));
+        }
+        return positive.and(lobField.length().lessThanEqual(32672).or(negative));
     }
 }

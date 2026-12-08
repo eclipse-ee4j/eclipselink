@@ -14,6 +14,9 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING of each kind of value in functions, conditions, ordering, grouping and subqueries,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: =, <>, IN, NOT IN, LIKE and NOT LIKE of a long CLOB are exact on Derby and Oracle too,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -53,8 +56,10 @@ import static org.junit.Assert.assertTrue;
  * Each query must return what the same expression computes in Java from the value of
  * {@code SELECT CAST(x AS STRING)}, or fail, or return the same, as the query without the {@code CAST}.
  * The only other outcome allowed is the documented limit of a {@code CLOB} longer than the
- * {@code STRING} type of Derby and Oracle where it is compared (issue 3111). The outcome of every
- * query is printed, one line each, starting with {@code CAST-CONTEXT}.
+ * {@code STRING} type of Derby and Oracle where it is ordered, grouped or compared with {@code <},
+ * {@code >}, {@code BETWEEN} or a simple {@code CASE} (issue 3111). {@code =}, {@code <>},
+ * {@code IN}, {@code NOT IN}, {@code LIKE}, {@code NOT LIKE} and {@code NULLIF} must be exact
+ * there too. The outcome of every query is printed, one line each, starting with {@code CAST-CONTEXT}.
  */
 @RunWith(EmfRunner.class)
 public class TestJPQLCastStringContexts {
@@ -70,7 +75,9 @@ public class TestJPQLCastStringContexts {
     /**
      * A query with {@code $X} for {@code CAST(t.field AS STRING)}, {@code $Y} for
      * {@code CAST(u.field AS STRING)} and {@code $F} for the rows of the source; and the result
-     * it must return, from the values of the rows in id order.
+     * it must return, from the values of the rows in id order. {@code compared}: the database
+     * compares the sized {@code STRING} value of a {@code CLOB} on Derby and Oracle, so a longer
+     * one may hit the documented limit.
      */
     private record Context(String name, boolean compared, String jpql, Function<List<Row>, List<Object>> expected) {
     }
@@ -187,16 +194,20 @@ public class TestJPQLCastStringContexts {
         contexts.add(perRow("CONCAT", false, "CONCAT($X, '!')", value -> value + "!"));
         contexts.add(new Context("COALESCE", false, "SELECT COALESCE($X, 'z') FROM CastValue t WHERE $F ORDER BY t.id",
                 rows -> map(rows, row -> row.value() == null ? "z" : row.value())));
-        contexts.add(new Context("NULLIF", true, "SELECT NULLIF($X, 'abc') FROM CastValue t WHERE $F ORDER BY t.id",
+        contexts.add(new Context("NULLIF", false, "SELECT NULLIF($X, 'abc') FROM CastValue t WHERE $F ORDER BY t.id",
                 rows -> map(rows, row -> "abc".equals(row.value()) ? null : row.value())));
         contexts.add(new Context("simple CASE", true, "SELECT CASE $X WHEN 'abc' THEN 1 ELSE 0 END FROM CastValue t WHERE $F ORDER BY t.id",
                 rows -> map(rows, row -> "abc".equals(row.value()) ? 1 : 0)));
-        contexts.add(new Context("searched CASE", true, "SELECT CASE WHEN $X = 'abc' THEN 1 ELSE 0 END FROM CastValue t WHERE $F ORDER BY t.id",
+        contexts.add(new Context("searched CASE", false, "SELECT CASE WHEN $X = 'abc' THEN 1 ELSE 0 END FROM CastValue t WHERE $F ORDER BY t.id",
                 rows -> map(rows, row -> "abc".equals(row.value()) ? 1 : 0)));
         // conditions
-        contexts.add(ids("= 'abc'", true, "$X = 'abc'", value -> value.equals("abc")));
-        contexts.add(ids("LIKE", true, "$X LIKE 'a%'", value -> value.startsWith("a")));
-        contexts.add(ids("IN", true, "$X IN ('abc', '7')", value -> value.equals("abc") || value.equals("7")));
+        // =, <>, IN, NOT IN, LIKE and NOT LIKE compare the whole value on every database
+        contexts.add(ids("= 'abc'", false, "$X = 'abc'", value -> value.equals("abc")));
+        contexts.add(ids("<> 'abc'", false, "$X <> 'abc'", value -> !value.equals("abc")));
+        contexts.add(ids("LIKE", false, "$X LIKE 'a%'", value -> value.startsWith("a")));
+        contexts.add(ids("NOT LIKE", false, "$X NOT LIKE '%x'", value -> !value.endsWith("x")));
+        contexts.add(ids("IN", false, "$X IN ('abc', '7')", value -> value.equals("abc") || value.equals("7")));
+        contexts.add(ids("NOT IN", false, "$X NOT IN ('abc', '7')", value -> !value.equals("abc") && !value.equals("7")));
         contexts.add(ids("BETWEEN", true, "$X BETWEEN 'a' AND 'b'", value -> value.compareTo("a") >= 0 && value.compareTo("b") <= 0));
         contexts.add(new Context("LENGTH() = n", false, "SELECT t.id FROM CastValue t WHERE $F AND LENGTH($X) = :n ORDER BY t.id",
                 rows -> {
@@ -220,7 +231,7 @@ public class TestJPQLCastStringContexts {
         contexts.add(new Context("subquery SELECT", false,
                 "SELECT t.id FROM CastValue t WHERE $F AND t.text IN (SELECT $Y FROM CastValue u WHERE u.id = t.id) ORDER BY t.id",
                 rows -> map(rows.stream().filter(row -> row.value() != null && row.value().equals(row.text())).toList(), Row::id)));
-        contexts.add(new Context("EXISTS", true,
+        contexts.add(new Context("EXISTS", false,
                 "SELECT t.id FROM CastValue t WHERE $F AND EXISTS (SELECT u.id FROM CastValue u WHERE u.id = t.id AND $Y = 'abc') ORDER BY t.id",
                 rows -> map(rows.stream().filter(row -> "abc".equals(row.value())).toList(), Row::id)));
         return contexts;

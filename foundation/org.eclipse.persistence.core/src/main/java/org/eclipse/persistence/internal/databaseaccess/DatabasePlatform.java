@@ -49,6 +49,9 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: compare a CLOB with a value for JPQL NULLIF,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: compare a whole CLOB cast to STRING for JPQL =, <>, IN and NOT IN,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
@@ -3484,18 +3487,33 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
 
     /**
      * INTERNAL:
-     * Builds the condition that a {@code CLOB} field equals a value, for a JPQL {@code NULLIF} that
-     * returns the whole {@code CLOB}: {@code CASE WHEN <condition> THEN NULL ELSE <CLOB> END}.
-     * Only used where a {@code CLOB} field cast to {@code STRING} is cast only to be compared.
-     * By default the field cast to {@code STRING} is compared with the value.
+     * Builds a JPQL {@code =}, {@code <>}, {@code IN} or {@code NOT IN} of a {@code CLOB} field
+     * cast to {@code STRING}, where this platform casts the field only because it is compared (see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}). It is also used
+     * for a JPQL {@code NULLIF} that returns the whole {@code CLOB}, as the condition of
+     * {@code CASE WHEN <condition> THEN NULL ELSE <CLOB> END}.
+     * <p>
+     * The default returns the comparison of the cast field, {@code positive} or {@code negative}.
+     * A platform whose {@code STRING} type cannot hold every {@code CLOB} value overrides it to
+     * compare the whole value, so that a {@code CLOB} longer than that type is not taken as equal
+     * to its first characters. The result must be {@code null} (unknown) where SQL compares a
+     * {@code null}, as the comparison of the whole values would be, so that {@code NOT} of it
+     * selects the same rows.
      *
      * @param lobField the {@code CLOB} field, not cast
      * @param castLobField the field cast to the {@code STRING} type of this platform
-     * @param value the value the field is compared with
-     * @return the condition, which is not true when either side is {@code null}
+     * @param values the values the field is compared with, one by one: one value for {@code =}
+     * and {@code <>}, the items for {@code IN}; empty when they are only known when the query
+     * runs, such as the values of a collection-valued parameter
+     * @param positive the comparison of {@code castLobField}: {@code = value} or {@code IN (items)}
+     * @param negative the opposite comparison of {@code castLobField}: {@code <> value} or
+     * {@code NOT IN (items)}
+     * @param not whether the JPQL comparison is {@code <>} or {@code NOT IN}
+     * @return the comparison
      */
-    public Expression buildJPQLLobEquals(Expression lobField, Expression castLobField, Expression value) {
-        return castLobField.equal(value);
+    public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
+                                             Expression positive, Expression negative, boolean not) {
+        return not ? negative : positive;
     }
 
     /**

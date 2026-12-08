@@ -26,6 +26,10 @@
 //     12/07/2026-6.0 Doug Clarke
 //       - 2776: a CLOB cast to STRING in LENGTH, in parentheses, in NULLIF, CASE, ORDER BY and DISTINCT,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: =, <>, IN, NOT IN and LIKE of a CLOB longer than the STRING type compare the whole value, run the
+//         Db2-only skips on Db2 only (not on Derby),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -38,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastLob;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastNationalText;
@@ -47,6 +52,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.platform.database.DB2Platform;
+import org.eclipse.persistence.platform.database.DerbyPlatform;
 import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.junit.After;
 import org.junit.Assume;
@@ -326,6 +332,74 @@ public class TestJPQLCastTypes {
     }
 
     /**
+     * {@code =}, {@code <>}, {@code IN}, {@code NOT IN} and {@code LIKE} of a CLOB field cast to
+     * STRING compare the whole value, also where the CLOB is longer than the STRING type of Derby
+     * ({@code VARCHAR(32672)}) or Oracle ({@code VARCHAR2(4000)}): such a value is not equal to its
+     * first characters, a {@code null} value is in neither {@code =} nor {@code <>}, and
+     * {@code LIKE} matches the end of a 33,000-character value.
+     * <p>
+     * Db2 compares a {@code CLOB} without a {@code CAST}, but not one longer than 32,672 characters
+     * (SQLCODE -433), with or without the {@code CAST}, so this test does not run there. On Oracle
+     * the items of a collection-valued parameter are only known when the query runs, so
+     * {@code IN :list} compares the cast value, and fails with ORA-22835 for a longer value (issue
+     * 3111); it is not run there.
+     */
+    @Test
+    public void testStringTargetComparesWholeLobValue() {
+        DatabasePlatform platform = JpaHelper.getDatabaseSession(lobEmf).getPlatform();
+        Assume.assumeFalse("Db2 cannot compare a CLOB longer than 32672 characters", isDb2(platform));
+        boolean oracle = platform instanceof OraclePlatform;
+        String prefix = "p".repeat(oracle ? 4000 : 32672);
+        String longer = prefix + "y".repeat(96);
+        String longest = "b" + "x".repeat(CastLob.LENGTH - 5) + "%end";
+        lobEmf.runInTransaction(em -> {
+            em.createStatement("delete from CastLob").execute();
+            em.persist(new CastLob(1, "abc"));
+            em.persist(new CastLob(2, prefix));
+            em.persist(new CastLob(3, longer));
+            em.persist(new CastLob(4, null));
+            em.persist(new CastLob(5, longest));
+        });
+        lobEmf.getCache().evictAll();
+        List<String> failures = new ArrayList<>();
+        try (EntityManager em = lobEmf.createEntityManager()) {
+            String select = "SELECT t.id FROM CastLob t WHERE ";
+            check(failures, "= 'abc'", List.of(1), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = 'abc' ORDER BY t.id").getResultList());
+            check(failures, "= :p", List.of(2), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) = :p ORDER BY t.id").setParameter("p", prefix).getResultList());
+            check(failures, ":p = CAST", List.of(2), () -> em.createQuery(
+                    select + ":p = CAST(t.contents AS STRING) ORDER BY t.id").setParameter("p", prefix).getResultList());
+            check(failures, "<> :p", List.of(1, 3, 5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) <> :p ORDER BY t.id").setParameter("p", prefix).getResultList());
+            check(failures, "NOT (= :p)", List.of(1, 3, 5), () -> em.createQuery(
+                    select + "NOT (CAST(t.contents AS STRING) = :p) ORDER BY t.id").setParameter("p", prefix).getResultList());
+            check(failures, "IN (:p, 'abc')", List.of(1, 2), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) IN (:p, 'abc') ORDER BY t.id").setParameter("p", prefix).getResultList());
+            check(failures, "NOT IN (:p, 'abc')", List.of(3, 5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT IN (:p, 'abc') ORDER BY t.id").setParameter("p", prefix).getResultList());
+            if (!oracle) {
+                check(failures, "IN :list", List.of(1, 2), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) IN :list ORDER BY t.id")
+                        .setParameter("list", List.of(prefix, "abc")).getResultList());
+                check(failures, "NOT IN :list", List.of(3, 5), () -> em.createQuery(
+                        select + "CAST(t.contents AS STRING) NOT IN :list ORDER BY t.id")
+                        .setParameter("list", List.of(prefix, "abc")).getResultList());
+            }
+            check(failures, "LIKE 'b%'", List.of(5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) LIKE 'b%' ORDER BY t.id").getResultList());
+            check(failures, "LIKE :pattern ESCAPE", List.of(5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) LIKE :pattern ESCAPE '!' ORDER BY t.id")
+                    .setParameter("pattern", "%!%end").getResultList());
+            check(failures, "NOT LIKE 'p%'", List.of(1, 5), () -> em.createQuery(
+                    select + "CAST(t.contents AS STRING) NOT LIKE 'p%' ORDER BY t.id").getResultList());
+        } finally {
+            lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /**
      * A CLOB cast to STRING, in the review of 12/06 and next to it: LENGTH receives the whole
      * value, parentheses around the field do not change the CAST, NULLIF returns the whole value
      * and compares it with its second operand, and a simple CASE, ORDER BY and DISTINCT compare it.
@@ -346,13 +420,14 @@ public class TestJPQLCastTypes {
             em.persist(new CastLob(4, null));
         });
         lobEmf.getCache().evictAll();
-        boolean db2 = JpaHelper.getDatabaseSession(lobEmf).getPlatform() instanceof DB2Platform;
+        boolean db2 = isDb2(JpaHelper.getDatabaseSession(lobEmf).getPlatform());
         List<String> failures = new ArrayList<>();
         try (EntityManager em = lobEmf.createEntityManager()) {
             check(failures, "LENGTH = :n", List.of(3), () -> em.createQuery(
                     "SELECT t.id FROM CastLob t WHERE LENGTH(CAST(t.contents AS STRING)) = :n")
                     .setParameter("n", CastLob.LENGTH).getResultList());
-            // The long value cannot be cast on Oracle, see #3111, so these and the CASE leave it out
+            // A simple CASE cannot compare the long value on Oracle, see #3111, so it is left out of the CASE;
+            // testStringTargetComparesWholeLobValue compares it with =
             check(failures, "CAST((field)) = 'abc'", List.of(1), () -> em.createQuery(
                     "SELECT t.id FROM CastLob t WHERE t.id <> 3 AND CAST((t.contents) AS STRING) = 'abc'").getResultList());
             check(failures, "(CAST(field)) = 'abc'", List.of(1), () -> em.createQuery(
@@ -384,6 +459,11 @@ public class TestJPQLCastTypes {
             lobEmf.runInTransaction(em -> em.createStatement("delete from CastLob").execute());
         }
         assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /** Db2 LUW, not Derby, whose platform extends the Db2 platform. */
+    private static boolean isDb2(DatabasePlatform platform) {
+        return platform instanceof DB2Platform && !(platform instanceof DerbyPlatform);
     }
 
     private static List<?> sorted(List<?> values) {
