@@ -16,8 +16,8 @@ package org.eclipse.persistence.internal.identitymaps;
 
 import java.lang.ref.Reference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
@@ -46,6 +46,8 @@ import org.junit.runner.RunWith;
 public class TestWeakUnitOfWorkIdentityMap {
 
     private static final int ROW_COUNT = 40;
+
+    private static volatile Object reachabilitySink;
 
     @Emf(name = "weak-cache-3014", classes = {WeakCacheEntity.class}, createTables = DDLGen.DROP_CREATE,
             properties = {
@@ -86,7 +88,7 @@ public class TestWeakUnitOfWorkIdentityMap {
 
     @Test
     public void hardReferenceModeRetainsManagedIdentity() {
-        EntityManager em = emf.createEntityManager(Map.of(
+        EntityManager em = emf.createEntityManager(Collections.singletonMap(
                 PersistenceUnitProperties.PERSISTENCE_CONTEXT_REFERENCE_MODE, "HARD"));
         List<WeakCacheEntity> retained = new ArrayList<>();
         try {
@@ -106,7 +108,7 @@ public class TestWeakUnitOfWorkIdentityMap {
             Assert.assertSame(live, em.find(WeakCacheEntity.class, 1));
             Assert.assertTrue(em.contains(live));
         } finally {
-            Reference.reachabilityFence(retained);
+            keepReachable(retained);
             em.close();
         }
     }
@@ -203,7 +205,7 @@ public class TestWeakUnitOfWorkIdentityMap {
                 unitOfWork.release();
             }
         } finally {
-            Reference.reachabilityFence(retained);
+            keepReachable(retained);
             client.release();
         }
     }
@@ -258,7 +260,7 @@ public class TestWeakUnitOfWorkIdentityMap {
             Assert.assertSame(live, em.find(WeakCacheEntity.class, 1));
             Assert.assertTrue(em.contains(live));
         } finally {
-            Reference.reachabilityFence(retained);
+            keepReachable(retained);
             em.close();
         }
     }
@@ -279,8 +281,21 @@ public class TestWeakUnitOfWorkIdentityMap {
         return entity;
     }
 
+    /**
+     * Simulates a garbage collection: clear the reference, then enqueue it, as the collector does. Some Java 8 updates
+     * do not clear the referent in {@link Reference#enqueue()}, so clear it explicitly.
+     */
     private static void collect(Reference<?> reference) {
+        reference.clear();
         Assert.assertTrue(reference.enqueue());
         Assert.assertNull(reference.get());
+    }
+
+    /**
+     * Java 8 replacement for {@code Reference.reachabilityFence}. The volatile write cannot be removed, so the object
+     * stays strongly reachable until this call and is then held by the field.
+     */
+    private static void keepReachable(Object object) {
+        reachabilitySink = object;
     }
 }

@@ -29,10 +29,12 @@ import org.junit.Test;
  * garbage collected.
  *
  * <p>The garbage collector clears a weak reference before it enqueues it, so a reference taken from the queue never
- * returns its object. {@link java.lang.ref.Reference#enqueue()} does the same (clear, then enqueue), which lets the
- * test simulate a collection deterministically.
+ * returns its object. The test does the same (clear, then enqueue) to simulate a collection deterministically. It
+ * clears explicitly because {@link java.lang.ref.Reference#enqueue()} does not clear the referent on all Java 8 updates.
  */
 public class TestWeakUnitOfWorkIdentityMapCleanup {
+
+    private static volatile Object reachabilitySink;
 
     private final WeakUnitOfWorkIdentityMap map = new WeakUnitOfWorkIdentityMap(32, null, null, true);
     private final List<Object> registeredObjects = new ArrayList<>();
@@ -52,7 +54,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(live, liveKey.getObject());
         assertNull(deadKey.getOwningMap());
         assertSame(map, liveKey.getOwningMap());
-        Reference.reachabilityFence(live);
+        keepReachable(live);
     }
 
     @Test
@@ -77,7 +79,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(key, map.getCacheKey(1, false));
         assertSame(live, key.getObject());
         assertSame(map, key.getOwningMap());
-        Reference.reachabilityFence(live);
+        keepReachable(live);
     }
 
     @Test
@@ -96,7 +98,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(live, replacement.getObject());
         assertSame(map, replacement.getOwningMap());
         assertNull(oldKey.getOwningMap());
-        Reference.reachabilityFence(live);
+        keepReachable(live);
     }
 
     @Test
@@ -117,7 +119,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         map.cleanupDeadCacheKeys();
         assertEquals(0, map.getSize());
         assertNull(key.getOwningMap());
-        Reference.reachabilityFence(replacement);
+        keepReachable(replacement);
     }
 
     @Test
@@ -147,8 +149,8 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertNull(dead.getOwningMap());
         assertNull(map.getCacheKey(4, false));
         assertNull(removed.getOwningMap());
-        Reference.reachabilityFence(live);
-        Reference.reachabilityFence(replacement);
+        keepReachable(live);
+        keepReachable(replacement);
     }
 
     @Test
@@ -178,8 +180,8 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(smallMap, repopulated.getOwningMap());
         assertNull(smallMap.getCacheKey(3, false));
         assertNull(dead.getOwningMap());
-        Reference.reachabilityFence(live);
-        Reference.reachabilityFence(repopulatedObject);
+        keepReachable(live);
+        keepReachable(repopulatedObject);
     }
 
     @Test
@@ -210,7 +212,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(live, clonedLive.getObject());
         assertSame(map, clonedLive.getOwningMap());
         assertSame(map, originalLive.getOwningMap());
-        Reference.reachabilityFence(live);
+        keepReachable(live);
     }
 
     @Test
@@ -231,7 +233,7 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(original, map.getCacheKey(1, false));
         assertSame(live, original.getObject());
         assertSame(map, original.getOwningMap());
-        Reference.reachabilityFence(live);
+        keepReachable(live);
     }
 
     @Test
@@ -279,9 +281,9 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
         assertSame(map, originalRepopulated.getOwningMap());
         assertSame(map, originalReplaced.getOwningMap());
         assertSame(map, originalCleared.getOwningMap());
-        Reference.reachabilityFence(liveRepopulated);
-        Reference.reachabilityFence(liveReplacement);
-        Reference.reachabilityFence(clearedObject);
+        keepReachable(liveRepopulated);
+        keepReachable(liveReplacement);
+        keepReachable(clearedObject);
     }
 
     private CacheKey clonedKey(WeakUnitOfWorkIdentityMap clonedMap, CacheKey original) {
@@ -308,8 +310,18 @@ public class TestWeakUnitOfWorkIdentityMapCleanup {
     }
 
     private void collect(CacheKey key) {
-        assertTrue(((QueueableWeakCacheKey) key).reference.enqueue());
+        Reference<?> reference = ((QueueableWeakCacheKey) key).reference;
+        reference.clear();
+        assertTrue(reference.enqueue());
         assertNull(key.getObject());
-        Reference.reachabilityFence(registeredObjects);
+        keepReachable(registeredObjects);
+    }
+
+    /**
+     * Java 8 replacement for {@code Reference.reachabilityFence}. The volatile write cannot be removed, so the object
+     * stays strongly reachable until this call and is then held by the field.
+     */
+    private static void keepReachable(Object object) {
+        reachabilitySink = object;
     }
 }
