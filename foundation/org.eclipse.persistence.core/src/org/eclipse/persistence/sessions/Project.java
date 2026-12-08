@@ -83,6 +83,8 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * @see DatabaseLogin
  */
 public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession> implements Serializable, Cloneable {
+    private static final long serialVersionUID = -8755832338662929398L;
+
     protected String name;
     protected Login datasourceLogin;
     protected Map<Class, ClassDescriptor> descriptors;
@@ -110,7 +112,7 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
     protected Map<String, SQLResultSetMapping> sqlResultSetMappings;
 
     /** PERF: Provide an JPQL parse cache to optimize dynamic JPQL. */
-    protected transient ConcurrentFixedCache jpqlParseCache;
+    protected transient volatile ConcurrentFixedCache jpqlParseCache;
 
     /** Define the default setting for configuring if dates and calendars are mutable. */
     protected boolean defaultTemporalMutable = false;
@@ -334,10 +336,12 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
      * This is used to optimize dynamic JPQL.
      */
     public ConcurrentFixedCache getJPQLParseCache() {
-        if (jpqlParseCache==null) {
-            jpqlParseCache = new ConcurrentFixedCache(200);
+        ConcurrentFixedCache cache = this.jpqlParseCache;
+        if (cache == null) {
+            cache = new ConcurrentFixedCache(200);
+            this.jpqlParseCache = cache;
         }
-        return jpqlParseCache;
+        return cache;
     }
 
     /**
