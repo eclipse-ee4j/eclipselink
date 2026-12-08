@@ -281,14 +281,10 @@ public class ReportQueryResult implements Serializable, Map {
                         if (subRows == null || subRows.getParentRows() != toManyData) {
                             subRows = new ReportItemRows((Vector<AbstractRecord>) toManyData, itemIndex, subRowEnd);
                             batchFetchPolicy.setReportItemRows(item, subRows);
-                        }
-
-                        for (DatabaseMapping subMapping : descriptor.getMappings()) {
-                            // PERF: Only supply the sub-rows if the mapping does not have them, they are copied (n vs n^2).
-                            // A mapping can be shared with another item, then its sub-rows have to be replaced for each row.
-                            if (batchFetchPolicy.getReportItemRows(subMapping) != subRows) {
-                                batchFetchPolicy.setAllDataResults(subMapping, subRows.getRows(), query.getContainerPolicy().isCursorPolicy());
-                                batchFetchPolicy.setReportItemRows(subMapping, subRows);
+                            // A mapping can be shared with another item, and a lazy one is fetched after all items are built.
+                            // So the sub-rows are appended to the rows of the mapping and do not replace those of another item.
+                            for (DatabaseMapping subMapping : descriptor.getMappings()) {
+                                batchFetchPolicy.setAllDataResults(subMapping, subRows.getRows(), true);
                             }
                         }
 

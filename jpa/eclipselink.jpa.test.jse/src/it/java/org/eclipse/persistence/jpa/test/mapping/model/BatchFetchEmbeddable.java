@@ -13,6 +13,7 @@
 package org.eclipse.persistence.jpa.test.mapping.model;
 
 import jakarta.persistence.Embeddable;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 
@@ -28,11 +29,17 @@ public class BatchFetchEmbeddable {
     @JoinColumn(name = "REFERENCE_ID")
     private BatchFetchReference reference;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @BatchFetch(BatchFetchType.IN)
+    @JoinColumn(name = "LAZY_REFERENCE_ID")
+    private BatchFetchReference lazyReference;
+
     public BatchFetchEmbeddable() { }
 
-    public BatchFetchEmbeddable(String embeddedField, BatchFetchReference reference) {
+    public BatchFetchEmbeddable(String embeddedField, BatchFetchReference reference, BatchFetchReference lazyReference) {
         this.embeddedField = embeddedField;
         this.reference = reference;
+        this.lazyReference = lazyReference;
     }
 
     public String getEmbeddedField() {
@@ -47,5 +54,12 @@ public class BatchFetchEmbeddable {
     }
     public void setReference(BatchFetchReference reference) {
         this.reference = reference;
+    }
+
+    public BatchFetchReference getLazyReference() {
+        return lazyReference;
+    }
+    public void setLazyReference(BatchFetchReference lazyReference) {
+        this.lazyReference = lazyReference;
     }
 }

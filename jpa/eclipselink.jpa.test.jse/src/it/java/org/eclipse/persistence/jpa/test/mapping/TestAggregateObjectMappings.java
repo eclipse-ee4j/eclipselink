@@ -189,6 +189,46 @@ public class TestAggregateObjectMappings {
     }
 
     /**
+     * Test selecting the same AggregateObjectMapping through different identification variables with IN batch fetching
+     * of a lazy relationship. The relationship is fetched after all results are built, also for the first item.
+     */
+    @Test
+    public void testSelectSameAggregateObjectMappingOfDifferentEntitiesWithLazyBatchFetchIn() {
+        int count = 80;
+        int selected = 16;
+        int distance = 64;
+        populateBatchFetchEntities(count);
+        try {
+            emfBatchFetch.getCache().evictAll();
+            EntityManager em = emfBatchFetch.createEntityManager();
+            try {
+                List<Object[]> results = em.createQuery("SELECT a.aggregateObjectMapping, b.aggregateObjectMapping "
+                        + "FROM BatchFetchEmbeddableEntity a, BatchFetchEmbeddableEntity b "
+                        + "WHERE a.id < :selected AND b.id = a.id + :distance ORDER BY a.id", Object[].class)
+                        .setParameter("selected", selected)
+                        .setParameter("distance", distance)
+                        .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
+                        .setHint(QueryHints.BATCH_SIZE, 3)
+                        .getResultList();
+
+                Assert.assertEquals(selected, results.size());
+                for (int id = 0; id < selected; id++) {
+                    BatchFetchReference reference1 = ((BatchFetchEmbeddable) results.get(id)[0]).getLazyReference();
+                    BatchFetchReference reference2 = ((BatchFetchEmbeddable) results.get(id)[1]).getLazyReference();
+                    Assert.assertNotNull("Lazy reference of first embeddable " + id + " was not fetched", reference1);
+                    Assert.assertEquals(2 * count + id, reference1.getId());
+                    Assert.assertNotNull("Lazy reference of second embeddable " + id + " was not fetched", reference2);
+                    Assert.assertEquals(2 * count + distance + id, reference2.getId());
+                }
+            } finally {
+                em.close();
+            }
+        } finally {
+            deleteBatchFetchEntities();
+        }
+    }
+
+    /**
      * Test that selecting an AggregateObjectMapping followed by another item with IN batch fetching scales with the
      * number of results. The rows of the result are limited to the columns of the embeddable once for the query and
      * not once for each result, so twice as many results must not allocate four times as much memory.
@@ -221,8 +261,10 @@ public class TestAggregateObjectMappings {
             em.getTransaction().begin();
             for (int id = 0; id < count; id++) {
                 BatchFetchReference reference = new BatchFetchReference(count + id);
+                BatchFetchReference lazyReference = new BatchFetchReference(2 * count + id);
                 em.persist(reference);
-                em.persist(new BatchFetchEmbeddableEntity(id, new BatchFetchEmbeddable("embedded" + id, reference)));
+                em.persist(lazyReference);
+                em.persist(new BatchFetchEmbeddableEntity(id, new BatchFetchEmbeddable("embedded" + id, reference, lazyReference)));
             }
             em.getTransaction().commit();
         } finally {
