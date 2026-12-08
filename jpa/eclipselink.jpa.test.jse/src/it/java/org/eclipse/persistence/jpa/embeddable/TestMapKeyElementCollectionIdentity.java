@@ -27,6 +27,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
 import org.eclipse.persistence.jpa.embeddable.model.MapKeyAttr;
+import org.eclipse.persistence.jpa.embeddable.model.MapKeyAttrBinaryConverter;
 import org.eclipse.persistence.jpa.embeddable.model.MapKeyAttrCategory;
 import org.eclipse.persistence.jpa.embeddable.model.MapKeyAttrCode;
 import org.eclipse.persistence.jpa.embeddable.model.MapKeyAttrProduct;
@@ -34,6 +35,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.jpa.test.framework.SQLCallListener;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -42,7 +44,8 @@ import org.junit.runner.RunWith;
  * An {@code @ElementCollection} of embeddables held in a map must treat entries
  * under different map keys as different rows, even when the embeddable column
  * values are equal (issue #2856). Covers basic ({@code @MapKeyColumn}), entity
- * ({@code @MapKeyJoinColumn}) and embeddable map keys.
+ * ({@code @MapKeyJoinColumn}), embeddable and converted binary map keys, and
+ * distinct map keys that have the same hash code.
  */
 @RunWith(EmfRunner.class)
 public class TestMapKeyElementCollectionIdentity {
@@ -73,15 +76,24 @@ public class TestMapKeyElementCollectionIdentity {
         return keys;
     };
 
+    private static final Function<MapKeyAttrProduct, List<String>> BINARY_MAP =
+            product -> new ArrayList<>(product.getBinaryKeyAttributes().keySet());
+
     @Emf(createTables = DDLGen.DROP_CREATE,
-            classes = { MapKeyAttrProduct.class, MapKeyAttr.class, MapKeyAttrCategory.class, MapKeyAttrCode.class })
+            classes = { MapKeyAttrProduct.class, MapKeyAttr.class, MapKeyAttrCategory.class, MapKeyAttrCode.class,
+                    MapKeyAttrBinaryConverter.class })
     private EntityManagerFactory emf;
 
     @Emf(name = "noSharedCache", createTables = DDLGen.NONE,
-            classes = { MapKeyAttrProduct.class, MapKeyAttr.class, MapKeyAttrCategory.class, MapKeyAttrCode.class },
+            classes = { MapKeyAttrProduct.class, MapKeyAttr.class, MapKeyAttrCategory.class, MapKeyAttrCode.class,
+                    MapKeyAttrBinaryConverter.class },
             properties = {
                     @Property(name = "eclipselink.cache.shared.default", value = "false") })
     private EntityManagerFactory uncachedEmf;
+
+    /** SQL issued through {@link #emf}. */
+    @SQLCallListener
+    private List<String> sql;
 
     // Basic map key (@MapKeyColumn)
 
@@ -266,6 +278,96 @@ public class TestMapKeyElementCollectionIdentity {
         }
     }
 
+    // Distinct map keys with the same hash code ("Aa" and "BB")
+
+    @Test
+    public void testCollidingKeysAddAndRemoveEqualValues() {
+        long id = 12;
+        Assert.assertEquals("Aa".hashCode(), "BB".hashCode());
+        persistProduct(id);
+        inTransaction(em -> attributes(em, id).put("Aa", new MapKeyAttr("X", false)));
+        assertStringKeys(id, List.of("Aa"));
+
+        inTransaction(em -> attributes(em, id).put("BB", new MapKeyAttr("X", false)));
+        assertStringKeys(id, List.of("Aa", "BB"));
+
+        inTransaction(em -> attributes(em, id).remove("Aa"));
+        assertStringKeys(id, List.of("BB"));
+    }
+
+    @Test
+    public void testCollidingKeysChangeValueUnderSameKey() {
+        long id = 13;
+        persistProduct(id);
+        inTransaction(em -> {
+            Map<String, MapKeyAttr> attributes = attributes(em, id);
+            attributes.put("Aa", new MapKeyAttr("X", false));
+            attributes.put("BB", new MapKeyAttr("X", false));
+        });
+
+        inTransaction(em -> attributes(em, id).put("BB", new MapKeyAttr("Y", true)));
+        assertStringKeys(id, List.of("Aa", "BB"));
+        for (EntityManagerFactory factory : List.of(emf, uncachedEmf)) {
+            EntityManager em = factory.createEntityManager();
+            try {
+                Map<String, MapKeyAttr> attributes = attributes(em, id);
+                assertAttr("X", false, attributes.get("Aa"));
+                assertAttr("Y", true, attributes.get("BB"));
+            } finally {
+                em.close();
+            }
+        }
+    }
+
+    @Test
+    public void testCollidingEmbeddableKeysAddAndRemoveEqualValues() {
+        long id = 14;
+        persistProduct(id);
+        inTransaction(em -> codeAttributes(em, id).put(new MapKeyAttrCode("g", "Aa"), new MapKeyAttr("X", false)));
+        assertCodeKeys(id, List.of("Aa"));
+
+        inTransaction(em -> codeAttributes(em, id).put(new MapKeyAttrCode("g", "BB"), new MapKeyAttr("X", false)));
+        assertCodeKeys(id, List.of("Aa", "BB"));
+
+        inTransaction(em -> codeAttributes(em, id).remove(new MapKeyAttrCode("g", "Aa")));
+        assertCodeKeys(id, List.of("BB"));
+    }
+
+    // Map key converted to a binary column
+
+    @Test
+    public void testBinaryKeyAddLeavesExistingRowUntouched() {
+        long id = 15;
+        persistProduct(id);
+        inTransaction(em -> binaryKeyAttributes(em, id).put("first", new MapKeyAttr("X", false)));
+        Assert.assertEquals(List.of("first"), loadedKeys(uncachedEmf, BINARY_MAP, id));
+
+        sql.clear();
+        inTransaction(em -> binaryKeyAttributes(em, id).put("second", new MapKeyAttr("Y", true)));
+        List<String> writes = new ArrayList<>();
+        for (String statement : sql) {
+            if (statement != null && statement.contains("MKA_PRODUCT_BIN_ATTR") && !statement.trim().toUpperCase().startsWith("SELECT")) {
+                writes.add(statement);
+            }
+        }
+        // Only the new entry is written: the row of "first" is neither deleted nor inserted again.
+        Assert.assertEquals(writes.toString(), 1, writes.size());
+        Assert.assertTrue(writes.toString(), writes.get(0).trim().toUpperCase().startsWith("INSERT"));
+        Assert.assertEquals(List.of("first", "second"), loadedKeys(emf, BINARY_MAP, id));
+        Assert.assertEquals(List.of("first", "second"), loadedKeys(uncachedEmf, BINARY_MAP, id));
+    }
+
+    @Test
+    public void testBinaryKeyAddEntryWithEqualValueInLaterTransaction() {
+        long id = 16;
+        persistProduct(id);
+        inTransaction(em -> binaryKeyAttributes(em, id).put("first", new MapKeyAttr("X", false)));
+
+        inTransaction(em -> binaryKeyAttributes(em, id).put("second", new MapKeyAttr("X", false)));
+        Assert.assertEquals(List.of("first", "second"), loadedKeys(emf, BINARY_MAP, id));
+        Assert.assertEquals(List.of("first", "second"), loadedKeys(uncachedEmf, BINARY_MAP, id));
+    }
+
     private void persistProduct(long id) {
         inTransaction(em -> em.persist(new MapKeyAttrProduct(id, "product" + id)));
     }
@@ -303,6 +405,10 @@ public class TestMapKeyElementCollectionIdentity {
 
     private static Map<MapKeyAttrCode, MapKeyAttr> codeAttributes(EntityManager em, long id) {
         return em.find(MapKeyAttrProduct.class, id).getCodeAttributes();
+    }
+
+    private static Map<String, MapKeyAttr> binaryKeyAttributes(EntityManager em, long id) {
+        return em.find(MapKeyAttrProduct.class, id).getBinaryKeyAttributes();
     }
 
     private static MapKeyAttrCategory category(EntityManager em, long id) {

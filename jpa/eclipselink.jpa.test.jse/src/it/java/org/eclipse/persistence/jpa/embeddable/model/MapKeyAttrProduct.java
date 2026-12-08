@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import jakarta.persistence.CollectionTable;
+import jakarta.persistence.Convert;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -51,6 +52,12 @@ public class MapKeyAttrProduct {
     @CollectionTable(name = "MKA_PRODUCT_CODE_ATTR", joinColumns = @JoinColumn(name = "PRODUCT_ID"))
     private Map<MapKeyAttrCode, MapKeyAttr> codeAttributes = new HashMap<>();
 
+    @ElementCollection
+    @CollectionTable(name = "MKA_PRODUCT_BIN_ATTR", joinColumns = @JoinColumn(name = "PRODUCT_ID"))
+    @MapKeyColumn(name = "BIN_KEY")
+    @Convert(attributeName = "key", converter = MapKeyAttrBinaryConverter.class)
+    private Map<String, MapKeyAttr> binaryKeyAttributes = new HashMap<>();
+
     public MapKeyAttrProduct() {
     }
 
@@ -77,5 +84,9 @@ public class MapKeyAttrProduct {
 
     public Map<MapKeyAttrCode, MapKeyAttr> getCodeAttributes() {
         return codeAttributes;
+    }
+
+    public Map<String, MapKeyAttr> getBinaryKeyAttributes() {
+        return binaryKeyAttributes;
     }
 }

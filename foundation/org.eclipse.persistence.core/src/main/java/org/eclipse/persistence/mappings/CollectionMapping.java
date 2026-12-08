@@ -123,6 +123,9 @@ import java.util.Vector;
  */
 public abstract class CollectionMapping extends ForeignReferenceMapping implements ContainerMapping {
 
+    /** The value the class had before #2856, kept so that serialized projects still load. */
+    private static final long serialVersionUID = 914250990483655709L;
+
     /** Used for delete all in m-m, dc and delete all optimization in 1-m. */
     protected transient ModifyQuery deleteAllQuery;
     protected transient boolean hasCustomDeleteAllQuery;
