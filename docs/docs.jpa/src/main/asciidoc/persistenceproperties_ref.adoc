@@ -3928,6 +3928,34 @@ one, or one opened directly on the connection), EclipseLink therefore
 does not drop the schema, and logs at INFO level that it was kept. Drop
 it outside a transaction if it is no longer needed.
 
+*Schema operations and transactions*
+
+Run schema generation, and the Jakarta Persistence `SchemaManager`
+operations, outside an active transaction where possible. Schema
+generation routinely issues statements that may fail, such as a check
+that a table exists or a drop of an object that is not there, and
+databases differ in what a failed or successful DDL statement does to an
+open transaction.
+
+When they run inside a transaction:
+
+* On H2, MySQL, MariaDB and Oracle, DDL statements commit implicitly.
+The caller's earlier work in the transaction is committed by the first
+DDL statement and can no longer be rolled back.
+* On Derby and Db2, a failed DDL statement is rolled back on its own, and
+the transaction goes on.
+* On PostgreSQL a failed statement aborts the whole transaction, and on
+SQL Server it can roll the whole transaction back. When the statements
+run on the connection of the session's own transaction, EclipseLink
+isolates or avoids the statements that routinely fail: table and schema
+existence checks, `CREATE SCHEMA` and `DROP SCHEMA`, creating and
+dropping tables and sequences, and dropping constraints. The caller's
+earlier work is then kept. Where the statements may run on other
+connections, for example from a server session in a JTA transaction or
+with external connection pooling, EclipseLink runs them as issued and
+the database's behaviour applies.
+* On other databases the behaviour depends on the database.
+
 [[sthref891]]
 
 *Examples*
