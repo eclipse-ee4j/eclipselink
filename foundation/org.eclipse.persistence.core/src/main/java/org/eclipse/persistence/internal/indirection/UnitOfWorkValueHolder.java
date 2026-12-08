@@ -37,6 +37,8 @@ import java.rmi.server.ObjID;
  */
 public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> implements WrappingValueHolder<T> {
 
+    private static final long serialVersionUID = 6086201304795370423L;
+
     /** The value holder in the original object. */
     protected transient ValueHolderInterface<T> wrappedValueHolder;
 
@@ -230,7 +232,6 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
      * if necessary, and clone it.
      */
     @Override
-    @SuppressWarnings({"unchecked"})
     protected T instantiate() {
         T originalAttributeValue;
         T cloneAttributeValue;
@@ -244,6 +245,26 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
             cloneAttributeValue = instantiateImpl();
         }
 
+        return initializeBackup(cloneAttributeValue);
+    }
+
+    /** Whether this holder still represents the relationship being populated. */
+    public boolean isForRelationship(Object owner, DatabaseMapping mapping, UnitOfWorkImpl unitOfWork) {
+        return relationshipSourceObject == owner && this.mapping == mapping && session == unitOfWork;
+    }
+
+    /**
+     * Initialize this holder from a complete collection built from joined rows in the original
+     * session. Use the same cloning and backup rules as lazy instantiation.
+     */
+    public synchronized void initializeFromJoinedValue(Object originalValue) {
+        if (!isInstantiated()) {
+            super.setValue(initializeBackup(buildCloneFor(originalValue)));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private T initializeBackup(T cloneAttributeValue) {
         // Set the value in the backup clone also.
         // In some cases we may want to force instantiation before the backup is built
         if (this.backupValueHolder != null) {
