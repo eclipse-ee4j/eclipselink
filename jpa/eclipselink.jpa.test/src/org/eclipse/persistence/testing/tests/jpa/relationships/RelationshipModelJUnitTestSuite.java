@@ -104,6 +104,9 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
         suite.addTest(new RelationshipModelJUnitTestSuite("testChangeSetForNewObject"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithUnmanagedCustomer"));
         suite.addTest(new RelationshipModelJUnitTestSuite("testReadUnmanagedCustomerThroughOrder"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithUnmanagedCustomerAfterFlush"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testReadUnmanagedCustomerThroughOrderAfterFlush"));
+        suite.addTest(new RelationshipModelJUnitTestSuite("testPersistOrderWithNestedUnmanagedCustomer"));
 
         return suite;
     }
@@ -118,14 +121,87 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
 
     /** Issue #1811: an unmanaged association must not supply customer state to the shared cache. */
     public void testPersistOrderWithUnmanagedCustomer() {
-        verifyUnmanagedCustomerName(false);
+        verifyUnmanagedCustomerName(false, false);
     }
 
     public void testReadUnmanagedCustomerThroughOrder() {
-        verifyUnmanagedCustomerName(true);
+        verifyUnmanagedCustomerName(true, false);
     }
 
-    private void verifyUnmanagedCustomerName(boolean readThroughOrder) {
+    /** Issue #1811: a flush before commit must not let the unmanaged customer reach the shared cache. */
+    public void testPersistOrderWithUnmanagedCustomerAfterFlush() {
+        verifyUnmanagedCustomerName(false, true);
+    }
+
+    public void testReadUnmanagedCustomerThroughOrderAfterFlush() {
+        verifyUnmanagedCustomerName(true, true);
+    }
+
+    /** Issue #1811: an unmanaged customer referenced only through another unmanaged customer must not reach the shared cache. */
+    public void testPersistOrderWithNestedUnmanagedCustomer() {
+        String storedName = "Best customer";
+        String storedNestedName = "Best controlled customer";
+        Customer customer = new Customer();
+        customer.setName(storedName);
+        Customer nested = new Customer();
+        nested.setName(storedNestedName);
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            em.persist(customer);
+            em.persist(nested);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        Integer customerId = customer.getCustomerId();
+        Integer nestedId = nested.getCustomerId();
+        Order order = new Order();
+        em = createEntityManager();
+        try {
+            getServerSession().getIdentityMapAccessor().removeFromIdentityMap(customerId, Customer.class);
+            getServerSession().getIdentityMapAccessor().removeFromIdentityMap(nestedId, Customer.class);
+            assertNull(getServerSession().getIdentityMapAccessor().getFromIdentityMap(customerId, Customer.class));
+            assertNull(getServerSession().getIdentityMapAccessor().getFromIdentityMap(nestedId, Customer.class));
+
+            Customer unmanagedNested = new Customer();
+            unmanagedNested.setCustomerId(nestedId);
+            unmanagedNested.setName("Undesirable controlled customer");
+            Customer unmanaged = new Customer();
+            unmanaged.setCustomerId(customerId);
+            unmanaged.setName("Undesirable customer");
+            unmanaged.addCCustomer(unmanagedNested);
+            order.setCustomer(unmanaged);
+            beginTransaction(em);
+            em.persist(order);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+
+        em = createEntityManager();
+        try {
+            String databaseName = em.createQuery(
+                    "select c.name from Customer c where c.customerId = :customerId", String.class)
+                    .setParameter("customerId", nestedId).getSingleResult();
+            assertEquals("Nested customer name in the database", storedNestedName, databaseName);
+            assertEquals("Nested customer name returned by find after persisting the order",
+                    storedNestedName, em.find(Customer.class, nestedId).getName());
+            assertEquals("Customer name returned by find after persisting the order",
+                    storedName, em.find(Customer.class, customerId).getName());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    private void verifyUnmanagedCustomerName(boolean readThroughOrder, boolean flush) {
         String storedName = "Best customer";
         Customer customer = new Customer();
         customer.setName(storedName);
@@ -155,6 +231,9 @@ public class RelationshipModelJUnitTestSuite extends JUnitTestCase {
             order.setCustomer(unmanaged);
             beginTransaction(em);
             em.persist(order);
+            if (flush) {
+                em.flush();
+            }
             commitTransaction(em);
         } finally {
             if (isTransactionActive(em)) {
