@@ -66,6 +66,7 @@ import org.junit.runner.RunWith;
  * transaction, so a savepoint or a SET never lands on a different connection than the DDL.</li>
  * <li>A failing external transaction lookup never escapes: the DDL then runs as before.</li>
  * <li>A statement's own failure stays the one thrown when closing its guard fails too.</li>
+ * <li>A SQL Server schema kept because the drop runs in a transaction is logged at INFO.</li>
  * <li>Subclasses overriding the TableDefinition and SequenceDefinition methods still have them called.</li>
  * </ul>
  */
@@ -377,6 +378,31 @@ public class TestSchemaManagerGuardScope {
                 // The transaction was already ended.
             }
         }
+    }
+
+    // On SQL Server a schema is not dropped inside a transaction; this is logged at INFO, so that it is seen.
+    @Test
+    public void sqlServerSchemaKeptInTransactionIsLoggedAtInfo() {
+        Assume.assumeTrue("SQL Server only", platform().isSQLServer());
+        RecordingLog log = new RecordingLog();
+        DatabaseSession session = session(log, true);
+        SchemaManager manager = manager(session);
+        manager.createDefaultTables(true);
+        session.beginTransaction();
+        log.clear();
+        manager.dropDefaultTables();
+        session.commitTransaction();
+
+        Assert.assertFalse("The table must be dropped", tableExists(TABLE));
+        Assert.assertTrue("The schema is kept inside a transaction", schemaExists());
+        int kept = -1;
+        for (int i = 0; i < log.messages.size(); i++) {
+            if (log.messages.get(i).contains("schema_drop_database_schema_kept_in_transaction")) {
+                kept = i;
+            }
+        }
+        Assert.assertTrue("The kept schema is logged: " + log.messages, kept >= 0);
+        Assert.assertEquals("The kept schema is logged at INFO", Integer.valueOf(SessionLog.INFO), log.levels.get(kept));
     }
 
     // A subclass overriding TableDefinition.createConstraintsOnDatabase and dropConstraintsOnDatabase, or

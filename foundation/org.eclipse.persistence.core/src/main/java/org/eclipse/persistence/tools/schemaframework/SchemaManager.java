@@ -42,7 +42,8 @@
 //         the connection of the caller's transaction; otherwise run the DDL as before; keep the
 //         TableDefinition and SequenceDefinition methods (and subclass overrides) where no guard
 //         is needed; never throw from the external transaction check; keep a statement's own
-//         failure primary over a failure to close its guard
+//         failure primary over a failure to close its guard; log a SQL Server schema kept in a
+//         transaction at INFO
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -1708,7 +1709,7 @@ public class SchemaManager {
                 // and one failure must not stop the other schemas from being dropped.
                 try {
                     if (getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen()) {
-                        getSession().log(SessionLog.FINE, SessionLog.DDL, "schema_drop_database_schema_kept_in_transaction",
+                        getSession().log(SessionLog.INFO, SessionLog.DDL, "schema_drop_database_schema_kept_in_transaction",
                                 dod.getDatabaseSchema());
                     } else if (schemaHoldsObjects(dod)) {
                         getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",

@@ -3910,6 +3910,24 @@ system property `INTERACT_WITH_DB` and set its value to `false`.
 
 `DDL_GENERATION` must be set in order for this property to take effect.
 
+*Database schemas*
+
+When database schemas are created and dropped on the database (the
+`eclipselink.create-database-schemas` property, or the Jakarta
+Persistence `SchemaManager.create(true)` and `drop(true)`):
+
+* A schema is only dropped when it is empty. A schema that still holds
+objects the persistence unit does not map is kept.
+* On MySQL and MariaDB a schema is a whole database, which
+`DROP SCHEMA` drops with everything in it. EclipseLink never drops one:
+it drops the persistence unit's tables and sequences, and logs that the
+database was kept. Drop scripts do not contain `DROP SCHEMA`.
+* On SQL Server a refused `DROP SCHEMA` rolls back the whole transaction
+it runs in. Inside a transaction (the session's own, an external JTA
+one, or one opened directly on the connection), EclipseLink therefore
+does not drop the schema, and logs at INFO level that it was kept. Drop
+it outside a transaction if it is no longer needed.
+
 [[sthref891]]
 
 *Examples*
