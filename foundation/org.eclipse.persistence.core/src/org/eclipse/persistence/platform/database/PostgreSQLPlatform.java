@@ -60,6 +60,8 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  */
 public class PostgreSQLPlatform extends DatabasePlatform {
 
+    private static final long serialVersionUID = 402168493785192009L;
+
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";
 
@@ -258,6 +260,14 @@ public class PostgreSQLPlatform extends DatabasePlatform {
     @Override
     public String getSelectForShareString() {
         return " FOR SHARE";
+    }
+
+    /**
+     * PostgreSQL supports NOWAIT on shared/read locks: FOR SHARE NOWAIT.
+     */
+    @Override
+    public String getSelectForShareNoWaitString() {
+        return getSelectForShareString() + getNoWaitString();
     }
 
     /**

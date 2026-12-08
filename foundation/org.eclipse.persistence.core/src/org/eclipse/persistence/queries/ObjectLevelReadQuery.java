@@ -1858,10 +1858,10 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * PUBLIC:
-     * Answers if the query lock mode is known to be LOCK or LOCK_NOWAIT.
+     * Answers if the query lock mode is known to be LOCK, LOCK_NOWAIT, LOCK_SHARED, or LOCK_SHARED_NOWAIT.
      *
      * In the case of DEFAULT_LOCK_MODE and the query reference class being a CMP entity bean,
-     * at execution time LOCK, LOCK_NOWAIT, or NO_LOCK will be decided.
+     * at execution time LOCK, LOCK_NOWAIT, LOCK_SHARED, LOCK_SHARED_NOWAIT, or NO_LOCK will be decided.
      * <p>
      * If a single joined attribute was configured for pessimistic locking then
      * this will return true (after first execution) as the SQL contained a
@@ -1877,7 +1877,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      * <p>
      * If the lock mode is not known (DEFAULT_LOCK_MODE / descriptor specified
      * fine-grained locking) the lock mode will be determined now, to be either
-     * LOCK, LOCK_NOWAIT, or NO_LOCK.
+     * LOCK, LOCK_NOWAIT, LOCK_SHARED, LOCK_SHARED_NOWAIT, or NO_LOCK.
      * @see #isLockQuery()
      */
     public boolean isLockQuery(org.eclipse.persistence.sessions.Session session) {
@@ -2177,32 +2177,38 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         if (this.lockModeType != null) {
             if (this.lockModeType.equals(NONE)) {
                 setLockMode(ObjectBuildingQuery.NO_LOCK);
-            } else if (this.lockModeType.equals(PESSIMISTIC_READ)) {
-                setLockMode(ObjectBuildingQuery.LOCK_SHARED);
             } else if (this.lockModeType.contains(PESSIMISTIC_)) {
-                // PESSIMISTIC_WRITE and PESSIMISTIC_FORCE_INCREMENT
                 // If no wait timeout was set from a query hint, grab the
                 // default one from the session if one is available.
                 Integer timeout = (this.waitTimeout == null) ? this.session.getPessimisticLockTimeoutDefault() : this.waitTimeout;
                 Long convertedTimeout =null;
                 TimeUnit timeoutUnit = (this.waitTimeoutUnit == null) ? this.session.getPessimisticLockTimeoutUnitDefault() : this.waitTimeoutUnit;
-                if (timeout == null) {
-                    setLockMode(ObjectBuildingQuery.LOCK);
+                if (timeout == null || timeout.intValue() < 0) {
+                    // PESSIMISTIC_READ uses the platform's shared lock.
+                    setLockMode(this.lockModeType.equals(PESSIMISTIC_READ) ? ObjectBuildingQuery.LOCK_SHARED : ObjectBuildingQuery.LOCK);
                 } else {
                     if (timeout.intValue() == 0) {
-                        setLockMode(ObjectBuildingQuery.LOCK_NOWAIT);
+                        setLockMode(this.lockModeType.equals(PESSIMISTIC_READ) ? ObjectBuildingQuery.LOCK_SHARED_NOWAIT : ObjectBuildingQuery.LOCK_NOWAIT);
                     } else {
-                        convertedTimeout = TimeUnit.SECONDS.convert(timeout, timeoutUnit);
-                        if(convertedTimeout > Integer.MAX_VALUE) {
+                        long originalTimeout = timeout.longValue();
+                        convertedTimeout = TimeUnit.SECONDS.convert(originalTimeout, timeoutUnit);
+                        // Round up the timeout if SECONDS are larger than the given units and there is a remainder
+                        if (TimeUnit.SECONDS.compareTo(timeoutUnit) > 0 && timeoutUnit.convert(convertedTimeout, TimeUnit.SECONDS) < originalTimeout) {
+                            convertedTimeout += 1;
+                        }
+                        if (convertedTimeout > Integer.MAX_VALUE) {
                             timeout = Integer.MAX_VALUE;
                         } else {
                             timeout = convertedTimeout.intValue();
                         }
-                        //Round up the timeout if SECONDS are larger than the given units
-                        if(TimeUnit.SECONDS.compareTo(timeoutUnit) > 0 && timeout % 1000 > 0) {
-                            timeout += 1;
+                        if (this.lockModeType.equals(PESSIMISTIC_READ)) {
+                            // The platform prints its exclusive WAIT lock if it supports a lock wait timeout,
+                            // otherwise its shared lock, because the timeout cannot be observed.
+                            setLockMode(ObjectBuildingQuery.LOCK_SHARED);
+                            this.lockingClause = ForUpdateClause.newInstance(ObjectBuildingQuery.LOCK_SHARED, timeout);
+                        } else {
+                            this.lockingClause = ForUpdateClause.newInstance(timeout);
                         }
-                        this.lockingClause = ForUpdateClause.newInstance(timeout);
                     }
                 }
             }
@@ -2497,6 +2503,8 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      * <ul>
      * <li>ObjectBuildingQuery.LOCK: SELECT .... FOR UPDATE issued.
      * <li>ObjectBuildingQuery.LOCK_NOWAIT: SELECT .... FOR UPDATE NO WAIT issued.
+     * <li>ObjectBuildingQuery.LOCK_SHARED: SELECT .... FOR SHARE / LOCK IN SHARE MODE issued (or FOR UPDATE on fallback platforms).
+     * <li>ObjectBuildingQuery.LOCK_SHARED_NOWAIT: SELECT .... FOR SHARE NOWAIT issued (or FOR UPDATE NOWAIT on fallback platforms).
      * <li>ObjectBuildingQuery.NO_LOCK: no pessimistic locking.
      * <li>ObjectBuildingQuery.DEFAULT_LOCK_MODE (default) and you have a CMP descriptor:
      * fine grained locking will occur.
@@ -2514,7 +2522,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      * @see org.eclipse.persistence.descriptors.PessimisticLockingPolicy
      */
     public void setLockMode(short lockMode) {
-        if ((lockMode == LOCK) || (lockMode == LOCK_NOWAIT) || (lockMode == LOCK_SHARED)) {
+        if ((lockMode == LOCK) || (lockMode == LOCK_NOWAIT) || (lockMode == LOCK_SHARED) || (lockMode == LOCK_SHARED_NOWAIT)) {
             lockingClause = ForUpdateClause.newInstance(lockMode);
             setShouldRefreshIdentityMapResult(true);
         } else if (lockMode == NO_LOCK) {
@@ -2597,6 +2605,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             setIsPrePrepared(false);
         } else {
             setLockMode(clause.getLockMode());
+            if (clause.getWaitTimeout() != null) {
+                this.lockingClause = clause;
+            }
         }
         setWasDefaultLockMode(false);
     }
@@ -2821,7 +2832,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     * Helper method that checks if clone has been locked with uow.
     */
     public boolean isClonePessimisticLocked(Object clone, UnitOfWorkImpl uow) {
-        return this.descriptor.hasPessimisticLockingPolicy() && uow.isPessimisticLocked(clone);
+        return this.descriptor.hasPessimisticLockingPolicy() && uow.isPessimisticLocked(clone, getLockMode());
     }
 
     /**
@@ -2841,7 +2852,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      */
     public void recordCloneForPessimisticLocking(Object clone, UnitOfWorkImpl uow) {
         if (isReferenceClassLocked()) {
-            uow.addPessimisticLockedClone(clone);
+            uow.addPessimisticLockedClone(clone, getLockMode());
         }
     }
 

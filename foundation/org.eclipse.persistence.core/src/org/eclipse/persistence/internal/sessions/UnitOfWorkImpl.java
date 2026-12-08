@@ -139,6 +139,8 @@ import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
  */
 public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persistence.sessions.UnitOfWork {
 
+    private static final long serialVersionUID = -7335232228468352989L;
+
     //These constants and variables are used in extended thread logging to compare UnitOfWork creation thread and thread which registering object in UnitOfWork
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
     public final String CREATION_THREAD_NAME = String.copyValueOf(Thread.currentThread().getName().toCharArray());
@@ -5948,8 +5950,21 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * INTERNAL:
      */
     public void addPessimisticLockedClone(Object clone) {
+        addPessimisticLockedClone(clone, ObjectBuildingQuery.LOCK);
+    }
+
+    /**
+     * INTERNAL:
+     * Record a clone as pessimistically locked with the given lock mode.
+     * Upgrades a shared lock to an exclusive lock, and never downgrades an exclusive lock.
+     */
+    public void addPessimisticLockedClone(Object clone, short lockMode) {
         log(SessionLog.FINEST, SessionLog.TRANSACTION, "tracking_pl_object", clone, Integer.valueOf(this.hashCode()));
-        getPessimisticLockedObjects().put(clone, clone);
+        Map<Object, Object> lockedObjects = getPessimisticLockedObjects();
+        Object existing = lockedObjects.get(clone);
+        if (existing == null || (isSharedPessimisticLock(existing) && !ObjectBuildingQuery.isSharedLockMode(lockMode))) {
+            lockedObjects.put(clone, Short.valueOf(lockMode));
+        }
     }
 
     /**
@@ -5977,6 +5992,29 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      */
     public boolean isPessimisticLocked(Object clone) {
         return (this.pessimisticLockedObjects != null )&& this.pessimisticLockedObjects.containsKey(clone);
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the clone has been pessimistic locked in this unit of work
+     * with a lock at least as strong as the requested lock mode.
+     */
+    public boolean isPessimisticLocked(Object clone, short lockMode) {
+        if (this.pessimisticLockedObjects == null) {
+            return false;
+        }
+        Object currentLock = this.pessimisticLockedObjects.get(clone);
+        if (currentLock == null) {
+            return false;
+        }
+        if (ObjectBuildingQuery.isSharedLockMode(lockMode)) {
+            return true;
+        }
+        return !isSharedPessimisticLock(currentLock);
+    }
+
+    private boolean isSharedPessimisticLock(Object lockValue) {
+        return (lockValue instanceof Short) && ObjectBuildingQuery.isSharedLockMode(((Short) lockValue).shortValue());
     }
 
     /**
