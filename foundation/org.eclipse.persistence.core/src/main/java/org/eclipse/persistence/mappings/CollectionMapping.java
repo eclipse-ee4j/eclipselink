@@ -69,6 +69,7 @@ import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ListContainerPolicy;
 import org.eclipse.persistence.internal.queries.MapContainerPolicy;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.queries.OrderedListContainerPolicy;
 import org.eclipse.persistence.internal.queries.SortedCollectionContainerPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -96,6 +97,7 @@ import org.eclipse.persistence.queries.QueryByExamplePolicy;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
+import org.eclipse.persistence.mappings.foundation.MapComponentMapping;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.Project;
@@ -627,6 +629,10 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
 
         // Clone the container policy.
         clone.containerPolicy = (ContainerPolicy) this.containerPolicy.clone();
+        // Rebind MappedKeyMapContainerPolicy.valueMapping after aggregate descriptor clone.
+        if (clone.containerPolicy.isMappedKeyMapPolicy() && clone instanceof MapComponentMapping) {
+            ((MappedKeyMapContainerPolicy) clone.containerPolicy).setValueMapping((MapComponentMapping) clone);
+        }
 
         return clone;
     }

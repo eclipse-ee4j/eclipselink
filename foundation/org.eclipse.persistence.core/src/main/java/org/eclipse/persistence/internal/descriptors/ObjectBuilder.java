@@ -149,6 +149,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
 
     @Serial
     private static final long serialVersionUID = -1015680718847155509L;
+
     protected ClassDescriptor descriptor;
     /** Mappings keyed by attribute name. */
     protected Map<String, DatabaseMapping> mappingsByAttribute;

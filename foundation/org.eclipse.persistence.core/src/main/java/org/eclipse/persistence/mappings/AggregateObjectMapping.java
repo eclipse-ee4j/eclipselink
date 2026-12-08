@@ -109,6 +109,8 @@ import java.util.Set;
  */
 public class AggregateObjectMapping extends AggregateMapping implements RelationalMapping, MapKeyMapping, EmbeddableMapping {
 
+    private static final long serialVersionUID = 4219918476235766844L;
+
     /**
      * If <em>all</em> the fields in the database row for the aggregate object are NULL,
      * then, by default, the mapping will place a null in the appropriate source object
