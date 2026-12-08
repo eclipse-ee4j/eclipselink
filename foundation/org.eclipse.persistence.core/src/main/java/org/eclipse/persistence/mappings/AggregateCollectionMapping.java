@@ -25,6 +25,9 @@
 //       - 530680: embedded element collection within an entity of protected isolation does not merged changes into clones correctly
 //     03/14/2018-2.7 Will Dazey
 //       - 500753: Synchronize initialization of InsertQuery
+//     12/06/2026: Doug Clarke
+//       - #2856: map key is part of the identity of an element held in a map
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -86,10 +89,12 @@ import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.Vector;
@@ -105,6 +110,9 @@ import java.util.Vector;
  * @since TOPLink/Java 3.0
  */
 public class AggregateCollectionMapping extends CollectionMapping implements RelationalMapping, MapComponentMapping, EmbeddableMapping {
+
+    /** The value the class had before #2856, kept so that serialized projects still load. */
+    private static final long serialVersionUID = 5984085611233967729L;
 
     /** This is a key in the target table which is a foreign key in the target table. */
     protected List<DatabaseField> targetForeignKeyFields;
@@ -1269,6 +1277,81 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         // PERF: Avoid events if no listeners.
         if (referenceDescriptor.getEventManager().hasAnyEventListeners()) {
             referenceDescriptor.getEventManager().executeEvent(new DescriptorEvent(eventCode, query));
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key that identifies an element when the previous and current collections
+     * are compared. The row of an element held in a map is identified by its map key as well
+     * as by its own fields, so entries under different map keys with equal element values
+     * are different rows (#2856).
+     */
+    @Override
+    protected Object extractElementIdentity(Object element, Map mapKeyFields, AbstractSession session) {
+        Object primaryKey = super.extractElementIdentity(element, mapKeyFields, session);
+        if (mapKeyFields == null || mapKeyFields.isEmpty()) {
+            return primaryKey;
+        }
+        return new MapEntryIdentity(primaryKey, mapKeyFields);
+    }
+
+    /**
+     * INTERNAL:
+     * Identity of an element held in a map: the primary key of the element and the map key
+     * field values of its entry. Fields and values are compared for equality, and array
+     * values (such as a converted binary key) by content.
+     */
+    private static final class MapEntryIdentity {
+        private final Object primaryKey;
+        private final Map<?, ?> mapKeyFields;
+        private final int hash;
+
+        MapEntryIdentity(Object primaryKey, Map<?, ?> mapKeyFields) {
+            this.primaryKey = primaryKey;
+            this.mapKeyFields = mapKeyFields;
+            int result = Objects.hashCode(primaryKey);
+            // The sum is independent of the iteration order of the map.
+            for (Map.Entry<?, ?> entry : mapKeyFields.entrySet()) {
+                result += Objects.hashCode(entry.getKey()) ^ valueHashCode(entry.getValue());
+            }
+            this.hash = result;
+        }
+
+        @Override
+        public int hashCode() {
+            return this.hash;
+        }
+
+        @Override
+        public boolean equals(Object object) {
+            if (this == object) {
+                return true;
+            }
+            if (!(object instanceof MapEntryIdentity other)) {
+                return false;
+            }
+            if (this.hash != other.hash
+                    || !Objects.equals(this.primaryKey, other.primaryKey)
+                    || this.mapKeyFields.size() != other.mapKeyFields.size()) {
+                return false;
+            }
+            for (Map.Entry<?, ?> entry : this.mapKeyFields.entrySet()) {
+                Object value = entry.getValue();
+                Object otherValue = other.mapKeyFields.get(entry.getKey());
+                if (otherValue == null && !other.mapKeyFields.containsKey(entry.getKey())) {
+                    return false;
+                }
+                if (!Objects.deepEquals(value, otherValue)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static int valueHashCode(Object value) {
+            // Arrays.deepHashCode hashes an array element, primitive arrays included, by content.
+            return Arrays.deepHashCode(new Object[] {value});
         }
     }
 
