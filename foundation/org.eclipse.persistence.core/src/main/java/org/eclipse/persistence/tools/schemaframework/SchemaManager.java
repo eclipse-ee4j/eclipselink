@@ -41,7 +41,8 @@
 //       - #3076: decide the guard once per operation, and only where the guard and the DDL run on
 //         the connection of the caller's transaction; otherwise run the DDL as before; keep the
 //         TableDefinition and SequenceDefinition methods (and subclass overrides) where no guard
-//         is needed; keep a statement's own failure primary over a failure to close its guard
+//         is needed; never throw from the external transaction check; keep a statement's own
+//         failure primary over a failure to close its guard
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -1666,13 +1667,22 @@ public class SchemaManager {
         guarded(() -> databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession()));
     }
 
-    // Whether the DDL runs inside a transaction: the session's own, or an active external (JTA) one.
+    // Whether the DDL runs inside a transaction: the session's own, or an active external (JTA) one. It never
+    // throws: when the external transaction cannot be looked up, the session is taken to be outside one, and the
+    // DDL runs as before.
     private boolean isInTransaction() {
         if (getSession().isInTransaction()) {
             return true;
         }
-        return getSession().getExternalTransactionController() instanceof AbstractTransactionController controller
-                && controller.getTransaction() != null;
+        if (getSession().getExternalTransactionController() instanceof AbstractTransactionController controller) {
+            try {
+                return controller.getTransaction() != null;
+            } catch (RuntimeException exception) {
+                getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_transaction_check_failed",
+                        exception.getLocalizedMessage());
+            }
+        }
+        return false;
     }
 
     /**

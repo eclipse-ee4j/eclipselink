@@ -64,6 +64,7 @@ import org.junit.runner.RunWith;
  * <li>Only a session whose statements all run on one connection is guarded: a server session, and a session using
  * external connection pooling outside its own transaction, run the DDL as before, even inside an external (JTA)
  * transaction, so a savepoint or a SET never lands on a different connection than the DDL.</li>
+ * <li>A failing external transaction lookup never escapes: the DDL then runs as before.</li>
  * <li>A statement's own failure stays the one thrown when closing its guard fails too.</li>
  * <li>Subclasses overriding the TableDefinition and SequenceDefinition methods still have them called.</li>
  * </ul>
@@ -324,6 +325,32 @@ public class TestSchemaManagerGuardScope {
         manager.dropDefaultTables();
         assertNoGuardStatementAtAll(log, "drop");
         Assert.assertFalse("The table must be dropped", tableExists(TABLE));
+    }
+
+    // A failing external transaction lookup never escapes the schema manager: the DDL runs as before, and a
+    // schema is dropped as it is outside a transaction.
+    @Test
+    public void failingTransactionLookupRunsTheDdlAsBefore() {
+        RecordingLog log = new RecordingLog();
+        DatabaseSession session = session(log, true);
+        StubTransactionController controller = new StubTransactionController(true);
+        session.setExternalTransactionController(controller);
+        SchemaManager manager = manager(session);
+
+        manager.createDefaultTables(true);
+        Assert.assertTrue("The table must be created", tableExists(TABLE));
+        manager.dropDefaultTables();
+        Assert.assertFalse("The table must be dropped", tableExists(TABLE));
+        if (usesSchema() && !schemasAreCatalogs()) {
+            Assert.assertFalse("The emptied schema must be dropped, as outside a transaction", schemaExists());
+        }
+        // Only SQL Server asks for the external transaction, to decide whether a schema may be dropped.
+        if (platform().isSQLServer()) {
+            Assert.assertTrue("The schema manager must have looked the transaction up", controller.lookups.get() > 0);
+            Assert.assertTrue("The failed lookup is logged: " + log.messages,
+                    log.messages.stream().anyMatch(m -> m.contains("schema_transaction_check_failed")
+                            || m.contains("Cannot look up the external transaction")));
+        }
     }
 
     // When closing the guard fails after the statement failed, the statement's failure is the one thrown, and the
