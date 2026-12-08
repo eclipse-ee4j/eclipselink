@@ -42,6 +42,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -215,9 +216,9 @@ public class FunctionExpression extends BaseExpression {
             Expression second = this.children.get(1);
             Expression firstBase = conversionBase(first);
             Expression secondBase = conversionBase(second);
-            if (firstBase != null && second.isValueExpression() && convertsFaithfully(firstBase, second)) {
+            if (firstBase != null && second.isValueExpression() && !isNullConstant(second) && !temporalAttribute(firstBase) && convertsFaithfully(firstBase, second)) {
                 second.setLocalBase(firstBase);
-            } else if (secondBase != null && first.isValueExpression() && convertsFaithfully(secondBase, first)) {
+            } else if (secondBase != null && first.isValueExpression() && !isNullConstant(first) && !temporalAttribute(secondBase) && convertsFaithfully(secondBase, first)) {
                 first.setLocalBase(secondBase);
             }
         }
@@ -654,7 +655,7 @@ public class FunctionExpression extends BaseExpression {
             if (isResultArgument(index)) {
                 Expression child = this.children.get(index);
                 if (child.isValueExpression()) {
-                    if (convertsFaithfully(conversionBase, child)) {
+                    if (!isNullConstant(child) && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, child)) {
                         child.setLocalBase(conversionBase);
                     }
                 } else if (child.isFunctionExpression() && ((FunctionExpression) child).returnsArgument()) {
@@ -713,9 +714,12 @@ public class FunctionExpression extends BaseExpression {
                 continue;
             }
             if (child.isValueExpression()) {
+                if (isNullConstant(child)) {
+                    continue;
+                }
                 Expression wiredBase = conversionBase(localBaseOf(child));
                 if (wiredBase == null) {
-                    if (conversionBase != null && convertsFaithfully(conversionBase, child)) {
+                    if (conversionBase != null && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, child)) {
                         child.setLocalBase(conversionBase);
                     }
                 } else if (!convertsFaithfully(wiredBase, child)) {
@@ -745,6 +749,31 @@ public class FunctionExpression extends BaseExpression {
             return parameter.getLocalBase();
         }
         return null;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the expression is a constant with no value: the parser completes a CASE
+     * without an ELSE with one (issue #2948). It has no value to convert and must keep
+     * its untyped local base: through an attribute the printer casts the NULL to the
+     * field type of the attribute, which the database rejects when it differs from the
+     * type of the result branches.
+     */
+    private static boolean isNullConstant(Expression value) {
+        return value instanceof ConstantExpression constant && constant.getValue() == null;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the attribute is a temporal one. Its constants are not converted through
+     * the mapping: the value of a java.util.Date is converted when the function is
+     * printed, on a copy of the value (ArgumentListFunctionExpression) - a converter
+     * may change a java.util.Date and must not modify the object of the application
+     * (issue #2982).
+     */
+    private static boolean temporalAttribute(Expression conversionBase) {
+        Class<?> attributeClass = attributeClass(conversionBase);
+        return attributeClass != null && Date.class.isAssignableFrom(attributeClass);
     }
 
     /**
@@ -854,7 +883,7 @@ public class FunctionExpression extends BaseExpression {
     @Override
     public Object getFieldValue(Object value, AbstractSession session) {
         Expression conversionBase = returnsArgument() ? conversionBase(this) : null;
-        if (conversionBase != null && convertsFaithfully(conversionBase, value)) {
+        if (conversionBase != null && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, value)) {
             return conversionBase.getFieldValue(value, session);
         }
         return super.getFieldValue(value, session);

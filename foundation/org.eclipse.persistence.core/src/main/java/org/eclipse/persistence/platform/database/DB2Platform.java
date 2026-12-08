@@ -1004,6 +1004,50 @@ public class DB2Platform extends DatabasePlatform {
      * With binding enabled, Derby will throw an error:
      * <pre>ERROR 42X87: At least one result expression (THEN or ELSE) of the CASE expression must have a known type.</pre>
      */
+    /**
+     * INTERNAL:
+     * DB2 unifies the string literals of the result arguments of a CASE to a fixed CHAR of
+     * the longest branch and pads the shorter values: assigned to a VARCHAR column, the
+     * stored value keeps trailing blanks the conversion of the attribute cannot read back
+     * (review of PR #2850). A constant converted through an attribute is therefore printed
+     * cast to VARCHAR, on a copy of the list so the tree of the query is not changed.
+     */
+    private static List<Expression> castTypedStringResultArguments(List<Expression> items, int[] indices, boolean[] argumentBinding) {
+        List<Expression> casted = null;
+        for (int j = 0; j < items.size(); j++) {
+            final int index = indices[j];
+            if (argumentBinding[index]) {
+                continue;
+            }
+            if (!(items.get(index) instanceof ConstantExpression constant) || constant.getValue() == null) {
+                continue;
+            }
+            if (!(constant.getLocalBase() instanceof QueryKeyExpression queryKey)) {
+                continue;
+            }
+            if (casted == null) {
+                casted = new ArrayList<>(items);
+            }
+            casted.set(index, new ConstantExpression() {
+                @Override
+                public void printSQL(ExpressionSQLPrinter sqlPrinter) {
+                    Object converted = queryKey.getFieldValue(constant.getValue(), queryKey.getBuilder().getSession());
+                    if (!(converted instanceof String value)) {
+                        constant.printSQL(sqlPrinter);
+                        return;
+                    }
+                    int size = value.length();
+                    DatabaseField field = queryKey.getField();
+                    if (field != null && field.getLength() > size) {
+                        size = field.getLength();
+                    }
+                    sqlPrinter.printString("CAST('" + value.replace("'", "''") + "' AS VARCHAR(" + Math.max(size, 1) + "))");
+                }
+            });
+        }
+        return casted == null ? items : casted;
+    }
+
     protected ExpressionOperator caseOperator() {
         ListExpressionOperator operator = new ListExpressionOperator() {
             @Override
@@ -1050,7 +1094,7 @@ public class DB2Platform extends DatabasePlatform {
                         ((ConstantExpression) item).setCanBind(argumentBinding[index]);
                     }
                 }
-                super.printCollection(items, printer);
+                super.printCollection(castTypedStringResultArguments(items, indices, argumentBinding), printer);
             }
 
             @Override
@@ -1165,7 +1209,7 @@ public class DB2Platform extends DatabasePlatform {
                         ((ConstantExpression) item).setCanBind(argumentBinding[index]);
                     }
                 }
-                super.printCollection(items, printer);
+                super.printCollection(castTypedStringResultArguments(items, indices, argumentBinding), printer);
             }
 
             @Override
