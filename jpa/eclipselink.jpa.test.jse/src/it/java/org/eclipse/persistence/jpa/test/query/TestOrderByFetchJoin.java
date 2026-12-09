@@ -26,6 +26,7 @@ import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -35,6 +36,7 @@ import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.FlushModeType;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
@@ -47,6 +49,7 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.config.ResultSetConcurrency;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.jpa.querydef.ConstructorSelectionImpl;
 import org.eclipse.persistence.internal.jpa.querydef.CriteriaBuilderImpl;
@@ -63,6 +66,7 @@ import org.eclipse.persistence.jpa.test.query.model.OrderByGrandchild;
 import org.eclipse.persistence.jpa.test.query.model.OrderByGroup;
 import org.eclipse.persistence.jpa.test.query.model.OrderByKey;
 import org.eclipse.persistence.jpa.test.query.model.OrderByKeyedParent;
+import org.eclipse.persistence.jpa.test.query.model.OrderByLabelOwner;
 import org.eclipse.persistence.jpa.test.query.model.OrderByParent;
 import org.eclipse.persistence.jpa.test.query.model.OrderByTag;
 import org.eclipse.persistence.queries.ReadAllQuery;
@@ -70,6 +74,9 @@ import org.eclipse.persistence.queries.ConstructorReportItem;
 import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.ScrollableCursor;
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -85,8 +92,30 @@ public class TestOrderByFetchJoin {
     private static final String FETCH_JOIN = "SELECT DISTINCT p FROM OrderByParent p JOIN FETCH p.children";
 
     @Emf(createTables = DDLGen.DROP_CREATE, classes = { OrderByParent.class, OrderByChild.class, OrderByFetchedParent.class, OrderByKeyedParent.class,
-            OrderByGrandchild.class, OrderByGroup.class, OrderByTag.class, OrderByDetail.class, OrderByKey.class })
+            OrderByGrandchild.class, OrderByGroup.class, OrderByLabelOwner.class, OrderByTag.class, OrderByDetail.class, OrderByKey.class })
     private EntityManagerFactory emf;
+
+    private final List<String> sql = new ArrayList<>();
+    private SessionEventAdapter sqlListener;
+
+    private void recordSql() {
+        sqlListener = new SessionEventAdapter() {
+            @Override
+            public void preExecuteCall(SessionEvent event) {
+                if (event.getCall() instanceof DatabaseCall call) {
+                    sql.add(call.getSQLString());
+                }
+            }
+        };
+        emf.unwrap(org.eclipse.persistence.jpa.JpaEntityManagerFactory.class).getServerSession().getEventManager().addListener(sqlListener);
+    }
+
+    @After
+    public void stopRecordingSql() {
+        if (sqlListener != null) {
+            emf.unwrap(org.eclipse.persistence.jpa.JpaEntityManagerFactory.class).getServerSession().getEventManager().removeListener(sqlListener);
+        }
+    }
 
     @Before
     public void persistParents() {
@@ -95,6 +124,7 @@ public class TestOrderByFetchJoin {
             em.getTransaction().begin();
             em.createQuery("DELETE FROM OrderByGrandchild").executeUpdate();
             em.createQuery("DELETE FROM OrderByChild").executeUpdate();
+            em.createQuery("DELETE FROM OrderByLabelOwner").executeUpdate();
             em.createQuery("DELETE FROM OrderByFetchedParent").executeUpdate();
             em.createQuery("DELETE FROM OrderByKeyedParent").executeUpdate();
             em.createQuery("DELETE FROM OrderByParent").executeUpdate();
@@ -533,12 +563,704 @@ public class TestOrderByFetchJoin {
 
     @Test
     public void testJoinFetchOfMapping() {
-        EntityManager em = emf.createEntityManager();
-        try {
-            OrderByFetchedParent parent = em.createQuery("SELECT f FROM OrderByFetchedParent f", OrderByFetchedParent.class).getSingleResult();
-            assertEquals(List.of("c", "b", "a"), parent.getChildren().stream().map(OrderByChild::getName).toList());
-        } finally {
-            em.close();
+        prepareMappedOwners();
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            List<OrderByFetchedParent> owners = readMappedOwners(em);
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owners.get(0), "others"));
+        }
+    }
+
+    private void prepareMappedOwners() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            OrderByFetchedParent second = new OrderByFetchedParent(2);
+            second.getChildren().addAll(em.find(OrderByParent.class, 2L).getChildren());
+            em.persist(second);
+            em.persist(new OrderByFetchedParent(3));
+            em.getTransaction().commit();
+            emf.getCache().evictAll();
+        }
+        // Child.parent is a separate eager relationship. Warm only those targets before measuring the joined read.
+        try (EntityManager em = emf.createEntityManager()) {
+            em.createQuery("SELECT p FROM OrderByParent p", OrderByParent.class).getResultList();
+        }
+    }
+
+    private List<OrderByFetchedParent> readMappedOwners(EntityManager em) {
+        return readMappedOwners(em.createQuery("SELECT f FROM OrderByFetchedParent f ORDER BY f.id", OrderByFetchedParent.class));
+    }
+
+    private List<OrderByFetchedParent> readMappedOwners(TypedQuery<OrderByFetchedParent> query) {
+        sql.clear();
+        List<OrderByFetchedParent> owners = query.getResultList();
+        assertEquals("All mapped collections must come from the owner SELECT: " + sql, 1, sql.size());
+        assertJoinedChildRead();
+        assertEquals(3, owners.size());
+        assertMappedChildren(owners.get(0), List.of("c", "b", "a"));
+        assertMappedChildren(owners.get(1), List.of("d", "bb"));
+        assertMappedChildren(owners.get(2), List.of());
+        return owners;
+    }
+
+    private List<?> nativeMappedOwners(EntityManager em) {
+        List<?> owners = em.createNativeQuery("SELECT ID FROM ORDER_BY_FETCHED_PARENT ORDER BY ID",
+                OrderByFetchedParent.class).getResultList();
+        assertEquals(3, owners.size());
+        for (Object owner : owners) {
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "children"));
+        }
+        return owners;
+    }
+
+    @Test
+    public void testReportJoinFetchOfMappingAndQuery() {
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            List<Object[]> rows = em.createQuery("SELECT f, f.id FROM OrderByFetchedParent f JOIN FETCH f.others",
+                    Object[].class).getResultList();
+            assertFalse(rows.isEmpty());
+            OrderByFetchedParent parent = (OrderByFetchedParent) rows.get(0)[0];
+            for (Object[] row : rows) {
+                assertSame(parent, row[0]);
+                assertEquals(1L, row[1]);
+            }
+            assertTrue(em.contains(parent));
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(parent, "others"));
+            int calls = sql.size();
+            assertJoinedChildRead();
+            assertMappedChildren(parent, List.of("c", "b", "a"));
+            assertEquals(List.of("d", "bb"), parent.getOthers().stream().map(OrderByChild::getName).toList());
+            assertEquals(calls, sql.size());
+        }
+    }
+
+    @Test
+    public void testMappedOuterJoinFetchOfEmptyCollection() {
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.persist(new OrderByFetchedParent(2));
+            em.flush();
+            em.clear();
+            try {
+                sql.clear();
+                OrderByFetchedParent empty = em.createQuery("SELECT f FROM OrderByFetchedParent f WHERE f.id = 2",
+                        OrderByFetchedParent.class).getSingleResult();
+                assertJoinedChildRead();
+                assertMappedChildren(empty, List.of());
+                assertFalse(emf.getPersistenceUnitUtil().isLoaded(empty, "others"));
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
+    public void testMappedJoinFetchAfterNativeRead() {
+        prepareMappedOwners();
+        try (EntityManager warmer = emf.createEntityManager()) {
+            nativeMappedOwners(warmer);
+        }
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            readMappedOwners(em);
+        }
+    }
+
+    @Test
+    public void testMappedCollectionsWithDistinctAndCriteria() {
+        prepareMappedOwners();
+        recordSql();
+        for (boolean criteria : List.of(false, true)) {
+            emf.getCache().evict(OrderByFetchedParent.class);
+            try (EntityManager warmer = emf.createEntityManager()) {
+                nativeMappedOwners(warmer);
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                if (criteria) {
+                    CriteriaBuilder cb = em.getCriteriaBuilder();
+                    CriteriaQuery<OrderByFetchedParent> cq = cb.createQuery(OrderByFetchedParent.class);
+                    Root<OrderByFetchedParent> owner = cq.from(OrderByFetchedParent.class);
+                    readMappedOwners(em.createQuery(cq.select(owner).orderBy(cb.asc(owner.get("id")))));
+                } else {
+                    readMappedOwners(em.createQuery("SELECT DISTINCT f FROM OrderByFetchedParent f ORDER BY f.id",
+                            OrderByFetchedParent.class));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testWarmMappedCollectionWithFetchedSibling() {
+        prepareMappedOwners();
+        recordSql();
+        for (boolean useGraph : List.of(false, true)) {
+            emf.getCache().evict(OrderByFetchedParent.class);
+            try (EntityManager warmer = emf.createEntityManager()) {
+                nativeMappedOwners(warmer);
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                String jpql = useGraph ? "SELECT f FROM OrderByFetchedParent f ORDER BY f.id"
+                        : "SELECT f FROM OrderByFetchedParent f LEFT JOIN FETCH f.others ORDER BY f.id";
+                TypedQuery<OrderByFetchedParent> query = em.createQuery(jpql, OrderByFetchedParent.class);
+                if (useGraph) {
+                    var graph = em.createEntityGraph(OrderByFetchedParent.class);
+                    graph.addAttributeNodes("others");
+                    query.setHint("jakarta.persistence.loadgraph", graph);
+                }
+                sql.clear();
+                List<OrderByFetchedParent> owners = query.getResultList().stream().distinct().toList();
+                assertEquals(3, owners.size());
+                assertTrue(sql.get(0), sql.get(0).contains("FETCHED_PARENT_ID"));
+                if (useGraph) {
+                    for (String call : sql.subList(1, sql.size())) {
+                        assertTrue("Only the graph's sibling may need a separate read: " + call,
+                                call.contains("OTHER_PARENT_ID") && !call.contains("FETCHED_PARENT_ID"));
+                    }
+                } else {
+                    assertEquals("The explicit fetch joins both collections: " + sql, 1, sql.size());
+                    assertTrue(sql.get(0), sql.get(0).contains("OTHER_PARENT_ID"));
+                }
+                int calls = sql.size();
+                assertMappedChildren(owners.get(0), List.of("c", "b", "a"));
+                assertMappedChildren(owners.get(1), List.of("d", "bb"));
+                assertMappedChildren(owners.get(2), List.of());
+                for (OrderByFetchedParent owner : owners) {
+                    assertTrue(emf.getPersistenceUnitUtil().isLoaded(owner, "others"));
+                }
+                assertEquals(List.of("d", "bb"), owners.get(0).getOthers().stream().map(OrderByChild::getName).toList());
+                assertTrue(owners.get(1).getOthers().isEmpty());
+                assertTrue(owners.get(2).getOthers().isEmpty());
+                assertEquals(calls, sql.size());
+            }
+        }
+    }
+
+    @Test
+    public void testMappedJoinFetchOfAlreadyManagedParent() {
+        prepareMappedOwners();
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            List<?> original = nativeMappedOwners(em);
+            OrderByFetchedParent first = (OrderByFetchedParent) original.get(0);
+            List<OrderByChild> children = first.getChildren();
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(first, "children"));
+            List<OrderByFetchedParent> joined = readMappedOwners(em);
+            for (int i = 0; i < original.size(); i++) {
+                assertSame(original.get(i), joined.get(i));
+            }
+            assertSame(children, first.getChildren());
+            em.getTransaction().begin();
+            sql.clear();
+            em.flush();
+            assertTrue("Loading the collection must not schedule writes: " + sql, sql.isEmpty());
+            children.remove(0);
+            em.setFlushMode(FlushModeType.COMMIT);
+            sql.clear();
+            assertSame(first, em.createQuery("SELECT f FROM OrderByFetchedParent f ORDER BY f.id",
+                    OrderByFetchedParent.class).getResultList().get(0));
+            assertEquals("Repeating the join after an edit: " + sql, 1, sql.size());
+            assertSame(children, first.getChildren());
+            assertEquals(List.of("b", "a"), children.stream().map(OrderByChild::getName).toList());
+            try (EntityManager observer = emf.createEntityManager()) {
+                assertCompleteOwner(nativeParent(observer));
+            }
+            em.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager reader = emf.createEntityManager()) {
+            assertEquals(List.of("b", "a"), nativeParent(reader).getChildren().stream().map(OrderByChild::getName).toList());
+        }
+    }
+
+    @Test
+    public void testOwnerPredicateAndCacheHitFindKeepMappedCollectionLazy() {
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByFetchedParent restricted = em.createQuery("SELECT f FROM OrderByFetchedParent f WHERE f.id = 1",
+                    OrderByFetchedParent.class).getSingleResult();
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(restricted, "children"));
+        }
+        emf.getCache().evictAll();
+        try (EntityManager warmer = emf.createEntityManager()) {
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(nativeParent(warmer), "children"));
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            sql.clear();
+            OrderByFetchedParent cached = em.find(OrderByFetchedParent.class, 1L);
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(cached, "children"));
+            assertTrue("Cache-hit find should issue no SQL: " + sql, sql.isEmpty());
+        }
+    }
+
+    @Test
+    public void testMappedElementCollectionAfterNativeRead() {
+        byte[] stored = { 1, 2, 3, 4 };
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            OrderByLabelOwner owner = new OrderByLabelOwner();
+            owner.id = 1;
+            owner.labels.addAll(Set.of("first", "second"));
+            owner.binaryLabels.add(stored);
+            em.persist(owner);
+            em.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager warmer = emf.createEntityManager()) {
+            OrderByLabelOwner owner = nativeLabelOwner(warmer);
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "labels"));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "binaryLabels"));
+        }
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = em.createQuery("SELECT o FROM OrderByLabelOwner o",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertEquals("The owner query must not issue secondary SELECTs: " + sql, 1, sql.size());
+            assertTrue(sql.get(0), sql.get(0).contains("ORDER_BY_BINARY_LABEL") && sql.get(0).contains("ORDER_BY_OWNER_LABEL"));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "labels"));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "binaryLabels"));
+            // The single binary entry occurs in two joined rows; byte[] uses identity equality.
+            assertEquals(1, owner.binaryLabels.size());
+            assertArrayEquals(stored, owner.binaryLabels.iterator().next());
+            assertEquals(2, sql.size());
+            assertEquals(Set.of("first", "second"), owner.labels);
+            assertEquals(3, sql.size());
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            sql.clear();
+            OrderByLabelOwner owner = em.createQuery("SELECT o FROM OrderByLabelOwner o",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(owner, "labels"));
+            assertEquals(Set.of("first", "second"), owner.labels);
+            assertEquals("A cold joined read already has the collection: " + sql, 1, sql.size());
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = nativeLabelOwner(em);
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "labels"));
+            List<OrderByLabelOwner> rows = em.createQuery("SELECT o FROM OrderByLabelOwner o JOIN FETCH o.labels",
+                    OrderByLabelOwner.class).getResultList();
+            assertFalse(rows.isEmpty());
+            for (OrderByLabelOwner row : rows) {
+                assertSame(owner, row);
+            }
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(owner, "labels"));
+            int calls = sql.size();
+            assertEquals(Set.of("first", "second"), owner.labels);
+            assertEquals(calls, sql.size());
+        }
+    }
+
+    @Test
+    public void testMappedSetPreservesNullElementAfterNativeRead() {
+        try (EntityManager writer = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            OrderByLabelOwner owner = new OrderByLabelOwner();
+            owner.id = 1;
+            owner.labels.add(null);
+            writer.persist(owner);
+            writer.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager warmer = emf.createEntityManager()) {
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(nativeLabelOwner(warmer), "labels"));
+        }
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = em.createQuery("SELECT o FROM OrderByLabelOwner o",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertEquals("The owner query should not issue a secondary SELECT: " + sql, 1, sql.size());
+            assertEquals(Collections.singleton(null), owner.labels);
+        }
+    }
+
+    @Test
+    public void testMappedOrderedListKeepsRepeatedValuesAfterNativeRead() {
+        List<String> stored = List.of("repeat", "repeat", "tail");
+        try (EntityManager writer = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            OrderByLabelOwner owner = new OrderByLabelOwner();
+            owner.id = 1;
+            owner.orderedLabels.addAll(stored);
+            writer.persist(owner);
+            writer.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager warmer = emf.createEntityManager()) {
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(nativeLabelOwner(warmer), "orderedLabels"));
+        }
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = em.createQuery("SELECT o FROM OrderByLabelOwner o",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertEquals(1, sql.size());
+            assertFalse("Rows deduplicated by value cannot represent list positions",
+                    emf.getPersistenceUnitUtil().isLoaded(owner, "orderedLabels"));
+            assertEquals(stored, owner.orderedLabels);
+            assertEquals("First access must load the complete list", 2, sql.size());
+            sql.clear();
+            em.getTransaction().begin();
+            em.flush();
+            em.getTransaction().commit();
+            assertTrue("An unmodified list must not schedule any writes: " + sql, sql.isEmpty());
+        }
+        emf.getCache().evictAll();
+        try (EntityManager reader = emf.createEntityManager()) {
+            assertEquals(stored, nativeLabelOwner(reader).orderedLabels);
+        }
+    }
+
+    @Test
+    public void testJoinedReadOfUnloadedCollectionWithDeferredEdits() {
+        try (EntityManager writer = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            OrderByLabelOwner owner = new OrderByLabelOwner();
+            owner.id = 1;
+            owner.children.add(writer.find(OrderByChild.class, 11L));
+            owner.children.add(writer.find(OrderByChild.class, 12L));
+            writer.persist(owner);
+            writer.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = nativeLabelOwner(em);
+            List<OrderByChild> held = owner.children;
+            OrderByChild removed = em.find(OrderByChild.class, 12L);
+            OrderByChild added = em.find(OrderByChild.class, 13L);
+            sql.clear();
+            held.add(added);
+            held.remove(removed);
+            assertFalse("The edits must still be queued on an unloaded collection",
+                    emf.getPersistenceUnitUtil().isLoaded(owner, "children"));
+            assertTrue(sql.isEmpty());
+            OrderByLabelOwner joined = em.createQuery("SELECT o FROM OrderByLabelOwner o",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertSame(owner, joined);
+            assertSame(held, joined.children);
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(joined, "children"));
+            assertEquals(List.of("b", "c"), held.stream().map(OrderByChild::getName).toList());
+            assertEquals("The joined rows and the queued edits need only the owner SELECT: " + sql, 1, sql.size());
+            em.getTransaction().begin();
+            em.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager reader = emf.createEntityManager()) {
+            assertEquals(List.of("c", "b"), nativeLabelOwner(reader).children.stream().map(OrderByChild::getName).toList());
+        }
+    }
+
+    @Test
+    public void testJoinedReadPreservesSwappedUnloadedCollections() {
+        try (EntityManager writer = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            OrderByLabelOwner first = new OrderByLabelOwner();
+            first.id = 1;
+            first.children.add(writer.find(OrderByChild.class, 11L));
+            OrderByLabelOwner second = new OrderByLabelOwner();
+            second.id = 2;
+            second.children.add(writer.find(OrderByChild.class, 12L));
+            second.children.add(writer.find(OrderByChild.class, 13L));
+            writer.persist(first);
+            writer.persist(second);
+            writer.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            List<OrderByLabelOwner> owners = em.createNativeQuery("SELECT ID, PARENT_ID FROM ORDER_BY_LABEL_OWNER ORDER BY ID",
+                    OrderByLabelOwner.class).getResultList();
+            OrderByLabelOwner first = owners.get(0);
+            OrderByLabelOwner second = owners.get(1);
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(first, "children"));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(second, "children"));
+            List<OrderByChild> firstCollection = first.children;
+            List<OrderByChild> secondCollection = second.children;
+            first.children = secondCollection;
+            second.children = firstCollection;
+
+            List<OrderByLabelOwner> joined = em.createQuery("SELECT o FROM OrderByLabelOwner o ORDER BY o.id",
+                    OrderByLabelOwner.class).getResultList();
+            assertSame(first, joined.get(0));
+            assertSame(second, joined.get(1));
+            assertSame(secondCollection, first.children);
+            assertSame(firstCollection, second.children);
+            assertEquals(List.of("c", "a"), first.children.stream().map(OrderByChild::getName).toList());
+            assertEquals(List.of("b"), second.children.stream().map(OrderByChild::getName).toList());
+        }
+    }
+
+    private static OrderByLabelOwner nativeLabelOwner(EntityManager em) {
+        return (OrderByLabelOwner) em.createNativeQuery("SELECT ID, PARENT_ID FROM ORDER_BY_LABEL_OWNER",
+                OrderByLabelOwner.class).getSingleResult();
+    }
+
+    @Test
+    public void testMappedCollectionOnExplicitlyFetchedOwner() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            OrderByLabelOwner owner = new OrderByLabelOwner();
+            owner.id = 1;
+            owner.parent = em.find(OrderByFetchedParent.class, 1L);
+            em.persist(owner);
+            em.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            OrderByLabelOwner owner = em.createQuery("SELECT o FROM OrderByLabelOwner o JOIN FETCH o.parent",
+                    OrderByLabelOwner.class).getSingleResult();
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(owner, "parent"));
+            assertFalse("This nested collection has no rows in the owner's query: " + sql,
+                    sql.get(0).contains("FETCHED_PARENT_ID"));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner.parent, "children"));
+            assertCompleteOwner(owner.parent);
+        }
+    }
+
+    private static OrderByFetchedParent nativeParent(EntityManager em) {
+        return (OrderByFetchedParent) em.createNativeQuery("SELECT ID FROM ORDER_BY_FETCHED_PARENT WHERE ID = 1",
+                OrderByFetchedParent.class).getSingleResult();
+    }
+
+    private void assertMappedChildren(OrderByFetchedParent parent, List<String> expected) {
+        assertTrue("Mapped children must be loaded before access", emf.getPersistenceUnitUtil().isLoaded(parent, "children"));
+        int calls = sql.size();
+        assertEquals(expected, parent.getChildren().stream().map(OrderByChild::getName).toList());
+        assertEquals("Access to fetched children issued another call", calls, sql.size());
+    }
+
+    private void assertJoinedChildRead() {
+        List<String> childReads = sql.stream().filter(statement -> statement.contains("ORDER_BY_CHILD")).toList();
+        assertEquals("Read the children in the owner's query: " + sql, 1, childReads.size());
+        assertTrue("The owner's statement must join its children: " + sql, childReads.get(0).contains("ORDER_BY_FETCHED_PARENT"));
+    }
+
+    @Test
+    public void testMappedReportCursorPreservesCompleteCachedCollection() {
+        for (ResultMode mode : List.of(ResultMode.CURSOR, ResultMode.SCROLLABLE)) {
+            assertWarmMappedCursor(mode, this::mappedReport);
+        }
+    }
+
+    @Test
+    public void testMappedReportCursorDoesNotExposeSingleRowAsLoadedCollection() {
+        for (ResultMode mode : List.of(ResultMode.CURSOR, ResultMode.SCROLLABLE)) {
+            assertColdMappedCursor(mode, this::mappedReport);
+        }
+    }
+
+    private TypedQuery<Object[]> mappedReport(EntityManager em) {
+        return em.createQuery("SELECT f, f.id FROM OrderByFetchedParent f JOIN FETCH f.others", Object[].class);
+    }
+
+    @Test
+    public void testBoundedMappedEntityCursorPreservesCompleteCollection() {
+        for (ResultMode mode : List.of(ResultMode.CURSOR, ResultMode.SCROLLABLE)) {
+            for (int offset : List.of(0, 1)) {
+                Function<EntityManager, TypedQuery<?>> query = em -> em.createQuery(
+                        "SELECT f FROM OrderByFetchedParent f ORDER BY f.id", OrderByFetchedParent.class)
+                        .setFirstResult(offset).setMaxResults(1);
+                assertWarmMappedCursor(mode, query);
+                assertColdMappedCursor(mode, query);
+            }
+        }
+    }
+
+    private void assertWarmMappedCursor(ResultMode mode, Function<EntityManager, TypedQuery<?>> query) {
+        List<String> children = List.of("c", "b", "a");
+        for (boolean readFirst : List.of(false, true)) {
+            emf.getCache().evictAll();
+            try (EntityManager warmer = emf.createEntityManager()) {
+                assertFalse(emf.getPersistenceUnitUtil().isLoaded(nativeParent(warmer), "children"));
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                Cursor cursor = openCursor(query.apply(em), mode);
+                try {
+                    OrderByFetchedParent parent = fetchedParent(cursor.next());
+                    if (readFirst) {
+                        assertEquals(children, parent.getChildren().stream().map(OrderByChild::getName).toList());
+                    }
+                    while (cursor.hasNext()) {
+                        assertSame(parent, fetchedParent(cursor.next()));
+                    }
+                    assertEquals(children, parent.getChildren().stream().map(OrderByChild::getName).toList());
+                } finally {
+                    cursor.close();
+                }
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals(children, nativeParent(em).getChildren().stream().map(OrderByChild::getName).toList());
+            }
+        }
+    }
+
+    private void assertColdMappedCursor(ResultMode mode, Function<EntityManager, TypedQuery<?>> query) {
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            Cursor cursor = openCursor(query.apply(em), mode);
+            try {
+                OrderByFetchedParent parent = fetchedParent(cursor.next());
+                assertFalse("A cursor row is not a complete owner group", emf.getPersistenceUnitUtil().isLoaded(parent, "children"));
+            } finally {
+                cursor.close();
+            }
+        }
+    }
+
+    private static OrderByFetchedParent fetchedParent(Object row) {
+        return (OrderByFetchedParent) (row instanceof Object[] projection ? projection[0] : row);
+    }
+
+    @Test
+    public void testInterleavedPagePreservesCachedMappedCollections() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            OrderByFetchedParent owner = new OrderByFetchedParent(2);
+            owner.getChildren().addAll(em.find(OrderByParent.class, 2L).getChildren());
+            em.persist(owner);
+            em.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        String owners = "SELECT ID FROM ORDER_BY_FETCHED_PARENT ORDER BY ID";
+        try (EntityManager warmer = emf.createEntityManager()) {
+            for (Object owner : warmer.createNativeQuery(owners, OrderByFetchedParent.class).getResultList()) {
+                assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "children"));
+            }
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            List<OrderByFetchedParent> page = em.createQuery(
+                    "SELECT f FROM OrderByFetchedParent f JOIN f.children c ORDER BY c.name DESC", OrderByFetchedParent.class)
+                    .setMaxResults(3).getResultList();
+            assertFalse(page.isEmpty());
+            for (OrderByFetchedParent owner : page) {
+                assertCompleteOwner(owner);
+            }
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            List<?> cached = em.createNativeQuery(owners, OrderByFetchedParent.class).getResultList();
+            assertEquals(2, cached.size());
+            for (Object owner : cached) {
+                assertCompleteOwner((OrderByFetchedParent) owner);
+            }
+        }
+    }
+
+    @Test
+    public void testRestrictedQueriesPreserveMappedCollection() {
+        String join = "SELECT f FROM OrderByFetchedParent f JOIN f.children c ";
+        checkRestrictedQuery(em -> em.createQuery(join + "WHERE c.name = 'b'", OrderByFetchedParent.class).getResultList());
+        checkRestrictedQuery(em -> em.createQuery(join + "ON c.name = 'b'", OrderByFetchedParent.class).getResultList());
+        checkRestrictedQuery(em -> {
+            ReadAllQuery query = new ReadAllQuery(OrderByFetchedParent.class);
+            query.setSelectionCriteria(query.getExpressionBuilder().anyOf("children").get("name").equal("b"));
+            assertFalse(query.hasNonFetchJoinedAttributeExpressions());
+            return (List<?>) em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+        });
+    }
+
+    private void checkRestrictedQuery(Function<EntityManager, List<?>> query) {
+        for (boolean warm : List.of(false, true)) {
+            emf.getCache().evictAll();
+            if (warm) {
+                try (EntityManager warmer = emf.createEntityManager()) {
+                    assertFalse(emf.getPersistenceUnitUtil().isLoaded(nativeParent(warmer), "children"));
+                }
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                List<?> rows = query.apply(em);
+                assertFalse(rows.isEmpty());
+                for (Object row : rows) {
+                    OrderByFetchedParent parent = (OrderByFetchedParent) row;
+                    if (warm) {
+                        assertCompleteOwner(parent);
+                    } else {
+                        assertFalse("Filtered child rows must not force the collection",
+                                emf.getPersistenceUnitUtil().isLoaded(parent, "children"));
+                    }
+                }
+            }
+            if (warm) {
+                try (EntityManager reader = emf.createEntityManager()) {
+                    assertCompleteOwner(nativeParent(reader));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testQualifiedMappingJoinKeepsManagedCollectionLazy() {
+        prepareMappedOwners();
+        recordSql();
+        for (boolean warm : List.of(false, true)) {
+            emf.getCache().evict(OrderByFetchedParent.class);
+            if (warm) {
+                try (EntityManager warmer = emf.createEntityManager()) {
+                    nativeMappedOwners(warmer);
+                }
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                ReadAllQuery query = new ReadAllQuery(OrderByFetchedParent.class);
+                ExpressionBuilder builder = query.getExpressionBuilder();
+                // Reuse the mapping's join alias and qualify its rows through the ordering expression.
+                Expression child = builder.anyOfAllowingNone("children", false);
+                builder.leftJoin(child, child.get("name").equal("b"));
+                query.addOrdering(child.get("name").ascending());
+                sql.clear();
+                @SuppressWarnings("unchecked")
+                List<OrderByFetchedParent> owners = (List<OrderByFetchedParent>) em.unwrap(JpaEntityManager.class)
+                        .getActiveSession().executeQuery(query);
+                assertEquals(1, sql.size());
+                assertEquals(3, owners.size());
+                for (OrderByFetchedParent owner : owners) {
+                    assertFalse("A qualified join cannot supply the complete managed collection",
+                            emf.getPersistenceUnitUtil().isLoaded(owner, "children"));
+                    if (warm) {
+                        int calls = sql.size();
+                        if (emf.getPersistenceUnitUtil().getIdentifier(owner).equals(3L)) {
+                            assertTrue(owner.getChildren().isEmpty());
+                        } else {
+                            assertCompleteOwner(owner);
+                        }
+                        assertEquals("First access must load the unrestricted collection", calls + 1, sql.size());
+                    }
+                }
+            }
+        }
+    }
+
+    private void assertCompleteOwner(OrderByFetchedParent owner) {
+        Object id = emf.getPersistenceUnitUtil().getIdentifier(owner);
+        List<String> expected = id.equals(1L) ? List.of("c", "b", "a") : List.of("d", "bb");
+        assertEquals("Children of owner " + id, expected, owner.getChildren().stream().map(OrderByChild::getName).toList());
+    }
+
+    @Test
+    public void testMappedJoinFetchPreservesBatchReadOnCacheHit() {
+        try (EntityManager warmer = emf.createEntityManager()) {
+            warmer.getTransaction().begin();
+            warmer.persist(new OrderByFetchedParent(2));
+            warmer.getTransaction().commit();
+            emf.getCache().evictAll();
+            warmer.clear();
+            warmer.createNativeQuery("SELECT ID FROM ORDER_BY_FETCHED_PARENT", OrderByFetchedParent.class).getResultList();
+        }
+        recordSql();
+        try (EntityManager em = emf.createEntityManager()) {
+            List<OrderByFetchedParent> parents = em.createQuery("SELECT f FROM OrderByFetchedParent f ORDER BY f.id",
+                    OrderByFetchedParent.class)
+                    .setHint(QueryHints.BATCH, "f.others")
+                    .setHint(QueryHints.BATCH_TYPE, org.eclipse.persistence.annotations.BatchFetchType.IN)
+                    .getResultList();
+            assertEquals(2, parents.size());
+            assertJoinedChildRead();
+            assertMappedChildren(parents.get(0), List.of("c", "b", "a"));
+            assertMappedChildren(parents.get(1), List.of());
+            assertEquals(List.of("d", "bb"), parents.get(0).getOthers().stream().map(OrderByChild::getName).toList());
+            int calls = sql.size();
+            assertTrue(parents.get(1).getOthers().isEmpty());
+            assertEquals("The first batch read must include the second owner", calls, sql.size());
         }
     }
 

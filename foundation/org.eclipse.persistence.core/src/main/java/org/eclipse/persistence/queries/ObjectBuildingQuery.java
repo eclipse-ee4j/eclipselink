@@ -18,18 +18,24 @@ package org.eclipse.persistence.queries;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.expressions.ForUpdateClause;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.indirection.DatabaseValueHolder;
+import org.eclipse.persistence.internal.indirection.IndirectionPolicy;
+import org.eclipse.persistence.internal.indirection.UnitOfWorkValueHolder;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedClassForName;
+import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -542,8 +548,8 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
             }
         }
         //bug 6130550: trigger indirection on the clone where required due to fetch joins on the query
-        if (joinManager != null && joinManager.hasJoinedAttributeExpressions()) {
-            triggerJoinExpressions(unitOfWork, joinManager, clone, concreteDescriptor);
+        if (joinManager != null && joinManager.hasJoinedAttributes()) {
+            triggerJoinExpressions(unitOfWork, joinManager, clone, primaryKey);
         }
     }
 
@@ -551,23 +557,31 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
      * INTERNAL:
      * Fetch/trigger indirection on the clone passed in, based on join expressions in the joinManager.
      */
-    private void triggerJoinExpressions(UnitOfWorkImpl unitOfWork, JoinedAttributeManager joinManager, Object clone, ClassDescriptor concreteDescriptor) {
-        List<Expression> joinExpressions = joinManager.getJoinedAttributeExpressions();
-        int size = joinExpressions.size();
-        if ((size == 0) || (clone == null)) {
+    private void triggerJoinExpressions(UnitOfWorkImpl unitOfWork, JoinedAttributeManager joinManager, Object clone, Object primaryKey) {
+        if (clone == null) {
             return;
         }
-        for (int index = 0; index < size; index++) {//since a's descriptor won't have a mapping for 'b'.
+        List<Expression> joinedAttributes = joinManager.getJoinedAttributes();
+        List<Expression> queryJoins = joinManager.getJoinedAttributeExpressions();
+        // Prepared attributes contain the query joins followed by the mapping-declared joins.
+        int size = joinManager.isToManyJoin() && joinManager.hasJoinedMappingExpressions() && canTriggerMappedCollections()
+                ? joinedAttributes.size() : queryJoins.size();
+        for (int index = 0; index < size; index++) {
             //baseExpression will be first relationship expression after the ExpressionBuilder, and may include aggregate intermediaries
-            QueryKeyExpression baseExpression = (QueryKeyExpression)joinManager.getJoinedAttributes().get(index);
+            QueryKeyExpression baseExpression = (QueryKeyExpression)joinedAttributes.get(index);
             DatabaseMapping mapping = joinManager.getJoinedAttributeMappings().get(index);
 
-            if (mapping != null) {
+            boolean queryJoin = index < queryJoins.size();
+            if (!queryJoin) {
+                if (baseExpression.getOnClause() == null
+                        && mapping instanceof ForeignReferenceMapping relationship && mapping.isCollectionMapping()) {
+                    triggerMappedCollection(unitOfWork, joinManager, clone, primaryKey, relationship);
+                }
+            } else if (mapping != null) {
                 Object attributeValue = joinManager.getValueFromObjectForExpression(unitOfWork, clone, baseExpression);
                 if (attributeValue != null) {
                     //recurse through the mapping if the expression's base isn't the base expressionBuilder
-                    QueryKeyExpression queryKeyExpression = (QueryKeyExpression)joinExpressions.get(index);
-                    if (baseExpression != queryKeyExpression) {
+                    if (baseExpression != queryJoins.get(index)) {
                         ObjectLevelReadQuery nestedQuery = null;
                         if (joinManager.getJoinedMappingQueryClones() == null) {
                             if (joinManager.getJoinedMappingQueries_() != null) {
@@ -593,6 +607,100 @@ public abstract class ObjectBuildingQuery extends ReadQuery {
                 }
             }
         }
+    }
+
+    /**
+     * Use the existing managed holder so that user-held collections, deferred changes and
+     * the unit of work's backup stay together. A cold read already populated the original;
+     * a cache hit may instead have the complete collection only in this query's rows.
+     */
+    private void triggerMappedCollection(UnitOfWorkImpl unitOfWork, JoinedAttributeManager joins, Object clone,
+                                         Object primaryKey, ForeignReferenceMapping mapping) {
+        if (!shouldReadAllMappings() && !shouldReadMapping(mapping, getExecutionFetchGroup(mapping.getDescriptor()))) {
+            return;
+        }
+        IndirectionPolicy policy = mapping.getIndirectionPolicy();
+        Object attribute = mapping.getAttributeValueFromObject(clone);
+        if (attribute == null) {
+            return;
+        }
+        if (!policy.objectIsEasilyInstantiated(attribute)) {
+            // A child primary key identifies one entry in a foreign-key one-to-many.
+            // A repeated row can represent distinct entries in a map, a join table or a basic collection.
+            if (!mapping.isOneToManyMapping() || mapping.getContainerPolicy().isMapPolicy()) {
+                return;
+            }
+            Object holder = attribute instanceof IndirectContainer container ? container.getValueHolder() : attribute;
+            if (!(holder instanceof UnitOfWorkValueHolder<?> managed)
+                    || !managed.isForRelationship(clone, mapping, unitOfWork)
+                    || !(managed.getWrappedValueHolder() instanceof DatabaseValueHolder<?> source)
+                    || primaryKey == null || joins.getDataResultsByPrimaryKey() == null
+                    || joins.getJoinedMappingIndexes_() == null || !joins.getJoinedMappingIndexes_().containsKey(mapping)) {
+                return;
+            }
+            List<AbstractRecord> rows = joins.getDataResultsByPrimaryKey().get(primaryKey);
+            if (rows == null || rows.isEmpty()) {
+                return;
+            }
+            AbstractSession session = sharedSessionForJoinedCollection(unitOfWork, source, mapping);
+            AbstractRecord row = rows.get(0);
+            if (session == null || row.hasSopObject()
+                    || !primaryKey.equals(mapping.getDescriptor().getObjectBuilder().extractPrimaryKeyFromRow(row, session))) {
+                return;
+            }
+            if (joins.getJoinedMappingQueryClones() != null) {
+                ObjectLevelReadQuery nested = joins.getJoinedMappingQueryClones().get(mapping);
+                if (nested != null && nested.getSession() != session) {
+                    return;
+                }
+            }
+            Object joined = mapping.valueFromRow(row, joins, this, null, session, false, null);
+            if (!policy.objectIsEasilyInstantiated(joined)) {
+                return;
+            }
+            Object value = joined instanceof IndirectContainer container ? container.getValueHolder().getValue()
+                    : policy.getRealAttributeValueFromObject(null, joined);
+            managed.initializeFromJoinedValue(value);
+        }
+        policy.instantiateObject(clone, attribute);
+    }
+
+    /**
+     * The value passed to the managed holder must use the same shared identity map as its
+     * original. A transactional, historical or locking read must follow its own holder policy.
+     */
+    private AbstractSession sharedSessionForJoinedCollection(UnitOfWorkImpl unitOfWork, DatabaseValueHolder<?> source,
+                                                             ForeignReferenceMapping mapping) {
+        if (unitOfWork.wasTransactionBegunPrematurely()
+                || (unitOfWork.hasCommitManager() && unitOfWork.getCommitManager().isActive())
+                || !mapping.isCacheable() || !mapping.getDescriptor().getCachePolicy().isSharedIsolation()
+                || (mapping.getReferenceDescriptor() != null && !mapping.getReferenceDescriptor().getCachePolicy().isSharedIsolation())) {
+            return null;
+        }
+        AbstractSession session = unitOfWork.getParentIdentityMapSession(this);
+        synchronized (source) {
+            return source.getSession() == session && !session.isUnitOfWork() && !session.isHistoricalSession()
+                    && !source.isPessimisticLockingValueHolder() ? session : null;
+        }
+    }
+
+    /**
+     * A mapping-declared collection represents the whole relationship. Only trigger its existing
+     * holder when the query can supply complete groups of rows for the returned owners.
+     */
+    private boolean canTriggerMappedCollections() {
+        if (!(this instanceof ObjectLevelReadQuery read) || !read.isExpressionQuery() || read.isUserDefinedSQLCall()
+                || read.hasNonFetchJoinedAttributeExpressions() || read.hasUnionExpressions()
+                || (read.getSelectionCriteria() != null && !read.isPrimaryKeyQuery())
+                || read.hasAsOfClause() || read.shouldStoreBypassCache() || read.shouldRetrieveBypassCache()
+                || read.getSourceMapping() != null || read.getDescriptor().getQueryManager().hasAdditionalCriteria()
+                || read.getFirstResult() > 0 || read.getMaxRows() > 0) {
+            return false;
+        }
+        if (read instanceof ReadAllQuery all && all.getContainerPolicy().isCursorPolicy()) {
+            return false;
+        }
+        return !(read instanceof ReportQuery report) || (!report.hasGroupByExpressions() && report.getHavingExpression() == null);
     }
 
     /**
