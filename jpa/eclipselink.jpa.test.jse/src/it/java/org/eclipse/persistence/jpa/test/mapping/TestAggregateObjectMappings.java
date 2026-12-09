@@ -21,6 +21,7 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -37,10 +38,16 @@ import org.eclipse.persistence.jpa.test.mapping.model.BaseEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.BaseParent;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchEmbeddableEntity;
+import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchNestedEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchReference;
 import org.eclipse.persistence.jpa.test.mapping.model.SimpleMappingEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.SimpleMappingEntity;
+import org.eclipse.persistence.internal.sessions.AbstractRecord;
+import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.Cursor;
+import org.eclipse.persistence.queries.CursoredStream;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
@@ -57,7 +64,8 @@ public class TestAggregateObjectMappings {
     private EntityManagerFactory emfTwo;
 
     @Emf(name = "batchFetchEMF" , createTables = DDLGen.DROP_CREATE,
-            classes = { BatchFetchEmbeddableEntity.class, BatchFetchEmbeddable.class, BatchFetchReference.class } )
+            classes = { BatchFetchEmbeddableEntity.class, BatchFetchEmbeddable.class,
+                    BatchFetchNestedEmbeddable.class, BatchFetchReference.class } )
     private EntityManagerFactory emfBatchFetch;
 
     /** The entities for the lazy references: the first ones are selected with those at the distance. */
@@ -286,6 +294,130 @@ public class TestAggregateObjectMappings {
     }
 
     /**
+     * Test selecting an AggregateObjectMapping followed by another item with IN batch fetching of a lazy relationship
+     * of a nested AggregateObjectMapping.
+     */
+    @Test
+    public void testNestedBatchFetchInLeadingEmbeddable() {
+        checkNestedBatchReferences("SELECT e.aggregateObjectMapping, e.id FROM BatchFetchEmbeddableEntity e "
+                + "WHERE e.id < 4 OR e.id = 8 ORDER BY e.id", 0, 1, 2, 3, 8);
+    }
+
+    /**
+     * Test selecting the same AggregateObjectMapping through different identification variables with IN batch fetching
+     * of a lazy relationship of a nested AggregateObjectMapping.
+     */
+    @Test
+    public void testNestedBatchFetchInAliasedEmbeddables() {
+        checkNestedBatchReferences("SELECT a.aggregateObjectMapping, b.aggregateObjectMapping "
+                + "FROM BatchFetchEmbeddableEntity a, BatchFetchEmbeddableEntity b "
+                + "WHERE a.id < 4 AND b.id = a.id + 4 ORDER BY a.id", 0, 4, 1, 5, 2, 6, 3, 7);
+    }
+
+    private void checkNestedBatchReferences(String jpql, int... ownerIds) {
+        int count = 9; // The last owner has a null nested reference.
+        populateBatchFetchEntities(count);
+        try {
+            emfBatchFetch.getCache().evictAll();
+            EntityManager em = emfBatchFetch.createEntityManager();
+            try {
+                List<Object[]> rows = em.createQuery(jpql, Object[].class)
+                        .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
+                        .setHint(QueryHints.BATCH_SIZE, 2)
+                        .getResultList();
+                DatabaseMapping mapping = emfBatchFetch.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                        .getClassDescriptor(BatchFetchEmbeddableEntity.class).getMappingForAttributeName("aggregateObjectMapping")
+                        .getReferenceDescriptor().getMappingForAttributeName("nested")
+                        .getReferenceDescriptor().getMappingForAttributeName("reference");
+
+                List<BatchFetchNestedEmbeddable> nestedValues = new ArrayList<>();
+                for (Object[] row : rows) {
+                    for (Object value : row) {
+                        if (value instanceof BatchFetchEmbeddable) {
+                            nestedValues.add(((BatchFetchEmbeddable) value).getNested());
+                        }
+                    }
+                }
+                Assert.assertEquals(ownerIds.length, nestedValues.size());
+                for (int i = 0; i < ownerIds.length; i++) {
+                    BatchFetchNestedEmbeddable nested = nestedValues.get(i);
+                    Assert.assertEquals(ownerIds[i], nested.getOwnerId());
+                    if (ownerIds[i] != count - 1) {
+                        Assert.assertFalse(mapping.isAttributeValueFromObjectInstantiated(nested));
+                    }
+                }
+                for (int i = 0; i < ownerIds.length; i++) {
+                    BatchFetchReference reference = nestedValues.get(i).getReference();
+                    if (ownerIds[i] == count - 1) {
+                        Assert.assertNull(reference);
+                    } else {
+                        Assert.assertNotNull("Nested reference of owner " + ownerIds[i], reference);
+                        Assert.assertEquals(2 * count + ownerIds[i], reference.getId());
+                    }
+                }
+            } finally {
+                em.close();
+            }
+        } finally {
+            deleteBatchFetchEntities();
+        }
+    }
+
+    /**
+     * Test reading an AggregateObjectMapping without relationships with a cursor and IN batch fetching.
+     * No relationship is batch read from the rows of the results, so they are not kept when the results are released.
+     */
+    @Test
+    public void testCursorWithAggregateObjectMappingReleasesRowsWithBatchFetchIn() {
+        int count = 64;
+        EntityManager em = emf.createEntityManager();
+        try {
+            //populate the table, the transaction is rolled back at the end
+            em.getTransaction().begin();
+            for (int id = 0; id < count; id++) {
+                em.persist(new SimpleMappingEntity(1000 + id, new SimpleMappingEmbeddable("first" + id, "second" + id)));
+            }
+            em.flush();
+
+            CursoredStream cursor = (CursoredStream) em.createQuery("SELECT e.aggregateObjectMapping, e.mappingField1 "
+                    + "FROM SimpleMappingEntity e WHERE e.mappingField1 >= 1000 ORDER BY e.mappingField1")
+                    .setHint(QueryHints.CURSOR, HintValues.TRUE)
+                    .setHint(QueryHints.CURSOR_INITIAL_SIZE, 1)
+                    .setHint(QueryHints.CURSOR_PAGE_SIZE, 1)
+                    .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
+                    .getSingleResult();
+            try {
+                int read = 0;
+                while (cursor.hasNext()) {
+                    Object[] result = (Object[]) cursor.next();
+                    Assert.assertEquals("first" + read, ((SimpleMappingEmbeddable) result[0]).getEmbeddedField1());
+                    Assert.assertEquals(1000 + read, result[1]);
+                    read++;
+                    cursor.releasePrevious();
+                }
+                Assert.assertEquals(count, read);
+
+                Map<Object, List<AbstractRecord>> dataResults = ((ReportQuery) cursor.getQuery()).getBatchFetchPolicy().getDataResults();
+                for (Map.Entry<Object, List<AbstractRecord>> entry : dataResults.entrySet()) {
+                    if (entry.getKey() instanceof DatabaseMapping) {
+                        Assert.assertTrue("Rows of released results are kept for " + ((DatabaseMapping) entry.getKey()).getAttributeName()
+                                + ": " + entry.getValue().size(), entry.getValue().size() <= 1);
+                    }
+                }
+            } finally {
+                cursor.close();
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            if(em.isOpen()) {
+                em.close();
+            }
+        }
+    }
+
+    /**
      * Test that selecting an AggregateObjectMapping followed by another item with IN batch fetching scales with the
      * number of results. The rows of the result are limited to the columns of the embeddable once for the query and
      * not once for each result, so twice as many results must not allocate four times as much memory.
@@ -323,7 +455,9 @@ public class TestAggregateObjectMappings {
                 BatchFetchReference lazyReference = new BatchFetchReference(2 * count + id);
                 em.persist(reference);
                 em.persist(lazyReference);
-                em.persist(new BatchFetchEmbeddableEntity(id, new BatchFetchEmbeddable("embedded" + id, reference, lazyReference)));
+                BatchFetchEmbeddable embedded = new BatchFetchEmbeddable("embedded" + id, reference, lazyReference);
+                embedded.setNested(new BatchFetchNestedEmbeddable(id, id == count - 1 ? null : lazyReference));
+                em.persist(new BatchFetchEmbeddableEntity(id, embedded));
             }
             em.getTransaction().commit();
         } finally {

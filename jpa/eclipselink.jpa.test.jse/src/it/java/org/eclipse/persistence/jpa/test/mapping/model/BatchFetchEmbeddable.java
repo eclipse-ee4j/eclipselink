@@ -12,7 +12,9 @@
 
 package org.eclipse.persistence.jpa.test.mapping.model;
 
+import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -33,6 +35,10 @@ public class BatchFetchEmbeddable {
     @BatchFetch(BatchFetchType.IN)
     @JoinColumn(name = "LAZY_REFERENCE_ID")
     private BatchFetchReference lazyReference;
+
+    @Embedded
+    @AssociationOverride(name = "reference", joinColumns = @JoinColumn(name = "NESTED_REFERENCE_ID"))
+    private BatchFetchNestedEmbeddable nested;
 
     public BatchFetchEmbeddable() { }
 
@@ -61,5 +67,12 @@ public class BatchFetchEmbeddable {
     }
     public void setLazyReference(BatchFetchReference lazyReference) {
         this.lazyReference = lazyReference;
+    }
+
+    public BatchFetchNestedEmbeddable getNested() {
+        return nested;
+    }
+    public void setNested(BatchFetchNestedEmbeddable nested) {
+        this.nested = nested;
     }
 }

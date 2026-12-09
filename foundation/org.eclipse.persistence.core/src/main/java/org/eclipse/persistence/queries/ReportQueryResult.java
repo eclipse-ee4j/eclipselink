@@ -53,6 +53,7 @@ import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.Association;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectCollectionMapping;
+import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractColumnMapping;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.Session;
@@ -283,9 +284,7 @@ public class ReportQueryResult implements Serializable, Map {
                             // A mapping can be shared with another item, and a lazy one is fetched after all items are built.
                             // So the sub-rows are added to the rows of the mapping and do not replace those of another item,
                             // or those of the previous results of a cursor.
-                            for (DatabaseMapping subMapping : descriptor.getMappings()) {
-                                batchFetchPolicy.addDataResults(subMapping, subRows.getRows());
-                            }
+                            addBatchRows(query, descriptor, subRows.getRows());
                         }
 
                         subRow = subRows.getRow(row);
@@ -336,6 +335,24 @@ public class ReportQueryResult implements Serializable, Map {
             }
         }
         return value;
+    }
+
+    /**
+     * INTERNAL:
+     * Add the sub-rows of a report item to the rows of the relationships which are batch read from them.
+     * This includes the relationships of nested aggregates, as they are built from the same sub-row.
+     */
+    private static void addBatchRows(ReportQuery query, ClassDescriptor descriptor, List<AbstractRecord> subRows) {
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isAggregateObjectMapping()) {
+                addBatchRows(query, mapping.getReferenceDescriptor(), subRows);
+            } else if (mapping.isForeignReferenceMapping()
+                    // Same check as for batch reading the value of the mapping from a row.
+                    && (query.isAttributeBatchRead(mapping.getDescriptor(), mapping.getAttributeName())
+                            || ((ForeignReferenceMapping) mapping).shouldUseBatchReading())) {
+                query.getBatchFetchPolicy().addDataResults(mapping, subRows);
+            }
+        }
     }
 
     /**
