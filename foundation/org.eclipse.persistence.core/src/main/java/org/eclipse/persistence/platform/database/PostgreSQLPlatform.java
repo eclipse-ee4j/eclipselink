@@ -872,6 +872,15 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         if (tables.isEmpty()) {
             return;
         }
+        // A multi-table TRUNCATE is rejected when any outside table references
+        // the set, even if that outside foreign key is NULL. Fall back to the
+        // default checked path, which can empty the mapped tables while the
+        // outside row stays NULL.
+        if (foreignKeys.hasExternalReferences()) {
+            super.truncateTables(tables, foreignKeys, session);
+            return;
+        }
+        checkTruncateRequest(tables, foreignKeys);
         StringBuilder statement = new StringBuilder("TRUNCATE TABLE ");
         boolean first = true;
         for (TableDefinition table : tables) {

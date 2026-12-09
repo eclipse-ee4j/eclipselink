@@ -36,7 +36,6 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
-import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
@@ -410,61 +409,6 @@ public class H2Platform extends DatabasePlatform {
     @Override
     protected boolean supportsTruncateSelfReference() {
         return false;
-    }
-
-    /**
-     * INTERNAL:
-     * Empty the tables with {@code TRUNCATE TABLE} statements while the
-     * referential integrity of the referenced tables is off: H2 rejects
-     * truncating a table referenced by a foreign key, a self referencing table
-     * included, and it can only suspend the checks per table.
-     * <p>
-     * With the integrity off a truncation that leaves referencing rows behind
-     * does not fail, so the suspension is only used when no table outside of
-     * the given set references one of the truncated tables. Otherwise the
-     * default strategy of the platform is used.
-     * <p>
-     * The flag is a connection setting, so the whole sequence relies on the
-     * session executing every statement on one and the same connection. Every
-     * switched table is switched back in a {@code finally} block; failing to
-     * restore it is reported like a failing truncation, because a connection
-     * returned to a pool with the integrity off stops enforcing foreign keys
-     * for its next user. Note that switching the flag back on does not validate
-     * rows left behind by a truncation that failed halfway.
-     *
-     * @param tables the tables to empty
-     * @param foreignKeys the foreign key constraints of the tables
-     * @param session the session executing the statements
-     */
-    @Override
-    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
-        if (foreignKeys.hasExternalReferences()) {
-            super.truncateTables(tables, foreignKeys, session);
-            return;
-        }
-        List<String> switched = new ArrayList<>(tables.size());
-        DatabaseException failure = null;
-        for (TableDefinition table : tables) {
-            String name = getTruncationTableName(table);
-            if (foreignKeys.isReferencedIncludingSelf(name)) {
-                // The referenced table of every constraint blocking the truncation,
-                // a self reference included, must accept the truncation of its rows.
-                switched.add(name);
-                failure = executeTruncationStatement("ALTER TABLE " + name + " SET REFERENTIAL_INTEGRITY FALSE", session, failure);
-            }
-        }
-        try {
-            for (TableDefinition table : tables) {
-                failure = truncateTable(table, session, failure);
-            }
-        } finally {
-            for (String name : switched) {
-                failure = executeTruncationStatement("ALTER TABLE " + name + " SET REFERENTIAL_INTEGRITY TRUE", session, failure);
-            }
-        }
-        if (failure != null) {
-            throw failure;
-        }
     }
 
 }

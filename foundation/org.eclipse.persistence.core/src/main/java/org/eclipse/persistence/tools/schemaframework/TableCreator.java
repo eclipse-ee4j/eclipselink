@@ -392,12 +392,9 @@ public class TableCreator {
             return ForeignKeyReferences.empty();
         }
         DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
-        List<String> tableNames = new ArrayList<>(tables.size());
-        for (TableDefinition table : tables) {
-            tableNames.add(table.getTable() == null ? table.getName() : table.getTable().getName());
-        }
         try {
-            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(), tableNames);
+            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(), tables,
+                    session.getPlatform());
         } catch (SQLException ex) {
             throw DatabaseException.sqlException(ex, accessor, (AbstractSession) session, false);
         }

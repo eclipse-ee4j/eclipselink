@@ -3378,14 +3378,73 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     /**
      * INTERNAL:
      * Returns the name the truncation statements use for the table, the same
-     * name {@link #writeTruncateTable} emits.
+     * name {@link #writeTruncateTable} emits. Prefer the schema-qualified,
+     * delimited name so {@code truncate()} empties the mapped table and never
+     * a same-named table in the connection's default schema.
      * @param table the table to be emptied
      * @return the table name used in truncation statements
      */
-    protected String getTruncationTableName(TableDefinition table) {
-        return table.getTable() == null
-                ? table.getName()
-                : table.getTable().getName();
+    public String getTruncationTableName(TableDefinition table) {
+        if (table.getTable() != null) {
+            return table.getTable().getQualifiedNameDelimited(this);
+        }
+        return table.getFullName();
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC catalog argument for {@link java.sql.DatabaseMetaData} lookups of the
+     * table during truncation. The default is the connection catalog.
+     */
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog) {
+        return connectionCatalog;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC schema argument for {@link java.sql.DatabaseMetaData} lookups of the
+     * table during truncation. The default is the table qualifier, or
+     * {@code null} when the table has none.
+     */
+    public String truncationMetaDataSchema(TableDefinition table) {
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? null : qualifier;
+    }
+
+    /**
+     * INTERNAL:
+     * Schema (or catalog-as-schema) component used to key the table in the
+     * foreign-key graph for truncation. The default is the JDBC schema.
+     */
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog) {
+        return truncationMetaDataSchema(table);
+    }
+
+    /**
+     * INTERNAL:
+     * Schema (or catalog-as-schema) component of a foreign key row returned by
+     * {@link java.sql.DatabaseMetaData#getExportedKeys}.
+     */
+    public String truncationSchemaKeyFromMetaData(String catalog, String schema) {
+        return schema;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC catalog argument used when resolving column nullability for
+     * truncation self-references.
+     */
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog) {
+        return connectionCatalog;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC schema argument used when resolving column nullability for
+     * truncation self-references.
+     */
+    public String truncationNullabilitySchema(String schemaKey) {
+        return schemaKey;
     }
 
     /**

@@ -72,7 +72,10 @@ public class SchemaManagerTruncateOnExistingTest extends AbstractSchemaManager {
         // check below: its name and referenced column are taken from the
         // database, the mapping defaults are not assumed.
         String trainerForeignKey = foreignKeysBeforeTruncate.stream()
-                .filter(foreignKey -> foreignKey.startsWith(TRAINER_TABLE + " |") && foreignKey.contains(" -> " + TEAM_TABLE))
+                .filter(foreignKey -> {
+                    String upper = foreignKey.toUpperCase(java.util.Locale.ROOT);
+                    return upper.startsWith(TRAINER_TABLE + " |") && upper.contains(" -> " + TEAM_TABLE);
+                })
                 .findFirst()
                 .orElse(null);
         assertNotNull("The Trainer table shall declare the foreign key to the Team table", trainerForeignKey);

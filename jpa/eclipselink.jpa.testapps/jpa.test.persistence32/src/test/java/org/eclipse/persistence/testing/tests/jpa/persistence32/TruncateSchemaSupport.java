@@ -79,12 +79,58 @@ final class TruncateSchemaSupport {
      * missing tables on the drops, what the schema being created first allows.
      */
     static void dropAndCreate(JpaEntityManagerFactory emf) {
+        // Drop the optional namesake-outside schema first: it references PARENT
+        // and would block the plain DROP TABLE PARENT of the shared fixture.
+        statementRejected(emf, "DROP TABLE IF EXISTS EL_T_NS." + CHILD);
+        statementRejected(emf, "DROP SCHEMA IF EXISTS EL_T_NS CASCADE");
+        statementRejected(emf, "DROP SCHEMA IF EXISTS EL_T_NS");
         for (String statement : STATEMENTS) {
-            if (statement.startsWith("DROP TABLE") && !statementRejected(emf, statement)) {
+            if (statement.startsWith("DROP TABLE")) {
+                // Try once and never re-execute: databases without
+                // DROP TABLE IF EXISTS reject the syntax itself (Derby), and
+                // retrying the same unsupported statement fails setup.
+                statementRejected(emf, statement);
                 continue;
             }
             execute(emf, statement);
         }
+    }
+
+    /**
+     * Creates a same-named child table in another schema that references the
+     * mapped parent with {@code ON DELETE CASCADE}. Before the schema-aware
+     * lookup fix, {@code truncate()} treated that namesake as part of the
+     * persistence unit and could empty the parent while orphaning or cascading
+     * into the outside table.
+     *
+     * @return {@code true} when the namesake table was created
+     */
+    static boolean createNamesakeOutsideChild(JpaEntityManagerFactory emf) {
+        final String schema = "EL_T_NS";
+        final String namesake = schema + "." + CHILD;
+        statementRejected(emf, "DROP TABLE IF EXISTS " + namesake);
+        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
+        // IF NOT EXISTS keeps re-runs and databases without plain CREATE SCHEMA happy.
+        if (statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + schema)
+                && statementRejected(emf, "CREATE SCHEMA " + schema)) {
+            return false;
+        }
+        try {
+            // Qualify the parent: a bare name resolves inside EL_T_NS, not PUBLIC.
+            execute(emf, "CREATE TABLE " + namesake
+                    + " (ID INTEGER NOT NULL, PARENT_ID INTEGER, PRIMARY KEY (ID),"
+                    + " CONSTRAINT FK_T_NS_CHILD_PARENT FOREIGN KEY (PARENT_ID) REFERENCES PUBLIC."
+                    + PARENT + " (ID) ON DELETE CASCADE)");
+            execute(emf, "INSERT INTO " + namesake + " (ID, PARENT_ID) VALUES (1, 1)");
+            return true;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    static long countNamesakeOutsideChild(JpaEntityManagerFactory emf) {
+        return count(emf, "EL_T_NS." + CHILD);
     }
 
     static void execute(JpaEntityManagerFactory emf, String statement) {
