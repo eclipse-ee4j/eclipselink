@@ -34,6 +34,11 @@ public class EnumFunctionEntity {
     @Column(name = "STATUS_ORD")
     private EnumFunctionStatus ordinalStatus;
 
+    // No declared length: the Db2 printing of a converted CASE result must size its VARCHAR
+    // cast from the value itself (review of PR #2850).
+    @Column(name = "VAL")
+    private String val;
+
     public EnumFunctionEntity() {
     }
 
@@ -65,5 +70,13 @@ public class EnumFunctionEntity {
 
     public void setOrdinalStatus(EnumFunctionStatus ordinalStatus) {
         this.ordinalStatus = ordinalStatus;
+    }
+
+    public String getVal() {
+        return val;
+    }
+
+    public void setVal(String val) {
+        this.val = val;
     }
 }
