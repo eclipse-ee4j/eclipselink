@@ -10,6 +10,10 @@ scripted, update this file in the same pull request.
 - [ ] Check licences: run the Eclipse Dash license tool on the components of the SBOMs that are
       distributed (see section 4), and resolve anything it reports as restricted.
       The `license-check` profile in `boms/dependencies/pom.xml` runs the tool, but CI does not run it.
+- [ ] Review the changes to `bundles/src/main/sbom/third-party-packages.yaml` since the last release
+      (`git log -p <last-release-tag>.. -- bundles/src/main/sbom/third-party-packages.yaml`). Each new
+      package root in a third-party jar should be that jar's own code; code from another component needs
+      Maven metadata or a `--claim` so the SBOMs list it.
 
 ## 2. Maven Central (`release.sh`)
 

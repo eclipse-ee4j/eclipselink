@@ -481,23 +481,6 @@
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <executions>
                     <execution>
-                        <!--the zip's SBOM, written by the sbom-zip execution below (#3061)-->
-                        <id>attach-zip-sbom</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>attach-artifact</goal>
-                        </goals>
-                        <configuration>
-                            <artifacts>
-                                <artifact>
-                                    <file>${project.build.directory}/${project.build.finalName}-zip-cyclonedx.json</file>
-                                    <type>json</type>
-                                    <classifier>zip-cyclonedx</classifier>
-                                </artifact>
-                            </artifacts>
-                        </configuration>
-                    </execution>
-                    <execution>
                         <id>add-resource</id>
                         <phase>generate-resources</phase>
                         <goals>
@@ -510,6 +493,7 @@
                                     <excludes>
                                         <exclude>**/*.java</exclude>
                                         <exclude>org/eclipse/persistence/version.properties</exclude>
+                                        <exclude>META-INF/maven/org.eclipse.persistence/commonj.sdo/pom.properties</exclude>
                                     </excludes>
                                 </resource>
                                 <resource>
@@ -517,6 +501,8 @@
                                     <filtering>true</filtering>
                                     <includes>
                                         <include>org/eclipse/persistence/version.properties</include>
+                                        <!--arrives unfiltered in the sources of the sdo module (#3061)-->
+                                        <include>META-INF/maven/org.eclipse.persistence/commonj.sdo/pom.properties</include>
                                     </includes>
                                 </resource>
                             </resources>
@@ -689,6 +675,28 @@
                     </execution>
                 </executions>
             </plugin>
+            <!--verify: attach the zip's SBOM, written by the sbom-zip execution below, as
+                eclipselink-<version>-zip-cyclonedx.json. It is missing when SBOM generation was skipped (offline or
+                -Dcyclonedx.skip), and then nothing is attached. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>attach-zip-sbom</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target xmlns:if="ant:if">
+                                <available property="zip.sbom.exists" file="${project.build.directory}/${project.build.finalName}-zip-cyclonedx.json"/>
+                                <attachartifact if:set="zip.sbom.exists" file="${project.build.directory}/${project.build.finalName}-zip-cyclonedx.json" classifier="zip-cyclonedx" type="json"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!--SBOMs (#3061). The jar and the zip ship different things, so each gets its own SBOM:
                 - eclipselink-<version>-cyclonedx.json describes eclipselink.jar: its compile and runtime dependencies
                   (provided scope left out), plus the modules and third-party code embedded in it.
@@ -725,6 +733,23 @@
                 </configuration>
                 <executions>
                     <execution>
+                        <!--test: regression tests of the SBOM tool, on small fixture archives-->
+                        <id>sbom-tool-test</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipTests}</skip>
+                            <arguments>
+                                <argument>-cp</argument>
+                                <argument>${jakarta.json:jakarta.json-api:jar}${path.separator}${org.eclipse.parsson:parsson:jar}</argument>
+                                <argument>${project.basedir}/../src/test/sbom/EclipseLinkSbomTest.java</argument>
+                                <argument>${sbom.tool}</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>sbom-jar</id>
                         <phase>package</phase>
                         <goals>
@@ -736,6 +761,9 @@
                                 <argument>${jakarta.json:jakarta.json-api:jar}${path.separator}${org.eclipse.parsson:parsson:jar}</argument>
                                 <argument>${sbom.tool}</argument>
                                 <argument>jar</argument>
+                                <!--Maven skips SBOM generation offline and with -Dcyclonedx.skip; then this step does nothing-->
+                                <argument>--offline=${session.offline}</argument>
+                                <argument>--skipped=${cyclonedx.skip}</argument>
                                 <argument>--bom</argument>
                                 <argument>${project.build.directory}/bom.json</argument>
                                 <argument>--full</argument>
@@ -762,6 +790,9 @@
                                 <argument>${jakarta.json:jakarta.json-api:jar}${path.separator}${org.eclipse.parsson:parsson:jar}</argument>
                                 <argument>${sbom.tool}</argument>
                                 <argument>zip</argument>
+                                <!--Maven skips SBOM generation offline and with -Dcyclonedx.skip; then this step does nothing-->
+                                <argument>--offline=${session.offline}</argument>
+                                <argument>--skipped=${cyclonedx.skip}</argument>
                                 <argument>--bom</argument>
                                 <argument>${project.build.directory}/bom.json</argument>
                                 <argument>--full</argument>
@@ -770,6 +801,9 @@
                                 <argument>${project.build.directory}/${project.build.finalName}.zip</argument>
                                 <argument>--main-jar</argument>
                                 <argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+                                <argument>--baseline</argument>
+                                <argument>${sbom.baseline}</argument>
+                                <argument>--update-baseline=${sbom.updateBaseline}</argument>
                                 <argument>--out</argument>
                                 <argument>${project.build.directory}/${project.build.finalName}-zip-cyclonedx.json</argument>
                                 <argument>--claim</argument>

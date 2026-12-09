@@ -184,12 +184,18 @@
                                 <argument>${jakarta.json:jakarta.json-api:jar}${path.separator}${org.eclipse.parsson:parsson:jar}</argument>
                                 <argument>${sbom.tool}</argument>
                                 <argument>zip</argument>
+                                <!--Maven skips SBOM generation offline and with -Dcyclonedx.skip; then this step does nothing-->
+                                <argument>--offline=${session.offline}</argument>
+                                <argument>--skipped=${cyclonedx.skip}</argument>
                                 <argument>--bom</argument>
                                 <argument>${project.build.directory}/bom.json</argument>
                                 <argument>--full</argument>
                                 <argument>${project.build.directory}/bom.json</argument>
                                 <argument>--zip</argument>
                                 <argument>${project.build.directory}/${project.build.finalName}.zip</argument>
+                                <argument>--baseline</argument>
+                                <argument>${sbom.baseline}</argument>
+                                <argument>--update-baseline=${sbom.updateBaseline}</argument>
                                 <argument>--out</argument>
                                 <argument>${project.build.directory}/bom.json</argument>
                             </arguments>
