@@ -51,6 +51,11 @@ public class TestQueryEnumFunctionArguments {
 
     private static final String STATUS = EnumFunctionStatus.class.getName() + ".";
 
+    // Two-character CJK values, six UTF-8 bytes each: a VARCHAR cast sized in Java characters
+    // truncates them silently on a database measuring VARCHAR lengths in bytes (review of PR #2850).
+    private static final String CJK_FIRST = "\u6F22\u754C";
+    private static final String CJK_SECOND = "\u65E5\u672C";
+
     @Emf(createTables = DDLGen.DROP_CREATE, classes = { EnumFunctionEntity.class })
     private EntityManagerFactory emf;
 
@@ -61,6 +66,34 @@ public class TestQueryEnumFunctionArguments {
         Assert.assertEquals(3, rows);
         assertStatusColumn("DONE", "PENDING", "PENDING");
         assertStatusRoundTrip("DONE", "PENDING", "PENDING");
+    }
+
+    @Test
+    public void testUpdateSetSearchedCaseBothParameters() {
+        // With the binding disabled for the result arguments of a CASE, Db2 inlines both parameter
+        // values as literals and unifies them to a fixed CHAR of the longest branch, storing the
+        // shorter value padded: both branches must keep a variable-length type and both entities
+        // must reload through the enum conversion (review of PR #2850).
+        inTransaction(em -> {
+            Query query = em.createQuery("UPDATE EnumFunctionEntity e SET e.status = CASE WHEN e.id = 1 THEN :one ELSE :two END");
+            query.setParameter("one", EnumFunctionStatus.DONE);
+            query.setParameter("two", EnumFunctionStatus.PENDING);
+            Assert.assertEquals(3, query.executeUpdate());
+            return null;
+        });
+        assertStatusColumn("DONE", "PENDING", "PENDING");
+        assertStatusRoundTrip("DONE", "PENDING", "PENDING");
+    }
+
+    @Test
+    public void testUpdateSetSearchedCaseMultibyteLiterals() {
+        // The Db2 cast typing the CASE branches must preserve the whole value: sized in Java
+        // characters it allows two bytes on a database counting them, so the update silently
+        // stores a truncated String the attribute cannot read back (review of PR #2850).
+        int rows = executeUpdate("UPDATE EnumFunctionEntity e SET e.val = CASE WHEN e.id = 1 THEN '"
+                + CJK_FIRST + "' ELSE '" + CJK_SECOND + "' END", null);
+        Assert.assertEquals(3, rows);
+        assertValRoundTrip(CJK_FIRST, CJK_SECOND, CJK_SECOND);
     }
 
     @Test
@@ -405,6 +438,26 @@ public class TestQueryEnumFunctionArguments {
                 names.add(status == null ? null : status.name());
             }
             Assert.assertEquals(Arrays.asList(expected), names);
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * Reloads the String attribute: a CASE branch truncated by the Db2 VARCHAR cast reads back
+     * as another String here, although the update itself reports the row changed.
+     */
+    private void assertValRoundTrip(String... expected) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.clear();
+            emf.unwrap(EntityManagerFactoryImpl.class).getDatabaseSession()
+                    .getIdentityMapAccessor().initializeAllIdentityMaps();
+            List<String> values = new ArrayList<>();
+            for (int id = 1; id <= expected.length; id++) {
+                values.add(em.find(EnumFunctionEntity.class, id).getVal());
+            }
+            Assert.assertEquals(Arrays.asList(expected), values);
         } finally {
             em.close();
         }

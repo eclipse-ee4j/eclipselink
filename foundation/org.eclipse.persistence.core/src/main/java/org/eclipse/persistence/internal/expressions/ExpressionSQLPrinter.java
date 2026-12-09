@@ -136,7 +136,7 @@ public class ExpressionSQLPrinter {
         return this.platform;
     }
 
-    protected AbstractSession getSession() {
+    public AbstractSession getSession() {
         return session;
     }
 
@@ -144,7 +144,7 @@ public class ExpressionSQLPrinter {
      * INTERNAL:
      * Return the row for translation
      */
-    protected AbstractRecord getTranslationRow() {
+    public AbstractRecord getTranslationRow() {
         return translationRow;
     }
 
