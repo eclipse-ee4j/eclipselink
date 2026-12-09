@@ -39,17 +39,14 @@ import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
-import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.ExtractOperator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
-import org.eclipse.persistence.internal.expressions.SubSelectExpression;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
-import org.eclipse.persistence.internal.queries.StatementQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DataReadQuery;
@@ -72,12 +69,9 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * <p><b>Purpose</b>: Provides MySQL specific behavior.
@@ -835,7 +829,7 @@ public class MySQLPlatform extends DatabasePlatform {
         // A query with a set operation (UNION, INTERSECT, EXCEPT) anywhere in it prints only the top-level locking
         // clause, after the set operation, as it did before sub-selects kept their locking clause (issue 3060).
         // Locking the members of a set operation individually is left to a separate change.
-        printer.setShouldPrintNestedLockingClauses(!hasSetOperation(statement, Collections.newSetFromMap(new IdentityHashMap<>())));
+        printer.setShouldPrintNestedLockingClauses(!statement.hasUnionExpressions() && !statement.hasNestedSetOperation());
         int max = 0;
         if (statement.getQuery() != null) {
             max = statement.getQuery().getMaxRows();
@@ -858,52 +852,6 @@ public class MySQLPlatform extends DatabasePlatform {
         statement.appendForUpdateClause(printer);
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
-    }
-
-    /**
-     * Return whether the statement, or any sub-select nested in it, has a set operation (UNION, INTERSECT, EXCEPT).
-     */
-    private static boolean hasSetOperation(SQLSelectStatement statement, Set<SQLSelectStatement> visited) {
-        if (!visited.add(statement)) {
-            return false;
-        }
-        if (statement.hasUnionExpressions()) {
-            return true;
-        }
-        List<SQLSelectStatement> subSelects = new ArrayList<>();
-        ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
-            @Override
-            public void iterate(Expression expression) {
-                if (expression instanceof SubSelectExpression subSelect
-                        && !subSelect.getSubQuery().isCallQuery()
-                        && subSelect.getSubQuery().getQueryMechanism() instanceof StatementQueryMechanism mechanism
-                        && mechanism.getSQLStatement() instanceof SQLSelectStatement nested) {
-                    subSelects.add(nested);
-                }
-            }
-        };
-        for (Object field : statement.getFields()) {
-            if (field instanceof Expression expression) {
-                iterator.iterateOn(expression);
-            }
-        }
-        for (Expression expression : new Expression[] { statement.getWhereClause(), statement.getHavingExpression() }) {
-            if (expression != null) {
-                iterator.iterateOn(expression);
-            }
-        }
-        if (statement.hasGroupByExpressions()) {
-            statement.getGroupByExpressions().forEach(iterator::iterateOn);
-        }
-        if (statement.hasOrderByExpressions()) {
-            statement.getOrderByExpressions().forEach(iterator::iterateOn);
-        }
-        for (SQLSelectStatement nested : subSelects) {
-            if (hasSetOperation(nested, visited)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

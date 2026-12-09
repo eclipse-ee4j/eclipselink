@@ -24,7 +24,7 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/09/2026-6.0 Doug Clarke
 //       - 3060: a platform can leave out the locking clauses printed by the statement itself (MySQL, for queries
-//         with set operations), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
+//         with set operations, which normalization records on every enclosing statement), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
 //         generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
@@ -153,6 +153,9 @@ public class SQLSelectStatement extends SQLStatement {
 
     /** Used for subselects. */
     protected SQLSelectStatement parentStatement;
+
+    /** Whether a sub-select nested in this statement, at any depth, has a set operation (UNION, INTERSECT, EXCEPT). */
+    protected boolean hasNestedSetOperation;
 
     /** It is used by subselect to re-normalize joins */
     protected Map<Expression, Expression> optimizedClonedExpressions;
@@ -2160,6 +2163,26 @@ public class SQLSelectStatement extends SQLStatement {
 
     public void setOrderByExpressions(List<Expression> orderByExpressions) {
         this.orderByExpressions = orderByExpressions;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether a sub-select nested in this statement, at any depth and in any clause (select list, FROM,
+     * join ON, WHERE, HAVING), has a set operation (UNION, INTERSECT, EXCEPT). Set during normalization.
+     */
+    public boolean hasNestedSetOperation() {
+        return hasNestedSetOperation;
+    }
+
+    /**
+     * INTERNAL:
+     * Record that this statement and every statement it is nested in contain a set operation.
+     */
+    public void markNestedSetOperation() {
+        for (SQLSelectStatement statement = this; statement != null && !statement.hasNestedSetOperation;
+                statement = statement.getParentStatement()) {
+            statement.hasNestedSetOperation = true;
+        }
     }
 
     /**

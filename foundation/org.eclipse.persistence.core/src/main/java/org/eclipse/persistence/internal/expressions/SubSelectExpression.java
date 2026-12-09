@@ -13,6 +13,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/09/2026-6.0 Doug Clarke
+//       - 3060: mark the enclosing statements of a sub-select with a set operation,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -215,6 +218,10 @@ public class SubSelectExpression extends BaseExpression {
             statement.setRequiresAliases(true);
             statement.setParentStatement(normalizer.getStatement());
             statement.normalize(normalizer.getSession(), getSubQuery().getDescriptor(), clonedExpressions);
+            // Let the enclosing statements know a set operation is nested in them (issue 3060).
+            if (statement.hasUnionExpressions() && statement.getParentStatement() != null) {
+                statement.getParentStatement().markNestedSetOperation();
+            }
         }
         return this;
     }

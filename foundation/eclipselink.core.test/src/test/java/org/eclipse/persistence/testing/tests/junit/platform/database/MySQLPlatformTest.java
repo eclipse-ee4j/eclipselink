@@ -467,6 +467,76 @@ public class MySQLPlatformTest {
     }
 
     /**
+     * Issue 3060: a UNION in a LEFT JOIN ... ON predicate prints as before. A locking UNION prints no FOR UPDATE
+     * (which MySQL would reject before UNION), and a locking IN sub-select beside an unlocked UNION prints none either.
+     */
+    @Test
+    public void testSetOperationInJoinOnClauseLockingUnchanged() {
+        for (MySQLPlatform platform : platforms()) {
+            for (boolean lockUnion : List.of(true, false)) {
+                ExpressionBuilder outer = new ExpressionBuilder(Item.class);
+                ExpressionBuilder joined = new ExpressionBuilder(Item.class);
+                ReadAllQuery query = new ReadAllQuery(Item.class, outer);
+                outer.leftJoin(joined, joined.get("id").equal(outer.get("id")).and(joined.get("id").in(unionQuery(lockUnion))));
+                query.addNonFetchJoin(joined);
+                if (!lockUnion) {
+                    query.setSelectionCriteria(outer.get("id").in(lockingIdQuery(3)));
+                }
+                query.prepareCall(mappedSession(platform), new DatabaseRecord());
+                String sql = query.getCall().getSQLString();
+                String message = platform.getClass().getSimpleName() + ", lockUnion=" + lockUnion + ": " + sql;
+                Assert.assertTrue(message, sql.contains(" LEFT OUTER JOIN ITEM t0 ON "));
+                Assert.assertTrue(message, sql.contains(" UNION "));
+                Assert.assertFalse(message, sql.contains("FOR UPDATE"));
+            }
+        }
+    }
+
+    /**
+     * Issue 3060: a UNION used as a derived table in the FROM clause, with an alias not referenced elsewhere, prints
+     * as before. A locking UNION prints no FOR UPDATE, and a locking IN sub-select beside an unlocked UNION prints
+     * none either.
+     */
+    @Test
+    public void testSetOperationInFromClauseLockingUnchanged() {
+        for (MySQLPlatform platform : platforms()) {
+            for (boolean lockUnion : List.of(true, false)) {
+                ExpressionBuilder outer = new ExpressionBuilder(Item.class);
+                ReportQuery query = new ReportQuery(Item.class, outer);
+                query.addAttribute("id");
+                query.addNonFetchJoin(outer.getAlias(outer.subQuery(unionQuery(lockUnion))));
+                Expression criteria = outer.get("id").greaterThan(0);
+                if (!lockUnion) {
+                    criteria = criteria.and(outer.get("id").in(lockingIdQuery(3)));
+                }
+                query.setSelectionCriteria(criteria);
+                query.prepareCall(mappedSession(platform), new DatabaseRecord());
+                String sql = query.getCall().getSQLString();
+                String message = platform.getClass().getSimpleName() + ", lockUnion=" + lockUnion + ": " + sql;
+                Assert.assertTrue(message, sql.contains(" FROM ((SELECT t0.ID FROM ITEM t0 WHERE (t0.ID = 1) UNION "));
+                Assert.assertFalse(message, sql.contains("FOR UPDATE"));
+            }
+        }
+    }
+
+    /** {@code SELECT ID FROM ITEM WHERE ID = 1 UNION (SELECT ID FROM ITEM WHERE ID = 2)}, locked or not. */
+    private static ReportQuery unionQuery(boolean lock) {
+        ExpressionBuilder builder = new ExpressionBuilder(Item.class);
+        ReportQuery query = idQuery(builder, builder.get("id").equal(1));
+        query.union(idQuery(new ExpressionBuilder(Item.class), 2));
+        if (lock) {
+            query.acquireLocks();
+        }
+        return query;
+    }
+
+    private static ReportQuery lockingIdQuery(int id) {
+        ReportQuery query = idQuery(new ExpressionBuilder(Item.class), id);
+        query.acquireLocks();
+        return query;
+    }
+
+    /**
      * Issue 3060: MySQLPlatform and SQLSelectStatement keep the serialVersionUID they had before the change, so
      * instances serialized by an earlier build still deserialize.
      */
