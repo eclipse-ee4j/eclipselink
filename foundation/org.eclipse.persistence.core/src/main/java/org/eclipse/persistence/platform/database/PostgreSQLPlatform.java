@@ -35,12 +35,15 @@ import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.structures.ObjectRelationalDatabaseField;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
@@ -846,6 +849,52 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         // of fractional digits retained in the seconds field. By default, there is no explicit bound on precision.
         // The allowed range of p is from 0 to 6 for the timestamp and interval types.
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * Empty the tables with one {@code TRUNCATE TABLE} statement listing them
+     * all: PostgreSQL rejects truncating a table referenced by a foreign key
+     * from a table the statement does not name, so naming every table of the
+     * set at once is the only form that works without constraint DDL. Cycles of
+     * foreign keys between the tables are truncated by the statement itself.
+     * <p>
+     * The statement is atomic: a table of the set referenced from outside of it
+     * makes the whole statement fail and leaves every table of the set as it
+     * was, which the database reports as a truncation failure.
+     *
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @param session the session executing the statement
+     */
+    @Override
+    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
+        if (tables.isEmpty()) {
+            return;
+        }
+        // A multi-table TRUNCATE is rejected when any outside table references
+        // the set, even if that outside foreign key is NULL. Fall back to the
+        // default checked path, which can empty the mapped tables while the
+        // outside row stays NULL.
+        if (foreignKeys.hasExternalReferences()) {
+            super.truncateTables(tables, foreignKeys, session);
+            return;
+        }
+        checkTruncateRequest(tables, foreignKeys);
+        StringBuilder statement = new StringBuilder("TRUNCATE TABLE ");
+        boolean first = true;
+        for (TableDefinition table : tables) {
+            if (first) {
+                first = false;
+            } else {
+                statement.append(", ");
+            }
+            statement.append(getTruncationTableName(table));
+        }
+        DatabaseException failure = executeTruncationStatement(statement.toString(), session, null);
+        if (failure != null) {
+            throw failure;
+        }
     }
 
 }

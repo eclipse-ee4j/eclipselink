@@ -55,6 +55,7 @@ import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import static java.sql.Types.TIMESTAMP;
 
@@ -1993,6 +1994,17 @@ public class DB2Platform extends DatabasePlatform {
     @Override
     public boolean isAlterSequenceObjectSupported() {
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * DB2 requires {@code IMMEDIATE} on {@code TRUNCATE TABLE}.
+     */
+    @Override
+    public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        writer.write("TRUNCATE TABLE ");
+        writer.write(getTruncationTableName(table));
+        writer.write(" IMMEDIATE");
     }
 
 }
