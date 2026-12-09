@@ -13,6 +13,8 @@ package org.eclipse.persistence.testing.tests.junit.queries;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.internal.indirection.BatchValueHolder;
+import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
@@ -143,6 +145,23 @@ public class BatchFetchPolicyTest {
     }
 
     @Test
+    public void reportItemRowsBelongToOneExecution() {
+        BatchFetchPolicy policy = new BatchFetchPolicy(BatchFetchType.IN);
+        ReportItem item = new ReportItem();
+        ReportItemRows rows = new ReportItemRows(List.of(row("ID", 1)), 0, 1);
+        policy.setReportItemRows(item, rows);
+
+        assertSame(rows, policy.getReportItemRows(item));
+        assertNull(policy.clone().getReportItemRows(item));
+        assertSame(rows, policy.getReportItemRows(item));
+        policy.setDataResults(new ArrayList<>());
+        assertNull(policy.getReportItemRows(item));
+        policy.setReportItemRows(item, rows);
+        policy.setDataResults(new HashMap<>());
+        assertNull(policy.getReportItemRows(item));
+    }
+
+    @Test
     public void serializationPreservesConfigurationAndBaseIdentity() throws Exception {
         assertEquals(3163373303825174025L, ObjectStreamClass.lookup(BatchFetchPolicy.class).getSerialVersionUID());
         assertEquals(-4955294616212586177L, ObjectStreamClass.lookup(BatchValueHolder.class).getSerialVersionUID());
@@ -151,6 +170,8 @@ public class BatchFetchPolicyTest {
         policy.setAttributes(new ArrayList<>(List.of("children", "owner")));
         // Execution rows are transient, including values that cannot be serialized.
         policy.setAllDataResults(first, List.of(row("ID", new Object())), false);
+        ReportItem item = new ReportItem();
+        policy.setReportItemRows(item, new ReportItemRows(policy.getAllDataResults(first), 0, 1));
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
             output.writeObject(policy);
@@ -164,6 +185,7 @@ public class BatchFetchPolicyTest {
         assertEquals(policy.getAttributes(), restored.getAttributes());
         assertNotSame(policy.getAttributes(), restored.getAttributes());
         assertNull(restored.getDataResults());
+        assertNull(restored.getReportItemRows(item));
     }
 
     private static AbstractRecord row(String field, Object value) {
