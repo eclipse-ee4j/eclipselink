@@ -70,6 +70,7 @@ import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
 import org.eclipse.persistence.internal.helper.IdentityWeakHashMap;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
@@ -1253,7 +1254,12 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 rootOfCloneRecursion = true;
             }
         }
+        Throwable failure = null;
         try {
+            if (rootOfCloneRecursion) {
+                // Inside the try, so that the read locks just acquired are released whatever happens.
+                ReadLockReleaser.enterRootClone();
+            }
             if (isConsideredInvalid(original, parentCacheKey, descriptor) && unitOfWorkCacheKey.getObject() != null) {
                 original = unitOfWorkCacheKey.getObject();
             }
@@ -1289,6 +1295,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             if (graphSelection == null && concreteDescriptor.hasFetchGroupManager()) {
                 concreteDescriptor.getFetchGroupManager().copyFetchGroupInto(original, workingClone, this);
             }
+        } catch (Throwable exception) {
+            failure = exception;
+            throw exception;
         } finally {
             // If the entire cache was locked, release the cache lock,
             // otherwise either release the cache-key for a simple lock,
@@ -1297,15 +1306,32 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 this.parent.getIdentityMapAccessorInstance().releaseWriteLock();
             } else {
                 if (rootOfCloneRecursion) {
-                    if (this.objectsLockedForClone == null) {
-                        parentCacheKey.releaseReadLock();
-                    } else {
-                        for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                            ((CacheKey)iterator.next()).releaseReadLock();
+                    RuntimeException releaseFailure = null;
+                    boolean releaseCompleted = false;
+                    boolean mayRunDeferredEvents;
+                    try {
+                        if (this.objectsLockedForClone == null) {
+                            try {
+                                parentCacheKey.releaseReadLock();
+                            } catch (RuntimeException exception) {
+                                releaseFailure = exception;
+                            }
+                        } else {
+                            // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                            Map lockedForClone = this.objectsLockedForClone;
+                            this.objectsLockedForClone = null;
+                            releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                         }
-                        this.objectsLockedForClone = null;
+                        releaseCompleted = true;
+                    } finally {
+                        mayRunDeferredEvents = ReadLockReleaser.exitRootClone(failure, releaseFailure, releaseCompleted);
                     }
-                    executeDeferredEvents();
+                    ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                    // Not while unwinding from a failed release, here or in a nested clone: a failing listener would replace the
+                    // exception the caller must see. The events stay queued.
+                    if (mayRunDeferredEvents) {
+                        executeDeferredEvents();
+                    }
                 }
             }
         }

@@ -155,15 +155,19 @@ public class WriteLockManager {
         IdentityHashMap refreshedObjects = new IdentityHashMap();
 
         CacheKey lastCacheKeyWeNeededToWaitToAcquire = null;
+        Throwable failure = null;
 
         try {
             // if the descriptor has indirection for all mappings then wait as there will be no deadlock risks
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
-                for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
-                    ((CacheKey)lockedList.next()).releaseReadLock();
-                    lockedList.remove();
+                // Never retry with a lock that could not be released: it might still hold a reader.
+                RuntimeException releaseFailure = ReadLockReleaser.releaseAll(lockedObjects.values());
+                if (releaseFailure != null) {
+                    // An enclosing clone must not run its deferred events while unwinding from it.
+                    ReadLockReleaser.recordReleaseFailure(releaseFailure);
+                    throw releaseFailure;
                 }
 
                 // of the concurrency manager that we use for creating the massive log dump
@@ -203,16 +207,23 @@ public class WriteLockManager {
             }
             successful = true;//successfully acquired all locks
         } catch (InterruptedException exception) {
-            throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
+            ConcurrencyException maxTriesExceeded = ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
+            failure = maxTriesExceeded;
+            throw maxTriesExceeded;
+        } catch (Throwable exception) {
+            failure = exception;
+            throw exception;
         } finally {
             if (lastCacheKeyWeNeededToWaitToAcquire != null) {
                 lastCacheKeyWeNeededToWaitToAcquire.removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
             }
             if (!successful) {//did not acquire locks but we are exiting
-                for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
-                    ((CacheKey)lockedList.next()).releaseReadLock();
-                    lockedList.remove();
+                RuntimeException releaseFailure = ReadLockReleaser.releaseAll(lockedObjects.values());
+                if (releaseFailure != null) {
+                    // An enclosing clone must not run its deferred events while unwinding from it.
+                    ReadLockReleaser.recordReleaseFailure(failure != null ? failure : releaseFailure);
                 }
+                ReadLockReleaser.throwIfFailed(releaseFailure, failure);
             }
         }
         return lockedObjects;

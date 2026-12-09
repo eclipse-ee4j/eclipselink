@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,7 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -29,7 +31,6 @@ import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.sessions.DataRecord;
 
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
@@ -326,7 +327,12 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                 rootOfCloneRecursion = true;
             }
         }
+        Throwable failure = null;
         try {
+            if (rootOfCloneRecursion) {
+                // Inside the try, so that the read locks just acquired are released whatever happens.
+                ReadLockReleaser.enterRootClone();
+            }
             // bug:6167576   Must acquire the lock before cloning.
             workingClone = builder.instantiateWorkingCopyClone(objectFromCache, session);
             // PERF: Cache the primary key if implements PersistenceEntity.
@@ -347,6 +353,9 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
             if (concreteDescriptor.hasFetchGroupManager()) {
                 concreteDescriptor.getFetchGroupManager().copyFetchGroupInto(objectFromCache, workingClone, session);
             }
+        } catch (Throwable exception) {
+            failure = exception;
+            throw exception;
         } finally {
             // If the entire cache was locked, release the cache lock,
             // otherwise either release the cache-key for a simple lock,
@@ -355,15 +364,32 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
                 parentIdentityMapAccessor.releaseWriteLock();
             } else {
                 if (rootOfCloneRecursion) {
-                    if (this.objectsLockedForClone == null) {
-                        cacheKey.releaseReadLock();
-                    } else {
-                        for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                            ((CacheKey)iterator.next()).releaseReadLock();
+                    RuntimeException releaseFailure = null;
+                    boolean releaseCompleted = false;
+                    boolean mayRunDeferredEvents;
+                    try {
+                        if (this.objectsLockedForClone == null) {
+                            try {
+                                cacheKey.releaseReadLock();
+                            } catch (RuntimeException exception) {
+                                releaseFailure = exception;
+                            }
+                        } else {
+                            // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                            Map lockedForClone = this.objectsLockedForClone;
+                            this.objectsLockedForClone = null;
+                            releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                         }
-                        this.objectsLockedForClone = null;
+                        releaseCompleted = true;
+                    } finally {
+                        mayRunDeferredEvents = ReadLockReleaser.exitRootClone(failure, releaseFailure, releaseCompleted);
                     }
-                    session.executeDeferredEvents();
+                    ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                    // Not while unwinding from a failed release, here or in a nested clone: a failing listener would replace the
+                    // exception the caller must see. The events stay queued.
+                    if (mayRunDeferredEvents) {
+                        session.executeDeferredEvents();
+                    }
                 }
             }
         }

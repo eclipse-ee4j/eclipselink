@@ -68,6 +68,7 @@ import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.QueryCounter;
 import org.eclipse.persistence.internal.helper.ReadLockManager;
+import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.history.HistoricalSession;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
@@ -1237,6 +1238,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         boolean identityMapLocked = this.shouldCheckWriteLock && getParent().getIdentityMapAccessorInstance().acquireWriteLock();
         boolean rootOfCloneRecursion = false;
         CacheKey cacheKey = getParent().getIdentityMapAccessorInstance().getCacheKeyForObject(cached);
+        Throwable failure = null;
         try{
             Object key = null;
             Object lockValue = null;
@@ -1255,6 +1257,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                             cacheKey.acquireReadLock();
                         }
                         rootOfCloneRecursion = true;
+                        ReadLockReleaser.enterRootClone();
                     }
                 }
                 key = cacheKey.getKey();
@@ -1270,17 +1273,37 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             builder.populateAttributesForClone(cached, cacheKey,  workingClone, refreshCascade, this);
             getIdentityMapAccessorInstance().putInIdentityMap(workingClone, key, lockValue, readTime, descriptor);
             return workingClone;
-        }finally{
+        } catch (Throwable exception) {
+            failure = exception;
+            throw exception;
+        } finally {
             if (rootOfCloneRecursion){
-                if (this.objectsLockedForClone == null && cacheKey != null) {
-                    cacheKey.releaseReadLock();
-                } else {
-                    for (Iterator iterator = this.objectsLockedForClone.values().iterator(); iterator.hasNext();) {
-                        ((CacheKey)iterator.next()).releaseReadLock();
+                RuntimeException releaseFailure = null;
+                boolean releaseCompleted = false;
+                boolean mayRunDeferredEvents;
+                try {
+                    if (this.objectsLockedForClone == null && cacheKey != null) {
+                        try {
+                            cacheKey.releaseReadLock();
+                        } catch (RuntimeException exception) {
+                            releaseFailure = exception;
+                        }
+                    } else {
+                        // Clear the field first: should a release throw an Error, the next clone must not take itself for nested.
+                        Map lockedForClone = this.objectsLockedForClone;
+                        this.objectsLockedForClone = null;
+                        releaseFailure = ReadLockReleaser.releaseAll(lockedForClone.values());
                     }
-                    this.objectsLockedForClone = null;
+                    releaseCompleted = true;
+                } finally {
+                    mayRunDeferredEvents = ReadLockReleaser.exitRootClone(failure, releaseFailure, releaseCompleted);
                 }
-                executeDeferredEvents();
+                ReadLockReleaser.throwIfFailed(releaseFailure, failure);
+                // Not while unwinding from a failed release, here or in a nested clone: a failing listener would replace the
+                // exception the caller must see. The events stay queued.
+                if (mayRunDeferredEvents) {
+                    executeDeferredEvents();
+                }
             }
         }
     }
