@@ -284,7 +284,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     /**
      * INTERNAL:
      * Add the rows to the remaining data results for the mapping.
-     * Report items using the same mapping add their rows to those of each other.
+     * Report items using the same mapping add their rows to those of each other,
+     * and each result of a cursor adds its rows to those of the previous results.
      * This is used for IN batching in report queries.
      */
     public void addDataResults(DatabaseMapping mapping, List<AbstractRecord> rows) {

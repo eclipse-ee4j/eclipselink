@@ -19,6 +19,7 @@ package org.eclipse.persistence.jpa.test.mapping;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.util.ArrayList;
 import java.util.List;
 
 import jakarta.persistence.EntityManager;
@@ -58,6 +59,11 @@ public class TestAggregateObjectMappings {
     @Emf(name = "batchFetchEMF" , createTables = DDLGen.DROP_CREATE,
             classes = { BatchFetchEmbeddableEntity.class, BatchFetchEmbeddable.class, BatchFetchReference.class } )
     private EntityManagerFactory emfBatchFetch;
+
+    /** The entities for the lazy references: the first ones are selected with those at the distance. */
+    private static final int LAZY_COUNT = 80;
+    private static final int LAZY_SELECTED = 16;
+    private static final int LAZY_DISTANCE = 64;
 
     @Test
     public void testCursorWithAggregateObjectMapping() {
@@ -195,38 +201,88 @@ public class TestAggregateObjectMappings {
      */
     @Test
     public void testSelectSameAggregateObjectMappingOfDifferentEntitiesWithLazyBatchFetchIn() {
-        int count = 80;
-        int selected = 16;
-        int distance = 64;
-        populateBatchFetchEntities(count);
+        populateBatchFetchEntities(LAZY_COUNT);
         try {
-            emfBatchFetch.getCache().evictAll();
-            EntityManager em = emfBatchFetch.createEntityManager();
-            try {
-                List<Object[]> results = em.createQuery("SELECT a.aggregateObjectMapping, b.aggregateObjectMapping "
-                        + "FROM BatchFetchEmbeddableEntity a, BatchFetchEmbeddableEntity b "
-                        + "WHERE a.id < :selected AND b.id = a.id + :distance ORDER BY a.id", Object[].class)
-                        .setParameter("selected", selected)
-                        .setParameter("distance", distance)
-                        .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
-                        .setHint(QueryHints.BATCH_SIZE, 3)
-                        .getResultList();
-
-                Assert.assertEquals(selected, results.size());
-                for (int id = 0; id < selected; id++) {
-                    BatchFetchReference reference1 = ((BatchFetchEmbeddable) results.get(id)[0]).getLazyReference();
-                    BatchFetchReference reference2 = ((BatchFetchEmbeddable) results.get(id)[1]).getLazyReference();
-                    Assert.assertNotNull("Lazy reference of first embeddable " + id + " was not fetched", reference1);
-                    Assert.assertEquals(2 * count + id, reference1.getId());
-                    Assert.assertNotNull("Lazy reference of second embeddable " + id + " was not fetched", reference2);
-                    Assert.assertEquals(2 * count + distance + id, reference2.getId());
-                }
-            } finally {
-                em.close();
-            }
+            assertLazyReferencesOfDifferentEntities(null, false);
         } finally {
             deleteBatchFetchEntities();
         }
+    }
+
+    /**
+     * Test selecting the same AggregateObjectMapping through different identification variables with IN batch fetching
+     * of a lazy relationship, reading the results with a cursor. The relationship is fetched for each result after it
+     * is read, or after all results are read.
+     */
+    @Test
+    public void testCursorWithSameAggregateObjectMappingOfDifferentEntitiesWithLazyBatchFetchIn() {
+        populateBatchFetchEntities(LAZY_COUNT);
+        try {
+            assertLazyReferencesOfDifferentEntities(QueryHints.CURSOR, true);
+            assertLazyReferencesOfDifferentEntities(QueryHints.CURSOR, false);
+            assertLazyReferencesOfDifferentEntities(QueryHints.SCROLLABLE_CURSOR, true);
+            assertLazyReferencesOfDifferentEntities(QueryHints.SCROLLABLE_CURSOR, false);
+        } finally {
+            deleteBatchFetchEntities();
+        }
+    }
+
+    /**
+     * Select the embeddables of two different entities for each result, and check their lazy references.
+     *
+     * @param cursorHint the hint to read the results with a cursor, null to read them as a list
+     * @param fetchWhileReading if the references of a result are also fetched before the next result is read
+     */
+    private void assertLazyReferencesOfDifferentEntities(String cursorHint, boolean fetchWhileReading) {
+        emfBatchFetch.getCache().evictAll();
+        EntityManager em = emfBatchFetch.createEntityManager();
+        try {
+            Query query = em.createQuery("SELECT a.aggregateObjectMapping, b.aggregateObjectMapping "
+                    + "FROM BatchFetchEmbeddableEntity a, BatchFetchEmbeddableEntity b "
+                    + "WHERE a.id < :selected AND b.id = a.id + :distance ORDER BY a.id")
+                    .setParameter("selected", LAZY_SELECTED)
+                    .setParameter("distance", LAZY_DISTANCE)
+                    .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
+                    .setHint(QueryHints.BATCH_SIZE, 3);
+
+            List<Object[]> results = new ArrayList<>();
+            if (cursorHint == null) {
+                results.addAll(query.getResultList());
+            } else {
+                // Each result is built when it is read
+                Cursor cursor = (Cursor) query.setHint(cursorHint, HintValues.TRUE)
+                        .setHint(QueryHints.CURSOR_INITIAL_SIZE, 1)
+                        .setHint(QueryHints.CURSOR_PAGE_SIZE, 1)
+                        .getSingleResult();
+                try {
+                    while (cursor.hasNext()) {
+                        Object[] result = (Object[]) cursor.next();
+                        if (fetchWhileReading) {
+                            assertLazyReferencesOfDifferentEntities(results.size(), result);
+                        }
+                        results.add(result);
+                    }
+                } finally {
+                    cursor.close();
+                }
+            }
+
+            Assert.assertEquals(LAZY_SELECTED, results.size());
+            for (int id = 0; id < LAZY_SELECTED; id++) {
+                assertLazyReferencesOfDifferentEntities(id, results.get(id));
+            }
+        } finally {
+            em.close();
+        }
+    }
+
+    private void assertLazyReferencesOfDifferentEntities(int id, Object[] result) {
+        BatchFetchReference reference1 = ((BatchFetchEmbeddable) result[0]).getLazyReference();
+        BatchFetchReference reference2 = ((BatchFetchEmbeddable) result[1]).getLazyReference();
+        Assert.assertNotNull("Lazy reference of first embeddable " + id + " was not fetched", reference1);
+        Assert.assertEquals(2 * LAZY_COUNT + id, reference1.getId());
+        Assert.assertNotNull("Lazy reference of second embeddable " + id + " was not fetched", reference2);
+        Assert.assertEquals(2 * LAZY_COUNT + LAZY_DISTANCE + id, reference2.getId());
     }
 
     /**
