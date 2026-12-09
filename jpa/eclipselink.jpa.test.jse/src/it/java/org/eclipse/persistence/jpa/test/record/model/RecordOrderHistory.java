@@ -20,8 +20,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Same shape as the sandbox {@code OrderHistory}: a record {@code @Embeddable}
- * holding a mappedBy {@code @OneToMany}, started with {@link Collections#emptyList()}.
+ * Record {@code @Embeddable} holding a mappedBy {@code @OneToMany},
+ * started with {@link Collections#emptyList()}.
  */
 @Embeddable
 public record RecordOrderHistory(
