@@ -467,10 +467,22 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
 
-        // Build a new aggregate if the target object does not reference an existing aggregate.
-        // EL Bug 474956 - build a new aggregate if the the target object references an existing aggregate, and
-        // the passed cacheKey is null from the invalidation of the target object in the IdentityMap.
-        if (aggregate == null || (aggregate != null && cacheKey == null)) {
+        ObjectBuildingQuery nestedQuery = prepareNestedQuery(sourceQuery);
+        FetchGroup targetFetchGroup = nestedQuery instanceof ObjectLevelReadQuery readQuery ? readQuery.getFetchGroup() : null;
+        if (aggregate != null && executionSession.isUnitOfWork() && sharesCachedAggregate(targetObject, aggregate, cacheKey)) {
+            // A shallow working copy must own its aggregate. Supply record components at construction
+            // and keep any previously fetched values when a partial row updates a mutable aggregate.
+            if (aggregate instanceof Record cachedRecord) {
+                aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) getReferenceClass(),
+                        descriptor.getMappings(), databaseRow, executionSession, cachedRecord, cacheKey);
+            } else if (targetFetchGroup != null) {
+                aggregate = cloneAggregate(aggregate, targetObject, cacheKey, null, executionSession);
+            } else {
+                aggregate = null;
+            }
+        }
+        // A missing cache key means the target was invalidated in the identity map.
+        if (aggregate == null || cacheKey == null) {
             if (this.getReferenceClass().isRecord()) {
                 aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) this.getReferenceClass(), descriptor.getMappings(), databaseRow, executionSession);
             } else {
@@ -479,14 +491,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             refreshing = false;
         }
 
-        ObjectBuildingQuery nestedQuery = prepareNestedQuery(sourceQuery);
-        FetchGroup targetFetchGroup =  null;
-        if (nestedQuery.isObjectLevelReadQuery()) {
-            targetFetchGroup = ((ObjectLevelReadQuery)nestedQuery).getFetchGroup();
-            if (refreshing && descriptor.hasFetchGroupManager()) {
-                descriptor.getFetchGroupManager().unionEntityFetchGroupIntoObject(aggregate, descriptor.getFetchGroupManager().getEntityFetchGroup(targetFetchGroup), executionSession, true);
-                //merge fetchgroup into aggregate fetchgroup that may have been there from previous read.
-            }
+        if (nestedQuery.isObjectLevelReadQuery() && refreshing && descriptor.hasFetchGroupManager()) {
+            descriptor.getFetchGroupManager().unionEntityFetchGroupIntoObject(aggregate, descriptor.getFetchGroupManager().getEntityFetchGroup(targetFetchGroup), executionSession, true);
         }
         if (buildShallowOriginal) {
             if (!this.getReferenceClass().isRecord()) {
@@ -512,6 +518,12 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
         return aggregate;
+    }
+
+    private boolean sharesCachedAggregate(Object workingOwner, Object aggregate, CacheKey cacheKey) {
+        Object cachedOwner = cacheKey == null ? null : cacheKey.getObject();
+        return cachedOwner != workingOwner && this.descriptor.getJavaClass().isInstance(cachedOwner)
+                && aggregate == getAttributeValueFromObject(cachedOwner);
     }
 
     /**
