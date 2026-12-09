@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.StringTokenizer;
 
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
@@ -262,8 +263,8 @@ public class IndexMetadata extends ORMetadata {
         indexDefinition.setIsUnique(isUnique());
 
         // Add the index definition to the table provided.
-        indexDefinition.setQualifier(table.getTableQualifier());
-        indexDefinition.setTargetTable(table.getQualifiedName());
+        indexDefinition.setTargetDatabaseTable(table);
+        indexDefinition.setIndexQualifierFromTable(table);
         table.addIndex(indexDefinition);
     }
 
@@ -285,44 +286,47 @@ public class IndexMetadata extends ORMetadata {
         // Process the name value.
         indexDefinition.setName(processName(primaryTable, indexDefinition));
 
-        // Process the schema value.
+        indexDefinition.setIsUnique(isUnique());
+
+        DatabaseTable target = primaryTable;
+        DatabaseTable owner = primaryTable;
+        if (m_table != null && !m_table.isEmpty()) {
+            DatabaseTable requested = new DatabaseTable(m_table, Helper.getDefaultStartDatabaseDelimiter(),
+                    Helper.getDefaultEndDatabaseDelimiter());
+            if (!matchesTable(requested, primaryTable)) {
+                target = requested;
+                for (DatabaseTable candidate : descriptor.getClassDescriptor().getTables()) {
+                    if (matchesTable(requested, candidate)) {
+                        target = candidate;
+                        owner = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        indexDefinition.setTargetDatabaseTable(target);
+
+        // A resolved table already includes mapping defaults and retains their delimiters.
+        boolean unqualifiedTable = target.getTableQualifier().isEmpty();
         if (m_schema != null && !m_schema.isEmpty()) {
             indexDefinition.setQualifier(m_schema);
-        } else if (descriptor.getDefaultSchema() != null && !descriptor.getDefaultSchema().isEmpty()) {
+        } else if (unqualifiedTable && descriptor.getDefaultSchema() != null && !descriptor.getDefaultSchema().isEmpty()) {
             indexDefinition.setQualifier(descriptor.getDefaultSchema());
         }
 
         // Process the catalog value.
         if (m_catalog != null && !m_catalog.isEmpty()) {
             indexDefinition.setQualifier(m_catalog);
-        } else if (descriptor.getDefaultCatalog() != null && !descriptor.getDefaultCatalog().isEmpty()) {
+        } else if (unqualifiedTable && descriptor.getDefaultCatalog() != null && !descriptor.getDefaultCatalog().isEmpty()) {
             indexDefinition.setQualifier(descriptor.getDefaultCatalog());
         }
 
-        // Process the unique value.
-        indexDefinition.setIsUnique(isUnique());
+        owner.addIndex(indexDefinition);
+    }
 
-        // Process table value.
-        if (m_table == null || m_table.isEmpty()) {
-            indexDefinition.setTargetTable(primaryTable.getQualifiedName());
-            primaryTable.addIndex(indexDefinition);
-        } else if (m_table.equals(primaryTable.getQualifiedName()) || m_table.equals(primaryTable.getName())) {
-            indexDefinition.setTargetTable(m_table);
-            primaryTable.addIndex(indexDefinition);
-        } else {
-            indexDefinition.setTargetTable(m_table);
-            boolean found = false;
-            for (DatabaseTable databaseTable : descriptor.getClassDescriptor().getTables()) {
-                if (m_table.equals(databaseTable.getQualifiedName()) || m_table.equals(databaseTable.getName())) {
-                    databaseTable.addIndex(indexDefinition);
-                    found = true;
-                }
-            }
-
-            if (!found) {
-                primaryTable.addIndex(indexDefinition);
-            }
-        }
+    private static boolean matchesTable(DatabaseTable requested, DatabaseTable candidate) {
+        return requested.getTableQualifier().isEmpty() ? requested.getName().equals(candidate.getName())
+                : requested.getQualifiedName().equals(candidate.getQualifiedName());
     }
 
     /**

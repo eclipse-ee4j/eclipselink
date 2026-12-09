@@ -162,6 +162,7 @@ import org.eclipse.persistence.internal.jpa.metadata.sequencing.GeneratedValueMe
 import org.eclipse.persistence.internal.jpa.metadata.sequencing.SequenceGeneratorMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.sequencing.TableGeneratorMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.sequencing.UuidGeneratorMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.tables.IndexMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.tables.TableMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLPersistenceUnitDefaults;
@@ -285,6 +286,10 @@ public class MetadataProject {
 
     // Class accessors that have their id derived from a relationship.
     private Map<String, ClassAccessor> m_accessorsWithDerivedId;
+
+    // Secondary tables, including those of entities with derived IDs, are known in stage 3.
+    private record PendingIndex(IndexMetadata metadata, MetadataDescriptor descriptor, String defaultColumn) {}
+    private final List<PendingIndex> pendingIndexes = new ArrayList<>();
 
     // Query metadata.
     private Map<String, NamedQueryMetadata> m_queries;
@@ -550,6 +555,10 @@ public class MetadataProject {
      */
     public void addIdClass(String idClassName) {
         m_idClasses.add(idClassName);
+    }
+
+    public void addIndex(IndexMetadata metadata, MetadataDescriptor descriptor, String defaultColumn) {
+        pendingIndexes.add(new PendingIndex(metadata, descriptor, defaultColumn));
     }
 
     /**
@@ -2064,6 +2073,10 @@ public class MetadataProject {
             // defaulted.
             processInterfaceAccessors();
 
+            for (PendingIndex index : pendingIndexes) {
+                index.metadata().process(index.descriptor(), index.defaultColumn());
+            }
+            pendingIndexes.clear();
             processPartitioning();
             processEntityGraphs();
         }
