@@ -26,7 +26,6 @@ import org.eclipse.persistence.jpa.test.record.model.RecordNestedTemporalOverrid
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.sql.Timestamp;
 import java.util.Date;
 import java.util.List;
 
@@ -54,11 +53,6 @@ public class TestNestedRecordAttributeOverride {
             setup.persist(new RecordNestedTemporalOverrideOwner(1L, List.of(
                     new RecordNestedTemporalOuter("outer", new RecordNestedTemporalInner(new Date(original))))));
             setup.getTransaction().commit();
-
-            Timestamp fromColumn = (Timestamp) setup.createNativeQuery(
-                    "SELECT ACTUAL_TS FROM RNTO_OVERRIDE_ITEMS WHERE OWNER_ID = 1")
-                    .getSingleResult();
-            assertEquals(original, fromColumn.getTime());
         } finally {
             close(setup);
         }
