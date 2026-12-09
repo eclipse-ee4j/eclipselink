@@ -804,8 +804,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     }
                 }
             } else if (mapping instanceof AggregateObjectMapping aggregateObjectMapping) {
-                ClassDescriptor descriptor = session.getClassDescriptor(aggregateObjectMapping.getReferenceClass());
-                //Handle nested records
+                // Use the mapping's initialized (cloned) descriptor so AttributeOverride
+                // column renames on nested record fields survive shared-cache eviction.
+                ClassDescriptor descriptor = aggregateObjectMapping.getReferenceDescriptor();
+                if (descriptor == null) {
+                    descriptor = session.getClassDescriptor(aggregateObjectMapping.getReferenceClass());
+                }
+                // Nested records
                 if (aggregateObjectMapping.getReferenceClass().isRecord()) {
                     value = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) aggregateObjectMapping.getReferenceClass(),
                             descriptor.getMappings(), databaseRow, session, sourceQuery, joinManager, cacheKey, isTargetProtected);

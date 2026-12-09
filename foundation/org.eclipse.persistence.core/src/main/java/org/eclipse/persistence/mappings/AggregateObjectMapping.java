@@ -788,9 +788,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         if (attributeValue != null) {
             ClassDescriptor descriptor = getReferenceDescriptor(attributeValue, uow);
             if (attributeValue instanceof Record) {
-                // Records are not ChangeTrackers (immutable / unwoven). Wire each
-                // collection component to an AggregateAttributeChangeListener so
-                // woven parents still record orders().add(...) style mutations.
+                // Records are not ChangeTrackers; wire nested collections to the parent.
                 wireRecordCollectionChangeListeners(attributeValue, descriptor, listener, uow);
             } else {
                 descriptor.getObjectChangePolicy().setAggregateChangeListener(clone, attributeValue, uow, descriptor, getAttributeName());
@@ -799,10 +797,9 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
-     * Records are not {@link ChangeTracker}s, so the descriptor change policy cannot attach
-     * a listener to the embeddable. A woven parent still needs each collection inside the
-     * record wired, including when the parent is cloned from the shared cache. Otherwise
-     * {@code orders().add} is invisible and the cache keeps the empty list.
+     * Records are not {@link ChangeTracker}s, so nest collection listeners under the
+     * woven parent. Otherwise mutations like {@code orders().add} stay invisible to
+     * attribute change tracking after a shared-cache clone.
      */
     protected void assignAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow) {
         ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
@@ -817,10 +814,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
-     * Wire {@link CollectionChangeTracker}s held by a record embeddable to the parent's
-     * attribute-change listener. Without this, GlassFish (weaving / attribute change
-     * tracking) never sees nested collection mutations and the shared cache keeps a
-     * stale empty list.
+     * Attach {@link CollectionChangeTracker}s inside a record embeddable to the parent's
+     * attribute-change listener so nested collection mutations are recorded.
      */
     protected void wireRecordCollectionChangeListeners(Object record, ClassDescriptor recordDescriptor,
             PropertyChangeListener parentListener, UnitOfWorkImpl uow) {
@@ -930,11 +925,10 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      * <p>
-     * Only record embeddables are entered here. Classic (mutable) aggregates historically
-     * used {@link DatabaseMapping}'s no-op for this overload; walking them discovers
-     * targets of {@code orphanRemoval} / private-owned collections that lack
-     * {@code cascade=PERSIST} and breaks {@code testORInEmbeddedEntityWithToMany}.
-     * Records still need the walk so a transient child of a record {@code @OneToMany}
+     * Record embeddables only. Classic aggregates historically used
+     * {@link DatabaseMapping}'s no-op for this overload; walking them discovers
+     * orphanRemoval / private-owned targets that lack cascade PERSIST.
+     * Records still need the walk so a transient child of a record relationship
      * without cascade persist is reported on flush.
      */
     @Override
@@ -1026,17 +1020,15 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         if ((objectReferenced == null)) {
             return;
         }
-        // New-object persist keeps the same instance as the working copy, so a record
-        // built with Collections.emptyList() (or any non-IndirectContainer) stays immutable.
-        // Replace it with a copy whose collections are managed IndirectLists, matching
-        // Hibernate's PersistentBag wrapping for the same CustomerIT-style call site.
+        // Persist keeps the application record as the working copy, so emptyList()
+        // components stay immutable unless replaced with managed IndirectLists.
         if (getAttributeValueFromObject && objectReferenced instanceof Record) {
             Object managedRecord = replaceRecordCollectionsIfRequired((Record) objectReferenced, uow);
             if (managedRecord != objectReferenced) {
                 setAttributeValueInObject(object, managedRecord);
                 objectReferenced = managedRecord;
-                // cascadeRegisterNew can run after attribute-change listeners are installed;
-                // re-wire so the replacement IndirectList notifies the woven parent.
+                // Re-wire listeners installed before this replacement so the parent
+                // still sees mutations on the new IndirectList.
                 if (object instanceof ChangeTracker) {
                     PropertyChangeListener parentListener =
                             ((ChangeTracker) object)._persistence_getPropertyChangeListener();
@@ -1046,9 +1038,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 }
             }
         }
-        // A record aggregate's collections use transparent IndirectList values rather than
-        // ValueHolders. When the owner is not new, those entities are already persisted, and
-        // re-cascading would re-register them (e.g. an @OneToMany held by a record embeddable).
+        // Record collections use transparent IndirectList values, not ValueHolders.
+        // Re-cascading an existing owner would re-register already-persisted targets.
         if (getAttributeValueFromObject && !uow.isCloneNewObject(object) && this.getReferenceClass().isRecord()) {
             return;
         }
@@ -1060,11 +1051,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
-     * Rebuild a record embeddable when any collection component is not yet an {@link IndirectContainer}.
-     * The replacement wraps those collections in managed containers (so {@code Collections.emptyList()}
-     * becomes mutable) but keeps the application instances. Cloning the elements here would register
-     * a different child, so a later edit of the supplied child would be lost and a relationship
-     * without cascade persist would be inserted anyway.
+     * Rebuild a record when a collection component is not yet an {@link IndirectContainer}.
+     * Elements keep application identity so cascade persist registers those instances.
      */
     protected Object replaceRecordCollectionsIfRequired(Record record, UnitOfWorkImpl uow) {
         ClassDescriptor descriptor = getReferenceDescriptor(record.getClass(), uow);

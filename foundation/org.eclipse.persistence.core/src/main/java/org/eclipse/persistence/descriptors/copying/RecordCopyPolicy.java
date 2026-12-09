@@ -18,6 +18,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.CollectionMapping;
@@ -78,7 +79,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
         return true;
     }
 
-    //There is limited functionality some complex nested objects shouldn't be cloned.
+    // Limited functionality: some complex nested objects should not be cloned.
     private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences) {
         return cloneRecord(template, session, preserveReferences, null);
     }
@@ -158,16 +159,35 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             }
             ContainerPolicy containerPolicy = collectionMapping.getContainerPolicy();
             Object container = containerPolicy.containerInstance(containerPolicy.sizeFor(value));
-            // Mapped-key maps need key+value; entity keys use the managed working copy.
+            // Mapped-key maps need key+value; clone embeddable keys per persistence context.
             for (Object iterator = containerPolicy.iteratorFor(value); containerPolicy.hasNext(iterator);) {
                 Object element = containerPolicy.next(iterator, unitOfWork);
                 Object key = containerPolicy.keyFromIterator(iterator);
-                containerPolicy.addInto(existingWorkingCopy(key, unitOfWork),
+                containerPolicy.addInto(cloneMapKey(key, containerPolicy, unitOfWork),
                         existingWorkingCopy(element, unitOfWork), container, unitOfWork);
             }
             return container;
         }
         return existingWorkingCopy(value, unitOfWork);
+    }
+
+    /**
+     * Entity map keys use the managed working copy. Embeddable / record keys are cloned
+     * through {@link MappedKeyMapContainerPolicy#buildCloneForKey} so two persistence
+     * contexts do not share the same key instance.
+     */
+    private Object cloneMapKey(Object key, ContainerPolicy containerPolicy, UnitOfWorkImpl unitOfWork) {
+        if (key == null) {
+            return null;
+        }
+        if (containerPolicy.isMappedKeyMapPolicy()) {
+            MappedKeyMapContainerPolicy mappedKeyPolicy = (MappedKeyMapContainerPolicy) containerPolicy;
+            DatabaseMapping keyMapping = (DatabaseMapping) mappedKeyPolicy.getKeyMapping();
+            if (keyMapping != null && keyMapping.isAggregateObjectMapping()) {
+                return mappedKeyPolicy.buildCloneForKey(key, null, null, null, unitOfWork, true, false);
+            }
+        }
+        return existingWorkingCopy(key, unitOfWork);
     }
 
     private Object existingWorkingCopy(Object entity, UnitOfWorkImpl unitOfWork) {

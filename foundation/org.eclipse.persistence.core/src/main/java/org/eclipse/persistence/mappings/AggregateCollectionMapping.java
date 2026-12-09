@@ -2307,8 +2307,7 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             if (sourceValue != null) {
                 ClassDescriptor aggregateDescriptor = getReferenceDescriptor(sourceValue.getClass(), mergeManager.getSession());
                 if (sourceValue instanceof Record) {
-                    // buildNewInstance() returns null until constructor values are supplied, so a later
-                    // field set of a record component throws EclipseLink-71 (GlassFish 26341).
+                    // Records cannot be field-populated after buildNewInstance(); clone instead.
                     originalValue = aggregateDescriptor.getCopyPolicy().buildClone(sourceValue, targetSession);
                 } else {
                     //CR#2896 - TW

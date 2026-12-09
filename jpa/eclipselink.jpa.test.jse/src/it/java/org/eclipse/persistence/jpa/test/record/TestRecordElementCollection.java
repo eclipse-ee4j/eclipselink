@@ -40,9 +40,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 
 /**
- * Record {@code @ElementCollection} values, and the sandbox CustomerIT shape:
- * a record {@code @Embeddable} {@code @OneToMany} started as {@link java.util.Collections#emptyList()}.
- * Also covers mutable {@code Date} components with {@code eclipselink.temporal.mutable=true}.
+ * Record {@code @ElementCollection} values and a record {@code @Embeddable}
+ * {@code @OneToMany} started as {@link java.util.Collections#emptyList()}.
+ * Also covers mutable {@code Date} with {@code eclipselink.temporal.mutable=true}.
  */
 @RunWith(EmfRunner.class)
 public class TestRecordElementCollection {
@@ -55,9 +55,8 @@ public class TestRecordElementCollection {
     private EntityManagerFactory emf;
 
     /**
-     * Mirrors the sandbox CustomerIT flow: products and customer with
-     * {@link RecordOrderHistory#EMPTY}, then persist an order, {@code orders().add(order)},
-     * and reload from the shared cache after clear.
+     * Persist with {@link RecordOrderHistory#EMPTY}, add an order, and reload
+     * from the shared cache after clear.
      */
     @Test
     public void testCustomerAndOrderCrud() {
