@@ -34,7 +34,7 @@
         <persistence.api.version>4.0.0-SNAPSHOT</persistence.api.version>
         
         <annotation.version>3.0.0</annotation.version>
-        <activation-api.version>2.2.0-M2</activation-api.version>
+        <activation-api.version>2.2.0-M3</activation-api.version>
         <mail-api.version>2.2.0-M1</mail-api.version>
         <ejb.version>4.0.1</ejb.version>
         <cdi.version>5.0.0</cdi.version>
