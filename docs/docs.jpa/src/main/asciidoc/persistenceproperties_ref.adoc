@@ -3918,6 +3918,10 @@ Persistence `SchemaManager.create(true)` and `drop(true)`):
 
 * A schema is only dropped when it is empty. A schema that still holds
 objects the persistence unit does not map is kept.
+* A table generator that names a schema but no table keeps its counter in
+that schema's default sequence table, which other applications may share.
+Only the generator's own row is deleted, and the table is kept. A
+generator table that the persistence unit names is dropped.
 * On MySQL and MariaDB a schema is a whole database, which
 `DROP SCHEMA` drops with everything in it. EclipseLink never drops one:
 it drops the persistence unit's tables and sequences, and logs that the
