@@ -320,7 +320,7 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>aspectj-maven-plugin</artifactId>
-                    <version>1.17.0</version>
+                    <version>1.17.1</version>
                     <dependencies>
                         <dependency>
                             <groupId>org.aspectj</groupId>
@@ -347,7 +347,7 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>buildnumber-maven-plugin</artifactId>
-                    <version>3.4.0</version>
+                    <version>3.4.1</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
