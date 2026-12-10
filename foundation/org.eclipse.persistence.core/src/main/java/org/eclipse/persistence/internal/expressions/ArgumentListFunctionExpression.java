@@ -14,6 +14,10 @@
 // Contributors:
 //     tware - initial API and implementation from for JPA 2.0 criteria API
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
+//     12/06/2026 - Doug Clarke
+//       - Issue 3049: print COALESCE/CASE without binding when all arguments are values and the
+//         platform requires dynamic SQL for functions (H2: COALESCE(?, ?) is untyped),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.expressions.Expression;
@@ -103,6 +107,7 @@ public class ArgumentListFunctionExpression extends FunctionExpression {
      */
     @Override
     public void printSQL(ExpressionSQLPrinter printer) {
+        disableBindingIfAllArgumentsAreValues(printer);
         ListExpressionOperator realOperator = (ListExpressionOperator) getPlatformOperator(printer.getPlatform());
         operator.copyTo(realOperator);
         realOperator.setIsComplete(true);
