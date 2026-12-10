@@ -14,6 +14,9 @@
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
+//     12/09/2026-6.0 Doug Clarke
+//       - 3060: let a platform leave out the locking clauses statements print themselves,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -82,6 +85,9 @@ public class ExpressionSQLPrinter {
     // Used in figuring out when to print a comma in the select line
     protected boolean isFirstElementPrinted;
 
+    /** Whether statements print their own locking clause, see {@link #shouldPrintNestedLockingClauses()}. */
+    protected boolean shouldPrintNestedLockingClauses = true;
+
     public ExpressionSQLPrinter(AbstractSession session, AbstractRecord translationRow, SQLCall call, boolean printQualifiedNames, ExpressionBuilder builder) {
         this.session = session;
         this.translationRow = translationRow;
@@ -95,6 +101,24 @@ public class ExpressionSQLPrinter {
         }
         this.requiresDistinct = false;
         isFirstElementPrinted = false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether statements print their own locking clause after the WHERE/ORDER BY clauses. A platform that
+     * appends the top-level locking clause itself can turn this off so that no statement, nested or not, prints one;
+     * MySQL does so for queries with set operations (issue 3060).
+     */
+    public boolean shouldPrintNestedLockingClauses() {
+        return shouldPrintNestedLockingClauses;
+    }
+
+    /**
+     * INTERNAL:
+     * Set whether statements print their own locking clause, see {@link #shouldPrintNestedLockingClauses()}.
+     */
+    public void setShouldPrintNestedLockingClauses(boolean shouldPrintNestedLockingClauses) {
+        this.shouldPrintNestedLockingClauses = shouldPrintNestedLockingClauses;
     }
 
     /**
