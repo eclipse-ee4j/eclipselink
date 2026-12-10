@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -25,6 +26,8 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
@@ -35,6 +38,8 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
  * @author James Sutherland
  */
 public class BatchFetchPolicy implements Serializable, Cloneable {
+    private static final long serialVersionUID = 3163373303825174025L;
+
     /** Define the type of batch fetching to use. */
     protected BatchFetchType type;
     /** Define the batch size for IN style batch fetching. */
@@ -49,6 +54,8 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     protected List<String> attributes;
     /** Stores temporary list of rows from parent batch query per batched mapping. */
     protected transient Map<Object, List<AbstractRecord>> dataResults;
+    /** PERF: Stores the rows of a report query limited to the fields of a report item, to build them once per item. */
+    protected transient Map<ReportItem, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
 
@@ -276,12 +283,54 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
 
     /**
      * INTERNAL:
+     * Add the rows to the remaining data results for the mapping.
+     * Report items using the same mapping add their rows to those of each other,
+     * and each result of a cursor adds its rows to those of the previous results.
+     * This is used for IN batching in report queries.
+     */
+    public void addDataResults(DatabaseMapping mapping, List<AbstractRecord> rows) {
+        List<AbstractRecord> mappingRows = this.dataResults.get(mapping);
+        if (mappingRows == null || mappingRows == getAllDataResults()) {
+            // The mapping has no rows of its own yet, the given rows are not modified.
+            this.dataResults.put(mapping, new ArrayList<>(rows));
+        } else {
+            mappingRows.addAll(rows);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the rows of the report query limited to the fields of the report item, null if not built yet.
+     * This is used for IN batching in report queries.
+     */
+    public ReportItemRows getReportItemRows(ReportItem item) {
+        if (this.reportItemRows == null) {
+            return null;
+        }
+        return this.reportItemRows.get(item);
+    }
+
+    /**
+     * INTERNAL:
+     * Set the rows of the report query limited to the fields of the report item.
+     * This is used for IN batching in report queries.
+     */
+    public void setReportItemRows(ReportItem item, ReportItemRows rows) {
+        if (this.reportItemRows == null) {
+            this.reportItemRows = new HashMap<>();
+        }
+        this.reportItemRows.put(item, rows);
+    }
+
+    /**
+     * INTERNAL:
      * Set the rows to the set of data results for each mapping.
      * This is used for IN batching in batches.
      */
     public void setDataResults(List<AbstractRecord> rows) {
         this.dataResults = new HashMap<>();
         this.dataResults.put(this, rows);
+        this.reportItemRows = null;
     }
 
     /**
@@ -309,6 +358,7 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
      */
     public void setDataResults(Map<Object, List<AbstractRecord>> dataResults) {
         this.dataResults = dataResults;
+        this.reportItemRows = null;
     }
 
     /**
