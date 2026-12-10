@@ -77,6 +77,10 @@ public class TestSchemaManagerSequenceSchema implements PUPropertiesProvider {
     public void cleanUp() {
         if (ownsSchema) {
             emf.getSchemaManager().drop(true);
+            if (platform().isMariaDB() && schemaExists()) {
+                // drop(true) never drops a MariaDB database.
+                execute("DROP DATABASE " + SCHEMA);
+            }
         }
     }
 
@@ -87,7 +91,12 @@ public class TestSchemaManagerSequenceSchema implements PUPropertiesProvider {
         persist(new SequenceSchemaRecord("generated"));
 
         emf.getSchemaManager().drop(true);
-        Assert.assertFalse("drop(true) must drop the sequence and its schema", schemaExists());
+        if (platform().isMariaDB()) {
+            // On MariaDB a schema is a database, which drop(true) never drops.
+            Assert.assertTrue("drop(true) must keep a MariaDB database", schemaExists());
+        } else {
+            Assert.assertFalse("drop(true) must drop the sequence and its schema", schemaExists());
+        }
     }
 
     @Test
@@ -122,12 +131,39 @@ public class TestSchemaManagerSequenceSchema implements PUPropertiesProvider {
         }
     }
 
+    private void execute(String sql) {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try (java.sql.Statement statement = em.unwrap(Connection.class).createStatement()) {
+                statement.execute(sql);
+                em.getTransaction().commit();
+            } catch (SQLException failure) {
+                throw new IllegalStateException(failure.getMessage(), failure);
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+    }
+
     private boolean schemaExists() {
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             try {
                 DatabaseMetaData md = em.unwrap(Connection.class).getMetaData();
                 String name = md.storesLowerCaseIdentifiers() ? SCHEMA.toLowerCase(Locale.ROOT) : SCHEMA;
+                if (platform().isMariaDB()) {
+                    // On MariaDB a schema is a database, which JDBC reports as a catalog.
+                    try (ResultSet catalogs = md.getCatalogs()) {
+                        while (catalogs.next()) {
+                            if (catalogs.getString(1).equalsIgnoreCase(name)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                }
                 try (ResultSet schemas = md.getSchemas(null, name)) {
                     return schemas.next();
                 }
