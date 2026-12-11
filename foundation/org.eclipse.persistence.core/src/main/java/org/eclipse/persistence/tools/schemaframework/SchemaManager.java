@@ -21,10 +21,35 @@
 //       - 405640: JPA 2.1 schema generation drop operation fails to include dropping defaulted fk constraints.
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/01/2026: Doug Clarke
+//       - #3076: keep creating an object when its database schema already exists, and on
+//         PostgreSQL do not create a schema the catalog already shows; on PostgreSQL, run
+//         schema creation, table existence checks, each object's create and drop, each
+//         constraint statement, and each sequence existence check inside a caller's
+//         transaction in a savepoint;
+//         never drop a database schema that still holds other tables;
+//         track schemas by the qualifier as the DDL spells it; on PostgreSQL, drop a
+//         schema inside a savepoint, released on both paths, so a refused drop keeps the
+//         caller's transaction and savepoints;
+//         on MySQL and MariaDB never drop the database a schema names, directly or
+//         from a drop script; on SQL Server, check a schema is empty
+//         before dropping it, and keep it when that cannot be established, never drop
+//         a schema inside a transaction, do not create a schema the catalog shows, and
+//         inside a transaction run each statement that may fail with XACT_ABORT OFF
+//         and do not drop a constraint the catalog does not show
+//     12/08/2026: Doug Clarke
+//       - #3076: decide the guard once per operation, and only where the guard and the DDL run on
+//         the connection of the caller's transaction; otherwise run the DDL as before; keep the
+//         TableDefinition and SequenceDefinition methods (and subclass overrides) where no guard
+//         is needed; never throw from the external transaction check; keep a statement's own
+//         failure primary over a failure to close its guard; log a SQL Server schema kept in a
+//         transaction at INFO
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URL;
 import java.util.HashMap;
@@ -32,7 +57,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -45,12 +72,15 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.SQLCall;
+import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sequencing.UnaryTableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
+import org.eclipse.persistence.transaction.AbstractTransactionController;
 
 /**
  * <p>
@@ -156,10 +186,18 @@ public class SchemaManager {
      */
     protected void collectDatabaseSchemasForDrop(DatabaseObjectDefinition databaseObjectDefinition) {
         if (createDatabaseSchemas && databaseObjectDefinition.hasDatabaseSchema()) {
-            if (! dropDatabaseSchemas.containsKey(databaseObjectDefinition.getDatabaseSchema())) {
-                dropDatabaseSchemas.put(databaseObjectDefinition.getDatabaseSchema(), databaseObjectDefinition);
+            String key = databaseSchemaKey(databaseObjectDefinition);
+            if (! dropDatabaseSchemas.containsKey(key)) {
+                dropDatabaseSchemas.put(key, databaseObjectDefinition);
             }
         }
+    }
+
+    // Schemas are tracked by the qualifier as the DDL spells it, so a delimited "Mixed" and an
+    // undelimited Mixed, which are different schemas, are both dropped.
+    private static String databaseSchemaKey(DatabaseObjectDefinition databaseObjectDefinition) {
+        String qualifier = databaseObjectDefinition.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? databaseObjectDefinition.getDatabaseSchema() : qualifier;
     }
 
     /**
@@ -176,7 +214,7 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                tableDefinition.createConstraintsOnDatabase(getSession());
+                inOperation(() -> createConstraintsOnDatabase(tableDefinition));
             } else {
                 tableDefinition.setCreateSQLFiles(createSQLFiles);
                 tableDefinition.createConstraints(getSession(), createSchemaWriter);
@@ -190,7 +228,7 @@ public class SchemaManager {
 
     void createUniqueConstraints(TableDefinition tableDefinition) throws EclipseLinkException {
         if (shouldWriteToDatabase()) {
-            tableDefinition.createUniqueConstraintsOnDatabase(getSession());
+            inOperation(() -> createUniqueConstraintsOnDatabase(tableDefinition));
         } else {
             tableDefinition.setCreateSQLFiles(createSQLFiles);
             tableDefinition.createUniqueConstraints(getSession(), createSchemaWriter);
@@ -199,7 +237,7 @@ public class SchemaManager {
 
     void createForeignConstraints(TableDefinition tableDefinition) throws EclipseLinkException {
         if (shouldWriteToDatabase()) {
-            tableDefinition.createForeignConstraintsOnDatabase(getSession());
+            inOperation(() -> createForeignConstraintsOnDatabase(tableDefinition));
         } else {
             tableDefinition.setCreateSQLFiles(createSQLFiles);
             tableDefinition.createForeignConstraints(getSession(), createSchemaWriter);
@@ -224,11 +262,17 @@ public class SchemaManager {
                 // database object definition on the database. It is only
                 // create once and for the first database object definition
                 // that references it.
-                if (shouldCreateDatabaseSchema(databaseObjectDefinition, createdDatabaseSchemasOnDatabase)) {
-                    databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
-                }
+                inOperation(() -> {
+                    if (shouldCreateDatabaseSchema(databaseObjectDefinition, createdDatabaseSchemasOnDatabase)) {
+                        createDatabaseSchemaOnDatabase(databaseObjectDefinition);
+                    }
 
-                databaseObjectDefinition.createOnDatabase(getSession());
+                    if (databaseObjectDefinition instanceof SequenceDefinition sequenceDefinition) {
+                        createSequenceOnDatabase(sequenceDefinition);
+                    } else {
+                        guarded(() -> databaseObjectDefinition.createOnDatabase(getSession()));
+                    }
+                });
             } else {
                 // Check if we should create a database schema for this
                 // database object definition on the database. It is only
@@ -300,14 +344,14 @@ public class SchemaManager {
             return;
         }
 
-        processSequenceDefinitions(createSequenceTables, createSequences, true);
+        inOperation(() -> processSequenceDefinitions(createSequenceTables, createSequences, true));
     }
 
     /**
      * This will drop the database schemas if managing the database schemas.
      */
     protected void dropSequences() {
-        processSequenceDefinitions(false, false, false);
+        inOperation(() -> processSequenceDefinitions(false, false, false));
     }
 
     /**
@@ -534,12 +578,19 @@ public class SchemaManager {
      * @return value of {@code true} if given table exists or {@code false} otherwise
      */
     public boolean checkTableExists(TableDefinition table, final boolean suppressLogging) {
-        final boolean loggingOff = session.isLoggingOff();
-        try {
-            return session.getPlatform().checkTableExists(session, table, suppressLogging);
-        } finally {
-            session.setLoggingOff(loggingOff);
-        }
+        // The check queries the table, which fails when it is missing. Inside a caller's transaction that
+        // failure must not roll the transaction back (see guardedCheck()). Logging is restored before the guard
+        // is closed, so that the statements closing it are logged like those opening it.
+        return inOperation(() -> {
+            final boolean loggingOff = session.isLoggingOff();
+            return guardedCheck(() -> {
+                try {
+                    return session.getPlatform().checkTableExists(session, table, suppressLogging);
+                } finally {
+                    session.setLoggingOff(loggingOff);
+                }
+            });
+        });
     }
 
     /**
@@ -602,7 +653,7 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                tableDefinition.dropConstraintsOnDatabase(getSession());
+                inOperation(() -> dropConstraintsOnDatabase(tableDefinition));
             } else {
                 tableDefinition.setCreateSQLFiles(createSQLFiles);
                 tableDefinition.dropConstraints(getSession(), getDropSchemaWriter());
@@ -633,7 +684,7 @@ public class SchemaManager {
             databaseObjectDefinition.preDropObject(getSession(), getDropSchemaWriter(), this.createSQLFiles);
             if (shouldWriteToDatabase()) {
                 // drop actual object
-                databaseObjectDefinition.dropFromDatabase(getSession());
+                inOperation(() -> guarded(() -> databaseObjectDefinition.dropFromDatabase(getSession())));
             } else {
                 Writer dropSchemaWriter = getDropSchemaWriter();
 
@@ -1062,17 +1113,19 @@ public class SchemaManager {
             if (shouldLogExceptionStackTrace) {
                 getSession().getSessionLog().setShouldLogExceptionStackTrace(false);
             }
-            try {
-                dropObject(databaseDefinition);
-            } catch (DatabaseException exception) {
-                session.log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_object_failed", exception.getLocalizedMessage());
-            } finally {
-                if (shouldLogExceptionStackTrace) {
-                    getSession().getSessionLog().setShouldLogExceptionStackTrace(true);
+            inOperation(() -> {
+                try {
+                    dropObject(databaseDefinition);
+                } catch (DatabaseException exception) {
+                    session.log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_object_failed", exception.getLocalizedMessage());
+                } finally {
+                    if (shouldLogExceptionStackTrace) {
+                        getSession().getSessionLog().setShouldLogExceptionStackTrace(true);
+                    }
                 }
-            }
 
-            createObject(databaseDefinition);
+                createObject(databaseDefinition);
+            });
         }
     }
 
@@ -1100,7 +1153,7 @@ public class SchemaManager {
 
         try {
             TableCreator tableCreator = getDefaultTableCreator(generateFKConstraints);
-            tableCreator.createTables(this.session, this);
+            inOperation(() -> tableCreator.createTables(this.session, this));
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_create_tables_failed", exception.getLocalizedMessage());
         } finally {
@@ -1113,14 +1166,561 @@ public class SchemaManager {
         }
     }
 
+    // Whether the schema still holds objects, checked on SQL Server before DROP SCHEMA, which only runs
+    // outside a transaction (see isSQLServerTransactionOpen()); a refused drop (error 3729) is then
+    // handled like any other, but is not attempted when the catalog already shows why it would be.
+    // Elsewhere the database refuses to drop a schema that is not empty, and that refusal is handled
+    // (MySQL and MariaDB databases are never dropped, see dropDatabaseSchemas()).
+    // Whenever the check cannot establish that the schema is empty (the catalog cannot find the schema
+    // by its name, the login may not see everything in it, or a query fails), the schema is kept.
+    private boolean schemaHoldsObjects(DatabaseObjectDefinition databaseObjectDefinition) {
+        String schema = catalogSchemaName(databaseObjectDefinition);
+        String[] queries;
+        if (getSession().getPlatform().isSQLServer()) {
+            // The login sees only the objects it has some permission on; VIEW DEFINITION on the schema
+            // (implied by CONTROL, which DROP SCHEMA needs) covers everything in it. A schema the catalog
+            // cannot find by this name gives NULL, and is kept.
+            if (!isOne("SELECT HAS_PERMS_BY_NAME(QUOTENAME(#SCHEMA_NAME), 'SCHEMA', 'VIEW DEFINITION')", schema)) {
+                return true;
+            }
+            queries = new String[] {
+                    "SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(#SCHEMA_NAME)",
+                    "SELECT COUNT(*) FROM sys.types WHERE schema_id = SCHEMA_ID(#SCHEMA_NAME)",
+                    "SELECT COUNT(*) FROM sys.xml_schema_collections WHERE schema_id = SCHEMA_ID(#SCHEMA_NAME)"};
+        } else {
+            return false;
+        }
+        for (String sql : queries) {
+            Object count = queryCatalog(sql, schema);
+            if (!(count instanceof Number number) || number.longValue() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // On SQL Server a refused DROP SCHEMA (error 3729) with XACT_ABORT ON rolls back the whole transaction it
+    // runs in, and a catalog check cannot prove a schema empty: an object-level DENY VIEW DEFINITION hides a
+    // table even when VIEW DEFINITION on the schema is effective. So a schema is never dropped inside a
+    // transaction: the session's own, an external one, or one opened on the connection the session does not
+    // know about (BEGIN TRANSACTION, or IMPLICIT_TRANSACTIONS ON). If that cannot be checked, it is assumed.
+    // A session that does not run every statement on one connection is only known to be in a transaction when it
+    // is in its own or an external one; otherwise the connection is read once per operation (see decideGuard()).
+    private boolean isSQLServerTransactionOpen() {
+        if (isInTransaction()) {
+            return true;
+        }
+        if (!runsOnCallersConnection()) {
+            return false;
+        }
+        if (sqlServerTransactionOpen == null) {
+            sqlServerTransactionOpen = !(queryCatalog("SELECT CASE WHEN @@TRANCOUNT > 0 OR (@@OPTIONS & 2) <> 0 THEN 1 ELSE 0 END", null)
+                    instanceof Number open && open.intValue() == 0);
+        }
+        return sqlServerTransactionOpen;
+    }
+
+    private boolean isOne(String sql, String schema) {
+        return queryCatalog(sql, schema) instanceof Number number && number.longValue() == 1;
+    }
+
+    // Runs a catalog query about the schema, bound to its name as the catalog holds it. A query that fails
+    // answers null, which the callers read as "cannot tell".
+    private Object queryCatalog(String sql, String schema) {
+        ValueReadQuery query = new ValueReadQuery(sql);
+        if (schema != null) {
+            query.addArgument("SCHEMA_NAME");
+        }
+        try {
+            return getSession().executeQuery(query, schema == null ? List.of() : List.of(schema));
+        } catch (DatabaseException exception) {
+            getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_check_failed",
+                    schema, exception.getLocalizedMessage());
+            return null;
+        }
+    }
+
+    // The schema's name as the catalog holds it. Inside delimiters a doubled end delimiter stands for one
+    // character: [a]]b] and "a""b" name a]b and a"b. A qualifier keeps the delimiters it was written with, unless
+    // the mapping parsed them off (a delimited table); either way the text inside them is still escaped.
+    private String catalogSchemaName(DatabaseObjectDefinition databaseObjectDefinition) {
+        String schema = databaseObjectDefinition.getDatabaseSchema();
+        String start = getSession().getPlatform().getStartDelimiter();
+        String end = getSession().getPlatform().getEndDelimiter();
+        if (schema.length() > start.length() + end.length() && schema.startsWith(start) && schema.endsWith(end)) {
+            return schema.substring(start.length(), schema.length() - end.length()).replace(end + end, end);
+        }
+        if (databaseObjectDefinition instanceof TableDefinition tableDefinition && tableDefinition.getTable() != null
+                && tableDefinition.getTable().shouldUseDelimiters()) {
+            return schema.replace(end + end, end);
+        }
+        // PostgreSQL stores an undelimited name folded to lower case (ASCII letters only).
+        return getSession().getPlatform().isPostgreSQL() ? foldAsciiToLowerCase(schema) : schema;
+    }
+
+    private static String foldAsciiToLowerCase(String name) {
+        StringBuilder folded = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            folded.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+        }
+        return folded.toString();
+    }
+
+    private static final String SAVEPOINT = "ECLIPSELINK_SCHEMA_MANAGER";
+
+    private boolean isSchemaADatabase() {
+        return getSession().getPlatform().isMySQL() || getSession().getPlatform().isMariaDB();
+    }
+
+    // A statement the schema manager may see fail must not take a caller's transaction with it, so that its
+    // failure is the statement's alone, as on most databases, and is handled as before.
+    // - On PostgreSQL a failed statement aborts the whole transaction, and the caller's commit then rolls back
+    //   its earlier work. Inside the session's transaction each such statement runs in a savepoint, which is
+    //   rolled back to when it fails and released on both paths: ROLLBACK TO keeps it, and PostgreSQL resolves a
+    //   savepoint name to the newest one, so a caller's savepoint of the same name would otherwise resolve to
+    //   this one.
+    // - On SQL Server with XACT_ABORT ON a failed statement rolls back the whole transaction, and with implicit
+    //   transactions (as the JDBC driver uses outside autocommit) the next statement silently starts a new one.
+    //   Inside a transaction the operation runs with XACT_ABORT OFF, and the caller's setting is restored.
+    // The guard is decided once, when an operation starts (see inOperation()), and only where the guard and the
+    // DDL are certain to run on the connection of the caller's transaction (see runsOnCallersConnection()).
+    // Everywhere else the DDL runs exactly as it did before: no savepoint, no SET, and no extra query.
+    private enum Guard { NONE, SAVEPOINT, XACT_ABORT_OFF }
+
+    // State of the outermost operation running, if any: how deeply operations nest, the guard decided when the
+    // outermost one started, and whether a SQL Server transaction is open on the connection (null: not read yet).
+    private int operationDepth;
+    private Guard operationGuard;
+    private Boolean sqlServerTransactionOpen;
+
+    // Runs work as one operation. The outermost operation decides the guard once, so the connection state is
+    // read once rather than for each statement, and on SQL Server suspends XACT_ABORT for the whole operation;
+    // operations it calls in turn use that decision. A failure to restore the caller's setting is added to the
+    // operation's own failure, which stays the one thrown.
+    private <T> T inOperation(Supplier<T> work) {
+        if (operationDepth > 0) {
+            operationDepth++;
+            try {
+                return work.get();
+            } finally {
+                operationDepth--;
+            }
+        }
+        operationDepth = 1;
+        Throwable failure = null;
+        try {
+            operationGuard = shouldWriteToDatabase() ? decideGuard() : Guard.NONE;
+            if (operationGuard == Guard.XACT_ABORT_OFF) {
+                setXactAbort("OFF");
+            }
+            return work.get();
+        } catch (RuntimeException | Error thrown) {
+            failure = thrown;
+            throw thrown;
+        } finally {
+            try {
+                if (operationGuard == Guard.XACT_ABORT_OFF) {
+                    setXactAbort("ON");
+                }
+            } catch (RuntimeException cleanup) {
+                if (failure == null) {
+                    throw cleanup;
+                }
+                failure.addSuppressed(cleanup);
+            } finally {
+                operationDepth = 0;
+                operationGuard = null;
+                sqlServerTransactionOpen = null;
+            }
+        }
+    }
+
+    private void inOperation(Runnable work) {
+        inOperation(() -> {
+            work.run();
+            return null;
+        });
+    }
+
+    private Guard decideGuard() {
+        if (!runsOnCallersConnection()) {
+            return Guard.NONE;
+        }
+        if (getSession().getPlatform().isPostgreSQL()) {
+            return getSession().isInTransaction() ? Guard.SAVEPOINT : Guard.NONE;
+        }
+        if (getSession().getPlatform().isSQLServer()) {
+            // One read: whether a transaction is open (the session's, or one it does not know about: BEGIN
+            // TRANSACTION, or IMPLICIT_TRANSACTIONS ON), and whether XACT_ABORT is ON.
+            Object state = queryCatalog("SELECT CASE WHEN @@TRANCOUNT > 0 OR (@@OPTIONS & 2) <> 0 THEN 1 ELSE 0 END"
+                    + " + CASE WHEN (@@OPTIONS & 16384) <> 0 THEN 2 ELSE 0 END", null);
+            if (!(state instanceof Number number)) {
+                // Cannot tell: a schema is then kept (see isSQLServerTransactionOpen()), and nothing is suspended.
+                sqlServerTransactionOpen = Boolean.TRUE;
+                return Guard.NONE;
+            }
+            int bits = number.intValue();
+            sqlServerTransactionOpen = (bits & 1) != 0;
+            return bits == 3 ? Guard.XACT_ABORT_OFF : Guard.NONE;
+        }
+        return Guard.NONE;
+    }
+
+    // Whether every statement of the operation runs on the one connection the caller's transaction is on. A server
+    // session (or a session broker) runs each statement on a connection of its own from a pool, even inside an
+    // external (JTA) transaction, so a savepoint or a SET could land on a different connection than the DDL. A
+    // session using external connection pooling acquires a connection for each statement outside its own
+    // transaction. Neither is guarded: they run the DDL as before.
+    private boolean runsOnCallersConnection() {
+        AbstractSession session = getSession();
+        if (session.isServerSession() || session.isBroker() || session.isRemoteSession()) {
+            return false;
+        }
+        if (session.isInTransaction()) {
+            return true;
+        }
+        return session.getLogin() == null || !session.getLogin().shouldUseExternalConnectionPooling();
+    }
+
+    // The guard each statement of the current operation runs in: a savepoint of its own on PostgreSQL inside the
+    // session's transaction; none otherwise (on SQL Server XACT_ABORT is suspended for the whole operation).
+    private Guard statementGuard() {
+        return operationDepth > 0 && operationGuard == Guard.SAVEPOINT ? Guard.SAVEPOINT : Guard.NONE;
+    }
+
+    private boolean guardsEachStatement() {
+        return statementGuard() == Guard.SAVEPOINT;
+    }
+
+    private Guard openGuard() {
+        Guard guard = statementGuard();
+        if (guard == Guard.SAVEPOINT) {
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("SAVEPOINT " + SAVEPOINT));
+        }
+        return guard;
+    }
+
+    private void closeGuard(Guard guard, boolean failed) {
+        if (guard == Guard.SAVEPOINT) {
+            if (failed) {
+                getSession().priviledgedExecuteNonSelectingCall(new SQLCall("ROLLBACK TO SAVEPOINT " + SAVEPOINT));
+            }
+            getSession().priviledgedExecuteNonSelectingCall(new SQLCall("RELEASE SAVEPOINT " + SAVEPOINT));
+        }
+    }
+
+    // Closes the guard after the statement failed. The statement's failure stays the one thrown; a failure to
+    // close the guard is added to it.
+    private void closeGuardAfter(Guard guard, Throwable failure) {
+        try {
+            closeGuard(guard, true);
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+    }
+
+    // Unbound, so that it runs as a plain statement: a SET in a prepared statement runs inside sp_prepexec, and
+    // SQL Server restores the option when that call returns.
+    private void setXactAbort(String value) {
+        SQLCall call = new SQLCall("SET XACT_ABORT " + value);
+        call.setUsesBinding(false);
+        getSession().priviledgedExecuteNonSelectingCall(call);
+    }
+
+    // Runs DDL that may fail inside the guard; the failure is still thrown.
+    private void guarded(Runnable ddl) {
+        Guard guard = openGuard();
+        try {
+            ddl.run();
+        } catch (RuntimeException | Error failure) {
+            closeGuardAfter(guard, failure);
+            throw failure;
+        }
+        closeGuard(guard, false);
+    }
+
+    // Runs an existence check that fails when the object is missing inside the guard, rolled back to when the
+    // object is missing.
+    private boolean guardedCheck(BooleanSupplier check) {
+        Guard guard = openGuard();
+        boolean exists;
+        try {
+            exists = check.getAsBoolean();
+        } catch (RuntimeException | Error failure) {
+            closeGuardAfter(guard, failure);
+            throw failure;
+        }
+        closeGuard(guard, !exists);
+        return exists;
+    }
+
+    private void executeGuarded(String sql) {
+        guarded(() -> getSession().priviledgedExecuteNonSelectingCall(new SQLCall(sql)));
+    }
+
+    // Whether the definition's class, or a superclass below base, overrides the named public method, so that the
+    // statements the schema manager would build itself might not be the ones the subclass runs.
+    private static boolean overrides(Object definition, Class<?> base, String method) {
+        try {
+            return definition.getClass().getMethod(method, AbstractSession.class).getDeclaringClass() != base;
+        } catch (NoSuchMethodException exception) {
+            return false;
+        }
+    }
+
+    // Constraints are created and dropped by TableDefinition, as before, unless each statement needs a guard of its
+    // own (PostgreSQL inside the session's transaction), or a SQL Server transaction is open, where a constraint
+    // the catalog does not show is not dropped. Then the schema manager runs the statements TableDefinition would,
+    // each in a guard of its own: a statement that fails then undoes only itself, as it does outside a
+    // transaction. Creation stops at the first failure, and drop goes on past failures (the constraint may not
+    // exist), as in TableDefinition. A subclass overriding the public TableDefinition method still has it called,
+    // in one guard.
+    private void createConstraintsOnDatabase(TableDefinition tableDefinition) {
+        if (!guardsEachStatement()) {
+            tableDefinition.createConstraintsOnDatabase(getSession());
+        } else if (overrides(tableDefinition, TableDefinition.class, "createConstraintsOnDatabase")) {
+            guarded(() -> tableDefinition.createConstraintsOnDatabase(getSession()));
+        } else {
+            createUniqueConstraintsGuarded(tableDefinition);
+            createForeignConstraintsGuarded(tableDefinition);
+        }
+    }
+
+    private void createUniqueConstraintsOnDatabase(TableDefinition tableDefinition) {
+        if (guardsEachStatement()) {
+            createUniqueConstraintsGuarded(tableDefinition);
+        } else {
+            tableDefinition.createUniqueConstraintsOnDatabase(getSession());
+        }
+    }
+
+    private void createForeignConstraintsOnDatabase(TableDefinition tableDefinition) {
+        if (guardsEachStatement()) {
+            createForeignConstraintsGuarded(tableDefinition);
+        } else {
+            tableDefinition.createForeignConstraintsOnDatabase(getSession());
+        }
+    }
+
+    private void dropConstraintsOnDatabase(TableDefinition tableDefinition) {
+        boolean skipMissing = getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen();
+        if (!guardsEachStatement() && !skipMissing) {
+            tableDefinition.dropConstraintsOnDatabase(getSession());
+        } else if (overrides(tableDefinition, TableDefinition.class, "dropConstraintsOnDatabase")) {
+            guarded(() -> tableDefinition.dropConstraintsOnDatabase(getSession()));
+        } else {
+            dropConstraintsGuarded(tableDefinition, skipMissing);
+        }
+    }
+
+    private void createUniqueConstraintsGuarded(TableDefinition tableDefinition) {
+        if (!getSession().getPlatform().supportsUniqueKeyConstraints()
+                || getSession().getPlatform().requiresUniqueConstraintCreationOnTableCreate()) {
+            return;
+        }
+        for (UniqueKeyConstraint uniqueKey : tableDefinition.getUniqueKeys()) {
+            executeGuarded(tableDefinition.buildUniqueConstraintCreationWriter(getSession(), uniqueKey, new StringWriter()).toString());
+        }
+    }
+
+    private void createForeignConstraintsGuarded(TableDefinition tableDefinition) {
+        if (!getSession().getPlatform().supportsForeignKeyConstraints()) {
+            return;
+        }
+        for (ForeignKeyConstraint foreignKey : tableDefinition.getForeignKeyMap().values()) {
+            if (!foreignKey.disableForeignKey()) {
+                executeGuarded(tableDefinition.buildConstraintCreationWriter(getSession(), foreignKey, new StringWriter()).toString());
+            }
+        }
+    }
+
+    private void dropConstraintsGuarded(TableDefinition tableDefinition, boolean skipMissing) {
+        if (getSession().getPlatform().supportsForeignKeyConstraints()) {
+            for (ForeignKeyConstraint foreignKey : tableDefinition.getForeignKeyMap().values()) {
+                if (skipMissing && sqlServerConstraintMissing(tableDefinition, foreignKey.getName())) {
+                    continue;
+                }
+                try {
+                    executeGuarded(tableDefinition.buildConstraintDeletionWriter(getSession(), foreignKey, new StringWriter()).toString());
+                } catch (DatabaseException ignored) {
+                    // The constraint may not exist.
+                }
+            }
+        }
+        if (getSession().getPlatform().supportsUniqueKeyConstraints()
+                && !getSession().getPlatform().requiresUniqueConstraintCreationOnTableCreate()) {
+            for (UniqueKeyConstraint uniqueKey : tableDefinition.getUniqueKeys()) {
+                if (skipMissing && sqlServerConstraintMissing(tableDefinition, uniqueKey.getName())) {
+                    continue;
+                }
+                try {
+                    executeGuarded(tableDefinition.buildUniqueConstraintDeletionWriter(getSession(), uniqueKey, new StringWriter()).toString());
+                } catch (DatabaseException ignored) {
+                    // The constraint may not exist.
+                }
+            }
+        }
+    }
+
+    // On SQL Server a failed ALTER TABLE ... DROP CONSTRAINT (3728, or 4902 for a missing table) rolls back the
+    // caller's transaction even with XACT_ABORT OFF, so inside a transaction a constraint the catalog does not
+    // show on the table is not dropped. When the check cannot run, the drop is attempted, as before.
+    private boolean sqlServerConstraintMissing(TableDefinition tableDefinition, String constraint) {
+        String start = getSession().getPlatform().getStartDelimiter();
+        String end = getSession().getPlatform().getEndDelimiter();
+        String name = constraint;
+        if (name.length() > start.length() + end.length() && name.startsWith(start) && name.endsWith(end)) {
+            name = name.substring(start.length(), name.length() - end.length()).replace(end + end, end);
+        }
+        ValueReadQuery query = new ValueReadQuery("SELECT COUNT(*) FROM sys.objects"
+                + " WHERE parent_object_id = OBJECT_ID(#TABLE_NAME) AND name = #CONSTRAINT_NAME");
+        query.addArgument("TABLE_NAME");
+        query.addArgument("CONSTRAINT_NAME");
+        try {
+            Object count = getSession().executeQuery(query, List.of(tableDefinition.getFullName(), name));
+            return count instanceof Number number && number.longValue() == 0;
+        } catch (DatabaseException exception) {
+            return false;
+        }
+    }
+
+    // SequenceDefinition.createOnDatabase creates the sequence, as before, unless each statement needs a guard of its
+    // own. Then the schema manager does what it does, with the existence check and the DDL each in a guard of its
+    // own. The check fails when the sequence object or the sequence table is missing (a sequence object is checked
+    // by selecting its next value), and inside a caller's transaction on PostgreSQL that failure would otherwise
+    // abort the transaction before the sequence is created. A subclass overriding createOnDatabase still has it
+    // called, in one guard.
+    private void createSequenceOnDatabase(SequenceDefinition sequenceDefinition) {
+        final AbstractSession session = getSession();
+        if (!guardsEachStatement()) {
+            sequenceDefinition.createOnDatabase(session);
+            return;
+        }
+        if (overrides(sequenceDefinition, SequenceDefinition.class, "createOnDatabase")) {
+            guarded(() -> sequenceDefinition.createOnDatabase(session));
+            return;
+        }
+        final boolean loggingOff = session.isLoggingOff();
+        boolean exists;
+        try {
+            exists = guardedCheck(() -> session.getPlatform().checkSequenceExists(session, sequenceDefinition, true));
+        } finally {
+            session.setLoggingOff(loggingOff);
+        }
+        if (exists) {
+            if (sequenceDefinition.isAlterSupported(session)) {
+                guarded(() -> sequenceDefinition.alterOnDatabase(session));
+            }
+        } else {
+            guarded(() -> {
+                session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildCreationWriter(session, new StringWriter()).toString()));
+                if (sequenceDefinition.shouldCreateVPDCalls(session)) {
+                    session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildVPDCreationPolicyWriter(session, new StringWriter()).toString()));
+                    session.priviledgedExecuteNonSelectingCall(new SQLCall(sequenceDefinition.buildVPDCreationFunctionWriter(session, new StringWriter()).toString()));
+                }
+            });
+        }
+    }
+
+    // Creating the schema is only an attempt: if it fails, the object is still created, and that fails if the
+    // schema is really missing. A schema the catalog already shows is not created again: on PostgreSQL CREATE
+    // SCHEMA IF NOT EXISTS still needs the database-level privilege to create schemas, which the owner of an
+    // existing schema may not have, and on SQL Server CREATE SCHEMA fails for an existing schema. An existing
+    // schema the account cannot use is not created either, since that cannot make it usable; creating the
+    // object then reports the missing privilege.
+    private void createDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
+        try {
+            guarded(() -> {
+                if (databaseSchemaExists(databaseObjectDefinition)) {
+                    getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_exists",
+                            databaseObjectDefinition.getDatabaseSchema());
+                    // Record the schema as created, as an attempt would, by building its DDL without running it.
+                    databaseObjectDefinition.createDatabaseSchema(getSession(), new StringWriter(), createdDatabaseSchemasOnDatabase);
+                } else {
+                    databaseObjectDefinition.createDatabaseSchemaOnDatabase(getSession(), createdDatabaseSchemasOnDatabase);
+                }
+            });
+        } catch (DatabaseException exception) {
+            getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_create_database_schema_failed",
+                    databaseObjectDefinition.getDatabaseSchema(), exception.getLocalizedMessage());
+        }
+    }
+
+    // Whether the catalog shows the schema. A database without a check here, or a check that fails, answers
+    // false, and the schema is created as before.
+    private boolean databaseSchemaExists(DatabaseObjectDefinition databaseObjectDefinition) {
+        if (getSession().getPlatform().isPostgreSQL()) {
+            // pg_namespace lists every schema to every account.
+            return isOne("SELECT COUNT(*) FROM pg_catalog.pg_namespace WHERE nspname = #SCHEMA_NAME",
+                    catalogSchemaName(databaseObjectDefinition));
+        }
+        if (getSession().getPlatform().isSQLServer()) {
+            // A refused CREATE SCHEMA with XACT_ABORT ON rolls back a caller's transaction. A schema the
+            // login cannot see answers NULL, and is still created.
+            return isOne("SELECT CASE WHEN SCHEMA_ID(#SCHEMA_NAME) IS NULL THEN 0 ELSE 1 END",
+                    catalogSchemaName(databaseObjectDefinition));
+        }
+        return false;
+    }
+
+    private void dropDatabaseSchemaOnDatabase(DatabaseObjectDefinition databaseObjectDefinition) {
+        guarded(() -> databaseObjectDefinition.dropDatabaseSchemaOnDatabase(getSession()));
+    }
+
+    // Whether the DDL runs inside a transaction: the session's own, or an active external (JTA) one. It never
+    // throws: when the external transaction cannot be looked up, the session is taken to be outside one, and the
+    // DDL runs as before.
+    private boolean isInTransaction() {
+        if (getSession().isInTransaction()) {
+            return true;
+        }
+        if (getSession().getExternalTransactionController() instanceof AbstractTransactionController controller) {
+            try {
+                return controller.getTransaction() != null;
+            } catch (RuntimeException exception) {
+                getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_transaction_check_failed",
+                        exception.getLocalizedMessage());
+            }
+        }
+        return false;
+    }
+
     /**
      * INTERNAL:
      * Iterate over the schemas that need to be dropped.
      */
     public void dropDatabaseSchemas() {
+        inOperation(this::dropDatabaseSchemasInOperation);
+    }
+
+    private void dropDatabaseSchemasInOperation() {
         for (DatabaseObjectDefinition dod : dropDatabaseSchemas.values()) {
-            if (shouldWriteToDatabase()) {
-                dod.dropDatabaseSchemaOnDatabase(getSession());
+            if (isSchemaADatabase()) {
+                // On MySQL and MariaDB a schema is a database, and DROP SCHEMA drops everything in it.
+                // information_schema shows an account only the objects it has privileges on, so it cannot
+                // prove a database empty, and a script cannot check the database when it runs. Neither
+                // drops the database.
+                getSession().log(SessionLog.FINE, SessionLog.DDL, shouldWriteToDatabase()
+                        ? "schema_drop_database_schema_not_dropped" : "schema_drop_database_schema_not_scripted",
+                        dod.getDatabaseSchema());
+            } else if (shouldWriteToDatabase()) {
+                // A schema that still holds other objects is kept: most databases refuse to drop it,
+                // and one failure must not stop the other schemas from being dropped.
+                try {
+                    if (getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen()) {
+                        getSession().log(SessionLog.INFO, SessionLog.DDL, "schema_drop_database_schema_kept_in_transaction",
+                                dod.getDatabaseSchema());
+                    } else if (schemaHoldsObjects(dod)) {
+                        getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_kept",
+                                dod.getDatabaseSchema());
+                    } else {
+                        dropDatabaseSchemaOnDatabase(dod);
+                    }
+                } catch (DatabaseException exception) {
+                    getSession().log(SessionLog.FINEST, SessionLog.DDL, "schema_drop_database_schema_failed",
+                            dod.getDatabaseSchema(), exception.getLocalizedMessage());
+                }
             } else {
                 dod.dropDatabaseSchema(getSession(), getDropSchemaWriter());
                 appendToDDLWriter(getDropSchemaWriter(), "\n");
@@ -1137,16 +1737,18 @@ public class SchemaManager {
         getSession().getSessionLog().setShouldLogExceptionStackTrace(false);
 
         try {
-            // Drop the tables.
-            TableCreator tableCreator = getDefaultTableCreator(true);
-            tableCreator.dropTables(this.session, this);
+            inOperation(() -> {
+                // Drop the tables.
+                TableCreator tableCreator = getDefaultTableCreator(true);
+                tableCreator.dropTables(this.session, this);
 
-            // Drop the sequences.
-            dropSequences();
+                // Drop the sequences.
+                dropSequences();
 
-            // Drop all the database schemas now if set to do so. This must be
-            // called after all the constraints, tables etc. are dropped.
-            dropDatabaseSchemas();
+                // Drop all the database schemas now if set to do so. This must be
+                // called after all the constraints, tables etc. are dropped.
+                dropDatabaseSchemas();
+            });
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_drop_tables_failed", exception.getLocalizedMessage());
         } finally {
@@ -1181,12 +1783,14 @@ public class SchemaManager {
         this.session.getSessionLog().setShouldLogExceptionStackTrace(false);
 
         try {
-            TableCreator tableCreator = getDefaultTableCreator(generateFKConstraints);
-            tableCreator.replaceTables(this.session, this, createSequenceTables, createSequences);
+            inOperation(() -> {
+                TableCreator tableCreator = getDefaultTableCreator(generateFKConstraints);
+                tableCreator.replaceTables(this.session, this, createSequenceTables, createSequences);
 
-            // Drop all the database schemas now if set to do so. This must be
-            // called after all the constraints, tables etc. are dropped.
-            dropDatabaseSchemas();
+                // Drop all the database schemas now if set to do so. This must be
+                // called after all the constraints, tables etc. are dropped.
+                dropDatabaseSchemas();
+            });
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_replace_tables_failed", exception.getLocalizedMessage());
         } finally {
@@ -1210,7 +1814,7 @@ public class SchemaManager {
 
         try {
             TableCreator tableCreator = getDefaultTableCreator(generateFKConstraints);
-            tableCreator.truncateTables(session, this, generateFKConstraints);
+            inOperation(() -> tableCreator.truncateTables(session, this, generateFKConstraints));
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_truncate_tables_failed", exception.getLocalizedMessage());
         } finally {
@@ -1269,7 +1873,7 @@ public class SchemaManager {
 
         try {
             if (shouldWriteToDatabase()) {
-                sequenceDefinition.alterOnDatabase(getSession());
+                inOperation(() -> guarded(() -> sequenceDefinition.alterOnDatabase(getSession())));
             } else {
                 sequenceDefinition.alter(getSession(), createSchemaWriter);
             }
@@ -1289,7 +1893,7 @@ public class SchemaManager {
 
         try {
             TableCreator tableCreator = getDefaultTableCreator(generateFKConstraints);
-            tableCreator.extendTables(this.session, this);
+            inOperation(() -> tableCreator.extendTables(this.session, this));
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_extend_tables_failed", exception.getLocalizedMessage());
         } finally {

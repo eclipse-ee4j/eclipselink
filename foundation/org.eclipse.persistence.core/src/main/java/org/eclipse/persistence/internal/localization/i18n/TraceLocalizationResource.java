@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2017, 2024 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +19,13 @@
 //       - 526957 : Split the logging and trace messages
 //     05/11/2020-2.7.0 Jody Grassel
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
+//     12/01/2026: Doug Clarke
+//       - #3076: schema_create_database_schema_failed, schema_create_database_schema_exists,
+//         schema_drop_database_schema_kept,
+//         schema_drop_database_schema_failed, schema_drop_database_schema_not_scripted,
+//         schema_drop_database_schema_not_dropped, schema_drop_database_schema_check_failed and
+//         schema_transaction_check_failed trace messages
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.localization.i18n;
 
 import java.util.ListResourceBundle;
@@ -620,7 +627,15 @@ Total number of cacheKeys to describe: {0}\s
         { "schema_default_drop_tables_failed", "Failed to drop tables in the default table schema: {0}"},
         { "schema_default_replace_tables_failed", "Failed to replace tables in the default table schema: {0}"},
         { "schema_default_extend_tables_failed", "Failed to extend tables in the default table schema: {0}"},
-        { "schema_drop_object_failed", "Failed to drop object in the default table schema: {0}"}
+        { "schema_drop_object_failed", "Failed to drop object in the default table schema: {0}"},
+        { "schema_create_database_schema_failed", "Failed to create database schema {0}, it may already exist: {1}"},
+        { "schema_create_database_schema_exists", "Database schema {0} is not created because it already exists"},
+        { "schema_drop_database_schema_kept", "Database schema {0} is not dropped because it still holds other objects, or because it cannot be established that it holds none"},
+        { "schema_drop_database_schema_check_failed", "Cannot check whether database schema {0} is empty, so it is not dropped: {1}"},
+        { "schema_drop_database_schema_not_dropped", "Database schema {0} is not dropped because on this database it is a whole database, which may hold objects the persistence unit does not map"},
+        { "schema_drop_database_schema_not_scripted", "Database schema {0} is not dropped by the drop script because dropping it would drop the whole database"},
+        { "schema_drop_database_schema_failed", "Failed to drop database schema {0}, it may still hold other objects: {1}"},
+        { "schema_transaction_check_failed", "Cannot look up the external transaction, so the schema generation is taken to run outside one: {0}"}
 
     };
 

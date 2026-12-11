@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 Sei Syvalta. All rights reserved.
  *
@@ -30,6 +31,9 @@
 //       - 389090: JPA 2.1 DDL Generation Support (foreign key metadata support)
 //     04/04/2013-2.4.3 Guy Pelletier
 //       - 388564: Generated DDL does not match annotation
+//     12/03/2026: Doug Clarke
+//       - #3076: delimit the table qualifier in DDL as runtime SQL does
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.sql.Connection;
@@ -828,7 +832,8 @@ public class DefaultTableGenerator {
             tableDefinition = new TableDefinition();
             tableDefinition.setTable(databaseTable);
             tableDefinition.setName(databaseTable.getNameDelimited(databasePlatform));
-            tableDefinition.setQualifier(databaseTable.getTableQualifier());
+            // Delimit the qualifier as runtime SQL does, so DDL targets the same schema as queries.
+            tableDefinition.setQualifier(databaseTable.getTableQualifierDelimited(databasePlatform));
             if (databaseTable.hasUniqueConstraints()) {
                 addUniqueKeyConstraints(tableDefinition, databaseTable.getUniqueConstraints());
             }

@@ -18,6 +18,10 @@
 //       - 389090: JPA 2.1 DDL Generation Support (index metadata support)
 //     02/04/2013-2.5 Guy Pelletier
 //       - 389090: JPA 2.1 DDL Generation Support
+//     12/10/2026: Doug Clarke
+//       - #3076: drop a schema-qualified sequence table as a whole only when the generator
+//         declares that table; otherwise delete only the generator's own row
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -328,8 +332,11 @@ public class TableSequenceDefinition extends SequenceDefinition {
     /**
      * INTERNAL:
      * Returns true if the table definition should be dropped during buildDeletionWriter.
+     * Only a table the generator declares is dropped as a whole. A generator that names a schema
+     * but not a table keeps its counter in that schema's default sequence table, which other
+     * applications may share, so only its own row is deleted.
      */
     protected boolean shouldDropTableDefinition() {
-        return (deleteSchema && hasDatabaseSchema());
+        return deleteSchema && tableDeclaredInSchema && hasDatabaseSchema();
     }
 }

@@ -56,6 +56,9 @@
 //       - 527273 : Minor message improvements
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/08/2026: Doug Clarke
+//       - #3076: schema_drop_database_schema_kept_in_transaction message, logged at INFO
+//         (with Claude Code (Anthropic) AI assistance)
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: messages for the Oracle MAX_STRING_SIZE check of JPQL CAST to STRING,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
@@ -497,7 +500,8 @@ Current thread (id: {3} name: {4}) stack trace:
         { "encryptor_script_description", "This application has an old encrypted password that was used by a previous version of EclipseLink. Reencrypt it with the latest algorithm."},
         { "encryptor_script_output", "The reencrypted password is: {0}"},
         { "cache_key_null_read_lock_manager", "CacheKey instance: {0}, locked by the cache read lock manager, has a null primary key." },
-        { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." }
+        { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },
+        { "schema_drop_database_schema_kept_in_transaction", "Database schema {0} was not dropped: the schema generation ran inside a transaction, and on this database a refused DROP SCHEMA rolls back the whole transaction. Drop the schema outside a transaction if it is no longer needed." }
     };
 
     /**
