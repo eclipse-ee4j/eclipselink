@@ -21,15 +21,14 @@
 -->
 
 <!--
-    Not built or published. uploadToNexus.xml (sync-to-central) runs Maven on this pom so
-    that the 2.7 Ant release can use the EE4J parent's promote-stage profile, which syncs
-    artifacts staged on repo.eclipse.org to Maven Central with central-staging-plugins:
+    Not built or published. etc/jenkins/central-sync.sh (called by uploadToNexus.xml,
+    sync-to-central) and etc/jenkins/central-portal.sh run Maven on this pom so that the 2.7
+    Ant release can use the EE4J parent's promote-stage profile and central-staging-plugins:
 
-      mvn -f etc/jenkins/central-sync/pom.xml -Ppromote-stage
-          -Dnexus.staging.repository=eclipselink-maven2-staging
-          -Dcentral.namespace=org.eclipse.persistence -Dcentral.name=<artifactId>
-          -Dcentral.version=<version> [-Dcentral.dryRun=true]
-          org.eclipse.cbi.central:central-staging-plugins:1.4.8:rc-sync@sync-to-central
+      rc-download@sync-to-central  once per staged artifactId, into target/sync-staging
+      rc-bundle@sync-to-central    one bundle zip for the whole release
+      rc-upload                    one Central Portal deployment
+      rc-list / rc-publish / rc-drop (central-portal.sh)
 
     Requires JDK 17 or newer.
 -->
@@ -50,35 +49,4 @@
     <version>2.7</version>
     <packaging>pom</packaging>
     <name>EclipseLink 2.7 Maven Central sync</name>
-
-    <properties>
-        <!-- Default: leave each synced artifact waiting in the Central Portal so a release   -->
-        <!-- manager publishes all of them together. -Dcentral.syncAutoPublish=true publishes -->
-        <!-- each one as soon as it validates, as the EE4J parent does by default.            -->
-        <central.syncAutoPublish>false</central.syncAutoPublish>
-    </properties>
-
-    <profiles>
-        <profile>
-            <!-- Same id as the EE4J parent profile, so both are active with -Ppromote-stage;  -->
-            <!-- this one only makes syncAutoPublish configurable (the parent hard-codes true). -->
-            <id>promote-stage</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.eclipse.cbi.central</groupId>
-                        <artifactId>central-staging-plugins</artifactId>
-                        <executions>
-                            <execution>
-                                <id>sync-to-central</id>
-                                <configuration>
-                                    <syncAutoPublish>${central.syncAutoPublish}</syncAutoPublish>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-    </profiles>
 </project>

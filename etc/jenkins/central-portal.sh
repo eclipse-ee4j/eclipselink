@@ -13,16 +13,16 @@
 #
 # Completes a 2.7 release in the Maven Central Portal.
 #
-# uploadToNexus.xml (sync-to-central) uploads one Central Portal deployment per
-# artifactId and, by default, leaves each one waiting for a release manager
-# (central.syncAutoPublish=false). This helper lists, publishes or drops those
-# deployments with central-staging-plugins. Modelled on the helper job used by
-# other EE4J projects with two-phase deployment.
+# uploadToNexus.xml (sync-to-central, etc/jenkins/central-sync.sh) uploads the
+# release to the Central Portal as one deployment and, by default, leaves it
+# waiting for a release manager (central.automaticPublishing=false). This helper
+# lists, publishes or drops deployments with central-staging-plugins. Modelled
+# on the helper job used by other EE4J projects with two-phase deployment.
 #
 # Environment:
 #  ACTION            - LIST | PUBLISH | DROP | DROP_ALL_FAILED
-#  DEPLOYMENT_ID     - deployment id(s) for PUBLISH and DROP; several ids may be
-#                      separated by spaces or commas (LIST shows the ids)
+#  DEPLOYMENT_ID     - deployment id for PUBLISH and DROP (LIST shows the ids);
+#                      several ids may be separated by spaces or commas
 #  CENTRAL_SERVER_ID - settings.xml server id holding the Central Portal user
 #                      token (default: central, the id the sync uses; some
 #                      Eclipse build environments provide it as central.staging)

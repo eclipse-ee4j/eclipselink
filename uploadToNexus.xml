@@ -98,16 +98,16 @@
     <!-- Sync of the staged release to Maven Central (sync-to-central)                           -->
     <!--   central.sync            - false to stage only                                          -->
     <!--   central.dryRun          - true to simulate the sync without uploading                  -->
-    <!--   central.syncAutoPublish - false (default): each artifact waits in the Central Portal,   -->
-    <!--                             so all of them can be published together; true publishes    -->
-    <!--                             each one as soon as it validates                             -->
+    <!--   central.automaticPublishing - false (default): the release deployment waits in the     -->
+    <!--                             Central Portal to be published (central-portal.sh or the     -->
+    <!--                             Portal UI); true publishes it as soon as it validates        -->
     <!--   central.serverId        - settings.xml server id with the Central Portal user token    -->
     <!--                             (default central; etc/jenkins/central-portal.sh uses it too) -->
     <!--   central.sync.java.home  - JDK 17 or newer, which central-staging-plugins requires;      -->
     <!--                             defaults to $CENTRAL_SYNC_JAVA_HOME, then the running JDK     -->
     <property name="central.sync"            value="true"/>
     <property name="central.dryRun"          value="false"/>
-    <property name="central.syncAutoPublish" value="false"/>
+    <property name="central.automaticPublishing" value="false"/>
     <property name="central.namespace"       value="org.eclipse.persistence"/>
     <property name="central.serverId"        value="central"/>
     <property name="central.staging.plugin"  value="org.eclipse.cbi.central:central-staging-plugins:1.4.8"/>
@@ -604,13 +604,18 @@
         <antcall target="sync-to-central"/>
     </target>
 
-    <!-- Syncs every artifact staged by this run from repo.eclipse.org to Maven Central, one      -->
-    <!-- artifactId at a time, with the rc-sync goal of the EE4J parent's promote-stage profile.  -->
-    <!-- etc/jenkins/central-sync/pom.xml supplies that parent. Credentials come from the         -->
-    <!-- settings.xml server ids the profile uses: central (Central Portal user token),           -->
-    <!-- central.sync (repo.eclipse.org) and nexus (repo.eclipse.org search API).                 -->
-    <!-- With central.syncAutoPublish=false (default), publish the deployments afterwards with    -->
-    <!-- etc/jenkins/central-portal.sh (ACTION=LIST, then ACTION=PUBLISH).                         -->
+    <!-- Syncs the artifacts staged by this run from repo.eclipse.org to Maven Central as ONE     -->
+    <!-- Central Portal deployment, with central-staging-plugins and the EE4J parent's            -->
+    <!-- promote-stage profile (etc/jenkins/central-sync/pom.xml supplies that parent):           -->
+    <!--   1. rc-download@sync-to-central once per staged artifactId, into one staging directory  -->
+    <!--   2. rc-bundle@sync-to-central once: one bundle zip (the staged files already carry the  -->
+    <!--      .asc, .md5 and .sha1 files that upload-maven-all deploys)                           -->
+    <!--   3. rc-upload once: one deployment, so the whole release is published or dropped        -->
+    <!--      together                                                                            -->
+    <!-- Credentials come from the settings.xml server ids the profile uses: central.serverId     -->
+    <!-- (Central Portal user token), central.sync (repo.eclipse.org) and nexus (search API).     -->
+    <!-- With central.automaticPublishing=false (default), publish the deployment afterwards with -->
+    <!-- etc/jenkins/central-portal.sh (ACTION=LIST, then ACTION=PUBLISH) or the Portal UI.        -->
     <target name="sync-to-central" depends="init" if="sign">
         <condition property="central.sync.run">
             <and>
@@ -627,18 +632,16 @@
             <isset property="env.CENTRAL_SYNC_JAVA_HOME"/>
         </condition>
         <echo message="Syncing staged artifacts ${maven.version} from ${stagingURL} to Maven Central"/>
-        <echo message="    dryRun=${central.dryRun} syncAutoPublish=${central.syncAutoPublish} JDK=${central.sync.java.home}"/>
-        <exec executable="sh" dir="${maven.build.location}" failonerror="true">
+        <echo message="    dryRun=${central.dryRun} automaticPublishing=${central.automaticPublishing} serverId=${central.serverId} JDK=${central.sync.java.home}"/>
+        <exec executable="bash" dir="${maven.build.location}" failonerror="true">
             <env key="JAVA_HOME" value="${central.sync.java.home}"/>
-            <arg value="-c"/>
-            <arg value="sort -u &quot;$1&quot; | while read -r artifact; do [ -n &quot;$artifact&quot; ] || continue; echo &quot;rc-sync $artifact&quot;; &quot;$M2_HOME/bin/mvn&quot; -B -U -f etc/jenkins/central-sync/pom.xml -Ppromote-stage -Dnexus.staging.repository=&quot;$2&quot; -Dnexus.repository=&quot;$2&quot; -Dcentral.namespace=&quot;$3&quot; -Dcentral.name=&quot;$artifact&quot; -Dcentral.version=&quot;$4&quot; -Dcentral.dryRun=&quot;$5&quot; -Dcentral.syncAutoPublish=&quot;$6&quot; -Dcentral.serverId=&quot;$8&quot; &quot;$7:rc-sync@sync-to-central&quot; || exit 1; done"/>
-            <arg value="sh"/>
+            <arg value="etc/jenkins/central-sync.sh"/>
             <arg value="${central.sync.list}"/>
             <arg value="${nexus.staging.repository}"/>
             <arg value="${central.namespace}"/>
             <arg value="${maven.version}"/>
             <arg value="${central.dryRun}"/>
-            <arg value="${central.syncAutoPublish}"/>
+            <arg value="${central.automaticPublishing}"/>
             <arg value="${central.staging.plugin}"/>
             <arg value="${central.serverId}"/>
         </exec>
