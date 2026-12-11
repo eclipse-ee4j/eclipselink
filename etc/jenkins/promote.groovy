@@ -111,7 +111,7 @@ spec:
         jdk 'adoptopenjdk-hotspot-jdk11-latest'
     }
     stages {
-        // Prepare and promote EclipseLink artifacts to the Sonatype Central Portal and to the Eclipse.org Milestone Builds area
+        // Prepare and promote EclipseLink artifacts to repo.eclipse.org (staging), Maven Central and the Eclipse.org Milestone Builds area
         stage('General Init') {
             steps {
                 container('el-build') {
@@ -149,14 +149,13 @@ spec:
             }
         }
         stage('Promote') {
+            environment {
+                // uploadToNexus.xml runs the Maven Central sync (central-staging-plugins) on JDK 17 or newer
+                CENTRAL_SYNC_JAVA_HOME = tool name: 'openjdk-jdk17-latest', type: 'jdk'
+            }
             steps {
                 container('el-build') {
-                    // Prepare and promote EclipseLink artifacts to the Sonatype Central Portal (OSSRH Staging API).
-                    // uploadToNexus.xml reads the Central Portal user token from these two variables to move the
-                    // staged uploads into the Portal.
-                    withCredentials([usernamePassword(credentialsId: 'central-portal-token',
-                                                      usernameVariable: 'CENTRAL_TOKEN_USERNAME',
-                                                      passwordVariable: 'CENTRAL_TOKEN_PASSWORD')]) {
+                    // Stage EclipseLink artifacts on repo.eclipse.org and sync them to Maven Central
                     sh """
                             curl --version
                             $JAVA_HOME/bin/java -version
@@ -179,7 +178,6 @@ spec:
                                 ${HOME}/etc/jenkins/promote.sh release ${RELEASE_CANDIDATE_ID} ${MAJOR_VERSION} ${SIGN} ${DEBUG}
                             fi
                         """
-                    }
                 }
             }
         }

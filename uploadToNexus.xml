@@ -23,8 +23,9 @@
       egwin    - converted svn.revision to git.hash (was missed in original
                  migration to Git)
       12/11/2026-2.7 Doug Clarke
-                 - publish releases through the Sonatype Central Portal
-                   (OSSRH Staging API) and snapshots to Central snapshots
+                 - stage releases on repo.eclipse.org and sync them to Maven
+                   Central (EE4J parent promote-stage); snapshots to Central
+                   snapshots
 -->
 <!-- Variables Needed:
 *         release.version - need three tokens: Major.Minor.Service
@@ -84,23 +85,29 @@
 
     <!-- The repository info of where maven artifacts will be uploaded -->
     <!--    Override value to change defaults                          -->
-    <!-- OSSRH (jakarta.oss.sonatype.org) was shut down on 2025-06-30. Releases now go to the  -->
-    <!-- Sonatype Central Portal through its OSSRH Staging API, which accepts the same Nexus   -->
-    <!-- style deploy-file uploads. Snapshots go to the Central snapshots repository, the      -->
-    <!-- same as the 3.0 and later Maven builds. "central" is the settings.xml server id those -->
-    <!-- builds use; it must hold a Central Portal user token.                                 -->
-    <property name="stagingId"   value="central"/>
-    <property name="stagingURL"  value="https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/"/>
+    <!-- OSSRH (jakarta.oss.sonatype.org) was shut down on 2025-06-30. Releases are now staged  -->
+    <!-- on the Eclipse Foundation's Nexus (repo.eclipse.org) and then synced to Maven Central   -->
+    <!-- with the EE4J parent's promote-stage profile (see sync-to-central). Snapshots go to the -->
+    <!-- Central snapshots repository, the same as the 3.0 and later Maven builds.               -->
+    <property name="nexus.staging.repository" value="eclipselink-maven2-staging"/>
+    <property name="stagingId"   value="repo.eclipse.org"/>
+    <property name="stagingURL"  value="https://repo.eclipse.org/repository/${nexus.staging.repository}/"/>
     <property name="snapshotId"  value="central"/>
     <property name="snapshotURL" value="https://central.sonatype.com/repository/maven-snapshots/"/>
-    <!-- The staged uploads only reach the Central Portal after a call to the manual upload  -->
-    <!-- endpoint, made from the same IP address as the uploads (see upload-to-central-portal). -->
-    <property name="central.api.url"         value="https://ossrh-staging-api.central.sonatype.com"/>
+
+    <!-- Sync of the staged release to Maven Central (sync-to-central)                           -->
+    <!--   central.sync            - false to stage only                                          -->
+    <!--   central.dryRun          - true to simulate the sync without uploading                  -->
+    <!--   central.syncAutoPublish - false (default): each artifact waits in the Central Portal,   -->
+    <!--                             so all of them can be published together; true publishes    -->
+    <!--                             each one as soon as it validates                             -->
+    <!--   central.sync.java.home  - JDK 17 or newer, which central-staging-plugins requires;      -->
+    <!--                             defaults to $CENTRAL_SYNC_JAVA_HOME, then the running JDK     -->
+    <property name="central.sync"            value="true"/>
+    <property name="central.dryRun"          value="false"/>
+    <property name="central.syncAutoPublish" value="false"/>
     <property name="central.namespace"       value="org.eclipse.persistence"/>
-    <!-- user_managed: the deployment is validated, then waits in the Portal for a person to -->
-    <!-- publish or drop it (the same gate as closing/releasing the old Nexus staging repo). -->
-    <!-- automatic: publish as soon as validation passes, like autoPublish in 3.0 and later.  -->
-    <property name="central.publishing.type" value="user_managed"/>
+    <property name="central.staging.plugin"  value="org.eclipse.cbi.central:central-staging-plugins:1.4.8"/>
 
     <target name="javadoc-path-init">
         <path id="unified.javadoc.path">
@@ -204,6 +211,7 @@
             <isset property="sign"/>
         </condition>
         <echo message="${target.repo.message}"/>
+        <property name="central.sync.list" value="${maven.build.location}/central-sync-artifacts.txt"/>
     </target>
 
     <target name="discover-static-built-info" depends="init">
@@ -322,6 +330,8 @@
     </target>
 
     <target name="upload-maven-init" depends="discover-static-built-info">
+        <!-- start a fresh list of staged artifactIds for sync-to-central -->
+        <delete file="${central.sync.list}" quiet="true"/>
         <!-- Setup static dependency definitions -->
         <!--  Would be nice to setup in the beginning, but the library definitions need version.string defined -->
         <!-- Also semi-static OSGi libraries need to use a stripped down 3-part version, rather than the 4-part OSGi version -->
@@ -588,45 +598,45 @@
             <param name="artifactName"    value="EclipseLink Extensions"/>
             <param name="dependencies"    value="${extension.dependencies}"/>
         </antcall>
-        <antcall target="upload-to-central-portal"/>
+        <antcall target="sync-to-central"/>
     </target>
 
-    <!-- Moves the staged release uploads into the Sonatype Central Portal.                    -->
-    <!-- The OSSRH Staging API groups every deploy from one IP address and user token into one  -->
-    <!-- staging repository; nothing is published until it is uploaded to the Portal.          -->
-    <!-- Credentials: the Central Portal user token, from the environment variables              -->
-    <!-- CENTRAL_TOKEN_USERNAME and CENTRAL_TOKEN_PASSWORD. They are read by the shell, so they  -->
-    <!-- never appear on a command line or in the log. Without them the build prints the manual -->
-    <!-- step instead, which anyone holding the token can run from any machine.                 -->
-    <target name="upload-to-central-portal" if="sign" depends="init">
-        <property environment="env"/>
-        <property name="central.upload.url"
-                  value="${central.api.url}/manual/upload/defaultRepository/${central.namespace}?publishing_type=${central.publishing.type}"/>
-        <condition property="central.token.available">
+    <!-- Syncs every artifact staged by this run from repo.eclipse.org to Maven Central, one      -->
+    <!-- artifactId at a time, with the rc-sync goal of the EE4J parent's promote-stage profile.  -->
+    <!-- etc/jenkins/central-sync/pom.xml supplies that parent. Credentials come from the         -->
+    <!-- settings.xml server ids the profile uses: central (Central Portal user token),           -->
+    <!-- central.sync (repo.eclipse.org) and nexus (repo.eclipse.org search API).                 -->
+    <target name="sync-to-central" depends="init" if="sign">
+        <condition property="central.sync.run">
             <and>
-                <isset property="env.CENTRAL_TOKEN_USERNAME"/>
-                <isset property="env.CENTRAL_TOKEN_PASSWORD"/>
+                <istrue value="${central.sync}"/>
+                <available file="${central.sync.list}"/>
             </and>
         </condition>
-        <antcall target="central-portal-upload"/>
-        <antcall target="central-portal-upload-manual"/>
+        <antcall target="central-sync-run"/>
     </target>
 
-    <target name="central-portal-upload" if="central.token.available">
-        <echo message="Uploading staged '${central.namespace}' artifacts to the Central Portal (publishing_type=${central.publishing.type})..."/>
-        <exec executable="sh" failonerror="true">
+    <target name="central-sync-run" if="central.sync.run">
+        <property environment="env"/>
+        <condition property="central.sync.java.home" value="${env.CENTRAL_SYNC_JAVA_HOME}" else="${java.home}">
+            <isset property="env.CENTRAL_SYNC_JAVA_HOME"/>
+        </condition>
+        <echo message="Syncing staged artifacts ${maven.version} from ${stagingURL} to Maven Central"/>
+        <echo message="    dryRun=${central.dryRun} syncAutoPublish=${central.syncAutoPublish} JDK=${central.sync.java.home}"/>
+        <exec executable="sh" dir="${maven.build.location}" failonerror="true">
+            <env key="JAVA_HOME" value="${central.sync.java.home}"/>
             <arg value="-c"/>
-            <arg value="printf 'Authorization: Bearer %s\n' &quot;$(printf '%s:%s' &quot;$CENTRAL_TOKEN_USERNAME&quot; &quot;$CENTRAL_TOKEN_PASSWORD&quot; | base64 | tr -d '\n')&quot; | curl --fail-with-body --silent --show-error --request POST --header @- &quot;$0&quot;"/>
-            <arg value="${central.upload.url}"/>
+            <arg value="sort -u &quot;$1&quot; | while read -r artifact; do [ -n &quot;$artifact&quot; ] || continue; echo &quot;rc-sync $artifact&quot;; &quot;$M2_HOME/bin/mvn&quot; -B -U -f etc/jenkins/central-sync/pom.xml -Ppromote-stage -Dnexus.staging.repository=&quot;$2&quot; -Dnexus.repository=&quot;$2&quot; -Dcentral.namespace=&quot;$3&quot; -Dcentral.name=&quot;$artifact&quot; -Dcentral.version=&quot;$4&quot; -Dcentral.dryRun=&quot;$5&quot; -Dcentral.syncAutoPublish=&quot;$6&quot; &quot;$7:rc-sync@sync-to-central&quot; || exit 1; done"/>
+            <arg value="sh"/>
+            <arg value="${central.sync.list}"/>
+            <arg value="${nexus.staging.repository}"/>
+            <arg value="${central.namespace}"/>
+            <arg value="${maven.version}"/>
+            <arg value="${central.dryRun}"/>
+            <arg value="${central.syncAutoPublish}"/>
+            <arg value="${central.staging.plugin}"/>
         </exec>
-        <echo message="Done. Check https://central.sonatype.com/publishing/deployments for validation results."/>
-    </target>
-
-    <target name="central-portal-upload-manual" unless="central.token.available">
-        <echo message="CENTRAL_TOKEN_USERNAME/CENTRAL_TOKEN_PASSWORD are not set, so the staged artifacts were not moved to the Central Portal."/>
-        <echo message="To finish the release, list and upload the staging repository with the Central Portal user token:"/>
-        <echo message="  curl -H 'Authorization: Bearer &lt;base64 of token-user:token-password&gt;' '${central.api.url}/manual/search/repositories?ip=any&amp;profile_id=${central.namespace}'"/>
-        <echo message="  curl -X POST -H 'Authorization: Bearer &lt;base64 of token-user:token-password&gt;' '${central.api.url}/manual/upload/repository/&lt;key&gt;?publishing_type=${central.publishing.type}'"/>
+        <delete file="${central.sync.list}"/>
     </target>
 
     <!-- Generic targets to do the Maven work  -->
@@ -703,6 +713,8 @@
 
     <!-- Staging targets -->
     <target name="ua-staging" if="sign">
+        <!-- remember the artifactId for sync-to-central -->
+        <echo file="${central.sync.list}" append="true" message="${artifactId}${line.separator}"/>
         <exec dir="${maven.build.location}" executable="sh">
             <arg line="-c '${M2_HOME}/bin/mvn clean gpg:sign-and-deploy-file -Dfile=${artifact} -DpomFile=${maven.build.location}/pom.xml -Durl=${stagingURL} -DrepositoryId=${stagingId} -Poss-release'" />
         </exec>
