@@ -14,6 +14,7 @@ package org.eclipse.persistence.jpa.test.query;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.function.Function;
 
@@ -24,15 +25,23 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.CriteriaUpdate;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 
+import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.expressions.ArgumentListFunctionExpression;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.jpa.test.query.model.EnumFunctionEntity;
 import org.eclipse.persistence.jpa.test.query.model.EnumFunctionStatus;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,10 +50,14 @@ import org.junit.runner.RunWith;
  * An enum literal or parameter that is an argument of CASE, COALESCE or NULLIF must be converted
  * through the enum mapping of the attribute it is compared with or assigned to (issue #2848).
  * A number argument of these functions must keep the numeric promotion of the database, so a
- * constant or parameter of a different number type is not converted through the attribute mapping.
+ * constant or parameter of a different number type is not converted through the attribute mapping,
+ * element by element for a collection. A conversion belongs to one use of an expression, and a
+ * conversion the caller supplied, or that would modify the value of the application, is preserved.
  * <p>
  * Rows before each test: 1 PENDING, 2 PENDING, 3 DONE; tests named Nested also add 4 with a null
- * status, so the database evaluates the fallback of COALESCE and of the nested CASE.
+ * status, so the database evaluates the fallback of COALESCE and of the nested CASE. Tests for a
+ * reused expression use rows 1 and 2 with the plain and the converted String attribute, those for
+ * a temporal value row 1 with the value of the temporal attribute.
  */
 @RunWith(EmfRunner.class)
 public class TestQueryEnumFunctionArguments {
@@ -56,7 +69,19 @@ public class TestQueryEnumFunctionArguments {
     private static final String CJK_FIRST = "\u6F22\u754C";
     private static final String CJK_SECOND = "\u65E5\u672C";
 
-    @Emf(createTables = DDLGen.DROP_CREATE, classes = { EnumFunctionEntity.class })
+    // Values for the plain and the converted String attribute: the converted one is stored
+    // prefixed, so a comparison bound without its conversion does not match the row.
+    private static final String SHARED = "shared";
+    private static final String OTHER = "other";
+    // 2025-01-01T00:00:00.000, the stored value of the temporal attribute.
+    private static final long SECONDS_IN_2025 = 1_735_689_600_000L;
+
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = { EnumFunctionEntity.class,
+            EnumFunctionEntity.PrefixedStringConverter.class, EnumFunctionEntity.NormalizingDateConverter.class },
+            // A VARCHAR column of a SQL Server with a Latin1 collation cannot store the multibyte
+            // value of testUpdateSetSearchedCaseMultibyteLiterals: map String to NVARCHAR (review of PR #2850).
+            properties = @Property(name = "eclipselink.target-database-properties",
+                    value = "UseNationalCharacterVaryingTypeForString=true"))
     private EntityManagerFactory emf;
 
     @Test
@@ -327,21 +352,206 @@ public class TestQueryEnumFunctionArguments {
                 selectIds("SELECT e FROM EnumFunctionEntity e WHERE e.id = COALESCE(LENGTH('abc'), e.id)", null));
     }
 
+    // --- review of PR #2850 of Dec 9 ---
+
+    @Test
+    public void testUpdateWhereCoalesceIntegerInDecimalCollectionParameter() {
+        // Every element of a collection parameter must keep the numeric promotion: converted
+        // through the integer mapping the decimals are truncated and the update clears the status
+        // of rows 1 and 2, which the database leaves untouched.
+        int rows = executeUpdate("UPDATE EnumFunctionEntity e SET e.status = NULL WHERE COALESCE(e.id, 0) IN :values",
+                "values", Arrays.asList(1.5, 2.5));
+        Assert.assertEquals(expectedNoRows(), rows);
+        if (isDerby()) {
+            assertStatusColumn(null, null, "DONE");
+        } else {
+            assertStatusColumn("PENDING", "PENDING", "DONE");
+        }
+    }
+
+    @Test
+    public void testSelectWhereCoalesceIntegerNotInDecimalCollectionParameter() {
+        // Truncated to [1, 2] the NOT IN returns only row 3.
+        List<Integer> ids = selectIds("SELECT e FROM EnumFunctionEntity e WHERE COALESCE(e.id, 0) NOT IN :values",
+                "values", Arrays.asList(1.5, 2.5));
+        Assert.assertEquals(isDerby() ? Collections.singletonList(3) : Arrays.asList(1, 2, 3), ids);
+    }
+
+    @Test
+    public void testSelectWhereCoalesceIntegerInMixedCollectionParameter() {
+        // A list of both an integer and a decimal: the integer still matches row 1, the decimal
+        // must not be truncated to match row 2.
+        List<Integer> ids = selectIds("SELECT e FROM EnumFunctionEntity e WHERE COALESCE(e.id, 0) IN :values",
+                "values", Arrays.asList(1, 2.5));
+        Assert.assertEquals(expectedRowOne(), ids);
+    }
+
+    @Test
+    public void testCriteriaSharedLiteralComparedWithPlainAndConvertedAttribute() {
+        // The literal is converted once through the plain String attribute and once through the
+        // converted one: the conversion of each use must not change the other.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            Expression<String> literal = cb.literal(SHARED);
+            cq.where(cb.or(cb.equal(root.get("val"), literal), cb.equal(root.get("convertedVal"), literal)));
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testCriteriaEquivalentCasesComparedWithPlainAndConvertedAttribute() {
+        // Control: the same query built from two equivalent CASE expressions.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            cq.where(cb.or(cb.equal(root.get("val"), sharedValueCase(cb, root)),
+                    cb.equal(root.get("convertedVal"), sharedValueCase(cb, root))));
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testCriteriaSharedCaseComparedWithPlainAndConvertedAttribute() {
+        // The whole CASE expression is used twice: as with a literal, its conversion must belong
+        // to each use.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            Expression<String> caseExpression = sharedValueCase(cb, root);
+            cq.where(cb.or(cb.equal(root.get("val"), caseExpression),
+                    cb.equal(root.get("convertedVal"), caseExpression)));
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testSelectNullIfDateParameterKeepsTheApplicationValue() {
+        Date atSeconds = new Date(SECONDS_IN_2025);
+        Date withMillis = new Date(SECONDS_IN_2025 + 123);
+        inTransactionWithDates(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            ParameterExpression<Date> parameter = cb.parameter(Date.class);
+            TypedQuery<EnumFunctionEntity> exact = em.createQuery(nullIfDateIsNull(cb, parameter));
+            exact.setParameter(parameter, atSeconds);
+            // A value at exact seconds matches the stored one, converted or not.
+            Assert.assertEquals(Collections.singletonList(1), ids(exact.getResultList()));
+            TypedQuery<EnumFunctionEntity> fractional = em.createQuery(nullIfDateIsNull(cb, parameter));
+            fractional.setParameter(parameter, withMillis);
+            fractional.getResultList();
+            Assert.assertEquals(SECONDS_IN_2025 + 123, withMillis.getTime());
+            return null;
+        });
+    }
+
+    @Test
+    public void testSelectNullIfDateLiteralKeepsTheApplicationValue() {
+        Date withMillis = new Date(SECONDS_IN_2025 + 123);
+        inTransactionWithDates(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            TypedQuery<EnumFunctionEntity> exact = em.createQuery(nullIfDateIsNull(cb, cb.literal(new Date(SECONDS_IN_2025))));
+            Assert.assertEquals(Collections.singletonList(1), ids(exact.getResultList()));
+            em.createQuery(nullIfDateIsNull(cb, cb.literal(withMillis))).getResultList();
+            Assert.assertEquals(SECONDS_IN_2025 + 123, withMillis.getTime());
+            return null;
+        });
+    }
+
+    @Test
+    public void testNativeCoalesceKeepsAnExplicitConversion() {
+        // The fallback of the COALESCE is wired by the caller to a conversion of its own, exactly
+        // as ArgumentListFunctionExpression preserves an explicit context: the mapping inferred
+        // from the other argument must not replace it (review of PR #2850).
+        EntityManager em = emf.createEntityManager();
+        try {
+            ExpressionBuilder builder = new ExpressionBuilder(EnumFunctionEntity.class) {
+                @Override
+                public Object getFieldValue(Object value, AbstractSession session) {
+                    return value == null ? null : EnumFunctionEntity.PrefixedStringConverter.PREFIX + value;
+                }
+            };
+            ArgumentListFunctionExpression coalesce = builder.get("val").coalesce(
+                    Collections.singletonList(builder.get("val")));
+            coalesce.addChild(builder.value(SHARED));
+            ReportQuery query = new ReportQuery(EnumFunctionEntity.class, builder);
+            query.addItem("value", coalesce);
+            query.setSelectionCriteria(builder.get("id").equal(1));
+            query.setShouldReturnSingleValue(true);
+            query.setResultClass(String.class);
+            for (boolean bind : Arrays.asList(false, true)) {
+                query.setShouldBindAllParameters(bind);
+                Object result = em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+                Assert.assertEquals("bind=" + bind,
+                        EnumFunctionEntity.PrefixedStringConverter.PREFIX + SHARED, result);
+            }
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * SELECT e FROM EnumFunctionEntity e WHERE NULLIF(e.dateVal, value) IS NULL, the predicate of
+     * the review: converting the value of a temporal attribute through the mapping modifies the
+     * object it is given, so the conversion must copy it or not happen at all (issue #2982).
+     */
+    private static CriteriaQuery<EnumFunctionEntity> nullIfDateIsNull(CriteriaBuilder cb, Expression<Date> value) {
+        CriteriaQuery<EnumFunctionEntity> criteria = cb.createQuery(EnumFunctionEntity.class);
+        Root<EnumFunctionEntity> root = criteria.from(EnumFunctionEntity.class);
+        criteria.where(cb.isNull(cb.nullif(root.<Date>get("dateVal"), value)));
+        return criteria;
+    }
+
+    /**
+     * CASE WHEN e.id = -1 THEN 'other' ELSE 'shared' END: always the entity value 'shared', which
+     * the converted attribute stores prefixed.
+     */
+    private static Expression<String> sharedValueCase(CriteriaBuilder cb, Root<EnumFunctionEntity> root) {
+        return cb.<String>selectCase().when(cb.equal(root.get("id"), -1), OTHER).otherwise(SHARED);
+    }
+
+    /**
+     * Derby coerces a decimal compared with an integer expression to that type, as it does without
+     * this change, so there [1.5, 2.5] matches the ids 1 and 2; other databases promote the number
+     * and no row matches.
+     */
+    private List<Integer> expectedRowOne() {
+        return isDerby() ? Arrays.asList(1, 2) : Collections.singletonList(1);
+    }
+
+    /** As {@link #expectedRowOne()}: on Derby the decimal list matches rows 1 and 2, elsewhere no row. */
+    private int expectedNoRows() {
+        return isDerby() ? 2 : 0;
+    }
+
     private int executeUpdate(String jpql, Object value) {
+        return executeUpdate(jpql, "status", value);
+    }
+
+    private int executeUpdate(String jpql, String parameter, Object value) {
         return inTransaction(em -> {
             Query query = em.createQuery(jpql);
             if (value != null) {
-                query.setParameter("status", value);
+                query.setParameter(parameter, value);
             }
             return query.executeUpdate();
         });
     }
 
     private List<Integer> selectIds(String jpql, Object value) {
+        return selectIds(jpql, "status", value);
+    }
+
+    private List<Integer> selectIds(String jpql, String parameter, Object value) {
         return inTransaction(em -> {
             TypedQuery<EnumFunctionEntity> query = em.createQuery(jpql, EnumFunctionEntity.class);
             if (value != null) {
-                query.setParameter("status", value);
+                query.setParameter(parameter, value);
             }
             return ids(query.getResultList());
         });
@@ -354,6 +564,16 @@ public class TestQueryEnumFunctionArguments {
 
     private <T> T inTransactionWithNullStatus(Function<EntityManager, T> work) {
         populateWithNullStatus();
+        return runInTransaction(work);
+    }
+
+    private <T> T inTransactionWithStrings(Function<EntityManager, T> work) {
+        populateStrings();
+        return runInTransaction(work);
+    }
+
+    private <T> T inTransactionWithDates(Function<EntityManager, T> work) {
+        populateDates();
         return runInTransaction(work);
     }
 
@@ -403,6 +623,49 @@ public class TestQueryEnumFunctionArguments {
             em.persist(new EnumFunctionEntity(2, EnumFunctionStatus.PENDING));
             em.persist(new EnumFunctionEntity(3, EnumFunctionStatus.DONE));
             em.persist(new EnumFunctionEntity(4, null));
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        emf.getCache().evictAll();
+    }
+
+    /**
+     * Rows 1 with the plain String attribute and 2 with the converted one: the same value on both
+     * sides of a comparison must match both rows, each side through its own conversion.
+     */
+    private void populateStrings() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            em.createQuery("DELETE FROM EnumFunctionEntity e").executeUpdate();
+            em.persist(new EnumFunctionEntity(1, SHARED, OTHER));
+            em.persist(new EnumFunctionEntity(2, OTHER, SHARED));
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        emf.getCache().evictAll();
+    }
+
+    /**
+     * Row 1 with the value of the temporal attribute at exact seconds, as the converter of the
+     * attribute stores it.
+     */
+    private void populateDates() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            em.createQuery("DELETE FROM EnumFunctionEntity e").executeUpdate();
+            EnumFunctionEntity entity = new EnumFunctionEntity(1, EnumFunctionStatus.PENDING);
+            entity.setDateVal(new Date(SECONDS_IN_2025));
+            em.persist(entity);
             em.getTransaction().commit();
         } finally {
             if (em.getTransaction().isActive()) {

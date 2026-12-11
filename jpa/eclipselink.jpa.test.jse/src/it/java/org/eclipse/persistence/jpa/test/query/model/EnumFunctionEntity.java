@@ -11,7 +11,13 @@
  */
 package org.eclipse.persistence.jpa.test.query.model;
 
+import java.sql.Timestamp;
+import java.util.Date;
+
+import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Converter;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -39,6 +45,18 @@ public class EnumFunctionEntity {
     @Column(name = "VAL")
     private String val;
 
+    // A String attribute whose mapping converts every value: compared with an expression used
+    // twice, it shows a conversion that leaked from one use of that expression to the other.
+    @Convert(converter = PrefixedStringConverter.class)
+    @Column(name = "CONVERTED_VAL", length = 64)
+    private String convertedVal;
+
+    // A temporal attribute with a converter that changes the value it is given: the value must
+    // be converted on a copy, the object of the application may not be modified (issue #2982).
+    @Convert(converter = NormalizingDateConverter.class)
+    @Column(name = "DATE_VAL")
+    private Date dateVal;
+
     public EnumFunctionEntity() {
     }
 
@@ -46,6 +64,12 @@ public class EnumFunctionEntity {
         this.id = id;
         this.status = status;
         this.ordinalStatus = status;
+    }
+
+    public EnumFunctionEntity(Integer id, String val, String convertedVal) {
+        this.id = id;
+        this.val = val;
+        this.convertedVal = convertedVal;
     }
 
     public Integer getId() {
@@ -78,5 +102,63 @@ public class EnumFunctionEntity {
 
     public void setVal(String val) {
         this.val = val;
+    }
+
+    public String getConvertedVal() {
+        return convertedVal;
+    }
+
+    public void setConvertedVal(String convertedVal) {
+        this.convertedVal = convertedVal;
+    }
+
+    public Date getDateVal() {
+        return dateVal;
+    }
+
+    public void setDateVal(Date dateVal) {
+        this.dateVal = dateVal;
+    }
+
+    /**
+     * Prefixes the stored value: a comparison bound without this conversion, or with the
+     * conversion applied twice, does not match the row.
+     */
+    @Converter
+    public static class PrefixedStringConverter implements AttributeConverter<String, String> {
+
+        public static final String PREFIX = "ZZ";
+
+        @Override
+        public String convertToDatabaseColumn(String value) {
+            return value == null ? null : PREFIX + value;
+        }
+
+        @Override
+        public String convertToEntityAttribute(String value) {
+            return value == null ? null : value.substring(PREFIX.length());
+        }
+    }
+
+    /**
+     * Truncates the stored value to seconds, on the object it is given: a conversion that does
+     * not copy the value modifies the object of the application (issue #2982).
+     */
+    @Converter
+    public static class NormalizingDateConverter implements AttributeConverter<Date, Timestamp> {
+
+        @Override
+        public Timestamp convertToDatabaseColumn(Date value) {
+            if (value == null) {
+                return null;
+            }
+            value.setTime(value.getTime() / 1000 * 1000);
+            return new Timestamp(value.getTime());
+        }
+
+        @Override
+        public Date convertToEntityAttribute(Timestamp value) {
+            return value;
+        }
     }
 }
