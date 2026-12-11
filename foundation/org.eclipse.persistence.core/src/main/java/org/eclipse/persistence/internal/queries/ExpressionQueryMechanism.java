@@ -2155,8 +2155,13 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 // GF#1123 - UPDATE with JPQL does not handle enums correctly
                 // Set localBase so that the value can be converted properly later.
                 // NOTE: If baseExpression is FieldExpression, conversion is not required.
-                if(valueExpression.isValueExpression()
-                        || (valueExpression.isFunctionExpression() && ((org.eclipse.persistence.internal.expressions.FunctionExpression) valueExpression).returnsArgument())) {
+                if(valueExpression.isValueExpression()) {
+                    valueExpression.setLocalBase(baseExpressions.get(i));
+                } else if (valueExpression.isFunctionExpression()
+                        && ((org.eclipse.persistence.internal.expressions.FunctionExpression) valueExpression).returnsArgument()) {
+                    // A CASE, COALESCE or NULLIF assigned twice (the same Criteria expression in two
+                    // SET clauses) converts on a copy: the conversion belongs to one assignment.
+                    valueExpression = org.eclipse.persistence.internal.expressions.FunctionExpression.copyForConversion(valueExpression);
                     valueExpression.setLocalBase(baseExpressions.get(i));
                 }
 

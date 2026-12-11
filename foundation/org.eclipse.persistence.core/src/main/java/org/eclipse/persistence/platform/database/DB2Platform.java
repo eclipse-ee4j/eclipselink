@@ -45,6 +45,7 @@ import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.LiteralExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
@@ -1057,18 +1058,9 @@ public class DB2Platform extends DatabasePlatform {
                 casted.set(index, new ConstantExpression() {
                     @Override
                     public void printSQL(ExpressionSQLPrinter sqlPrinter) {
-                        Object converted;
-                        try {
-                            converted = parameter.getValue(sqlPrinter.getTranslationRow(), sqlPrinter.getSession());
-                        } catch (RuntimeException mismatch) {
-                            // Printed and translated as without the cast.
-                            converted = null;
-                        }
-                        if (!(converted instanceof String value)) {
-                            parameter.printSQL(sqlPrinter);
-                            return;
-                        }
-                        int size = varcharCastSize(value, queryKey.getField());
+                        // The parameter is not bound when the SQL is prepared, so the mapped
+                        // relational type decides, as the CASE_VALUE handling of the platform does.
+                        int size = varcharCastSizeForMapping(queryKey, sqlPrinter.getPlatform());
                         if (size < 0) {
                             parameter.printSQL(sqlPrinter);
                             return;
@@ -1081,6 +1073,52 @@ public class DB2Platform extends DatabasePlatform {
             }
         }
         return casted == null ? items : casted;
+    }
+
+    /**
+     * INTERNAL:
+     * Length for the VARCHAR cast of a parameter result argument: the value is not bound when the
+     * SQL is prepared, so the mapped relational type decides - the length of the column, or the
+     * length the platform casts a String parameter to when the column declares none; -1 for a
+     * mapped type that is not character-based, where DB2 has no blank padding to correct.
+     */
+    private static int varcharCastSizeForMapping(QueryKeyExpression queryKey, org.eclipse.persistence.internal.databaseaccess.DatabasePlatform platform) {
+        DatabaseMapping mapping = queryKey.getMapping();
+        if (mapping == null) {
+            return -1;
+        }
+        DatabaseField field = queryKey.getField();
+        if (!isCharacterMapping(mapping, field, platform)) {
+            return -1;
+        }
+        int size = platform.getCastSizeForVarcharParameter();
+        if (field != null && field.getLength() > 0 && field.getLength() < size) {
+            size = field.getLength();
+        }
+        return size <= MAX_VARCHAR_CAST_SIZE ? Math.max(size, 1) : -1;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the attribute is stored in a character column, the only one DB2 pads with blanks when
+     * it unifies the result arguments of a CASE to a fixed CHAR.
+     */
+    private static boolean isCharacterMapping(DatabaseMapping mapping, DatabaseField field, org.eclipse.persistence.internal.databaseaccess.DatabasePlatform platform) {
+        Class<?> classification = mapping.getFieldClassification(field);
+        if (classification != null && (CharSequence.class.isAssignableFrom(classification)
+                || Character.class.equals(classification) || char.class == classification)) {
+            return true;
+        }
+        if (field == null) {
+            return false;
+        }
+        if (field.getType() != null) {
+            return CharSequence.class.isAssignableFrom(field.getType());
+        }
+        return switch (platform.getJDBCType(field)) {
+            case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR, Types.CLOB, Types.NCLOB -> true;
+            default -> false;
+        };
     }
 
     /**

@@ -112,7 +112,7 @@ public class ExpressionSQLPrinter {
         return this.platform;
     }
 
-    public AbstractSession getSession() {
+    protected AbstractSession getSession() {
         return session;
     }
 
@@ -120,7 +120,7 @@ public class ExpressionSQLPrinter {
      * INTERNAL:
      * Return the row for translation
      */
-    public AbstractRecord getTranslationRow() {
+    protected AbstractRecord getTranslationRow() {
         return translationRow;
     }
 

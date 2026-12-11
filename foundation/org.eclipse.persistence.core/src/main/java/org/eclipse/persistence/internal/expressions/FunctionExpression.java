@@ -42,10 +42,15 @@ import org.eclipse.persistence.queries.ReportQuery;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Used for expressions that have 0 to n children.
@@ -60,6 +65,10 @@ public class FunctionExpression extends BaseExpression {
     protected ExpressionOperator operator;
     protected transient ExpressionOperator platformOperator;
     protected Class<?> resultType;
+    // The positions of the arguments this function wired itself to convert through an attribute of
+    // the query; only these are unwired again when normalizing, a context the caller or the Criteria
+    // builder supplied is never touched.
+    private transient Set<Integer> conversionWired;
 
     public FunctionExpression() {
         this.children = new ArrayList<>(2);
@@ -216,10 +225,10 @@ public class FunctionExpression extends BaseExpression {
             Expression second = this.children.get(1);
             Expression firstBase = conversionBase(first);
             Expression secondBase = conversionBase(second);
-            if (firstBase != null && second.isValueExpression() && !isNullConstant(second) && !temporalAttribute(firstBase) && convertsFaithfully(firstBase, second)) {
-                second.setLocalBase(firstBase);
-            } else if (secondBase != null && first.isValueExpression() && !isNullConstant(first) && !temporalAttribute(secondBase) && convertsFaithfully(secondBase, first)) {
-                first.setLocalBase(secondBase);
+            if (firstBase != null && canWireValue(second, firstBase)) {
+                wireConversionBase(1, second, firstBase);
+            } else if (secondBase != null && canWireValue(first, secondBase)) {
+                wireConversionBase(0, first, secondBase);
             }
         }
         return this;
@@ -655,18 +664,142 @@ public class FunctionExpression extends BaseExpression {
             if (isResultArgument(index)) {
                 Expression child = this.children.get(index);
                 if (child.isValueExpression()) {
-                    if (!isNullConstant(child) && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, child)) {
-                        child.setLocalBase(conversionBase);
+                    if (canWireValue(child, conversionBase)) {
+                        wireConversionBase(index, child, conversionBase);
                     }
                 } else if (child.isFunctionExpression() && ((FunctionExpression) child).returnsArgument()) {
                     // A nested CASE, COALESCE or NULLIF carries the mapping to its own result
                     // arguments. Another function, e.g. LENGTH, has arguments of its own type: the
                     // enclosing attribute must not reach them.
-                    child.setLocalBase(conversionBase);
+                    wireConversionBase(index, child, conversionBase);
                 }
             }
         }
     }
+
+    /**
+     * INTERNAL:
+     * Whether a value argument may be wired to convert through the given attribute: it must have a
+     * value of its own and not be wired by its caller to a conversion of its own. A mapping whose
+     * class is not known yet still accepts the wiring, it is repaired when normalizing the query,
+     * where the mapping is resolvable: the database promotes numbers (1.5 != 1) and a converter of
+     * a temporal attribute may modify the value of the application (#2982).
+     */
+    private static boolean canWireValue(Expression value, Expression conversionBase) {
+        return value.isValueExpression() && !isNullConstant(value) && !hasExplicitConversionContext(value)
+                && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, value);
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the value was wired by its caller to a conversion of its own: only the plain
+     * ExpressionBuilder of the query carries no conversion, as in ArgumentListFunctionExpression,
+     * which preserves an explicit context including a custom builder subclass (issue #2982). An
+     * attribute mapping inferred from another argument must not replace it (review of PR #2850).
+     */
+    private static boolean hasExplicitConversionContext(Expression value) {
+        Expression localBase = localBaseOf(value);
+        return localBase != null && localBase.getClass() != ExpressionBuilder.class;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the value is used with a conversion of another attribute: the same constant or
+     * parameter can be an operand of two comparisons (a Criteria expression reused in two
+     * predicates), and a node cannot carry two conversions.
+     */
+    public static boolean convertsThroughAnotherAttribute(Expression value, Expression base) {
+        Expression wired = conversionBase(localBaseOf(value));
+        Expression attribute = conversionBase(base);
+        return wired != null && attribute != null && wired != attribute;
+    }
+
+    /**
+     * INTERNAL:
+     * Wire a value or a nested CASE, COALESCE or NULLIF argument to convert through the attribute,
+     * on a copy of the argument: the conversion belongs to this use of the expression, the node the
+     * application shares must keep its own (review of PR #2850).
+     */
+    protected void wireConversionBase(int index, Expression argument, Expression conversionBase) {
+        if (localBaseOf(argument) == conversionBase) {
+            // Already wired to this attribute: normalizing the query again must not copy it twice.
+            return;
+        }
+        Expression copy = copyForConversion(argument);
+        copy.setLocalBase(conversionBase);
+        this.children.set(index, copy);
+        if (this.conversionWired == null) {
+            this.conversionWired = new HashSet<>(2);
+        }
+        this.conversionWired.add(index);
+    }
+
+    /**
+     * INTERNAL:
+     * Whether this function wired the argument at this position itself, so that it can undo the
+     * wiring of a temporal attribute again; a context the caller or the Criteria builder supplied
+     * is left alone.
+     */
+    private boolean isConversionWired(int index) {
+        return this.conversionWired != null && this.conversionWired.contains(index);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a copy of an argument of a CASE, COALESCE or NULLIF used with its own conversion: the
+     * attributes and the builder it references are shared with it, they belong to the query, only
+     * the values of this use are its own (review of PR #2850).
+     */
+    public static Expression copyForConversion(Expression argument) {
+        Map<Expression, Expression> shared = new IdentityHashMap<>();
+        Set<Expression> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        ExpressionBuilder builder = argument.getBuilder();
+        if (builder != null) {
+            shared.put(builder, builder);
+            visited.add(builder);
+        }
+        shareQueryNodes(argument, shared, visited);
+        return argument.copiedVersionFrom(shared);
+    }
+
+    /**
+     * INTERNAL:
+     * Collect the nodes of the query an expression references: a QueryKeyExpression or a
+     * FieldExpression copied is another table reference, and a copied ExpressionBuilder is another
+     * query, so the copy must keep them.
+     */
+    private static void shareQueryNodes(Expression expression, Map<Expression, Expression> shared, Set<Expression> visited) {
+        if (expression == null || !visited.add(expression)) {
+            return;
+        }
+        if (expression.isQueryKeyExpression() || expression.isFieldExpression() || expression.isExpressionBuilder()) {
+            shared.put(expression, expression);
+            return;
+        }
+        Expression localBase = localBaseOf(expression);
+        if (localBase != null) {
+            shareQueryNodes(localBase, shared, visited);
+        }
+        if (expression instanceof BaseExpression base) {
+            shareQueryNodes(base.getBaseExpression(), shared, visited);
+        }
+        if (expression instanceof FunctionExpression function) {
+            for (Expression child : function.getChildren()) {
+                shareQueryNodes(child, shared, visited);
+            }
+        } else if (expression instanceof CompoundExpression compound) {
+            shareQueryNodes(compound.getFirstChild(), shared, visited);
+            shareQueryNodes(compound.getSecondChild(), shared, visited);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Whether this function wired the argument at this position itself, so that it can undo the
+     * wiring when the mapping proves to convert the value unfaithfully; a context the caller or the
+     * Criteria builder supplied is never undone.
+     */
+
 
     /**
      * INTERNAL:
@@ -718,17 +851,21 @@ public class FunctionExpression extends BaseExpression {
                     continue;
                 }
                 Expression wiredBase = conversionBase(localBaseOf(child));
-                if (wiredBase == null) {
-                    if (conversionBase != null && !temporalAttribute(conversionBase) && convertsFaithfully(conversionBase, child)) {
-                        child.setLocalBase(conversionBase);
+                if (wiredBase != null) {
+                    // A wiring done while parsing, before the attribute class was known: undo it when
+                    // the mapping truncates the number, the database promotes it instead (1.5 != 1),
+                    // and undo the wiring of a temporal attribute, whose conversion must stay on the
+                    // printing path that copies the value (#2982) - of an attribute the caller wired
+                    // itself that wiring is kept, it is the conversion the caller asked for.
+                    if (!convertsFaithfully(wiredBase, child)
+                            || (isConversionWired(index) && temporalAttribute(wiredBase))) {
+                        ExpressionBuilder builder = getBuilder();
+                        if (builder != null) {
+                            child.setLocalBase(builder);
+                        }
                     }
-                } else if (!convertsFaithfully(wiredBase, child)) {
-                    // The attribute mapping was passed down while parsing, before the attribute
-                    // class was known; undo it, the database promotes the number (1.5 != 1).
-                    ExpressionBuilder builder = getBuilder();
-                    if (builder != null) {
-                        child.setLocalBase(builder);
-                    }
+                } else if (conversionBase != null && canWireValue(child, conversionBase)) {
+                    wireConversionBase(index, child, conversionBase);
                 }
             } else if (conversionBase != null && child.isFunctionExpression()
                     && ((FunctionExpression) child).returnsArgument() && conversionBase(child) == null) {
@@ -736,7 +873,7 @@ public class FunctionExpression extends BaseExpression {
                 // through the attribute of the enclosing function, its setLocalBase carries the
                 // mapping through its own result branches, e.g.
                 // COALESCE(e.status, CASE WHEN ... THEN Status.DONE ELSE Status.PENDING END) = Status.DONE
-                child.setLocalBase(conversionBase);
+                wireConversionBase(index, child, conversionBase);
             }
         }
     }
@@ -789,6 +926,9 @@ public class FunctionExpression extends BaseExpression {
         if (value.isParameterExpression() && isNumber(attributeClass(conversionBase))) {
             return false;
         }
+        if (value instanceof ConstantExpression constant) {
+            return convertsFaithfully(conversionBase, constant.getValue());
+        }
         return preservesNumericPromotion(conversionBase, valueClass(value));
     }
 
@@ -797,6 +937,16 @@ public class FunctionExpression extends BaseExpression {
      * Whether the value may be converted through the attribute as above, its class is known.
      */
     static boolean convertsFaithfully(Expression conversionBase, Object value) {
+        if (value instanceof Collection<?> values) {
+            // A parameter bound to a collection is converted member by member, so the class of the
+            // collection says nothing: COALESCE(e.id, 0) IN (1.5, 2.5) must not bind [1, 2].
+            for (Object element : values) {
+                if (!convertsFaithfully(conversionBase, element)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         return preservesNumericPromotion(conversionBase, value == null ? null : value.getClass());
     }
 

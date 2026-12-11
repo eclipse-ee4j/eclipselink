@@ -1673,6 +1673,12 @@ public abstract class Expression implements Serializable, Cloneable {
         //CR#... null value used to return null, must build a null constant expression.
         if (value instanceof Expression exp) {
             if (exp.isValueExpression() || base.isExpressionBuilder()) {
+                if (exp.isValueExpression() && org.eclipse.persistence.internal.expressions.FunctionExpression.convertsThroughAnotherAttribute(exp, base)) {
+                    // The same constant or parameter is used with two attributes (a Criteria
+                    // expression reused in two predicates): a node cannot carry both conversions,
+                    // give this use a copy of its own (review of PR #2850).
+                    exp = org.eclipse.persistence.internal.expressions.FunctionExpression.copyForConversion(exp);
+                }
                 exp.setLocalBase(base);
             } else {
                 // We don't know which side of the relationship cares about the other one, so notify both
@@ -1683,6 +1689,9 @@ public abstract class Expression implements Serializable, Cloneable {
                 if (exp.isFunctionExpression() && ((org.eclipse.persistence.internal.expressions.FunctionExpression) exp).returnsArgument()) {
                     Expression conversionBase = org.eclipse.persistence.internal.expressions.FunctionExpression.conversionBase(base);
                     if (conversionBase != null) {
+                        // The function itself can be used twice: its conversion belongs to this use,
+                        // so it is applied to a copy of the node (review of PR #2850).
+                        exp = org.eclipse.persistence.internal.expressions.FunctionExpression.copyForConversion(exp);
                         exp.setLocalBase(conversionBase);
                     }
                 }
