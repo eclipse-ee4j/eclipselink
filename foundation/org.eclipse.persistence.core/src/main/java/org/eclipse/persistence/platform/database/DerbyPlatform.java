@@ -21,6 +21,24 @@
 //       - 462498: Missing isolation level expression in SQL for Derby platform
 //     02/01/2022: Tomas Kraus
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: CAST a double or nested CAST to STRING and a string to DOUBLE or FLOAT, keep serialVersionUID,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING keeps a character value unchanged, except a compared CLOB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: compare a CLOB longer than VARCHAR(32672) as unequal for JPQL =, <>, IN and NOT IN,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: compare the whole CLOB with LENGTH and LOCATE, so a value of any length is compared exactly,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -48,6 +66,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.sql.CallableStatement;
 import java.sql.Connection;
@@ -58,6 +77,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -67,6 +87,14 @@ import java.util.Vector;
  * @since TOPLink Essentials 1.0
  */
 public class DerbyPlatform extends DB2Platform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 6168204648645906704L;
 
     public static final int MAX_CLOB = 2147483647;  //The maximum clob/blob size is 2 gigs in Derby.
     public static final int MAX_BLOB = MAX_CLOB;
@@ -1255,4 +1283,105 @@ public class DerbyPlatform extends DB2Platform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * Derby {@code CAST} cannot convert every type the Jakarta Persistence portable targets
+     * require, so for these a Derby built-in function is printed instead:
+     * <ul>
+     * <li>a number to {@code STRING}: {@code CAST} accepts no floating point number to a
+     * character type, and no number at all to {@code VARCHAR}, so the value is printed as
+     * {@code RTRIM(CHAR(value))}. {@code CHAR} accepts every numeric type and {@code RTRIM}
+     * returns a {@code VARCHAR} without the {@code CHAR} padding.</li>
+     * <li>a character string to {@code DOUBLE} or {@code FLOAT}: {@code CAST} accepts no
+     * character type to a floating point number, so the value is printed as
+     * {@code DOUBLE(value)}, cast to {@code FLOAT} for {@code FLOAT}.</li>
+     * </ul>
+     * A {@code String} field or function cast to {@code STRING} is returned unchanged, so a
+     * {@code CLOB} keeps its whole value, except a compared {@code CLOB}, see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}. Any other value
+     * is cast to the type {@link #getJPQLCastType(String)} returns, such as
+     * {@code VARCHAR(32672)} for {@code STRING}.
+     */
+    @Override
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        Class<?> objectType = valueType == null ? null : Helper.getObjectClass(valueType);
+        String target = type == null ? "" : type.toUpperCase(Locale.ROOT);
+        if (target.equals("STRING") && objectType != null && Number.class.isAssignableFrom(objectType)) {
+            return value.getFunction("CHAR").rightTrim();
+        }
+        if (objectType == String.class || objectType == Character.class) {
+            if (target.equals("DOUBLE")) {
+                return value.getFunction("DOUBLE");
+            }
+            if (target.equals("FLOAT")) {
+                return value.getFunction("DOUBLE").cast(getJPQLCastType(type));
+            }
+        }
+        return super.buildJPQLCast(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * Derby cannot compare a {@code CLOB}, so a {@code CLOB} field cast to
+     * {@code STRING} in a comparison is still cast to {@code VARCHAR(32672)}. {@code =},
+     * {@code <>}, {@code IN} and {@code NOT IN} with values still compare the whole value, see
+     * {@link #buildJPQLLobComparison(Expression, Expression, List, Expression, Expression, boolean)},
+     * but {@code <}, {@code >}, {@code BETWEEN}, {@code ORDER BY}, {@code GROUP BY} and
+     * {@code DISTINCT} only use the first 32,672 characters of a longer value. A {@code CLOB}
+     * operand of {@code LIKE}, and one in a projection, is not cast, so it is matched or returned
+     * whole.
+     */
+    @Override
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * Derby cannot compare a {@code CLOB} with {@code =}, and a {@code CLOB} cast to
+     * {@code VARCHAR(32672)} only keeps its first 32,672 characters, so the whole value is compared
+     * with functions that accept a {@code CLOB}: the value equals the field when both have the same
+     * length and the value starts at the first character of the field.
+     * <ul>
+     * <li>{@code =}: {@code LENGTH(field) = LENGTH(CAST(value AS CLOB)) AND LOCATE(CAST(value AS CLOB), field) = 1}</li>
+     * <li>{@code <>}: {@code NOT} of that</li>
+     * <li>{@code IN} and {@code NOT IN}: one {@code =} for each item, joined with {@code OR}, or one
+     * {@code <>} for each item, joined with {@code AND}</li>
+     * </ul>
+     * The value is cast to {@code CLOB} because Derby does not accept a parameter in
+     * {@code LENGTH}, and so that a value longer than 32,672 characters is not cut. A {@code null}
+     * on either side makes {@code LENGTH} and {@code LOCATE} {@code null}, so the comparison is
+     * {@code null} (unknown), as SQL compares a {@code null}. Unlike {@code =} of two
+     * {@code VARCHAR} values in Derby, trailing spaces are not ignored.
+     * <p>
+     * The items of a collection-valued parameter are only known when the query runs, so they are
+     * compared with the field cast to {@code VARCHAR(32672)}, and a longer field is treated as
+     * unequal to all of them:
+     * <ul>
+     * <li>{@code IN}: {@code <positive> AND (LENGTH(field) <= 32672 OR <negative>)}</li>
+     * <li>{@code NOT IN}: {@code <negative> OR (LENGTH(field) > 32672 AND <positive>)}</li>
+     * </ul>
+     * where {@code <positive>} is {@code CAST(field AS VARCHAR(32672)) IN} the items and
+     * {@code <negative>} its opposite. This is not exact for an item longer than 32,672 characters,
+     * or for {@code NOT IN} with a {@code null} item and an item equal to the first 32,672
+     * characters of a longer field.
+     */
+    @Override
+    public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
+                                             Expression positive, Expression negative, boolean not) {
+        if (values.isEmpty()) {
+            if (not) {
+                return negative.or(lobField.length().greaterThan(32672).and(positive));
+            }
+            return positive.and(lobField.length().lessThanEqual(32672).or(negative));
+        }
+        Expression comparison = null;
+        for (Expression value : values) {
+            Expression clob = value.cast("CLOB");
+            Expression equal = lobField.length().equal(clob.length()).and(lobField.locate(clob).equal(1));
+            Expression item = not ? equal.not() : equal;
+            comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
+        }
+        return comparison;
+    }
 }

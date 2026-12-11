@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2014, 2024 IBM Corporation and/or its affiliates. All rights reserved.
  *
@@ -55,6 +56,9 @@
 //       - 527273 : Minor message improvements
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: messages for the Oracle MAX_STRING_SIZE check of JPQL CAST to STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.localization.i18n;
 
 import java.util.ListResourceBundle;
@@ -376,6 +380,9 @@ Current thread (id: {3} name: {4}) stack trace:
         { "dbPlatformHelper_noMappingFound", "Can not load resource [{0}] that loads mapping from vendor name to database platform. Autodetection of database platform will not work."},
         { "pgsql10_platform_with_json_extension", "PostgreSQL10Platform with org.eclipse.persistence.pgsql module. JSON extension is enabled."},
         { "pgsql10_platform_without_json_extension", "PostgreSQL10Platform without org.eclipse.persistence.pgsql module. JSON extension is disabled."},
+        { "oracle_extended_string_size_checked", "OraclePlatform checked MAX_STRING_SIZE with [{0}]: {1}. A JPQL CAST to STRING uses the matching VARCHAR2 size."},
+        { "oracle_extended_string_size_check_failed", "OraclePlatform could not check MAX_STRING_SIZE with [{0}] (error {1}: {2}). The next connection checks again."},
+        { "oracle_extended_string_size_not_checked", "OraclePlatform did not check MAX_STRING_SIZE: Oracle Database {0} has no EXTENDED size."},
 
         { "sessions_xml_path_where_session_load_from", "The session info is loaded from [{0}]."},
         { "resource_local_persistence_init_info_ignores_jta_data_source", "PersistenceUnitInfo {0} has transactionType RESOURCE_LOCAL and therefore jtaDataSource will be ignored"},

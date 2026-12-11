@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 2006, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,7 +13,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation
-//
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: a DISTINCT or grouped select item and a GROUP BY item are compared, for a CAST of a CLOB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.jpa.jpql.parser.AbstractSelectClause;
@@ -22,6 +25,7 @@ import org.eclipse.persistence.jpa.jpql.parser.EclipseLinkAnonymousExpressionVis
 import org.eclipse.persistence.jpa.jpql.parser.GroupByClause;
 import org.eclipse.persistence.jpa.jpql.parser.HavingClause;
 import org.eclipse.persistence.jpa.jpql.parser.IdentificationVariable;
+import org.eclipse.persistence.jpa.jpql.parser.ResultVariable;
 import org.eclipse.persistence.queries.ReportQuery;
 
 /**
@@ -70,10 +74,28 @@ final class ReportQueryVisitor extends ReadAllQueryVisitor {
         // First set couple flags on the query
         super.visitAbstractSelectClause(expression);
 
+        // The database compares the select items of a DISTINCT or grouped query
+        if (expression.hasDistinct() || expression.getParent() instanceof AbstractSelectStatement statement
+                && statement.hasGroupByClause()) {
+            markSelectItemsCompared(expression.getSelectExpression());
+        }
+
         // Now visit the select expressions and create the corresponding EclipseLink Expressions
         ReportItemBuilder builder = new ReportItemBuilder(queryContext, (ReportQuery) query);
         expression.accept(builder);
         type = builder.type[0];
+    }
+
+    private void markSelectItemsCompared(org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
+        if (expression instanceof CollectionExpression collection) {
+            for (org.eclipse.persistence.jpa.jpql.parser.Expression child : collection.children()) {
+                markSelectItemsCompared(child);
+            }
+        } else if (expression instanceof ResultVariable resultVariable) {
+            queryContext.markCompared(resultVariable.getSelectExpression());
+        } else {
+            queryContext.markCompared(expression);
+        }
     }
 
     @Override
@@ -113,6 +135,8 @@ final class ReportQueryVisitor extends ReadAllQueryVisitor {
 
         @Override
         protected void visit(org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
+            // The database compares the grouped values
+            queryContext.markCompared(expression);
             ((ReportQuery) query).addGrouping(queryContext.buildExpression(expression));
         }
     }

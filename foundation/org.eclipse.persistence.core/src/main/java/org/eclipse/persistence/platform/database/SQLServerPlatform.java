@@ -26,6 +26,15 @@
 //     11/30/2026-6.0 Doug Clarke
 //       - Forward-port of #3037 (Robert Patrick): order by scalar constants and parameters,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -50,6 +59,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.CallableStatement;
@@ -69,6 +79,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -82,6 +93,14 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class SQLServerPlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 1655853383803211347L;
     
     /** MSSQL-specific JDBC type constants */
     private static final int DATETIMEOFFSET_TYPE = -155;
@@ -1278,4 +1297,33 @@ public class SQLServerPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * SQL Server has no {@code DOUBLE} type ({@code FLOAT} is double precision) and an
+     * unsized {@code NVARCHAR} in a {@code CAST} is 30 characters long, so {@code DOUBLE} is
+     * printed as {@code FLOAT} and {@code STRING} as {@code NVARCHAR(MAX)}.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "NVARCHAR(MAX)";
+            case "DOUBLE" -> "FLOAT";
+            default -> super.getJPQLCastType(type);
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * {@code NVARCHAR(MAX)} holds a {@code TEXT} or {@code NVARCHAR(MAX)} value too, and casting
+     * it keeps the whole value, so a character value cast to {@code STRING} is cast too. SQL
+     * Server needs the {@code CAST} to compare a {@code TEXT} value, the type of a {@code @Lob}
+     * {@code String} field, with a character string.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
+    }
 }

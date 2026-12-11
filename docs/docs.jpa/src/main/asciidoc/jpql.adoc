@@ -77,14 +77,159 @@ operations that would not be possible in standard JPQL:
 
 === CAST
 
-Use `CAST` to convert a value to a specific database type.
+Use `CAST` to convert a value to another type. The target is either one
+of the portable Jakarta Persistence types `STRING`, `INTEGER`, `LONG`,
+`FLOAT` and `DOUBLE`, or a database type, which is passed to the
+database as written.
 
 [[sthref499]]
 
 *Usage*
 
-The `CAST` function is database independent, but requires database
-support.
+`CAST(_expression_ AS _type_)` converts the value of _expression_ to
+_type_. The `AS` keyword is optional, so `CAST(_expression_ _type_)` is
+also accepted.
+
+The portable types are case-insensitive and are mapped to a type each
+database supports:
+
+[cols="2,2,1,1,1,1",options="header"]
+|===
+|Database |STRING |INTEGER |LONG |FLOAT |DOUBLE
+|Default |`VARCHAR(4000)` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|Db2 |`VARCHAR(32672)` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|Derby |`VARCHAR(32672)`, or `RTRIM(CHAR(...))` for a number |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|H2 |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|HSQLDB |`LONGVARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
+|MySQL, MariaDB |`CHAR`, or `CONCAT(...)` for a character value |`SIGNED` |`SIGNED` |`FLOAT` |`DOUBLE`
+|Oracle |`VARCHAR2(4000)`, or `VARCHAR2(32767)` when `MAX_STRING_SIZE = EXTENDED` |`INTEGER` |`NUMBER(19)` |`FLOAT` |`BINARY_DOUBLE`
+|PostgreSQL |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE PRECISION`
+|SQL Server |`NVARCHAR(MAX)` |`INTEGER` |`BIGINT` |`FLOAT` |`FLOAT`
+|===
+
+Any other type, such as `NUMERIC(10,2)` or `VARCHAR(10)`, is not a
+portable type: it is passed to the database unchanged, so the query
+depends on that database supporting it.
+
+*Character values cast to STRING*
+
+A character value cast to `STRING` keeps its whole value. Where the
+database's `STRING` type has no length limit (H2, PostgreSQL, SQL Server,
+MySQL and MariaDB) the value is cast as usual. Where it has one (Db2,
+Derby, HSQLDB and Oracle) an attribute or function value that is already
+a character string is used without a `CAST`, so a value longer than the
+type, a `CLOB` mapped with `@Lob`, or an Oracle `NVARCHAR2` value, is not
+cut short or converted. A string literal or parameter is still cast. The
+one exception is a `CLOB` compared on Derby or Oracle, described next.
+
+An attribute whose mapping converts its value, such as an enum, is cast
+by the value of its column: `CAST(e.status AS STRING)` gives the digits
+of the ordinal of an `@Enumerated(ORDINAL)` enum, and the name of an
+`@Enumerated(STRING)` one.
+
+*Comparing a CLOB cast to STRING*
+
+A `CLOB`, such as a `String` attribute mapped with `@Lob`, cannot be
+compared directly on Derby and Oracle. When such an attribute is cast to
+`STRING` where the database compares the value as it is, EclipseLink
+still compares the whole value where it can, and otherwise casts it to
+the `STRING` type of the database so the query can run. That is where
+the `CAST` (with or without parentheses around it or its attribute) is:
+
+* an operand of a comparison (`=`, `<>`, `<`, `<=`, `>`, `>=`), of
+`BETWEEN`, `IN` or `LIKE`;
+* the operand or a `WHEN` value of a simple `CASE`;
+* an `ORDER BY` or `GROUP BY` item, or a select item of a `DISTINCT` or
+grouped query.
+
+These compare the whole value:
+
+* `=` and `<>` with a value, and `IN` and `NOT IN` with a list of
+values, including another `CLOB` cast to `STRING`. Oracle uses
+`DBMS_LOB.COMPARE(e.text, value) = 0` (or `<> 0`), one for each `IN`
+item. Derby compares the length and the position of the value:
+`LENGTH(e.text) = LENGTH(CAST(value AS CLOB)) AND LOCATE(CAST(value AS CLOB), e.text) = 1`,
+one for each `IN` item, so a value of any length, including a bound
+parameter longer than 32,672 characters, is compared whole. Unlike `=`
+of two `VARCHAR` values on Derby, trailing spaces are not ignored. A
+`null` on either side makes the comparison unknown, as it does for any
+other value, so `NOT` selects the same rows as the opposite operator,
+and `NOT IN` with a `null` item is never true.
+* `LIKE` and `NOT LIKE`: Derby and Oracle match a `CLOB` with `LIKE`, so
+the attribute is not cast and the whole value is matched, with or
+without `ESCAPE`.
+* `NULLIF(CAST(e.text AS STRING), value)` compares as `=` does and
+returns the whole value. When the `NULLIF` is itself compared with
+`=`, `<>`, `IN` or `NOT IN`, its whole value is compared too.
+* A `CAST` inside a function, such as `LENGTH`, `UPPER` or `SUBSTRING`,
+or in the select list of a subquery, receives the whole value.
+
+The other places compare the value cast to the `STRING` type, which has
+the limits of that type: `<`, `<=`, `>`, `>=`, `BETWEEN`, a simple
+`CASE`, `ORDER BY`, `GROUP BY` and `DISTINCT`; also `=`, `<>`, `IN` and
+`NOT IN` where the other side is a subquery, and `IN` with a
+collection-valued parameter, whose values are only known when the query
+runs. On Derby, `IN` with a collection-valued parameter compares items
+as `VARCHAR(32672)` values, ignoring trailing spaces, and treats a value
+longer than 32,672 characters as unequal to every item. An item longer
+than 32,672 characters then matches no value, and `NOT IN` is true for a
+longer value when the items include its first 32,672 characters and a
+`null`.
+
+* Derby uses only the first 32,672 characters of the value, so a longer
+value is ordered and grouped by those characters. A `DISTINCT` or
+`GROUP BY` select item longer than 32,672 characters is returned cut to
+its first 32,672 characters, without an error.
+* Oracle accepts only values up to 4000 bytes (32,767 bytes with
+`MAX_STRING_SIZE = EXTENDED`). A row whose value is longer fails the
+query with `ORA-22835`, including a `DISTINCT` or `GROUP BY` select
+item.
+
+On Oracle, a string bound as a query parameter can be at most 32,767
+bytes long: a longer one fails the query with `ORA-01460`. A parameter
+compared with `DBMS_LOB.COMPARE` (`=`, `<>`, `IN`, `NOT IN` and
+`NULLIF` above) is therefore bound as a `CLOB` when its value is longer
+than 32,767 bytes in UTF-8, so it is compared whole; a shorter value is
+bound as a string. The limit counts bytes, not characters: a value of
+11,000 Chinese characters is 33,000 bytes. Elsewhere, including `LIKE`,
+a longer string still fails with `ORA-01460`, with or without a `CAST`.
+
+Derby receives the parameters of a query that has a `CASE`,
+including a compared `NULLIF` of a `CLOB` cast to `STRING`, as SQL
+literals, so a parameter longer than 32,672 characters fails that query.
+
+The result of a string function of a `CLOB`, such as `UPPER`, `TRIM`,
+`SUBSTRING` or `COALESCE`, is a `CLOB` on Derby and Oracle, so comparing
+it with `=` fails, with or without the `CAST`.
+
+H2, HSQLDB, MySQL, MariaDB, PostgreSQL and SQL Server use the whole
+value. Db2 does not cast the `CLOB`, so a query behaves as it does
+without the `CAST`: Db2 compares a `CLOB` of up to 32,672 characters, and
+cannot order, group or select `DISTINCT` by a `CLOB`.
+
+*Oracle string size*
+
+On Oracle, the `STRING` type is `VARCHAR2(32767)` when the database is
+set to `MAX_STRING_SIZE = EXTENDED`, and `VARCHAR2(4000)` otherwise.
+EclipseLink finds this out on the first connection with
+`SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL`, which fails with
+`ORA-00910` where it is `STANDARD`; the check and its result are logged
+at `FINE`. It does not check an Oracle Database older than 12c, which
+has no `EXTENDED` size.
+
+To set it instead, without the check, call
+`OraclePlatform.setSupportsExtendedStringSize(boolean)` before the first
+connection, for example in a `SessionCustomizer`. The
+`eclipselink.target-database-properties` property can also set it
+(`SupportsExtendedStringSize=true`), but it is applied after the first
+connection, so the check still runs once and the property then
+replaces its result.
+
+*Numbers cast to STRING*
+
+The text of a number cast to `STRING` is the database's own. A
+`FLOAT` or `DOUBLE` value in particular can print differently on each
+database, for example with or without an exponent or trailing zeros.
 
 [[sthref500]]
 
@@ -98,8 +243,11 @@ link:#CIHGHBIC[Example 3-1] shows how to use this JPQL extension.
 
 [source,oac_no_warn]
 ----
-CAST(e.salary NUMERIC(10,2))
+SELECT e FROM Employee e WHERE CAST(e.salary AS STRING) LIKE '5%'
+SELECT CAST(e.code AS INTEGER) FROM Employee e
+SELECT CAST(e.salary NUMERIC(10,2)) FROM Employee e
 ----
+
 
 [[column]][[TLJPA608]]
 

@@ -26,6 +26,15 @@
 //       - 458877 : Add national character support
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING without a collation conflict, keep serialVersionUID,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING of a character value with CONCAT, which keeps it whole,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/07/2026-6.0 Doug Clarke
 //       - 3060: keep FOR UPDATE on locking sub-selects, still appended after LIMIT on the top-level query;
 //         queries with set operations print as before,
@@ -56,6 +65,7 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.lang.reflect.Type;
@@ -71,6 +81,7 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -87,7 +98,12 @@ import java.util.Map;
  */
 public class MySQLPlatform extends DatabasePlatform {
 
-    @java.io.Serial
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
     private static final long serialVersionUID = -155739356739806936L;
 
     private static final String LIMIT = " LIMIT ";
@@ -1079,4 +1095,56 @@ public class MySQLPlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * MySQL {@code CAST} only accepts {@code CHAR} for character results and {@code SIGNED}
+     * for integer results, so {@code STRING} is printed as {@code CHAR} and {@code INTEGER} and
+     * {@code LONG} as {@code SIGNED} (a 64 bit integer).
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "CHAR";
+            case "INTEGER" -> "SIGNED";
+            case "LONG" -> "SIGNED";
+            default -> super.getJPQLCastType(type);
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * A {@code CAST(value AS CHAR)} result has the connection collation and the same
+     * coercibility as a column, so comparing it with a column of another collation fails with
+     * error 1267 (illegal mix of collations). A value cast to {@code STRING} is therefore
+     * printed as {@code CONCAT(value)}, which gives the same text:
+     * <ul>
+     * <li>a number or temporal value becomes a string as coercible as a literal, so a
+     * comparison uses the collation of the other operand, as it does for {@code '6'};</li>
+     * <li>a character string keeps its own collation and coercibility, so a comparison is the
+     * same as one without the {@code CAST}, and its whole value, including a {@code TEXT}
+     * value.</li>
+     * </ul>
+     * Binary values are still cast to {@code CHAR}, as {@code CONCAT} would return a binary string.
+     */
+    @Override
+    public Expression buildJPQLCast(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        if ("STRING".equalsIgnoreCase(type) && valueType != byte[].class && valueType != Byte[].class
+                && (valueType == null || !java.sql.Blob.class.isAssignableFrom(valueType))) {
+            return value.getFunction("CONCAT");
+        }
+        return super.buildJPQLCast(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * {@code CONCAT(value)} returns the whole value of any character string, so a
+     * {@code String} value cast to {@code STRING} is printed as {@code CONCAT(value)} too.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
+    }
 }

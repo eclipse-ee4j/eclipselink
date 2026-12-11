@@ -29,6 +29,30 @@
 //     11/28/2026-6.0 Doug Clarke
 //       - Oracle 23ai reports an expired FOR UPDATE WAIT as ORA-00054 (lock timeout detection),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/02/2026-6.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-6.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/04/2026-6.0 Doug Clarke
+//       - 2776: CAST to STRING as VARCHAR2(32767) where MAX_STRING_SIZE is EXTENDED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-6.0 Doug Clarke
+//       - 2776: check MAX_STRING_SIZE again after a failed check, correct the NVARCHAR2 note, cast a compared CLOB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/07/2026-6.0 Doug Clarke
+//       - 2776: compare a whole CLOB with DBMS_LOB.COMPARE for JPQL NULLIF,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: DBMS_LOB.COMPARE for JPQL =, <>, IN and NOT IN; no MAX_STRING_SIZE check before 12c, log it at FINE,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: document DBMS_LOB.COMPARE of two CLOBs and the ORA-01460 limit on a bound string,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: bind a string compared with DBMS_LOB.COMPARE as a CLOB when it is longer than 32,767 bytes,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -41,6 +65,7 @@ import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.ExtractOperator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.RelationExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -48,7 +73,10 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
+import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
@@ -63,12 +91,14 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -78,6 +108,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 import java.util.regex.Pattern;
@@ -94,6 +125,14 @@ import java.util.regex.Pattern;
  */
 public class OraclePlatform extends DatabasePlatform {
 
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 2997347762026012048L;
+
     protected static DataModifyQuery vpdSetIdentifierQuery;
     protected static DataModifyQuery vpdClearIdentifierQuery;
 
@@ -108,6 +147,16 @@ public class OraclePlatform extends DatabasePlatform {
      */
     protected boolean supportsIdentity;
 
+    /**
+     * Whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}), or {@code null} until it is known.
+     * See {@link #initializeExtendedStringSize(Connection)}.
+     */
+    protected transient Boolean supportsExtendedStringSize;
+
+    /** The statement that fails with ORA-00910 unless {@code MAX_STRING_SIZE} is {@code EXTENDED}. */
+    private static final String EXTENDED_STRING_SIZE_CHECK = "SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL";
+
     public OraclePlatform(){
         super();
         this.cursorCode = -10;
@@ -121,6 +170,77 @@ public class OraclePlatform extends DatabasePlatform {
         DatabaseMetaData dmd = connection.getMetaData();
         // Tested with 11.1.0.6
         this.driverSupportsNationalCharacterVarying = Helper.compareVersions(dmd.getDriverVersion(), "11.1") >= 0;
+        initializeExtendedStringSize(connection);
+    }
+
+    /**
+     * INTERNAL:
+     * Finds out, once, whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}). It prepares a {@code CAST} to
+     * {@code VARCHAR2(4001)}, which needs no privilege and fails with ORA-00910 on a
+     * {@code STANDARD} database. Only that error is taken as {@code STANDARD}: after any other
+     * failure, such as a broken connection, the result stays unknown and the next connection
+     * checks again.
+     * <p>
+     * Nothing is checked when the result is already known, including when it was set with
+     * {@link #setSupportsExtendedStringSize(boolean)} before the first connection, such as in a
+     * session customizer, or when the database is older than Oracle Database 12c, which has no
+     * {@code EXTENDED} size. The check and its result are logged at {@code FINE}.
+     *
+     * @param connection a connection to the database
+     * @see #getJPQLCastType(String)
+     */
+    public void initializeExtendedStringSize(Connection connection) {
+        if (this.supportsExtendedStringSize != null || connection == null) {
+            return;
+        }
+        SessionLog log = AbstractSessionLog.getLog();
+        try {
+            int majorVersion = connection.getMetaData().getDatabaseMajorVersion();
+            if (majorVersion > 0 && majorVersion < 12) {
+                this.supportsExtendedStringSize = Boolean.FALSE;
+                log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                        "oracle_extended_string_size_not_checked", new Object[] {majorVersion}));
+                return;
+            }
+        } catch (SQLException | RuntimeException | AbstractMethodError exception) {
+            // The version is unknown, so the database is checked
+        }
+        try (PreparedStatement statement = connection.prepareStatement(EXTENDED_STRING_SIZE_CHECK);
+             ResultSet result = statement.executeQuery()) {
+            this.supportsExtendedStringSize = Boolean.TRUE;
+        } catch (SQLException exception) {
+            // ORA-00910: specified length too long for its datatype
+            if (exception.getErrorCode() == 910) {
+                this.supportsExtendedStringSize = Boolean.FALSE;
+            } else {
+                log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                        "oracle_extended_string_size_check_failed",
+                        new Object[] {EXTENDED_STRING_SIZE_CHECK, exception.getErrorCode(), exception.getMessage()}));
+                return;
+            }
+        }
+        boolean extended = this.supportsExtendedStringSize;
+        log.log(SessionLog.FINE, SessionLog.SQL, () -> LoggingLocalization.buildMessage(
+                "oracle_extended_string_size_checked", new Object[] {EXTENDED_STRING_SIZE_CHECK, extended ? "EXTENDED" : "STANDARD"}));
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}). {@code false} until a connection found it out,
+     * unless set by {@link #setSupportsExtendedStringSize(boolean)}.
+     */
+    public boolean supportsExtendedStringSize() {
+        return Boolean.TRUE.equals(this.supportsExtendedStringSize);
+    }
+
+    /**
+     * Sets whether the database allows a {@code VARCHAR2} longer than 4000 bytes
+     * ({@code MAX_STRING_SIZE = EXTENDED}), instead of finding it out on the first connection.
+     */
+    public void setSupportsExtendedStringSize(boolean supportsExtendedStringSize) {
+        this.supportsExtendedStringSize = supportsExtendedStringSize;
     }
 
     /*
@@ -1456,4 +1576,94 @@ public class OraclePlatform extends DatabasePlatform {
         return !distinct;
     }
 
+    /**
+     * INTERNAL:
+     * Oracle has no {@code DOUBLE} or {@code BIGINT} type and its {@code LONG} is a legacy
+     * character type, so {@code STRING} is printed as the longest {@code VARCHAR2}, {@code LONG}
+     * as {@code NUMBER(19)} and {@code DOUBLE} as the IEEE 754 {@code BINARY_DOUBLE}.
+     * <p>
+     * A character value, such as a {@code VARCHAR2}, {@code NVARCHAR2} or {@code CLOB} field,
+     * is not cast to {@code STRING} (see
+     * {@link #isJPQLCastToStringUnchanged(Expression, String, Class, boolean)}): a
+     * {@code VARCHAR2} counts bytes in the database character set, so an {@code NVARCHAR2}
+     * value can need more bytes than any {@code VARCHAR2} holds, and Oracle truncates or
+     * rejects a value too long for the target. Any other value, such as a number or a date, is
+     * cast to {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED} and
+     * {@code VARCHAR2(4000)} otherwise, where a longer type fails with ORA-00910
+     * (see {@link #supportsExtendedStringSize()}); its text is far shorter.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> supportsExtendedStringSize() ? "VARCHAR2(32767)" : "VARCHAR2(4000)";
+            case "LONG" -> "NUMBER(19)";
+            case "DOUBLE" -> "BINARY_DOUBLE";
+            default -> super.getJPQLCastType(type);
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * Oracle cannot compare a {@code CLOB} (ORA-22848), so a {@code CLOB} field cast to
+     * {@code STRING} in a comparison is still cast to {@code VARCHAR2(4000)}, or
+     * {@code VARCHAR2(32767)} where {@code MAX_STRING_SIZE} is {@code EXTENDED}. A row whose
+     * value is longer than that type then fails the query with ORA-22835, such as a value over
+     * 4000 bytes where {@code MAX_STRING_SIZE} is {@code STANDARD}, in {@code <}, {@code >},
+     * {@code BETWEEN}, {@code ORDER BY}, {@code GROUP BY} and {@code DISTINCT}. {@code =},
+     * {@code <>}, {@code IN} and {@code NOT IN} compare the whole value, see
+     * {@link #buildJPQLLobComparison(Expression, Expression, List, Expression, Expression, boolean)}.
+     * A {@code CLOB} operand of {@code LIKE}, and one in a projection, is not cast, so it is
+     * matched or returned whole.
+     */
+    @Override
+    protected boolean isJPQLCastToStringUnchanged(Expression value, String type, Class<?> valueType, boolean lobComparison) {
+        return !lobComparison && super.isJPQLCastToStringUnchanged(value, type, valueType, lobComparison);
+    }
+
+    /**
+     * INTERNAL:
+     * Compares the whole {@code CLOB} with {@code DBMS_LOB.COMPARE}, so a value longer than the
+     * {@code STRING} type does not fail with ORA-22835: {@code DBMS_LOB.COMPARE(field, value) = 0}
+     * for {@code =}, {@code <> 0} for {@code <>}, and for {@code IN} and {@code NOT IN} one
+     * such comparison for each item, joined with {@code OR} and {@code AND}.
+     * {@code DBMS_LOB.COMPARE} returns {@code null} when either side is {@code null}, and compares
+     * two {@code CLOB} values too. Oracle rejects a string longer than 32,767 bytes bound as a
+     * string (ORA-01460), so a parameter compared here is bound as a {@code CLOB} when its value
+     * is longer than 32,767 bytes in UTF-8; a shorter value is bound as a string.
+     * The items of a collection-valued parameter are only known when the query runs, so they are
+     * compared with the field cast to {@code STRING}.
+     */
+    @Override
+    public Expression buildJPQLLobComparison(Expression lobField, Expression castLobField, List<Expression> values,
+                                             Expression positive, Expression negative, boolean not) {
+        if (values.isEmpty()) {
+            return super.buildJPQLLobComparison(lobField, castLobField, values, positive, negative, not);
+        }
+        Expression comparison = null;
+        for (Expression value : values) {
+            Expression compare = lobField.getFunction("DBMS_LOB.COMPARE", clobComparedParameter(value));
+            Expression item = not ? compare.notEqual(0) : compare.equal(0);
+            comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
+        }
+        return comparison;
+    }
+
+    /**
+     * A copy of a parameter that binds a string longer than Oracle binds in SQL as a {@code CLOB};
+     * any other value unchanged. The copy is used only in {@code DBMS_LOB.COMPARE}.
+     */
+    private static Expression clobComparedParameter(Expression value) {
+        if (value instanceof ParameterExpression parameter && !(parameter.getType() instanceof ParameterExpression.ClobComparedType)) {
+            ParameterExpression clob = (ParameterExpression) parameter.shallowClone();
+            clob.setType(new ParameterExpression.ClobComparedType(parameter.getType(), MAX_BOUND_STRING_BYTES));
+            return clob;
+        }
+        return value;
+    }
+
+    /** The longest string, in bytes, that Oracle binds in a SQL statement. */
+    private static final int MAX_BOUND_STRING_BYTES = 32767;
 }

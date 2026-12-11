@@ -15,12 +15,16 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 //     05/24/2011-2.3 Guy Pelletier
 //       - 345962: Join fetch query when using tenant discriminator column fails.
+//     12/08/2026-6.0 Doug Clarke
+//       - 2776: bind a string compared with a whole CLOB as a CLOB when it is too long to bind as a string,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.databaseaccess.ClobBindCallCustomParameter;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
@@ -47,6 +51,16 @@ public class ParameterExpression extends BaseExpression {
 
     /** An execution-local null binding type; the expression's Java type is unchanged. */
     public record TypedNull(Class<?> type) implements java.io.Serializable {
+    }
+
+    /**
+     * The type of a string parameter compared with a whole {@code CLOB}, on a database that
+     * cannot bind a string longer than {@code maxBytes} UTF-8 bytes there: a longer string is bound
+     * as a {@code CLOB}, and a shorter one, or any other value, as it would be otherwise.
+     * @param type the inferred type of the parameter
+     * @param maxBytes the longest string, in UTF-8 bytes, bound as a string
+     */
+    public record ClobComparedType(Object type, int maxBytes) implements java.io.Serializable {
     }
 
     /** A selected parameter may expose a different JDBC type on its next execution. */
@@ -247,6 +261,32 @@ public class ParameterExpression extends BaseExpression {
      * This may require recursion if it is a nested parameter.
      */
     public Object getValue(AbstractRecord translationRow, DatabaseQuery query, AbstractSession session) {
+        Object value = getParameterValue(translationRow, query, session);
+        if (this.type instanceof ClobComparedType clob && value instanceof String string
+                && exceedsUtf8Length(string, clob.maxBytes())) {
+            return new ClobBindCallCustomParameter(string);
+        }
+        return value;
+    }
+
+    /** Whether the string is longer than maxBytes in UTF-8, without encoding it. */
+    private static boolean exceedsUtf8Length(String string, int maxBytes) {
+        // a char is at most 3 UTF-8 bytes, and a surrogate pair 4
+        if (string.length() > maxBytes) {
+            return true;
+        }
+        if (string.length() * 3L <= maxBytes) {
+            return false;
+        }
+        long bytes = 0;
+        for (int i = 0; i < string.length(); i++) {
+            char c = string.charAt(i);
+            bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : Character.isSurrogate(c) ? 2 : 3;
+        }
+        return bytes > maxBytes;
+    }
+
+    private Object getParameterValue(AbstractRecord translationRow, DatabaseQuery query, AbstractSession session) {
         if (this.field == null) {
             return null;
         }
@@ -413,7 +453,8 @@ public class ParameterExpression extends BaseExpression {
                 nullField.setSqlType(rowField.getSqlType());
             }
         }
-        if ((nullField.getType() == null || nullField.getType() == Object.class) && type instanceof Class<?> javaType) {
+        Object parameterType = type instanceof ClobComparedType clob ? clob.type() : type;
+        if ((nullField.getType() == null || nullField.getType() == Object.class) && parameterType instanceof Class<?> javaType) {
             nullField.setType(javaType);
         }
         return nullField;
