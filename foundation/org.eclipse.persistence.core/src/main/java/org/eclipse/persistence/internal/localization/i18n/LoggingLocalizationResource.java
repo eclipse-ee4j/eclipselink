@@ -56,6 +56,10 @@
 //       - 527273 : Minor message improvements
 //     12/05/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/07/2026-6.0 Doug Clarke
+//       - A concurrency failure while merging a committed transaction into the shared cache is logged and the
+//         changed objects are invalidated instead of failing the commit (follow-up to issue 2861), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/08/2026: Doug Clarke
 //       - #3076: schema_drop_database_schema_kept_in_transaction message, logged at INFO
 //         (with Claude Code (Anthropic) AI assistance)
@@ -501,7 +505,8 @@ Current thread (id: {3} name: {4}) stack trace:
         { "encryptor_script_output", "The reencrypted password is: {0}"},
         { "cache_key_null_read_lock_manager", "CacheKey instance: {0}, locked by the cache read lock manager, has a null primary key." },
         { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },
-        { "schema_drop_database_schema_kept_in_transaction", "Database schema {0} was not dropped: the schema generation ran inside a transaction, and on this database a refused DROP SCHEMA rolls back the whole transaction. Drop the schema outside a transaction if it is no longer needed." }
+        { "schema_drop_database_schema_kept_in_transaction", "Database schema {0} was not dropped: the schema generation ran inside a transaction, and on this database a refused DROP SCHEMA rolls back the whole transaction. Drop the schema outside a transaction if it is no longer needed." },
+        { "post_commit_cache_merge_failed", "The transaction was committed to the database, but merging its changes into the shared cache failed. The {0} cached objects it changed have been invalidated and will be read from the database again. Cause: {1}" }
     };
 
     /**
