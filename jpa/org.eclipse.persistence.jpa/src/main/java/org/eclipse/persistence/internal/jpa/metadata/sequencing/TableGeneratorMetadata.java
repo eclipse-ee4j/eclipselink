@@ -248,8 +248,13 @@ public class TableGeneratorMetadata extends TableMetadata {
 
         sequence.setInitialCounterValue(m_initialValue == null ? 0 : m_initialValue);
 
-        // Get the database table from the table generator.
-        sequence.setTable(getDatabaseTable());
+        var table = getDatabaseTable();
+        if (table.getTableQualifier().isEmpty()) {
+            // Unqualified JPA generator tables historically used the bare name for DDL and ID allocation.
+            // Index definitions share this table and must target the same physical counter.
+            table.setUseDelimiters(false);
+        }
+        sequence.setTable(table);
         sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
         // If the table has a qualifer, make sure to set it on the sequence.
