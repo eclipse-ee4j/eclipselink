@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2025, 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,6 +14,9 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
+//     12/12/2026 - Doug Clarke
+//       - Issue 3127: add H2 expected SQL,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -98,6 +101,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -111,6 +116,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -125,6 +132,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -151,6 +160,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -170,6 +181,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -192,6 +205,8 @@ public class TestQuerySyntaxUpdateTests {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LCASE('HELLO'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql.remove(0));
             }
@@ -223,6 +238,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -234,6 +251,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -246,6 +265,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -270,6 +291,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -287,6 +310,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -307,6 +332,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql2.remove(0));
             }
@@ -338,6 +365,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
@@ -349,6 +378,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
@@ -361,6 +392,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
@@ -385,6 +418,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
@@ -402,6 +437,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
@@ -422,6 +459,8 @@ public class TestQuerySyntaxUpdateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = 9 WHERE (STRVAL2 = LOWER('HELLO'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("UPDATE QUERYSYNTAXENTITY SET INTVAL1 = ? WHERE (STRVAL2 = LOWER(?))", _sql3.remove(0));
             }
