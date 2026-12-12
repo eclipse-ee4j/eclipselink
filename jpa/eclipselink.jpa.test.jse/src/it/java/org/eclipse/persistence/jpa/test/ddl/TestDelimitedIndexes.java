@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.jpa.test.ddl;
 
+import java.io.StringWriter;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -24,14 +25,19 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.SchemaManagementAction;
 import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Table;
 import jakarta.persistence.TableGenerator;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 public class TestDelimitedIndexes {
 
@@ -57,6 +63,66 @@ public class TestDelimitedIndexes {
         @Id
         @GeneratedValue(strategy = GenerationType.TABLE, generator = "ids")
         public int id;
+    }
+
+    @Entity
+    @Table(name = "UPGRADE_ITEM")
+    @TableGenerator(name = "upgradeIds", table = "\"LegacyCounter\"", pkColumnValue = "upgrade",
+            pkColumnName = "SEQ_NAME", valueColumnName = "SEQ_COUNT", allocationSize = 1,
+            indexes = @Index(name = "IDX_UPGRADE", columnList = "SEQ_COUNT"))
+    public static class UpgradeItem {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "upgradeIds")
+        public long id;
+    }
+
+    @Test
+    public void addingIndexReusesLegacyCounter() throws SQLException {
+        String url = "jdbc:h2:mem:" + UUID.randomUUID();
+        try (var connection = DriverManager.getConnection(url); var sql = connection.createStatement()) {
+            // Reproduce the physical layout and existing counter from an older release.
+            var legacy = configuration(url, UpgradeItem.class, null)
+                    .property(PersistenceUnitProperties.SESSION_CUSTOMIZER, (SessionCustomizer) session -> {
+                        var sequence = new TableSequence("upgrade", 1, 42);
+                        sequence.setTableName("LegacyCounter");
+                        session.getPlatform().addSequence(sequence);
+                    });
+            try (var emf = legacy.createEntityManagerFactory()) {
+                emf.getSchemaManager().create(false);
+                var item = new UpgradeItem();
+                emf.runInTransaction(em -> em.persist(item));
+                assertEquals(42L, item.id);
+                assertNull(indexedTable(sql, "IDX_UPGRADE", "PUBLIC"));
+            }
+
+            // Apply only the new index DDL to the existing database, as in a schema migration.
+            var create = new StringWriter();
+            configuration(url, UpgradeItem.class, null)
+                    .schemaManagementDatabaseAction(SchemaManagementAction.NONE)
+                    .schemaManagementScriptsAction(SchemaManagementAction.CREATE)
+                    .property(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, create)
+                    .exportSchema();
+            var indexes = create.toString().lines().filter(line -> line.startsWith("CREATE INDEX IDX_UPGRADE ")).toList();
+            assertEquals(create.toString(), 1, indexes.size());
+            sql.execute(indexes.getFirst());
+            assertEquals("LEGACYCOUNTER", indexedTable(sql, "IDX_UPGRADE", "PUBLIC"));
+
+            try (var emf = configuration(url, UpgradeItem.class, null)
+                    .schemaManagementDatabaseAction(SchemaManagementAction.CREATE).createEntityManagerFactory()) {
+                var item = new UpgradeItem();
+                emf.runInTransaction(em -> em.persist(item));
+                assertEquals(43L, item.id);
+                try (var rows = sql.executeQuery("SELECT SEQ_COUNT FROM LegacyCounter WHERE SEQ_NAME = 'upgrade'")) {
+                    assertTrue(rows.next());
+                    assertEquals(43L, rows.getLong(1));
+                }
+                try (var rows = sql.executeQuery("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
+                        + "WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'LEGACYCOUNTER'")) {
+                    assertTrue(rows.next());
+                    assertEquals(1, rows.getInt(1));
+                }
+            }
+        }
     }
 
     @Test
