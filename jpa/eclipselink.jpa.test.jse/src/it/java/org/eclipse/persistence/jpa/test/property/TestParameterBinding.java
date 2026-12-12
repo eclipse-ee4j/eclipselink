@@ -14,6 +14,9 @@
 // Contributors:
 //     12/06/2018 - Will Dazey
 //       - 542491: Add new 'eclipselink.jdbc.force-bind-parameters' property to force enable binding
+//     12/12/2026 - Doug Clarke
+//       - Issue 3127: run on H2, which now honors the property,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.property;
 
 import jakarta.persistence.EntityManager;
@@ -39,8 +42,8 @@ import org.junit.runner.RunWith;
 @RunWith(EmfRunner.class)
 /**
  * Tests the 'eclipselink.jdbc.force-bind-parameters' persistence property. 
- * For DB2 platforms, parameter binding is disabled by default. This new property
- * allows parameter binding to be enabled. 
+ * For DB2 and H2 platforms, parameter binding is disabled by default for some functions and
+ * relations. This property allows parameter binding to be enabled.
  */
 public class TestParameterBinding {
 
@@ -131,7 +134,7 @@ public class TestParameterBinding {
             Assert.assertFalse("Expected query parameter binding to not be set for the DatabaseCall", call.isUsesBindingSet());
 
             DatabasePlatform pl = (DatabasePlatform)forceBindEMF.unwrap(EntityManagerFactoryImpl.class).getDatabaseSession().getDatasourcePlatform();
-            if(pl.isDB2Z() || pl.isDerby()) {
+            if(pl.isDB2Z() || pl.isDerby() || pl.isH2()) {
                 Assert.fail("Expected a failure from " + pl);
             }
 
@@ -158,6 +161,10 @@ public class TestParameterBinding {
                 //The function needs at least one argument that is not a parameter. Error 42610.
                 Assert.assertEquals(DatabaseException.class, e.getCause().getClass());
                 Assert.assertEquals("java.sql.SQLSyntaxErrorException", e.getCause().getCause().getClass().getName());
+            } else if(pl.isH2()) {
+                //H2 cannot determine the type of a COALESCE function whose arguments are all untyped parameters. Error 50004.
+                Assert.assertEquals(DatabaseException.class, e.getCause().getClass());
+                Assert.assertEquals(50004, ((DatabaseException)e.getCause()).getDatabaseErrorCode());
             } else {
                 Assert.fail("Unexpected failure: " + e);
             }
