@@ -524,7 +524,7 @@ public class BasicAccessor extends DirectAccessor {
      */
     protected void processIndex() {
         if (m_index != null) {
-            m_index.process(getDescriptor(), m_databaseField.getName());
+            getProject().addIndex(m_index, getDescriptor(), m_databaseField.getName());
         }
     }
 

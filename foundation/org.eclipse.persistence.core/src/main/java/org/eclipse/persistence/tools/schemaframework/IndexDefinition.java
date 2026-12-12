@@ -20,6 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 
 /**
@@ -30,6 +33,10 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
  * @since EclipseLink 2.2
  */
 public class IndexDefinition extends DatabaseObjectDefinition {
+    private static final long serialVersionUID = 6846465912396139383L;
+
+    private DatabaseTable targetDatabaseTable;
+    private DatabaseTable indexQualifier;
     protected String targetTable;
     protected List<String> fields;
     protected boolean isUnique;
@@ -60,6 +67,50 @@ public class IndexDefinition extends DatabaseObjectDefinition {
      */
     public void setTargetTable(String targetTable) {
         this.targetTable = targetTable;
+        this.targetDatabaseTable = null;
+        this.indexQualifier = null;
+    }
+
+    /**
+     * Keep the mapped table so the DDL writer can use the platform's delimiters.
+     */
+    public void setTargetDatabaseTable(DatabaseTable table) {
+        setTargetTable(table.getQualifiedName());
+        this.targetDatabaseTable = table;
+    }
+
+    /**
+     * Set the index name's qualifier to the mapped table's qualifier.
+     */
+    public void setIndexQualifierFromTable(DatabaseTable table) {
+        super.setQualifier(table.getTableQualifier());
+        this.indexQualifier = table;
+    }
+
+    @Override
+    public void setQualifier(String qualifier) {
+        super.setQualifier(qualifier);
+        this.indexQualifier = null;
+        if (targetDatabaseTable != null && qualifier != null && !qualifier.isEmpty()) {
+            // An explicit index schema or catalog can have its own delimiters.
+            this.indexQualifier = new DatabaseTable();
+            this.indexQualifier.setTableQualifier(qualifier, Helper.getDefaultStartDatabaseDelimiter(),
+                    Helper.getDefaultEndDatabaseDelimiter());
+        }
+    }
+
+    private String getTargetTableDelimited(DatabasePlatform platform) {
+        return targetDatabaseTable == null ? getTargetTable() : targetDatabaseTable.getQualifiedNameDelimited(platform);
+    }
+
+    private String getQualifierDelimited(DatabasePlatform platform, boolean inheritFromTarget) {
+        if (indexQualifier != null) {
+            return indexQualifier.getTableQualifierDelimited(platform);
+        }
+        if (inheritFromTarget && targetDatabaseTable != null && "".equals(getQualifier())) {
+            return targetDatabaseTable.getTableQualifierDelimited(platform);
+        }
+        return getQualifier();
     }
 
     /**
@@ -77,7 +128,11 @@ public class IndexDefinition extends DatabaseObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     public Writer buildCreationWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
-            writer.write(session.getPlatform().buildCreateIndex(getTargetTable(), getName(), getQualifier(), isUnique(), this.fields.toArray(new String[0])));
+            DatabasePlatform platform = session.getPlatform();
+            // PostgreSQL infers the schema from ON when the index name has no qualifier.
+            String qualifier = getQualifierDelimited(platform, !platform.isPostgreSQL());
+            writer.write(platform.buildCreateIndex(getTargetTableDelimited(platform), getName(),
+                    qualifier, isUnique(), this.fields.toArray(new String[0])));
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -92,7 +147,8 @@ public class IndexDefinition extends DatabaseObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     public Writer buildDeletionWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
-            writer.write(session.getPlatform().buildDropIndex(getTargetTable(), getName(), getQualifier()));
+            DatabasePlatform platform = session.getPlatform();
+            writer.write(platform.buildDropIndex(getTargetTableDelimited(platform), getName(), getQualifierDelimited(platform, true)));
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }

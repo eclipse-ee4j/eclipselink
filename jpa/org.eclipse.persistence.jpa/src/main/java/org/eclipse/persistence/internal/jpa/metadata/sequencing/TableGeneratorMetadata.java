@@ -20,6 +20,7 @@
 //       - 337323: Multi-tenant with shared schema support (part 1)
 package org.eclipse.persistence.internal.jpa.metadata.sequencing;
 
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 
@@ -248,8 +249,13 @@ public class TableGeneratorMetadata extends TableMetadata {
 
         sequence.setInitialCounterValue(m_initialValue == null ? 0 : m_initialValue);
 
-        // Get the database table from the table generator.
-        sequence.setTable(getDatabaseTable());
+        var table = getDatabaseTable();
+        if (table.getTableQualifier().isEmpty()) {
+            // Unqualified JPA generator tables historically used the bare name for DDL and ID allocation.
+            // Index definitions share this table and must target the same physical counter.
+            table.setUseDelimiters(false);
+        }
+        sequence.setTable(table);
         sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
         // If the table has a qualifer, make sure to set it on the sequence.
@@ -274,6 +280,21 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     public void setAllocationSize(Integer allocationSize) {
         m_allocationSize = allocationSize;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    @Override
+    public void setFullyQualifiedTableName(String fullyQualifiedTableName) {
+        super.setFullyQualifiedTableName(fullyQualifiedTableName);
+        // A quoted counter name historically used the bare table name when its qualifier was plain.
+        // Check before the parsed table's shared delimiter flag is used for both names.
+        int qualifierEnd = fullyQualifiedTableName.lastIndexOf('.');
+        if (qualifierEnd >= 0 && fullyQualifiedTableName.indexOf(Helper.getDefaultStartDatabaseDelimiter()) > qualifierEnd) {
+            setUseDelimiters(false);
+        }
     }
 
     /**
