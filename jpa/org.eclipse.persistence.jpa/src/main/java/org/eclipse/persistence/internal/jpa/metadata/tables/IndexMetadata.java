@@ -325,6 +325,9 @@ public class IndexMetadata extends ORMetadata {
     }
 
     private static boolean matchesTable(DatabaseTable requested, DatabaseTable candidate) {
+        if (requested.shouldUseDelimiters() && !candidate.shouldUseDelimiters()) {
+            return false;
+        }
         return requested.getTableQualifier().isEmpty() ? requested.getName().equals(candidate.getName())
                 : requested.getQualifiedName().equals(candidate.getQualifiedName());
     }
