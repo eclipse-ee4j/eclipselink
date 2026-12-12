@@ -254,6 +254,88 @@ public class CacheKeyConcurrencyTest {
         }
     }
 
+    /**
+     * Two threads, two keys (case reported in review by Robert Patrick). The reader owns the merge key and
+     * waits for the object on the reference key. The writer building that object has deferred on the merge
+     * key; it publishes the object, then cannot release its own key until the reader is done. Publishing does
+     * not signal the key's condition, so the reader must notice the object by itself for either to finish.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Route.class, names = {"CHANGE_SET", "SESSION_ORIGIN", "SESSION_WAITLOOP"})
+    public void mergeNoticesAnObjectPublishedByAWriterThatWaitsForIt(Route route) throws Exception {
+        try (Fixture fixture = new Fixture(route); CrossWaitingWriter writer = new CrossWaitingWriter(fixture)) {
+            Future<Object> read = fixture.start();
+            fixture.awaitWaitingOrCompletion();
+            assertFalse(read.isDone(), "The reader must be waiting for the object");
+            writer.publishAndRelease();
+            fixture.assertResult(read.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
+            writer.assertFinished();
+            fixture.assertReleased();
+        }
+    }
+
+    /**
+     * The same two-key cycle for the clone readers. They wait for the writer's release, because a published
+     * object may be incomplete, so nothing but the retry cap can end the cycle: the read fails with
+     * ConcurrencyException 2009, and both threads finish with their locks released.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Route.class, names = {"UNIT_OF_WORK", "ISOLATED_CLIENT"})
+    public void cloneReadCapEndsACycleWithAWriterThatWaitsForTheReader(Route route) throws Exception {
+        try (Fixture fixture = new Fixture(route); CrossWaitingWriter writer = new CrossWaitingWriter(fixture)) {
+            fixture.ownMergeKeyDuringCloneRead = true;
+            fixture.referenceKey.writerWaitTries = 200;
+            Future<Object> read = fixture.start();
+            fixture.awaitWaitingOrCompletion();
+            assertFalse(read.isDone(), "The reader must be waiting for the writer");
+            writer.publishAndRelease();
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> read.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
+            ConcurrencyException cause = assertInstanceOf(ConcurrencyException.class, failure.getCause());
+            assertEquals(ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT, cause.getErrorCode());
+            writer.assertFinished();
+            fixture.assertReleased();
+        }
+    }
+
+    /** Builds the reference object under deferred locks, and defers on the merge key the reader owns. */
+    static final class CrossWaitingWriter implements AutoCloseable {
+        private final Fixture fixture;
+        private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "cache-key-regression-writer");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private Future<?> release;
+
+        CrossWaitingWriter(Fixture fixture) throws Exception {
+            this.fixture = fixture;
+            fixture.finishConstruction(false); // Hand the reference key over from the test thread.
+            executor.submit(fixture.referenceKey::acquireDeferredLock).get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+            fixture.referenceKey.deferredAcquired = false; // From here on it reports the reader's acquisition.
+        }
+
+        void publishAndRelease() throws Exception {
+            release = executor.submit(() -> {
+                fixture.mergeKey.acquireDeferredLock();
+                assertNotSame(Thread.currentThread(), fixture.mergeKey.getActiveThread(), "The reader must own the merge key");
+                fixture.referenceKey.setObject(fixture.reference);
+                fixture.mergeKey.releaseDeferredLock(); // Nested: only lowers the depth.
+                fixture.referenceKey.releaseDeferredLock(); // Waits until the reader is done with the merge key.
+                assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()), "Writer's deferred manager retained");
+            });
+        }
+
+        void assertFinished() throws Exception {
+            release.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+        }
+
+        @Override
+        public void close() throws Exception {
+            executor.shutdownNow(); // An interrupt ends the writer's release if the test failed.
+            assertTrue(executor.awaitTermination(HANG_GUARD_SECONDS, TimeUnit.SECONDS), "Writer executor must terminate");
+        }
+    }
+
     static final class Fixture implements AutoCloseable {
         final Route route;
         final TestSession session = new TestSession();
@@ -273,6 +355,7 @@ public class CacheKeyConcurrencyTest {
         volatile boolean interruptedOnExit;
         boolean readOnly;
         boolean appendLock;
+        boolean ownMergeKeyDuringCloneRead;
         boolean returnInvalidated = true;
         Future<Object> result;
 
@@ -301,7 +384,12 @@ public class CacheKeyConcurrencyTest {
             result = executor.submit(() -> {
                 assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
                 boolean ownsReferenceKey = false;
+                boolean ownsMergeKey = false;
                 try {
+                    if (ownMergeKeyDuringCloneRead) {
+                        mergeKey = session.getIdentityMapAccessorInstance().acquireDeferredLock(1, Entity.class, descriptor, false);
+                        ownsMergeKey = true;
+                    }
                     if (acquireReferenceKeyBeforeRead) {
                         assertTrue(referenceKey.acquireNoWait());
                         ownsReferenceKey = true;
@@ -337,6 +425,9 @@ public class CacheKeyConcurrencyTest {
                         locks.releaseAllAcquiredLocks(merge);
                     }
                 } finally {
+                    if (ownsMergeKey) {
+                        mergeKey.releaseDeferredLock();
+                    }
                     if (ownsReferenceKey) {
                         referenceKey.release();
                     }
