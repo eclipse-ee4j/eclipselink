@@ -20,6 +20,10 @@
 //       - Keep an interrupt consumed by a cache-key wait on its own thread and let that thread's final
 //         deferred-lock release wait (follow-up to issue 2861), developed with assistance from Claude Code (Anthropic),
 //         per the Eclipse Foundation generative AI policy.
+//     12/12/2026-6.0 Doug Clarke
+//       - Record a restored interrupt on the thread's deferred lock manager, so it ends with the deferred-lock
+//         scope (follow-up to issue 2861), developed with assistance from Claude Code (Anthropic), per the
+//         Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -731,7 +735,7 @@ public class ConcurrencyManager implements Serializable {
         // while waiting for other threads to finish building, so the release completes instead of
         // failing at once, and give it back afterwards. An interrupt that arrives during the wait
         // still ends it with ConcurrencyException.waitWasInterrupted.
-        final boolean restoredInterruptSetAside = setAsideRestoredInterrupt();
+        final boolean restoredInterruptSetAside = setAsideRestoredInterrupt(lockManager);
         try {
             releaseDeferredLocksWhenBuildsComplete(currentThread, lockManager, readLockManager);
         } finally {
@@ -843,37 +847,36 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Marks a thread whose interrupt was consumed by a cache-key wait and restored by
-     * {@link #restoreConsumedInterrupt()}. See {@link #setAsideRestoredInterrupt()}.
-     */
-    private static final ThreadLocal<Boolean> INTERRUPT_RESTORED_BY_CACHE_KEY_WAIT = new ThreadLocal<>();
-
-    /**
      * INTERNAL:
      * Restore, on the current thread, an interrupt that a cache-key wait consumed, so the caller
      * still sees it. The interrupt belongs to this thread even if its deferred lock manager is later
      * moved to another thread to complete the transaction.
      * <p>
-     * The thread is also marked, so that this thread's own final {@link #releaseDeferredLock()} can
-     * wait for other threads to finish building objects instead of failing at once because of an
-     * interrupt the thread already handled.
+     * If the thread is inside a deferred-lock scope, its deferred lock manager records this, so that
+     * the thread's own final {@link #releaseDeferredLock()} can wait for other threads to finish
+     * building objects instead of failing at once because of an interrupt the thread already handled.
+     * The record ends with that scope; outside one, nothing is recorded.
      */
     public static void restoreConsumedInterrupt() {
-        Thread.currentThread().interrupt();
-        INTERRUPT_RESTORED_BY_CACHE_KEY_WAIT.set(Boolean.TRUE);
+        Thread currentThread = Thread.currentThread();
+        currentThread.interrupt();
+        DeferredLockManager lockManager = getDeferredLockManager(currentThread);
+        if (lockManager != null) {
+            lockManager.setInterruptRestoredOn(currentThread);
+        }
     }
 
     /**
      * If the current thread is still interrupted by an interrupt that {@link #restoreConsumedInterrupt()}
-     * restored, clear it so a release can wait normally, and return {@code true}; the caller must
-     * interrupt the thread again when the release ends. The mark is always cleared, so an interrupt
-     * the caller already handled cannot hide a later one.
+     * restored in this deferred-lock scope, clear it so a release can wait normally, and return
+     * {@code true}; the caller must interrupt the thread again when the release ends. A manager that was
+     * moved here from another thread does not count: its interrupt belongs to that thread.
      */
-    private static boolean setAsideRestoredInterrupt() {
-        if (INTERRUPT_RESTORED_BY_CACHE_KEY_WAIT.get() == null) {
+    private static boolean setAsideRestoredInterrupt(DeferredLockManager lockManager) {
+        if (lockManager.getInterruptRestoredOn() != Thread.currentThread()) {
             return false;
         }
-        INTERRUPT_RESTORED_BY_CACHE_KEY_WAIT.remove();
+        lockManager.setInterruptRestoredOn(null);
         return Thread.interrupted();
     }
 

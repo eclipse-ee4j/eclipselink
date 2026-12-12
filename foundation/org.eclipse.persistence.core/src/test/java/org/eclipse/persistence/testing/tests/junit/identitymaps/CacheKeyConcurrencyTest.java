@@ -225,6 +225,35 @@ public class CacheKeyConcurrencyTest {
         }
     }
 
+    /**
+     * A clone read outside any deferred-lock scope hands a consumed interrupt back to its caller and is then
+     * finished with it. The thread may be pooled: when a later operation on it is interrupted, the release of
+     * that operation's deferred locks must see the new interrupt at once, not set it aside as already handled.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Route.class, names = {"UNIT_OF_WORK", "ISOLATED_CLIENT"})
+    public void interruptHandledAfterACloneReadDoesNotHideALaterOne(Route route) throws Exception {
+        try (Fixture fixture = new Fixture(route)) {
+            Future<Object> read = fixture.start();
+            fixture.awaitWaitingOrCompletion();
+            fixture.worker.get().interrupt();
+            assertNull(read.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
+            assertTrue(fixture.interruptedOnExit, "The interrupt must stay visible to the caller");
+
+            // The test thread still holds the reference key, so the next operation has to defer on it.
+            Future<?> next = fixture.executor.submit(() -> {
+                assertFalse(Thread.currentThread().isInterrupted(), "The executor cleared the handled interrupt");
+                fixture.referenceKey.acquireDeferredLock();
+                Thread.currentThread().interrupt();
+                ConcurrencyException failure = assertThrows(ConcurrencyException.class, fixture.referenceKey::releaseDeferredLock);
+                assertEquals(ConcurrencyException.WAIT_WAS_INTERRUPTED, failure.getErrorCode());
+            });
+            next.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+            fixture.finishConstruction(true);
+            fixture.assertReleased();
+        }
+    }
+
     static final class Fixture implements AutoCloseable {
         final Route route;
         final TestSession session = new TestSession();
