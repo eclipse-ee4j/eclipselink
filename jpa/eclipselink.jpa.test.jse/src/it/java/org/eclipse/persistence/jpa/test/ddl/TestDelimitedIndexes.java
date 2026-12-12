@@ -125,6 +125,71 @@ public class TestDelimitedIndexes {
         }
     }
 
+    @Entity
+    @Table(name = "UPGRADE_ITEM")
+    @TableGenerator(name = "publicIds", schema = "PUBLIC", table = "\"LegacyCounter\"", pkColumnValue = "upgrade",
+            pkColumnName = "SEQ_NAME", valueColumnName = "SEQ_COUNT", allocationSize = 1,
+            indexes = @Index(name = "IDX_UPGRADE", columnList = "SEQ_COUNT"))
+    public static class PublicUpgradeItem {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "publicIds")
+        public long id;
+    }
+
+    @Test
+    public void explicitPublicSchemaReopensLegacyCounter() throws SQLException {
+        String url = "jdbc:h2:mem:" + UUID.randomUUID();
+        try (var connection = DriverManager.getConnection(url); var sql = connection.createStatement()) {
+            sql.execute("CREATE TABLE PUBLIC.LegacyCounter (SEQ_NAME VARCHAR(50) PRIMARY KEY, SEQ_COUNT BIGINT)");
+            sql.execute("INSERT INTO PUBLIC.LegacyCounter VALUES ('upgrade', 42)");
+            sql.execute("CREATE TABLE UPGRADE_ITEM (ID BIGINT PRIMARY KEY)");
+
+            long expected = 43;
+            for (var action : new SchemaManagementAction[]{SchemaManagementAction.CREATE, SchemaManagementAction.NONE}) {
+                try (var emf = configuration(url, PublicUpgradeItem.class, null)
+                        .schemaManagementDatabaseAction(action).createEntityManagerFactory()) {
+                    var item = new PublicUpgradeItem();
+                    emf.runInTransaction(em -> em.persist(item));
+                    assertEquals(action.name(), expected, item.id);
+                }
+                try (var rows = sql.executeQuery("SELECT SEQ_COUNT FROM PUBLIC.LegacyCounter WHERE SEQ_NAME = 'upgrade'")) {
+                    assertTrue(rows.next());
+                    assertEquals(expected, rows.getLong(1));
+                }
+                expected++;
+            }
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
+                    + "WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'LEGACYCOUNTER'")) {
+                assertTrue(rows.next());
+                assertEquals(1, rows.getInt(1));
+            }
+        }
+    }
+
+    @Entity
+    @Table(schema = "Mixed", name = "Item")
+    @org.eclipse.persistence.annotations.Index(name = "IDX_TARGET", table = "\"Mixed\".\"Item\"", columnNames = "ID")
+    public static class ExplicitTargetItem {
+        @Id
+        public int id;
+    }
+
+    @Test
+    public void explicitQuotedIndexTargetKeepsItsTable() throws SQLException {
+        String url = "jdbc:h2:mem:" + UUID.randomUUID();
+        try (var connection = DriverManager.getConnection(url); var sql = connection.createStatement()) {
+            createSchemas(sql);
+            sql.execute("CREATE TABLE \"Mixed\".\"Item\" (ID INT)");
+            try (var emf = configuration(url, ExplicitTargetItem.class, null).createEntityManagerFactory()) {
+                emf.getSchemaManager().create(false);
+                assertEquals("Item", indexedTable(sql, "IDX_TARGET", "Mixed"));
+                assertNull(indexedTable(sql, "IDX_TARGET", "MIXED"));
+                emf.getSchemaManager().drop(false);
+                assertNull(indexedTable(sql, "IDX_TARGET", "Mixed"));
+            }
+        }
+    }
+
     @Test
     public void mappedTableIndexes() throws SQLException {
         assertMappedTableIndexes(null);
