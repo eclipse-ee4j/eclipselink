@@ -24,6 +24,9 @@
 //       - Record a restored interrupt on the thread's deferred lock manager, so it ends with the deferred-lock
 //         scope (follow-up to issue 2861), developed with assistance from Claude Code (Anthropic), per the
 //         Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - Keep the serialized form of master (reported in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -68,6 +71,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * </ul>
  */
 public class ConcurrencyManager implements Serializable {
+
+    // The value computed for this class before methods were added for issue 2861, so that instances serialized by an
+    // earlier build can still be read.
+    private static final long serialVersionUID = 5280095389599310426L;
 
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
