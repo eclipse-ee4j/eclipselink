@@ -19,6 +19,10 @@
 //       - A shared-cache merge failure after the database commit no longer fails the commit; the test checks the
 //         row with an independent JDBC read (suggested in review by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - The recovery also covers protected objects in the server cache, pending bulk updates and objects the merge
+//         was still adding to the cache (reported in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.jpa.deadlock.diagnostic;
 
 import jakarta.persistence.EntityManager;
@@ -30,6 +34,9 @@ import junit.framework.TestSuite;
 import org.eclipse.persistence.config.MergeManagerOperationMode;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorEvent;
+import org.eclipse.persistence.descriptors.DescriptorEventAdapter;
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
@@ -38,12 +45,14 @@ import org.eclipse.persistence.internal.jpa.EJBQueryImpl;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.IdentityMapAccessor;
 import org.eclipse.persistence.jpa.JpaEntityManager;
+import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.framework.junit.JUnitTestCaseHelper;
 import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.CacheDeadLockDetectionDetail;
 import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.CacheDeadLockDetectionMaster;
+import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.CacheDeadLockDetectionProtected;
 import org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic.DeadLockDiagnosticTableCreator;
 
 import java.sql.Connection;
@@ -55,6 +64,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 public class CacheDeadLockManagersTest extends JUnitTestCase {
 
@@ -75,6 +86,11 @@ public class CacheDeadLockManagersTest extends JUnitTestCase {
         suite.addTest(new CacheDeadLockManagersTest("testWriteLockManagerAcquireLocksForClone"));
         suite.addTest(new CacheDeadLockManagersTest("testAbstractSessionCacheKeyFromTargetSessionForMerge"));
         suite.addTest(new CacheDeadLockManagersTest("testAbstractSessionCacheKeyFromTargetSessionForMergeWithLockedCacheKey"));
+        suite.addTest(new CacheDeadLockManagersTest("testRecoveryInvalidatesProtectedObjectInServerCache"));
+        suite.addTest(new CacheDeadLockManagersTest("testRecoveryInvalidatesObjectsChangedByBulkUpdate"));
+        suite.addTest(new CacheDeadLockManagersTest("testRecoveryInvalidatesProtectedObjectsChangedByBulkUpdate"));
+        suite.addTest(new CacheDeadLockManagersTest("testRecoveryInvalidatesReferencedObjectAddedByMerge"));
+        suite.addTest(new CacheDeadLockManagersTest("testFailedRecoveryIsSevere"));
         return suite;
     }
 
@@ -293,6 +309,153 @@ public class CacheDeadLockManagersTest extends JUnitTestCase {
                 emf.close();
             }
         }
+    }
+
+    /**
+     * A protected object is cached in the client session and in the server session. When the merge into the shared
+     * cache fails after the commit, both entries must be invalidated, or a new EntityManager reads the old value.
+     */
+    public void testRecoveryInvalidatesProtectedObjectInServerCache() {
+        final long id = 3001L;
+        LogWrapper log = commitWithFailedMerge(CacheDeadLockDetectionProtected.class, null,
+                setup -> setup.persist(new CacheDeadLockDetectionProtected(id, "before")),
+                em -> em.find(CacheDeadLockDetectionProtected.class, id).setName("after"),
+                reader -> assertEquals("A new EntityManager must read the committed value", "after",
+                        reader.find(CacheDeadLockDetectionProtected.class, id).getName()));
+        assertRecovered(log);
+    }
+
+    /**
+     * A bulk update invalidates the objects it changed at the end of the merge into the shared cache. When the merge
+     * fails before that, the recovery must still invalidate them.
+     */
+    public void testRecoveryInvalidatesObjectsChangedByBulkUpdate() {
+        final long id = 4001L;
+        LogWrapper log = commitWithFailedMerge(CacheDeadLockDetectionDetail.class, null,
+                setup -> setup.persist(new CacheDeadLockDetectionMaster(id, "before")),
+                em -> {
+                    assertEquals(1, em.createQuery("UPDATE CacheDeadLockDetectionMaster m SET m.name = 'after' WHERE m.id = :id")
+                            .setParameter("id", id).executeUpdate());
+                    em.persist(new CacheDeadLockDetectionDetail(4002L, "new"));
+                },
+                reader -> assertEquals("A new EntityManager must read the value the bulk update committed", "after",
+                        reader.find(CacheDeadLockDetectionMaster.class, id).getName()));
+        assertRecovered(log);
+    }
+
+    /**
+     * The bulk update of a protected entity must be invalidated in the server session as well.
+     */
+    public void testRecoveryInvalidatesProtectedObjectsChangedByBulkUpdate() {
+        final long id = 5001L;
+        LogWrapper log = commitWithFailedMerge(CacheDeadLockDetectionDetail.class, null,
+                setup -> setup.persist(new CacheDeadLockDetectionProtected(id, "before")),
+                em -> {
+                    assertEquals(1, em.createQuery("UPDATE CacheDeadLockDetectionProtected p SET p.name = 'after' WHERE p.id = :id")
+                            .setParameter("id", id).executeUpdate());
+                    em.persist(new CacheDeadLockDetectionDetail(5002L, "new"));
+                },
+                reader -> assertEquals("A new EntityManager must read the value the bulk update committed", "after",
+                        reader.find(CacheDeadLockDetectionProtected.class, id).getName()));
+        assertRecovered(log);
+    }
+
+    /**
+     * Merging a new object also adds an unchanged object it refers to, if that object is not cached. That object has no
+     * change set. When the merge fails while adding it, the recovery must not leave it in the cache as valid.
+     */
+    public void testRecoveryInvalidatesReferencedObjectAddedByMerge() {
+        final long id = 6001L;
+        LogWrapper log = commitWithFailedMerge(CacheDeadLockDetectionMaster.class, null,
+                setup -> setup.persist(new CacheDeadLockDetectionMaster(id, "master")),
+                em -> {
+                    CacheDeadLockDetectionDetail detail = new CacheDeadLockDetectionDetail(6002L, "new");
+                    em.persist(detail);
+                    em.flush();
+                    em.unwrap(JpaEntityManager.class).getServerSession().getIdentityMapAccessor()
+                            .removeFromIdentityMap(id, CacheDeadLockDetectionMaster.class);
+                    // Read after the flush, so the object is built in the unit of work only and the merge must add it.
+                    detail.setMaster(em.find(CacheDeadLockDetectionMaster.class, id));
+                },
+                reader -> {
+                    AbstractSession session = reader.unwrap(JpaEntityManager.class).getServerSession();
+                    CacheKey key = session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(id,
+                            CacheDeadLockDetectionMaster.class, session.getDescriptor(CacheDeadLockDetectionMaster.class));
+                    assertTrue("An object the failed merge added must not stay valid in the cache",
+                            key == null || key.getObject() == null || key.getInvalidationState() == CacheKey.CACHE_KEY_INVALID);
+                });
+        assertRecovered(log);
+    }
+
+    /**
+     * When the recovery itself fails, the cache may still be wrong, so this is logged as SEVERE. The commit still
+     * returns normally, because the transaction is in the database, and the changed objects are still invalidated.
+     */
+    public void testFailedRecoveryIsSevere() {
+        final long id = 7001L;
+        LogWrapper log = commitWithFailedMerge(CacheDeadLockDetectionMaster.class,
+                // The merge holds this key; releasing it here makes the recovery fail when it releases the key again.
+                session -> session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(id,
+                        CacheDeadLockDetectionMaster.class, session.getDescriptor(CacheDeadLockDetectionMaster.class)).release(),
+                setup -> setup.persist(new CacheDeadLockDetectionMaster(id, "before")),
+                em -> em.find(CacheDeadLockDetectionMaster.class, id).setName("after"),
+                reader -> assertEquals("after", reader.find(CacheDeadLockDetectionMaster.class, id).getName()));
+        assertEquals(0, log.getMessageCount("[EL Warning]"));
+        assertTrue("A failed recovery must be logged as SEVERE", log.getMessageCount("[EL Severe]") >= 1);
+        assertEquals(1, log.getMessageCount("the shared cache could not be fully repaired"));
+    }
+
+    private static void assertRecovered(LogWrapper log) {
+        assertEquals(1, log.getMessageCount("merging its changes into the shared cache failed"));
+        assertTrue("A recovered merge failure must be logged as WARNING", log.getMessageCount("[EL Warning]") >= 1);
+        assertEquals("A recovered merge failure must not be logged as SEVERE", 0, log.getMessageCount("[EL Severe]"));
+    }
+
+    /**
+     * Commit {@code work} and make the merge into the shared cache fail with a ConcurrencyException at the first
+     * merged object of type {@code failOn}, after calling {@code beforeFailure} (if not null) with the server session.
+     * Then run {@code check} in a new EntityManager.
+     *
+     * @return the log of the server session
+     */
+    private static LogWrapper commitWithFailedMerge(Class<?> failOn, Consumer<AbstractSession> beforeFailure,
+                                                    Consumer<EntityManager> setup, Consumer<EntityManager> work,
+                                                    Consumer<EntityManager> check) {
+        LogWrapper log = new LogWrapper();
+        try (EntityManagerFactory emf = Persistence.createEntityManagerFactory("cachedeadlockdetection-recovery-pu", JUnitTestCaseHelper.getDatabaseProperties())) {
+            AbstractSession serverSession = emf.unwrap(JpaEntityManagerFactory.class).getServerSession();
+            emf.runInTransaction(setup);
+            serverSession.setSessionLog(log);
+            AtomicInteger failures = new AtomicInteger();
+            try (EntityManager em = emf.createEntityManager()) {
+                em.getTransaction().begin();
+                try {
+                    work.accept(em);
+                    em.flush();
+                    serverSession.getDescriptor(failOn).getEventManager().addListener(new DescriptorEventAdapter() {
+                        @Override
+                        public void postMerge(DescriptorEvent event) {
+                            if (failures.getAndIncrement() == 0) {
+                                if (beforeFailure != null) {
+                                    beforeFailure.accept(serverSession);
+                                }
+                                throw ConcurrencyException.waitWasInterrupted("forced by the test");
+                            }
+                        }
+                    });
+                    em.getTransaction().commit();
+                } finally {
+                    if (em.getTransaction().isActive()) {
+                        em.getTransaction().rollback();
+                    }
+                }
+            }
+            assertTrue("The merge into the shared cache did not fail", failures.get() >= 1);
+            try (EntityManager reader = emf.createEntityManager()) {
+                check.accept(reader);
+            }
+        }
+        return log;
     }
 
     private static void initData(EntityManager em) {

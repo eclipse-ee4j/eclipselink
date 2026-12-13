@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/13/2026-6.0 Doug Clarke
+//       - Table for the post-commit cache recovery tests (follow-up to issue 2861), developed with assistance
+//         from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.models.jpa.deadlock.diagnostic;
 
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
@@ -25,6 +28,7 @@ public class DeadLockDiagnosticTableCreator extends org.eclipse.persistence.tool
 
         addTableDefinition(buildCACHEDEADLOCK_MASTERTable());
         addTableDefinition(buildCACHEDEADLOCK_DETAILTable());
+        addTableDefinition(buildCACHEDEADLOCK_PROTECTEDTable());
     }
 
     public TableDefinition buildCACHEDEADLOCK_MASTERTable() {
@@ -97,6 +101,31 @@ public class DeadLockDiagnosticTableCreator extends org.eclipse.persistence.tool
         foreignKeyM_CACHEDEADLOCK_MASTER.addSourceField("CACHEDEADLOCK_MASTER_FK");
         foreignKeyM_CACHEDEADLOCK_MASTER.addTargetField("ID");
         table.addForeignKeyConstraint(foreignKeyM_CACHEDEADLOCK_MASTER);
+
+        return table;
+    }
+
+    public TableDefinition buildCACHEDEADLOCK_PROTECTEDTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("CACHEDEADLOCK_PROTECTED");
+
+        FieldDefinition fieldID = new FieldDefinition();
+        fieldID.setName("ID");
+        fieldID.setTypeName("NUMBER");
+        fieldID.setIsPrimaryKey(true);
+        fieldID.setShouldAllowNull(false);
+        table.addField(fieldID);
+
+        FieldDefinition fieldNAME = new FieldDefinition();
+        fieldNAME.setName("NAME");
+        fieldNAME.setTypeName("VARCHAR");
+        fieldNAME.setSize(400);
+        table.addField(fieldNAME);
+
+        FieldDefinition fieldMASTER = new FieldDefinition();
+        fieldMASTER.setName("CACHEDEADLOCK_MASTER_FK");
+        fieldMASTER.setTypeName("NUMBER");
+        table.addField(fieldMASTER);
 
         return table;
     }
