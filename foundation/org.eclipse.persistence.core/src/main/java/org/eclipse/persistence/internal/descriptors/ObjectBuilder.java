@@ -27,6 +27,9 @@
 //       - 499335: Multiple embeddable fields can't reference same object
 //     02/20/2018-2.7 Will Dazey
 //       - 529602: Added support for CLOBs in DELETE statements for Oracle
+//     12/13/2026-6.0 Doug Clarke
+//       - Keep a strong reference to an object built into a weak or soft cache, developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -119,6 +122,7 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.lang.ref.Reference;
 import java.lang.reflect.RecordComponent;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -1206,10 +1210,12 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         }
                     }
                     // PERF: This optimizes the normal case to avoid duplicate cache access.
+                    // With a weak or soft cache the key alone does not keep the object from being garbage collected.
+                    Object[] cachedObject = new Object[1];
                     CacheKey parentCacheKey = deferRefresh
-                            ? buildRefreshSource(query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager)
-                            : (CacheKey)buildObject(true, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
-                    original = parentCacheKey.getObject();
+                            ? buildRefreshSource(query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject)
+                            : (CacheKey)buildObject(true, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject);
+                    original = cachedObject[0];
                     if (query.shouldCacheQueryResults()) {
                         query.cacheResult(original);
                     }
@@ -1263,9 +1269,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * sources until the shared-cache construction completes.
      */
     protected CacheKey buildRefreshSource(ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session,
-            Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager) {
+            Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager,
+            Object[] cachedObject) {
         try (ObjectBuildingQuery.RefreshSourceScope scope = query.beginRefreshSource()) {
-            return (CacheKey)buildObject(true, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
+            return (CacheKey)buildObject(true, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject);
         }
     }
 
@@ -1274,6 +1281,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * from the values stored in the database row.
      */
     protected Object buildObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager) throws DatabaseException, QueryException {
+        return buildObject(returnCacheKey, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, new Object[1]);
+    }
+
+    /**
+     * Build or find the object like the method above, and also return the object held by the returned cache key in
+     * {@code cachedObject[0]}. A caller that needs the object must take it from there and not from the cache key: with
+     * a weak or soft cache nothing else refers to the object, so it may be garbage collected as soon as this method
+     * returns, and {@code CacheKey.getObject()} is then {@code null}.
+     */
+    protected Object buildObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager, Object[] cachedObject) throws DatabaseException, QueryException {
         Map<Object, CacheKey> materializedObjects = null;
         Object context = query.getProperty(EntityAgentProperties.READ_CONTEXT);
         if (!query.shouldMaintainCache() && primaryKey != null
@@ -1284,12 +1301,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             materializedObjects = materialization.computeIfAbsent(concreteDescriptor, ignored -> new HashMap<>());
             CacheKey existing = materializedObjects.get(primaryKey);
             if (existing != null) {
-                return returnCacheKey ? existing : existing.getObject();
+                cachedObject[0] = existing.getObject();
+                return returnCacheKey ? existing : cachedObject[0];
             }
         }
         boolean isProtected = concreteDescriptor.getCachePolicy().isProtectedIsolation();
         if (isProtected && session.isIsolatedClientSession() && materializedObjects == null){
-            return buildProtectedObject(returnCacheKey, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
+            return buildProtectedObject(returnCacheKey, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject);
         }
         Object domainObject = null;
 
@@ -1316,6 +1334,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 }
                 if (cacheKey != null){
                     domainObject = cacheKey.getObject();
+                    cachedObject[0] = domainObject;
                 }
                 domainWasMissing = domainObject == null;
             }
@@ -1352,11 +1371,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (shouldMaintainCache && !shouldStoreBypassCache) {
                     if (domainWasMissing) {  // may have build a new domain even though there is one in the cache
                         cacheKey.setObject(domainObject);
+                        cachedObject[0] = domainObject;
                     }
                     copyQueryInfoToCacheKey(cacheKey, query, databaseRow, session, concreteDescriptor);
                 } else if (cacheKey == null || (domainWasMissing && shouldRetrieveBypassCache)) {
                     cacheKey = new CacheKey(primaryKey);
                     cacheKey.setObject(domainObject);
+                    cachedObject[0] = domainObject;
                 }
                 if (materializedObjects != null) {
                     // Resolve eager cycles before traversing attributes, without
@@ -1487,13 +1508,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * Return an instance of the receivers javaClass. Set the attributes of an instance
      * from the values stored in the database row.
      */
-    protected Object buildProtectedObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager) throws DatabaseException, QueryException {
+    protected Object buildProtectedObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager, Object[] resultObject) throws DatabaseException, QueryException {
         Object cachedObject = null;
         Object protectedObject = null;
 
         // Cache key is used for object locking.
         CacheKey cacheKey = null;
         CacheKey sharedCacheKey = null;
+
+        // Keeps the shared object from being garbage collected while its cache key is used.
+        Object[] sharedObject = new Object[1];
 
         // Keep track if we actually built/refresh the object.
         boolean cacheHit = true;
@@ -1502,6 +1526,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (query.shouldMaintainCache() &&  (!query.shouldRetrieveBypassCache() || !query.shouldStoreBypassCache())) {
                 cacheKey = session.retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
                 protectedObject = cacheKey.getObject();
+                resultObject[0] = protectedObject;
             }
             FetchGroup fetchGroup = query.getExecutionFetchGroup(concreteDescriptor);
             FetchGroupManager fetchGroupManager = concreteDescriptor.getFetchGroupManager();
@@ -1521,11 +1546,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()){
                     if (domainWasMissing) {  // may have build a new domain even though there is one in the cache
                         cacheKey.setObject(protectedObject);
+                        resultObject[0] = protectedObject;
                     }
                     copyQueryInfoToCacheKey(cacheKey, query, databaseRow, session, concreteDescriptor);
                 }else if (cacheKey == null || (domainWasMissing && query.shouldRetrieveBypassCache())){
                     cacheKey = new CacheKey(primaryKey);
                     cacheKey.setObject(protectedObject);
+                    resultObject[0] = protectedObject;
                 }
 
 
@@ -1537,9 +1564,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    if (sharedCacheKey.getObject() == null){
-                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
-                        cachedObject = sharedCacheKey.getObject();
+                    cachedObject = sharedCacheKey.getObject();
+                    if (cachedObject == null){
+                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        cachedObject = sharedObject[0];
                     }
                 }
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
@@ -1566,8 +1594,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
                 cachedObject = sharedCacheKey.getObject();
                 if (cachedObject == null){
-                    sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
-                    cachedObject = sharedCacheKey.getObject();
+                    sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                    cachedObject = sharedObject[0];
                 }
 
                 //check if the cached object has been invalidated
@@ -1601,6 +1629,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 }
             }
         } finally {
+            Reference.reachabilityFence(cachedObject);
             if (query.shouldMaintainCache()){
                 if (cacheKey != null) {
                     // bug 2681401:
@@ -2534,6 +2563,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         // Acquire or create the cache key as is need once the object is build anyway.
         CacheKey unitOfWorkCacheKey = unitOfWork.getIdentityMapAccessorInstance().getIdentityMapManager().acquireLock(primaryKey, descriptor.getJavaClass(), false, descriptor, true);
         Object workingClone = unitOfWorkCacheKey.getObject();
+        // Keeps the shared object from being garbage collected while its cache key is used.
+        Object[] cachedObject = new Object[1];
         FetchGroup fetchGroup = query.getExecutionFetchGroup(descriptor);
         FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
         try {
@@ -2644,8 +2675,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 AbstractSession cacheSession = unitOfWork.getParentIdentityMapSession(descriptor, false, true);
                 originalCacheKey = query.shouldRefreshIdentityMapResult() && query.isRegisteringResults()
                         && !unitOfWork.isClassReadOnly(descriptor.getJavaClass(), descriptor)
-                        ? buildRefreshSource(query, databaseRow, cacheSession, primaryKey, preFetchedCacheKey, descriptor, joinManager)
-                        : (CacheKey)buildObject(true, query, databaseRow, cacheSession, primaryKey, preFetchedCacheKey, descriptor, joinManager);
+                        ? buildRefreshSource(query, databaseRow, cacheSession, primaryKey, preFetchedCacheKey, descriptor, joinManager, cachedObject)
+                        : (CacheKey)buildObject(true, query, databaseRow, cacheSession, primaryKey, preFetchedCacheKey, descriptor, joinManager, cachedObject);
             }
             //If we are unable to access the shared cache because of any of the above settings at this point
             // the cachekey will be null so the attribute building will not be able to access the shared cache.
@@ -2681,6 +2712,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 ((PersistenceEntity)workingClone)._persistence_setId(primaryKey);
             }
         } finally {
+            Reference.reachabilityFence(cachedObject);
             unitOfWorkCacheKey.release();
         }
         instantiateEagerMappings(workingClone, unitOfWork);
