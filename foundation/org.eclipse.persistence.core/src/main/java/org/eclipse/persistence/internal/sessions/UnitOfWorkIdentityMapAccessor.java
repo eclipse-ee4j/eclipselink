@@ -19,6 +19,10 @@
 //       - Check cache invalidation again after waiting for another writer (follow-up to issue 2861, reported in
 //         review by Robert Patrick), developed with assistance from Claude Code (Anthropic), per the Eclipse
 //         Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - Do not wait for another writer while holding the read locks of a graph being cloned (follow-up to
+//         issue 2861), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
+//         generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -188,6 +192,14 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
                 // The writer may publish the object before it is complete, so wait for the
                 // release, not for the object. The wait is capped like CacheKey.waitForObject().
                 objectFromCache = cacheKey.getObject();
+                if ((objectFromCache == null) && (objectToClone != null) && (unitOfWork.objectsLockedForClone != null)
+                        && cacheKey.isAcquiredForWritingAndOwnedByDifferentThread()) {
+                    // A nested clone: this thread holds the read locks of the graph it is cloning. The entry was
+                    // removed from the cache and another thread is rebuilding it. That thread may need one of those
+                    // read-locked keys, so waiting for it could deadlock. Return no cached object, as for an entry
+                    // that is not in the cache at all: the caller then clones the instance the graph references.
+                    return null;
+                }
                 if (objectFromCache == null) {
                     try {
                         cacheKey.waitWhileAcquiredByAnotherWriter();
