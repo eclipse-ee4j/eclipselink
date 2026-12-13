@@ -192,12 +192,13 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
                 // The writer may publish the object before it is complete, so wait for the
                 // release, not for the object. The wait is capped like CacheKey.waitForObject().
                 objectFromCache = cacheKey.getObject();
-                if ((objectFromCache == null) && (objectToClone != null) && (unitOfWork.objectsLockedForClone != null)
+                if ((objectToClone != null) && (unitOfWork.objectsLockedForClone != null)
                         && cacheKey.isAcquiredForWritingAndOwnedByDifferentThread()) {
                     // A nested clone: this thread holds the read locks of the graph it is cloning. The entry was
                     // removed from the cache and another thread is rebuilding it. That thread may need one of those
-                    // read-locked keys, so waiting for it could deadlock. Return no cached object, as for an entry
-                    // that is not in the cache at all: the caller then clones the instance the graph references.
+                    // read-locked keys, so waiting for it could deadlock. Its object, if it is already there, may be
+                    // incomplete. Return no cached object, as for an entry that is not in the cache at all: the caller
+                    // then clones the instance the graph references.
                     return null;
                 }
                 if (objectFromCache == null) {

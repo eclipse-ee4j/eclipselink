@@ -27,8 +27,9 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,10 +69,12 @@ public class NestedCloneReadTest {
     /**
      * The reader holds the parent's read lock and reaches the child, whose new key the builder owns with no
      * object in it. The builder then needs the parent's key, so it waits for the reader. The reader must not
-     * wait for the builder: it has the child instance the parent references, and clones that.
+     * wait for the builder: it has the child instance the parent references, and clones that. The same applies if the
+     * builder has already put the new child in the cache, because that child is not complete yet.
      */
-    @Test
-    public void nestedCloneDoesNotWaitForAThreadThatNeedsTheGraph() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void nestedCloneDoesNotUseAnObjectAnotherThreadIsBuilding(boolean published) throws Exception {
         HookCopyPolicy hook = new HookCopyPolicy();
         DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
         session.dontLogMessages();
@@ -117,13 +120,16 @@ public class NestedCloneReadTest {
                 try {
                     builder.submit(() -> {
                         childKey[0] = session.getIdentityMapAccessorInstance().acquireDeferredLock(2, Child.class, childDescriptor, false);
+                        if (published) {
+                            childKey[0].setObject(new Child()); // Its attributes are set below.
+                        }
                     }).get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
                 } catch (Exception e) {
                     throw new AssertionError(e);
                 }
                 rebuild[0] = builder.submit(() -> {
                     parentKey.acquireDeferredLock(); // Waits until the reader releases the parent.
-                    Child rebuilt = new Child();
+                    Child rebuilt = published ? (Child) childKey[0].getObject() : new Child();
                     rebuilt.id = 2;
                     rebuilt.name = "rebuilt";
                     childKey[0].setObject(rebuilt);
