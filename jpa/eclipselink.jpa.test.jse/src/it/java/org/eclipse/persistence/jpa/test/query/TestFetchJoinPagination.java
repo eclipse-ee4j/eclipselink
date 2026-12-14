@@ -13,6 +13,8 @@
 // Contributors:
 //     12/12/2026: Doug Clarke
 //       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.jpa.test.query;
 
 import static org.junit.Assert.assertEquals;
@@ -20,7 +22,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import jakarta.persistence.EntityAgent;
@@ -122,6 +126,96 @@ public class TestFetchJoinPagination {
     public void testHierarchyNestedFetchJoin() {
         assumeHierarchicalQuery();
         assertEquals(List.of(10L, 7L, 1L), readNestedPage(query -> setHierarchy(query, true)));
+    }
+
+    /** A fetch join returns loaded collections, also when they are read apart from the page. */
+    @Test
+    public void testHierarchyCollectionsAreLoaded() {
+        assumeHierarchicalQuery();
+        List<HierarchyNode> nodes;
+        try (EntityManager em = emf.createEntityManager()) {
+            nodes = em.createQuery("SELECT n FROM HierarchyNode n JOIN FETCH n.items START WITH n.id = 10 "
+                    + "CONNECT BY n.children ORDER SIBLINGS BY n.name", HierarchyNode.class).setMaxResults(3).getResultList();
+            for (HierarchyNode node : nodes) {
+                assertTrue(emf.getPersistenceUnitUtil().isLoaded(node, "items"));
+            }
+        }
+        assertNodes(List.of(10L, 7L, 1L), nodes);
+    }
+
+    /** Without pagination one statement returns the hierarchy in its order, as a distinct would lose it. */
+    @Test
+    public void testHierarchyOrderSiblingsBy() {
+        assumeHierarchicalQuery();
+        assertEquals(List.of(10L, 7L, 1L, 5L), readPage(0, 0, query -> setHierarchy(query, true)));
+    }
+
+    @Test
+    public void testHierarchyPages() {
+        assumeHierarchicalQuery();
+        List<Long> ids = new ArrayList<>();
+        for (int first = 0; first < 4; first++) {
+            ids.addAll(readPage(1, first, query -> setHierarchy(query, true)));
+        }
+        assertEquals(List.of(10L, 7L, 1L, 5L), ids);
+    }
+
+    /** A cursor without pagination returns each node once, in the order of the hierarchy. */
+    @Test
+    public void testHierarchyCursorOrder() {
+        assumeHierarchicalQuery();
+        for (boolean isStream : new boolean[] { true, false }) {
+            emf.getCache().evictAll();
+            ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+            query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("items"));
+            setHierarchy(query, true);
+            if (isStream) {
+                query.useCursoredStream(1, 1);
+            } else {
+                query.useScrollableCursor();
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                Cursor cursor = (Cursor)em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+                List<HierarchyNode> nodes = new ArrayList<>();
+                while (cursor.hasMoreElements()) {
+                    nodes.add((HierarchyNode)cursor.nextElement());
+                }
+                cursor.close();
+                assertNodes(List.of(10L, 7L, 1L, 5L), nodes);
+            }
+        }
+    }
+
+    @Test
+    public void testHierarchyInnerJoinAndMapResult() {
+        assumeHierarchicalQuery();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOf("items"));
+        setHierarchy(query, true);
+        query.useMapClass(LinkedHashMap.class, "getId");
+        query.setMaxRows(3);
+        try (EntityManager em = emf.createEntityManager()) {
+            Map<?, ?> nodes = (Map<?, ?>)em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+            assertEquals(List.of(10L, 7L, 1L), new ArrayList<>(nodes.keySet()));
+            assertNodes(List.of(10L, 7L, 1L), nodes.values().stream().map(HierarchyNode.class::cast).toList());
+        }
+    }
+
+    /** A collection joined below another one is read with it. */
+    @Test
+    public void testHierarchyFetchJoinBelowCollection() {
+        assumeHierarchicalQuery();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("children"));
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("children").anyOfAllowingNone("items"));
+        setHierarchy(query, true);
+        query.setMaxRows(2);
+        try (EntityManager em = emf.createEntityManager()) {
+            List<HierarchyNode> nodes = execute(em, query);
+            assertNodes(List.of(10L, 7L), nodes);
+            assertEquals(List.of(5L, 7L), assertComplete(nodes.get(0).getChildren()).stream().sorted().toList());
+            assertEquals(List.of(1L), assertComplete(nodes.get(1).getChildren()));
+        }
     }
 
     @Test

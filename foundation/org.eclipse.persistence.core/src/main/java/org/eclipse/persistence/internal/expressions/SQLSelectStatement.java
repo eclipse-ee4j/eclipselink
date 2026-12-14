@@ -26,6 +26,8 @@
 //       - 3060: a platform can leave out the locking clauses printed by the statement itself (MySQL, for queries
 //         with set operations, which normalization records on every enclosing statement), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
 //         generative AI policy.
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -141,6 +143,8 @@ public class SQLSelectStatement extends SQLStatement {
     /** Used for Oracle Hierarchical Queries */
     protected Expression startWithExpression;
     protected Expression connectByExpression;
+    /** A condition on each object of the hierarchy. An object which does not meet it is left out with those below it. */
+    private Expression hierarchicalCriteria;
     protected List<Expression> orderSiblingsByExpressions;
     protected ReadAllQuery.Direction direction;
 
@@ -673,6 +677,13 @@ public class SQLSelectStatement extends SQLStatement {
         if (startWith != null) {
             printer.getWriter().write(" START WITH ");
             startWith.printSQL(printer);
+            if (this.hierarchicalCriteria != null) {
+                printer.getWriter().write(" AND ");
+                this.hierarchicalCriteria.printSQL(printer);
+            }
+        } else if (this.hierarchicalCriteria != null) {
+            printer.getWriter().write(" START WITH ");
+            this.hierarchicalCriteria.printSQL(printer);
         }
 
         if (connectBy != null) {
@@ -751,6 +762,10 @@ public class SQLSelectStatement extends SQLStatement {
                 if (foreignKeys.size() > 1) {
                     printer.getWriter().write("))");
                 }
+            }
+            if (this.hierarchicalCriteria != null) {
+                printer.getWriter().write(" AND ");
+                this.hierarchicalCriteria.printSQL(printer);
             }
         }
 
@@ -1556,6 +1571,10 @@ public class SQLSelectStatement extends SQLStatement {
             connectByExpression = getConnectByExpression().rebuildOn(builder);
         }
 
+        if (this.hierarchicalCriteria != null) {
+            allExpressions.add(this.hierarchicalCriteria);
+        }
+
         if (hasOrderSiblingsByExpressions()) {
             rebuildAndAddExpressions(getOrderSiblingsByExpressions(), allExpressions, builder, clonedExpressions);
         }
@@ -2138,6 +2157,14 @@ public class SQLSelectStatement extends SQLStatement {
         this.connectByExpression = connectBy;
         this.orderSiblingsByExpressions = orderSiblingsExpressions;
         this.direction = direction;
+    }
+
+    /**
+     * INTERNAL:
+     * Add a condition to both START WITH and CONNECT BY.
+     */
+    public void addHierarchicalCriteria(Expression criteria) {
+        this.hierarchicalCriteria = criteria;
     }
 
     public void setIsAggregateSelect(boolean isAggregateSelect) {

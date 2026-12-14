@@ -71,6 +71,10 @@ public class HierarchyNode {
         return top;
     }
 
+    public List<HierarchyNode> getChildren() {
+        return children;
+    }
+
     public List<HierarchyItem> getItems() {
         return items;
     }

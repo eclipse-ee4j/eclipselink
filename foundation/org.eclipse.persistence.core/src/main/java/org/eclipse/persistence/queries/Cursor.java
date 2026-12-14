@@ -12,6 +12,8 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -343,10 +345,15 @@ public abstract class Cursor implements Enumeration, Iterator, java.io.Serializa
                 if (object == null) {
                     return InvalidObject.instance;
                 }
+                objectQuery.loadSeparatedJoins(object, this.session);
                 return object;
             }
         }
-        return query.buildObject(row);
+        Object object = query.buildObject(row);
+        if (query.isObjectLevelReadQuery()) {
+            ((ObjectLevelReadQuery)query).loadSeparatedJoins(object, this.session);
+        }
+        return object;
     }
 
     /**

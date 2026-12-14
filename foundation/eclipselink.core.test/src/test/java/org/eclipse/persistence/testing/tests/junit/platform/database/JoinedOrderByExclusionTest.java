@@ -13,6 +13,8 @@
 // Contributors:
 //     12/12/2026: Doug Clarke
 //       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.io.ByteArrayInputStream;
@@ -248,24 +250,30 @@ public class JoinedOrderByExclusionTest {
                 setHierarchy(query, null);
                 query.addOrdering(query.getExpressionBuilder().get("id").descending());
             }));
-            Assert.assertTrue(ordered, ordered.contains("DISTINCT"));
-            Assert.assertTrue(ordered, ordered.contains(".ID DESC"));
+            Assert.assertFalse("The join is left out, so it needs no distinct: " + ordered, ordered.contains("DISTINCT"));
+            Assert.assertTrue(ordered, ordered.contains("ID DESC"));
         }
     }
 
+    /** A join which the query also uses in its condition stays in the statement. */
     @Test
     public void testPaginatedCursorKeepsDistinctOfHierarchicalQuery() {
         for (Consumer<ReadAllQuery> pagination : paginations()) {
             for (Consumer<ReadAllQuery> cursor : List.<Consumer<ReadAllQuery>>of(
                     ReadAllQuery::useCursoredStream, ReadAllQuery::useScrollableCursor)) {
-                String sql = buildSql(pagination.andThen(cursor).andThen(query -> setHierarchy(query, null)));
+                ReadAllQuery query = new ReadAllQuery(Node.class);
+                addJoinUsedByCondition(query);
+                setHierarchy(query, null);
+                pagination.andThen(cursor).accept(query);
+                String sql = prepare(query);
+                Assert.assertTrue(sql, sql.contains("HIERARCHY_ITEM"));
                 Assert.assertTrue(sql, sql.contains("DISTINCT"));
                 Assert.assertFalse(sql, sql.contains(ORDER_BY));
             }
         }
     }
 
-    /** The joined rows are used only if the ordering keeps the rows of one object together. */
+    /** The joined rows of a join which stays in the statement are used only if the ordering keeps those of one object together. */
     @Test
     public void testPaginatedHierarchyUsesJoinedRowsOrderedByPrimaryKey() {
         assertJoinedRowsUsed(true, node -> List.of(node.get("id")));
@@ -335,11 +343,17 @@ public class JoinedOrderByExclusionTest {
         session.initializeDescriptors();
     }
 
+    private static void addJoinUsedByCondition(ReadAllQuery query) {
+        Expression items = query.getExpressionBuilder().anyOfAllowingNone("items");
+        query.addJoinedAttribute(items);
+        query.setSelectionCriteria(items.get("id").notNull());
+    }
+
     private void assertJoinedRowsUsed(boolean expected, Function<ExpressionBuilder, List<Expression>> orderings) {
         ReadAllQuery query = new ReadAllQuery(Node.class);
         setHierarchy(query, null);
         orderings.apply(query.getExpressionBuilder()).forEach(query::addOrdering);
-        query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("items"));
+        addJoinUsedByCondition(query);
         query.setMaxRows(100);
         query.prepareCall(session, new DatabaseRecord());
         List<DatabaseRecord> rows = new ArrayList<>();
@@ -374,6 +388,61 @@ public class JoinedOrderByExclusionTest {
             Assert.assertTrue(sql, sql.contains("DISTINCT"));
             Assert.assertTrue(sql, sql.matches(".*ORDER BY t\\d\\.ID\\) a .*"));
         }
+    }
+
+    @Test
+    public void testPaginationLeavesJoinOutOfHierarchy() {
+        for (Consumer<ReadAllQuery> pagination : paginations()) {
+            String sql = buildSql(pagination.andThen(query -> setHierarchy(query, null)));
+            Assert.assertFalse(sql, sql.contains("HIERARCHY_ITEM"));
+        }
+        // Without pagination the join stays.
+        Assert.assertTrue(buildSql(query -> setHierarchy(query, null)).contains("HIERARCHY_ITEM"));
+    }
+
+    @Test
+    public void testPaginationLeavesMappedJoinOut() {
+        createSession(true);
+        for (Consumer<ReadAllQuery> pagination : paginations()) {
+            ReadAllQuery query = new ReadAllQuery(Node.class);
+            pagination.accept(query);
+            String sql = prepare(query);
+            Assert.assertFalse(sql, sql.contains("HIERARCHY_ITEM"));
+            Assert.assertTrue("The pages stay ordered: " + sql, sql.contains(ORDER_BY));
+        }
+        Assert.assertTrue(prepare(new ReadAllQuery(Node.class)).contains("HIERARCHY_ITEM"));
+    }
+
+    @Test
+    public void testPaginationKeepsJoinUsedByCondition() {
+        for (Consumer<ReadAllQuery> pagination : paginations()) {
+            ReadAllQuery query = new ReadAllQuery(Node.class);
+            Expression items = query.getExpressionBuilder().anyOf("items");
+            query.addJoinedAttribute(items);
+            query.setSelectionCriteria(items.get("title").equal("a"));
+            setHierarchy(query, null);
+            pagination.accept(query);
+            String sql = prepare(query);
+            Assert.assertFalse(sql, sql.contains("EXISTS"));
+            Assert.assertTrue(sql, sql.contains("HIERARCHY_ITEM"));
+        }
+    }
+
+    @Test
+    public void testInnerJoinLeftOutOfHierarchySelectsSameObjects() {
+        ReadAllQuery query = new ReadAllQuery(Node.class);
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOf("items"));
+        setHierarchy(query, null);
+        query.setMaxRows(2);
+        String sql = prepare(query);
+        Assert.assertTrue(sql, sql.matches(".* START WITH .* AND EXISTS \\(.* CONNECT BY .* AND EXISTS \\(.*"));
+        Assert.assertFalse("A condition in the where clause would keep the objects below: " + sql,
+                sql.matches(".* WHERE EXISTS .* START WITH .*"));
+    }
+
+    private String prepare(ReadAllQuery query) {
+        query.prepareCall(session, new DatabaseRecord());
+        return query.getSQLString();
     }
 
     private static List<Consumer<ReadAllQuery>> paginations() {

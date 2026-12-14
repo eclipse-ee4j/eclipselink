@@ -29,6 +29,8 @@
 //       - 458301 : Added check so that aggregate results won't attempt force version lock if locking type is set
 //     10/25/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -692,7 +694,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             joinedAttributeManager.copyExpressions(alreadyDone);
         }
         if (batchFetchPolicy != null && batchFetchPolicy.hasAttributes()) {
-            batchFetchPolicy.setAttributeExpressions(copyExpressions(batchFetchPolicy.getAttributeExpressions(), alreadyDone));
+            batchFetchPolicy.copyExpressions(alreadyDone);
         }
     }
 
@@ -1424,6 +1426,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     private void loadResultGroups(Object result, AbstractSession executionSession) {
         Object resultToLoad = result instanceof ComplexQueryResult complex ? complex.getResult() : result;
+        loadSeparatedJoins(resultToLoad, executionSession);
         if (getLoadGroup() != null) {
             executionSession.load(resultToLoad, getLoadGroup(), getDescriptor(), false);
         } else {
@@ -1434,6 +1437,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                     executionSession.load(resultToLoad, group, getDescriptor(), true);
                 }
             }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Load the collections of the fetch joins of the query which are left out of its statement.
+     *
+     * @param result the result of the query, or one object of a cursor
+     */
+    void loadSeparatedJoins(Object result, AbstractSession executionSession) {
+        if (result == null || result == InvalidObject.instance || result instanceof Cursor || !hasJoining()) {
+            return;
+        }
+        LoadGroup group = this.joinedAttributeManager.buildLoadGroupOfSeparatedJoins();
+        if (group != null) {
+            // The result may be a map.
+            Object objects = result instanceof Map<?, ?> map ? map.values() : result;
+            executionSession.load(objects, group, getDescriptor(), false);
         }
     }
 
@@ -2259,6 +2280,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     protected void prepare() throws QueryException {
         super.prepare();
         prepareQuery();
+        prepareSeparatedJoins();
         if (hasJoining()) {
             this.joinedAttributeManager.computeJoiningMappingQueries(session);
         }
@@ -3649,6 +3671,67 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
+     * Leave to-many fetch joins which the statement cannot contain out of it. The query is prepared again when its
+     * pagination changes, so the joins left out before are first returned to the statement.
+     */
+    private void prepareSeparatedJoins() {
+        removeSeparatedJoinsFromBatch();
+        if (hasJoining()) {
+            this.joinedAttributeManager.restoreSeparatedJoins();
+            separateToManyJoins();
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Leave the to-many fetch joins which the statement cannot contain out of it, see {@link ReadAllQuery}.
+     */
+    void separateToManyJoins() {
+        // Only a query for many objects is paginated or hierarchical.
+    }
+
+    /**
+     * Read the collections left out of the statement in batches, if the query has no other type of batch fetching. The
+     * keys of one batch are passed as a list, which not every database supports for a composite key. Otherwise each
+     * collection is read by its own query.
+     */
+    private void addSeparatedJoinsToBatch() {
+        if (!hasJoining() || !this.joinedAttributeManager.hasSeparatedJoins() || this.descriptor.getPrimaryKeyFields().size() != 1) {
+            return;
+        }
+        List<Expression> separated = new ArrayList<>();
+        for (Expression expression : this.joinedAttributeManager.getSeparatedJoins()) {
+            // The collection of a joined reference is not read in batches.
+            ObjectExpression first = ((ObjectExpression)expression).getFirstNonAggregateExpressionAfterExpressionBuilder(new ArrayList<>(2));
+            if (first instanceof QueryKeyExpression attribute && attribute.shouldQueryToManyRelationship()) {
+                separated.add(expression);
+            }
+        }
+        if (separated.isEmpty()) {
+            return;
+        }
+        BatchFetchType replacedType = null;
+        boolean isNewPolicy = this.batchFetchPolicy == null;
+        if (isNewPolicy) {
+            this.batchFetchPolicy = new BatchFetchPolicy(BatchFetchType.IN);
+        } else if (!this.batchFetchPolicy.hasAttributes()) {
+            replacedType = this.batchFetchPolicy.getType();
+            this.batchFetchPolicy.setType(BatchFetchType.IN);
+        } else if (!this.batchFetchPolicy.isIN()) {
+            return;
+        }
+        this.batchFetchPolicy.addSeparatedJoins(separated, replacedType, isNewPolicy);
+    }
+
+    private void removeSeparatedJoinsFromBatch() {
+        if (this.batchFetchPolicy != null && this.batchFetchPolicy.removeSeparatedJoins() && !this.batchFetchPolicy.hasAttributes()) {
+            // Without a policy the query uses the batch fetching declared by the mappings.
+            this.batchFetchPolicy = null;
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Used to optimize joining by pre-computing the nested join queries for the mappings.
      */
     public void computeBatchReadMappingQueries() {
@@ -3679,6 +3762,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                 this.batchFetchPolicy.setBatchedMappings(getDescriptor().getObjectBuilder().getBatchFetchedAttributes());
             }
         }
+        addSeparatedJoinsToBatch();
         if (hasBatchReadAttributes()) {
             List<Expression> batchReadAttributeExpressions = getBatchReadAttributeExpressions();
             this.batchFetchPolicy.setAttributes(new ArrayList(batchReadAttributeExpressions.size()));
