@@ -101,7 +101,7 @@ database supports:
 |Derby |`VARCHAR(32672)`, or `RTRIM(CHAR(...))` for a number |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
 |H2 |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
 |HSQLDB |`LONGVARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE`
-|MySQL, MariaDB |`CHAR`, or `CONCAT(...)` for a character value |`SIGNED` |`SIGNED` |`FLOAT` |`DOUBLE`
+|MySQL, MariaDB |`CONCAT(...)`, or `CHAR` for a binary value |`SIGNED` |`SIGNED` |`FLOAT` |`DOUBLE`
 |Oracle |`VARCHAR2(4000)`, or `VARCHAR2(32767)` when `MAX_STRING_SIZE = EXTENDED` |`INTEGER` |`NUMBER(19)` |`FLOAT` |`BINARY_DOUBLE`
 |PostgreSQL |`VARCHAR` |`INTEGER` |`BIGINT` |`FLOAT` |`DOUBLE PRECISION`
 |SQL Server |`NVARCHAR(MAX)` |`INTEGER` |`BIGINT` |`FLOAT` |`FLOAT`
@@ -110,6 +110,10 @@ database supports:
 Any other type, such as `NUMERIC(10,2)` or `VARCHAR(10)`, is not a
 portable type: it is passed to the database unchanged, so the query
 depends on that database supporting it.
+
+On MariaDB, `FLOAT` needs MariaDB 10.4.5 or later, the first version
+whose `CAST` accepts it. The portable types are tested with MariaDB
+10.11, 11.4 and 12.3.
 
 *Character values cast to STRING*
 
