@@ -23,6 +23,9 @@
 //       - Do not wait for another writer while holding the read locks of a graph being cloned (follow-up to
 //         issue 2861), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
 //         generative AI policy.
+//     12/14/2026-6.0 Doug Clarke
+//       - Keep getAndCloneCacheKeyFromParent() small enough for the JVM to inline (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -156,6 +159,9 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
     /**
      * INTERNAL:
      * This method will return the object from the parent and clone it.
+     * PERF: This method runs for every object in a cloned graph. Keep it below 325 bytes of bytecode (javap -c shows the
+     * size): HotSpot does not inline a hot method larger than that (FreqInlineSize), which made cloning cached graphs
+     * measurably slower. Put code for rare cases in a separate method.
      */
     protected Object getAndCloneCacheKeyFromParent(Object primaryKey, Object objectToClone, Class<?> theClass, boolean shouldReturnInvalidatedObjects, ClassDescriptor descriptor) {
         // Note: Objects returned from the parent's identity map should include invalidated
@@ -180,42 +186,12 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
             cacheKey = parentIdentityMapAccessor.getCacheKeyForObject(primaryKey, theClass, descriptor, false);
         }
 
-        Object objectFromCache = null;
+        Object objectFromCache;
         // this check could be simplified to one line but would create a window
         // in which GC could remove the object and we would end up with a null pointer
         // as well we must inspect the cacheKey without locking on it.
         if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
-            cacheKey.getInstanceLock().lock();
-            try {
-                // A key can be acquired before its object is built. Release the state lock
-                // while waiting for another writer to finish constructing the object.
-                // The writer may publish the object before it is complete, so wait for the
-                // release, not for the object. The wait is capped like CacheKey.waitForObject().
-                objectFromCache = cacheKey.getObject();
-                if ((objectToClone != null) && (unitOfWork.objectsLockedForClone != null)
-                        && cacheKey.isAcquiredForWritingAndOwnedByDifferentThread()) {
-                    // A nested clone: this thread holds the read locks of the graph it is cloning. The entry was
-                    // removed from the cache and another thread is rebuilding it. That thread may need one of those
-                    // read-locked keys, so waiting for it could deadlock. Its object, if it is already there, may be
-                    // incomplete. Return no cached object, as for an entry that is not in the cache at all: the caller
-                    // then clones the instance the graph references.
-                    return null;
-                }
-                if (objectFromCache == null) {
-                    try {
-                        cacheKey.waitWhileAcquiredByAnotherWriter();
-                        // The entry may have been invalidated while this thread waited.
-                        if (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey)) {
-                            objectFromCache = cacheKey.getObject();
-                        }
-                    } catch (InterruptedException ex) {
-                        // Return no object, but keep the interrupt visible to the caller.
-                        ConcurrencyManager.restoreConsumedInterrupt();
-                    }
-                }
-            } finally {
-                cacheKey.getInstanceLock().unlock();
-            }
+            objectFromCache = getCompleteObjectFromParent(cacheKey, objectToClone, shouldReturnInvalidatedObjects, descriptor, unitOfWork);
 
             // check for inheritance.
             objectFromCache = checkForInheritance(objectFromCache, theClass, descriptor);
@@ -240,6 +216,47 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
         }
 
         return unitOfWork.cloneAndRegisterObject(objectFromCache, cacheKey, descriptor);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the object held by a parent cache key once no other thread is building it, or null if there is none to use.
+     * PERF: Kept apart from getAndCloneCacheKeyFromParent() to keep that method small enough to inline.
+     */
+    private Object getCompleteObjectFromParent(CacheKey cacheKey, Object objectToClone, boolean shouldReturnInvalidatedObjects, ClassDescriptor descriptor, UnitOfWorkImpl unitOfWork) {
+        cacheKey.getInstanceLock().lock();
+        try {
+            // A key can be acquired before its object is built. Release the state lock
+            // while waiting for another writer to finish constructing the object.
+            // The writer may publish the object before it is complete, so wait for the
+            // release, not for the object. The wait is capped like CacheKey.waitForObject().
+            Object objectFromCache = cacheKey.getObject();
+            // PERF: Most keys are not acquired. Checking that first avoids taking the instance lock again.
+            if ((objectToClone != null) && (unitOfWork.objectsLockedForClone != null)
+                    && cacheKey.isAcquired() && cacheKey.isAcquiredForWritingAndOwnedByDifferentThread()) {
+                // A nested clone: this thread holds the read locks of the graph it is cloning. The entry was
+                // removed from the cache and another thread is rebuilding it. That thread may need one of those
+                // read-locked keys, so waiting for it could deadlock. Its object, if it is already there, may be
+                // incomplete. Return no cached object, as for an entry that is not in the cache at all: the caller
+                // then clones the instance the graph references.
+                return null;
+            }
+            if (objectFromCache == null) {
+                try {
+                    cacheKey.waitWhileAcquiredByAnotherWriter();
+                    // The entry may have been invalidated while this thread waited.
+                    if (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey)) {
+                        objectFromCache = cacheKey.getObject();
+                    }
+                } catch (InterruptedException ex) {
+                    // Return no object, but keep the interrupt visible to the caller.
+                    ConcurrencyManager.restoreConsumedInterrupt();
+                }
+            }
+            return objectFromCache;
+        } finally {
+            cacheKey.getInstanceLock().unlock();
+        }
     }
 
     /**
