@@ -57,7 +57,7 @@
         <jaxb.version>4.0.9</jaxb.version>
         <jaxwsrt.version>4.0.5</jaxwsrt.version>
         <ant.version>1.10.18</ant.version>
-        <apache.felix.framework.version>8.0.0</apache.felix.framework.version>
+        <apache.felix.framework.version>8.1.0</apache.felix.framework.version>
         <parsson.version>1.1.9</parsson.version>
         <org.glassfish.corba.version>6.0.0-M1</org.glassfish.corba.version>
         <jgroups.version>5.5.7.Final</jgroups.version> <!-- Java library for reliable group communication, mainly used to build clusters of JVMs. -->
