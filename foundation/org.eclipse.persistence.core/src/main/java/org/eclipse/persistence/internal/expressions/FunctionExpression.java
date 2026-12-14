@@ -74,8 +74,10 @@ public class FunctionExpression extends BaseExpression {
     protected Class<?> resultType;
     // The positions of the arguments this function wired itself to convert through an attribute of
     // the query; only these are unwired again when normalizing, a context the caller or the Criteria
-    // builder supplied is never touched.
-    private transient Set<Integer> conversionWired;
+    // builder supplied is never touched. Kept across serialization: a stored query re-normalized
+    // after deserialization must undo its own temporal wiring again, or the conversion reaches the
+    // value of the application by reference (review of PR #2850).
+    private Set<Integer> conversionWired;
 
     public FunctionExpression() {
         this.children = new ArrayList<>(2);
@@ -674,7 +676,14 @@ public class FunctionExpression extends BaseExpression {
             if (isResultArgument(index)) {
                 Expression child = this.children.get(index);
                 if (child.isValueExpression()) {
-                    if (canWireValue(child, conversionBase)) {
+                    if (isNullConstant(child)) {
+                        // A null constant as the base expression of the function keeps the master
+                        // forwarding: when the platform binds literals the printer resolves the
+                        // type of the bound null from the field of this attribute, printNull.
+                        if (index == 0) {
+                            wireConversionBase(index, child, conversionBase);
+                        }
+                    } else if (canWireValue(child, conversionBase)) {
                         wireConversionBase(index, child, conversionBase);
                     }
                 } else if (child.isFunctionExpression() && ((FunctionExpression) child).returnsArgument()) {
@@ -969,7 +978,33 @@ public class FunctionExpression extends BaseExpression {
             // A value of another type, e.g. an enum converted to its ordinal, is not a promotion issue.
             return true;
         }
-        return valueClass == attributeClass;
+        // The value reaches the mapping without losing its numeric content when its class is the
+        // attribute class or a subclass of it - an Integer into a Number attribute with a converter
+        // of its own (review of PR #2850); a wider or unrelated class, Double 1.5 into an Integer
+        // attribute, is where the mapping would truncate what the database promotes.
+        return boxedNumberClass(attributeClass).isAssignableFrom(valueClass);
+    }
+
+    private static Class<?> boxedNumberClass(Class<?> type) {
+        if (type == int.class) {
+            return Integer.class;
+        }
+        if (type == long.class) {
+            return Long.class;
+        }
+        if (type == double.class) {
+            return Double.class;
+        }
+        if (type == float.class) {
+            return Float.class;
+        }
+        if (type == short.class) {
+            return Short.class;
+        }
+        if (type == byte.class) {
+            return Byte.class;
+        }
+        return type;
     }
 
     private static Class<?> attributeClass(Expression conversionBase) {

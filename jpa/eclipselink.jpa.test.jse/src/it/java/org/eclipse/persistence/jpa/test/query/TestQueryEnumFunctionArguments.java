@@ -11,11 +11,17 @@
  */
 package org.eclipse.persistence.jpa.test.query;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 import jakarta.persistence.EntityManager;
@@ -30,6 +36,7 @@ import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.expressions.ArgumentListFunctionExpression;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
@@ -38,7 +45,7 @@ import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
-import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
 import org.eclipse.persistence.jpa.test.query.model.EnumFunctionEntity;
 import org.eclipse.persistence.jpa.test.query.model.EnumFunctionStatus;
 import org.eclipse.persistence.queries.ReportQuery;
@@ -57,10 +64,11 @@ import org.junit.runner.RunWith;
  * Rows before each test: 1 PENDING, 2 PENDING, 3 DONE; tests named Nested also add 4 with a null
  * status, so the database evaluates the fallback of COALESCE and of the nested CASE. Tests for a
  * reused expression use rows 1 and 2 with the plain and the converted String attribute, those for
- * a temporal value row 1 with the value of the temporal attribute.
+ * a temporal value row 1 with the value of the temporal attribute, the native number tests row 1
+ * with null number columns so the database evaluates the fallback that carries its own conversion.
  */
 @RunWith(EmfRunner.class)
-public class TestQueryEnumFunctionArguments {
+public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
 
     private static final String STATUS = EnumFunctionStatus.class.getName() + ".";
 
@@ -77,12 +85,19 @@ public class TestQueryEnumFunctionArguments {
     private static final long SECONDS_IN_2025 = 1_735_689_600_000L;
 
     @Emf(createTables = DDLGen.DROP_CREATE, classes = { EnumFunctionEntity.class,
-            EnumFunctionEntity.PrefixedStringConverter.class, EnumFunctionEntity.NormalizingDateConverter.class },
-            // A VARCHAR column of a SQL Server with a Latin1 collation cannot store the multibyte
-            // value of testUpdateSetSearchedCaseMultibyteLiterals: map String to NVARCHAR (review of PR #2850).
-            properties = @Property(name = "eclipselink.target-database-properties",
-                    value = "UseNationalCharacterVaryingTypeForString=true"))
+            EnumFunctionEntity.PrefixedStringConverter.class, EnumFunctionEntity.NormalizingDateConverter.class,
+            EnumFunctionEntity.AddHundredConverter.class })
     private EntityManagerFactory emf;
+
+    @Override
+    public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
+        // SQL Server needs NVARCHAR for this fixture's Unicode values under a Latin1 collation.
+        if (System.getProperty(PersistenceUnitProperties.JDBC_URL, "").startsWith("jdbc:sqlserver:")) {
+            return Map.of(PersistenceUnitProperties.TARGET_DATABASE_PROPERTIES,
+                    "UseNationalCharacterVaryingTypeForString=true");
+        }
+        return Map.of();
+    }
 
     @Test
     public void testUpdateSetSearchedCaseLiterals() {
@@ -432,6 +447,33 @@ public class TestQueryEnumFunctionArguments {
     }
 
     @Test
+    public void testCriteriaSharedCaseOnTheLeftComparedWithPlainAndConvertedAttribute() {
+        // The CASE is the left operand of both equalities and the predicates are swapped: as with
+        // the right operand, the conversion of each use must not change the other (review of
+        // PR #2850).
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> criteria = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = criteria.from(EnumFunctionEntity.class);
+            Expression<String> caseExpression = sharedValueCase(cb, root);
+            criteria.where(cb.or(cb.equal(caseExpression, root.get("val")),
+                    cb.equal(caseExpression, root.get("convertedVal"))));
+            return ids(em.createQuery(criteria).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+        List<Integer> swapped = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> criteria = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = criteria.from(EnumFunctionEntity.class);
+            Expression<String> caseExpression = sharedValueCase(cb, root);
+            criteria.where(cb.or(cb.equal(caseExpression, root.get("convertedVal")),
+                    cb.equal(caseExpression, root.get("val"))));
+            return ids(em.createQuery(criteria).getResultList());
+        });
+        Assert.assertEquals(ids, swapped);
+    }
+
+    @Test
     public void testSelectNullIfDateParameterKeepsTheApplicationValue() {
         Date atSeconds = new Date(SECONDS_IN_2025);
         Date withMillis = new Date(SECONDS_IN_2025 + 123);
@@ -464,7 +506,29 @@ public class TestQueryEnumFunctionArguments {
     }
 
     @Test
+    public void testSerializedNullIfDateQueryKeepsTheApplicationValue() {
+        // The same query executed directly and again after a Java serialization round trip: the
+        // record of the wiring normalizing undoes must survive serialization, or the deserialized
+        // query converts the value through the temporal mapping and the converter modifies the
+        // object of the application (review of PR #2850).
+        inTransactionWithDates(em -> {
+            AbstractSession session = (AbstractSession) em.unwrap(JpaEntityManager.class).getActiveSession();
+            Date fractional = new Date(SECONDS_IN_2025 + 123);
+            List<?> control = (List<?>) session.executeQuery(nullIfDateReportQuery(), List.of(fractional));
+            Assert.assertEquals(SECONDS_IN_2025 + 123, fractional.getTime());
+            ReportQuery stored = roundTrip(nullIfDateReportQuery());
+            Date supplied = new Date(SECONDS_IN_2025 + 123);
+            List<?> rows = (List<?>) session.executeQuery(stored, List.of(supplied));
+            Assert.assertEquals("the stored query modified its caller's Date",
+                    SECONDS_IN_2025 + 123, supplied.getTime());
+            Assert.assertEquals("the stored query selected different rows", control, rows);
+            return null;
+        });
+    }
+
+    @Test
     public void testNativeCoalesceKeepsAnExplicitConversion() {
+        populate();
         // The fallback of the COALESCE is wired by the caller to a conversion of its own, exactly
         // as ArgumentListFunctionExpression preserves an explicit context: the mapping inferred
         // from the other argument must not replace it (review of PR #2850).
@@ -492,6 +556,63 @@ public class TestQueryEnumFunctionArguments {
             }
         } finally {
             em.close();
+        }
+    }
+
+    @Test
+    public void testNativeCoalesceKeepsAnExplicitNumericConversion() {
+        populate();
+        // The fallback of the COALESCE is wired by the caller to a Number attribute with a
+        // converter of its own (7 stored as 107): the plain Integer mapping inferred from the
+        // first argument is of a different number class and must not replace it, the conversion
+        // is the one the caller asked for (review of PR #2850).
+        EntityManager em = emf.createEntityManager();
+        try {
+            ExpressionBuilder builder = new ExpressionBuilder(EnumFunctionEntity.class);
+            ArgumentListFunctionExpression coalesce = builder.get("optionalNum").coalesce(
+                    Collections.singletonList(builder.get("optionalNum")));
+            coalesce.addChild(builder.get("mappedNum").value(7));
+            ReportQuery query = new ReportQuery(EnumFunctionEntity.class, builder);
+            query.addItem("value", coalesce);
+            query.setSelectionCriteria(builder.get("id").equal(1));
+            query.setShouldReturnSingleValue(true);
+            query.setResultClass(Number.class);
+            for (boolean bind : Arrays.asList(false, true)) {
+                query.setShouldBindAllParameters(bind);
+                Object result = em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+                Assert.assertEquals("bind=" + bind, 107, ((Number) result).intValue());
+            }
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * SELECT e.id FROM EnumFunctionEntity e WHERE NULLIF(e.dateVal, :at) IS NULL as an internal
+     * query: ReportQuery so it can be serialized and executed again, the round trip of the review
+     * (issue #2982, review of PR #2850).
+     */
+    private static ReportQuery nullIfDateReportQuery() {
+        ExpressionBuilder builder = new ExpressionBuilder(EnumFunctionEntity.class);
+        ReportQuery query = new ReportQuery(EnumFunctionEntity.class, builder);
+        query.addAttribute("id");
+        query.addArgument("at", Date.class);
+        query.setShouldReturnWithoutReportQueryResult(true);
+        query.setSelectionCriteria(builder.get("dateVal").nullIf(builder.getParameter("at")).isNull());
+        return query;
+    }
+
+    private static ReportQuery roundTrip(ReportQuery query) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+                out.writeObject(query);
+            }
+            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+                return (ReportQuery) in.readObject();
+            }
+        } catch (IOException | ClassNotFoundException exception) {
+            throw new AssertionError("serialization round trip of the query failed", exception);
         }
     }
 

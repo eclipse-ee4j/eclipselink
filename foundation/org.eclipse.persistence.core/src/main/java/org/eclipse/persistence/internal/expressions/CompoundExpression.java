@@ -126,8 +126,18 @@ public abstract class CompoundExpression extends Expression {
      */
     @Override
     public Expression create(Expression base, Object singleArgument, ExpressionOperator operator) {
-        setFirstChild(base);
-        Expression argument = Expression.from(singleArgument, base);
+        Expression first = base;
+        // A CASE, COALESCE or NULLIF on the left of the comparison is converted through the attribute
+        // on its right, the local base set below. As the same Criteria expression can be reused in
+        // several comparisons, that conversion belongs to this use and is applied to a copy, exactly
+        // as Expression.from does for an operand on the right (review of PR #2850).
+        if (base instanceof FunctionExpression function && function.returnsArgument()
+                && singleArgument instanceof Expression argumentExpression
+                && FunctionExpression.conversionBase(argumentExpression) != null) {
+            first = FunctionExpression.copyForConversion(base);
+        }
+        setFirstChild(first);
+        Expression argument = Expression.from(singleArgument, first);
         setSecondChild(argument);
         setOperator(operator);
         return this;

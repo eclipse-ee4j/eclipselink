@@ -1102,23 +1102,21 @@ public class DB2Platform extends DatabasePlatform {
     /**
      * INTERNAL:
      * Length for the VARCHAR cast of a parameter result argument: the value is not bound when the
-     * SQL is prepared, so the mapped relational type decides - the length of the column, or the
-     * length the platform casts a String parameter to when the column declares none; -1 for a
-     * mapped type that is not character-based, where DB2 has no blank padding to correct.
+     * SQL is prepared, so the mapped relational type decides whether a cast is needed at all - only
+     * a character mapping has blank padding to correct - and the length is the one the platform
+     * casts a String parameter to, as its CASE_VALUE handling does. The length of the column must
+     * not be used: it would truncate a longer parameter before the comparison or the assignment
+     * sees it, where the database enforces the column length itself (review of PR #2850).
      */
     private static int varcharCastSizeForMapping(QueryKeyExpression queryKey, org.eclipse.persistence.internal.databaseaccess.DatabasePlatform platform) {
         DatabaseMapping mapping = queryKey.getMapping();
         if (mapping == null) {
             return -1;
         }
-        DatabaseField field = queryKey.getField();
-        if (!isCharacterMapping(mapping, field, platform)) {
+        if (!isCharacterMapping(mapping, queryKey.getField(), platform)) {
             return -1;
         }
         int size = platform.getCastSizeForVarcharParameter();
-        if (field != null && field.getLength() > 0 && field.getLength() < size) {
-            size = field.getLength();
-        }
         return size <= MAX_VARCHAR_CAST_SIZE ? Math.max(size, 1) : -1;
     }
 

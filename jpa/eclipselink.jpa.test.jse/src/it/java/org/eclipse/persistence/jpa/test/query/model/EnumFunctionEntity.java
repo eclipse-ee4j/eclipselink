@@ -57,6 +57,18 @@ public class EnumFunctionEntity {
     @Column(name = "DATE_VAL")
     private Date dateVal;
 
+    // A nullable plain Integer column: the first argument of a COALESCE whose fallback carries
+    // a conversion of its own (review of PR #2850).
+    @Column(name = "OPTIONAL_NUM")
+    private Integer optionalNum;
+
+    // A Number attribute with a converter of its own: a value wired to it by the caller keeps
+    // that conversion inside a function, the mapping inferred for another argument of the
+    // function must not replace it (review of PR #2850).
+    @Convert(converter = AddHundredConverter.class)
+    @Column(name = "MAPPED_NUM")
+    private Number mappedNum;
+
     public EnumFunctionEntity() {
     }
 
@@ -120,6 +132,22 @@ public class EnumFunctionEntity {
         this.dateVal = dateVal;
     }
 
+    public Integer getOptionalNum() {
+        return optionalNum;
+    }
+
+    public void setOptionalNum(Integer optionalNum) {
+        this.optionalNum = optionalNum;
+    }
+
+    public Number getMappedNum() {
+        return mappedNum;
+    }
+
+    public void setMappedNum(Number mappedNum) {
+        this.mappedNum = mappedNum;
+    }
+
     /**
      * Prefixes the stored value: a comparison bound without this conversion, or with the
      * conversion applied twice, does not match the row.
@@ -159,6 +187,25 @@ public class EnumFunctionEntity {
         @Override
         public Date convertToEntityAttribute(Timestamp value) {
             return value;
+        }
+    }
+
+    /**
+     * Maps a number to itself plus 100: an explicitly supplied conversion, distinct from the
+     * plain integer mapping of another attribute a function argument is wired to by inference
+     * (review of PR #2850).
+     */
+    @Converter
+    public static class AddHundredConverter implements AttributeConverter<Number, Integer> {
+
+        @Override
+        public Integer convertToDatabaseColumn(Number value) {
+            return value == null ? null : value.intValue() + 100;
+        }
+
+        @Override
+        public Number convertToEntityAttribute(Integer value) {
+            return value == null ? null : value - 100;
         }
     }
 }
