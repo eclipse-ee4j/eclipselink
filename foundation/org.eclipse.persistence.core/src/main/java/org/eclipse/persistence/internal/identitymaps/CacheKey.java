@@ -18,6 +18,9 @@
 //     12/13/2026-6.0 Doug Clarke
 //       - Keep the serialized form of master (reported in review by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/14/2026-6.0 Doug Clarke
+//       - Detect a cycle of waiting readers, developed with assistance from Claude Code (Anthropic), per the
+//         Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
@@ -655,13 +658,23 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      * Same as {@link #waitWhileAcquiredByAnotherWriter()} with an explicit retry cap.
      */
     public void waitWhileAcquiredByAnotherWriter(int maxTries) throws InterruptedException {
-        int count = 0;
-        while (isAcquiredForWritingAndOwnedByDifferentThread()) {
-            if (count > maxTries) {
-                throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(getActiveThread(), Thread.currentThread());
+        if (!isAcquiredForWritingAndOwnedByDifferentThread()) {
+            return;
+        }
+        Thread currentThread = Thread.currentThread();
+        putThreadAsWaitingToAcquireLockForReading(currentThread, "waitWhileAcquiredByAnotherWriter");
+        try {
+            int count = 0;
+            while (isAcquiredForWritingAndOwnedByDifferentThread()) {
+                failIfThisWaitClosesACycle();
+                if (count > maxTries) {
+                    throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(getActiveThread(), currentThread);
+                }
+                getInstanceLockCondition().await(5, TimeUnit.MILLISECONDS);
+                ++count;
             }
-            getInstanceLockCondition().await(5, TimeUnit.MILLISECONDS);
-            ++count;
+        } finally {
+            removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
         }
     }
 

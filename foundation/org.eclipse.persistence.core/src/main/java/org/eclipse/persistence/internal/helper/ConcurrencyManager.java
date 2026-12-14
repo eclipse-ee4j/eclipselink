@@ -27,6 +27,9 @@
 //     12/13/2026-6.0 Doug Clarke
 //       - Keep the serialized form of master (reported in review by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/14/2026-6.0 Doug Clarke
+//       - Detect a cycle of waiting readers, developed with assistance from Claude Code (Anthropic), per the
+//         Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -107,6 +110,8 @@ public class ConcurrencyManager implements Serializable {
     private final Lock instanceLock  = new ReentrantLock();
     private final Condition instanceLockCondition = instanceLock.newCondition();
 
+    /** Longest chain of waiting readers that is followed to find a cycle. */
+    private static final int MAX_CYCLE_LENGTH = 16;
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK = new ConcurrentHashMap<>();
     private static final Map<Thread, String> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_NAME_OF_METHOD_CREATING_TRACE = new ConcurrentHashMap<>();
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE = new ConcurrentHashMap<>();
@@ -392,8 +397,15 @@ public class ConcurrencyManager implements Serializable {
             // Cannot check for starving writers as will lead to deadlocks.
             while ((this.activeThread != null) && (this.activeThread != Thread.currentThread())) {
                 try {
+                    failIfThisWaitClosesACycle();
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                     ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                } catch (ConcurrencyException exception) {
+                    releaseAllLocksAcquiredByThread(lockManager);
+                    if (currentThreadWillEnterTheWhileWait) {
+                        removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+                    }
+                    throw exception;
                 } catch (InterruptedException exception) {
                     releaseAllLocksAcquiredByThread(lockManager);
                     if (currentThreadWillEnterTheWhileWait) {
@@ -413,6 +425,33 @@ public class ConcurrencyManager implements Serializable {
             }
         } finally {
             instanceLock.unlock();
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Fail if the current thread waits for this lock and the owner of this lock waits, directly or through other
+     * waiting readers, for a lock the current thread owns. None of those threads can continue by itself. This happens
+     * if user code that runs while an object is being built, such as a postBuild listener, reads an object that
+     * another thread is building. Only one thread of the cycle fails, so that the others can continue.
+     * The caller must hold the instance lock and must be registered as waiting to acquire this lock for reading.
+     */
+    protected void failIfThisWaitClosesACycle() throws ConcurrencyException {
+        Thread currentThread = Thread.currentThread();
+        ConcurrencyManager lock = this;
+        for (int hops = 0; (lock != null) && (hops < MAX_CYCLE_LENGTH); hops++) {
+            Thread owner = lock.activeThread;
+            if (owner == null) {
+                return;
+            }
+            if (owner == currentThread) {
+                throw ConcurrencyException.waitWasInterrupted("Deadlock: " + currentThread.getName()
+                        + " and " + this.activeThread + " each wait to read an object that the other is building.");
+            }
+            if (owner.getId() > currentThread.getId()) {
+                return; // If this is a cycle, that thread fails.
+            }
+            lock = THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner);
         }
     }
 
