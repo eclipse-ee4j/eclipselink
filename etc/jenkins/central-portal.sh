@@ -28,21 +28,27 @@
 #                      Eclipse build environments provide it as central.staging)
 #  DRY_RUN           - true to show what PUBLISH/DROP would do (default: false)
 #  JAVA_HOME         - JDK 17 or newer (central-staging-plugins requires it)
-#  M2_HOME           - Maven installation (default: mvn on the PATH)
+#  M2_HOME           - Maven 3.9.15 or newer (central-staging-plugins requires
+#                      it; default: mvn on the PATH)
 #
 # Examples:
 #  ACTION=LIST etc/jenkins/central-portal.sh
 #  ACTION=PUBLISH DEPLOYMENT_ID="id1,id2,id3" etc/jenkins/central-portal.sh
 #==========================
 
+# stop on the first failed Maven goal, also when run as "bash central-portal.sh"
+set -euo pipefail
+
 PLUGIN='org.eclipse.cbi.central:central-staging-plugins:1.4.8'
 NAMESPACE='org.eclipse.persistence'
+ACTION="${ACTION:-}"
+DEPLOYMENT_ID="${DEPLOYMENT_ID:-}"
 CENTRAL_SERVER_ID="${CENTRAL_SERVER_ID:-central}"
 DRY_RUN="${DRY_RUN:-false}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # rc-publish and rc-drop need a Maven project; reuse the sync pom
 POM="${SCRIPT_DIR}/central-sync/pom.xml"
-if [ -n "${M2_HOME}" ]; then
+if [ -n "${M2_HOME:-}" ]; then
     MVN="${M2_HOME}/bin/mvn"
 else
     MVN='mvn'

@@ -26,6 +26,7 @@
                  - stage releases on repo.eclipse.org and sync them to Maven
                    Central (EE4J parent promote-stage); snapshots to Central
                    snapshots
+                 - stop the release when staging or the sync fails
 -->
 <!-- Variables Needed:
 *         release.version - need three tokens: Major.Minor.Service
@@ -105,6 +106,10 @@
     <!--                             (default central; etc/jenkins/central-portal.sh uses it too) -->
     <!--   central.sync.java.home  - JDK 17 or newer, which central-staging-plugins requires;      -->
     <!--                             defaults to $CENTRAL_SYNC_JAVA_HOME, then the running JDK     -->
+    <!--   central.sync.maven.home - Maven 3.9.15 or newer, which central-staging-plugins 1.4.8    -->
+    <!--                             requires; defaults to $CENTRAL_SYNC_MAVEN_HOME, then M2_HOME  -->
+    <!-- The sync reads from https://repo.eclipse.org/repository/${nexus.staging.repository}/, so  -->
+    <!-- choose the staging repository with nexus.staging.repository, not stagingURL.             -->
     <property name="central.sync"            value="true"/>
     <property name="central.dryRun"          value="false"/>
     <property name="central.automaticPublishing" value="false"/>
@@ -332,7 +337,22 @@
         <say  message="asm.mvn.version:     Property not set!"      unless="asm.mvn.version"/>
     </target>
 
-    <target name="upload-maven-init" depends="discover-static-built-info">
+    <!-- The sync downloads from the repository the EE4J parent's promote-stage profile names,   -->
+    <!-- so refuse to stage anywhere else: the release would be staged in one repository and      -->
+    <!-- synced from another.                                                                     -->
+    <target name="check-staging-repository" if="sign">
+        <property name="central.sync.repository.url" value="https://repo.eclipse.org/repository/${nexus.staging.repository}/"/>
+        <fail message="stagingURL ${stagingURL} is not the repository sync-to-central reads (${central.sync.repository.url}). Set nexus.staging.repository instead of stagingURL, or set central.sync=false to stage only.">
+            <condition>
+                <and>
+                    <istrue value="${central.sync}"/>
+                    <not><equals arg1="${stagingURL}" arg2="${central.sync.repository.url}"/></not>
+                </and>
+            </condition>
+        </fail>
+    </target>
+
+    <target name="upload-maven-init" depends="discover-static-built-info, check-staging-repository">
         <!-- start a fresh list of staged artifactIds for sync-to-central -->
         <delete file="${central.sync.list}" quiet="true"/>
         <!-- Setup static dependency definitions -->
@@ -631,10 +651,14 @@
         <condition property="central.sync.java.home" value="${env.CENTRAL_SYNC_JAVA_HOME}" else="${java.home}">
             <isset property="env.CENTRAL_SYNC_JAVA_HOME"/>
         </condition>
+        <condition property="central.sync.maven.home" value="${env.CENTRAL_SYNC_MAVEN_HOME}" else="${M2_HOME}">
+            <isset property="env.CENTRAL_SYNC_MAVEN_HOME"/>
+        </condition>
         <echo message="Syncing staged artifacts ${maven.version} from ${stagingURL} to Maven Central"/>
-        <echo message="    dryRun=${central.dryRun} automaticPublishing=${central.automaticPublishing} serverId=${central.serverId} JDK=${central.sync.java.home}"/>
+        <echo message="    dryRun=${central.dryRun} automaticPublishing=${central.automaticPublishing} serverId=${central.serverId} JDK=${central.sync.java.home} Maven=${central.sync.maven.home}"/>
         <exec executable="bash" dir="${maven.build.location}" failonerror="true">
             <env key="JAVA_HOME" value="${central.sync.java.home}"/>
+            <env key="M2_HOME" value="${central.sync.maven.home}"/>
             <arg value="etc/jenkins/central-sync.sh"/>
             <arg value="${central.sync.list}"/>
             <arg value="${nexus.staging.repository}"/>
@@ -688,13 +712,13 @@
     <!-- to refuse redeployment. (Not hopeful though, seems too restrictive). -->
 
     <!-- Uploads a single artifact & source to maven repository -->
-    <target name="upload-artifact" depends="prepare-pom, prepare-javadoc, uawj-snapshot, ua-staging, us-staging, uj-staging">
+    <target name="upload-artifact" depends="prepare-pom, prepare-javadoc, uawj-snapshot, ua-staging, us-staging, uj-staging, record-staged">
         <!-- cleanup -->
         <delete file="pom.xml"/>
     </target>
 
     <!-- Uploads a single artifact, source & javadoc to maven repository -->
-    <target name="upload-artifact-with-javadoc" depends="prepare-pom, uawj-snapshot, ua-staging, us-staging, uj-staging">
+    <target name="upload-artifact-with-javadoc" depends="prepare-pom, uawj-snapshot, ua-staging, us-staging, uj-staging, record-staged">
         <!-- cleanup -->
         <delete file="pom.xml"/>
     </target>
@@ -721,24 +745,28 @@
     </target>
 
     <!-- Staging targets -->
+    <!-- Each staging command fails the build on error, so record-staged only records an      -->
+    <!-- artifactId for sync-to-central after its jar, sources and javadoc have all staged.      -->
     <target name="ua-staging" if="sign">
-        <!-- remember the artifactId for sync-to-central -->
-        <echo file="${central.sync.list}" append="true" message="${artifactId}${line.separator}"/>
-        <exec dir="${maven.build.location}" executable="sh">
+        <exec dir="${maven.build.location}" executable="sh" failonerror="true">
             <arg line="-c '${M2_HOME}/bin/mvn clean gpg:sign-and-deploy-file -Dfile=${artifact} -DpomFile=${maven.build.location}/pom.xml -Durl=${stagingURL} -DrepositoryId=${stagingId} -Poss-release'" />
         </exec>
     </target>
     <target name="us-staging" if="sign">
         <!-- sign and deploy the sources artifact -->
-        <exec dir="${maven.build.location}" executable="sh">
+        <exec dir="${maven.build.location}" executable="sh" failonerror="true">
             <arg line="-c '${M2_HOME}/bin/mvn clean gpg:sign-and-deploy-file -Dfile=${artifactSrc} -DpomFile=${maven.build.location}/pom.xml -Durl=${stagingURL} -DrepositoryId=${stagingId} -Dclassifier=sources -Poss-release'" />
         </exec>
     </target>
     <target name="uj-staging" if="sign">
         <!-- sign and deploy the javadoc artifact -->
-        <exec dir="${maven.build.location}" executable="sh">
+        <exec dir="${maven.build.location}" executable="sh" failonerror="true">
             <arg line="-c '${M2_HOME}/bin/mvn clean gpg:sign-and-deploy-file -Dfile=${artifactJavadoc} -DpomFile=${maven.build.location}/pom.xml -Durl=${stagingURL} -DrepositoryId=${stagingId} -Dclassifier=javadoc -Poss-release'" />
         </exec>
+    </target>
+    <target name="record-staged" if="sign">
+        <!-- remember the artifactId for sync-to-central -->
+        <echo file="${central.sync.list}" append="true" message="${artifactId}${line.separator}"/>
     </target>
 
     <!-- ************************************* NOT USED **************************************** -->

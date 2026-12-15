@@ -150,8 +150,10 @@ spec:
         }
         stage('Promote') {
             environment {
-                // uploadToNexus.xml runs the Maven Central sync (central-staging-plugins) on JDK 17 or newer
+                // uploadToNexus.xml runs the Maven Central sync (central-staging-plugins 1.4.8) on JDK 17 or newer
+                // and Maven 3.9.15 or newer; the el-build image's Maven is older
                 CENTRAL_SYNC_JAVA_HOME = tool name: 'openjdk-jdk17-latest', type: 'jdk'
+                CENTRAL_SYNC_MAVEN_HOME = tool name: 'apache-maven-latest', type: 'maven'
             }
             steps {
                 container('el-build') {
