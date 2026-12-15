@@ -20,6 +20,7 @@ package org.eclipse.persistence.jpa.test.mapping;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -40,9 +41,13 @@ import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchEmbeddableEntity;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchNestedEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.BatchFetchReference;
+import org.eclipse.persistence.jpa.test.mapping.model.CollectionEmbeddable;
+import org.eclipse.persistence.jpa.test.mapping.model.CollectionEmbeddableEntity;
 import org.eclipse.persistence.jpa.test.mapping.model.SimpleMappingEmbeddable;
 import org.eclipse.persistence.jpa.test.mapping.model.SimpleMappingEntity;
+import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
+import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.Cursor;
@@ -67,6 +72,10 @@ public class TestAggregateObjectMappings {
             classes = { BatchFetchEmbeddableEntity.class, BatchFetchEmbeddable.class,
                     BatchFetchNestedEmbeddable.class, BatchFetchReference.class } )
     private EntityManagerFactory emfBatchFetch;
+
+    @Emf(name = "collectionEMF" , createTables = DDLGen.DROP_CREATE,
+            classes = { CollectionEmbeddableEntity.class, CollectionEmbeddable.class } )
+    private EntityManagerFactory emfCollection;
 
     /** The entities for the lazy references: the first ones are selected with those at the distance. */
     private static final int LAZY_COUNT = 80;
@@ -396,14 +405,7 @@ public class TestAggregateObjectMappings {
                     cursor.releasePrevious();
                 }
                 Assert.assertEquals(count, read);
-
-                Map<Object, List<AbstractRecord>> dataResults = ((ReportQuery) cursor.getQuery()).getBatchFetchPolicy().getDataResults();
-                for (Map.Entry<Object, List<AbstractRecord>> entry : dataResults.entrySet()) {
-                    if (entry.getKey() instanceof DatabaseMapping) {
-                        Assert.assertTrue("Rows of released results are kept for " + ((DatabaseMapping) entry.getKey()).getAttributeName()
-                                + ": " + entry.getValue().size(), entry.getValue().size() <= 1);
-                    }
-                }
+                assertRowsOfReleasedResultsNotKept(cursor);
             } finally {
                 cursor.close();
             }
@@ -414,6 +416,177 @@ public class TestAggregateObjectMappings {
             if(em.isOpen()) {
                 em.close();
             }
+        }
+    }
+
+    /**
+     * Test reading an AggregateObjectMapping with a cursor and IN batch fetching of a lazy relationship which has no
+     * foreign key. The relationship of each result is read before the result is released, so its row is not kept.
+     */
+    @Test
+    public void testCursorWithAggregateObjectMappingReleasesRowsWithoutReference() {
+        checkCursorReleasesRowsOfFetchedReferences(false);
+    }
+
+    /**
+     * Test reading an AggregateObjectMapping with a cursor and IN batch fetching of a lazy relationship to an object
+     * which is in the cache. The relationship of each result is read before the result is released, so its row is
+     * not kept.
+     */
+    @Test
+    public void testCursorWithAggregateObjectMappingReleasesRowsWithCachedReference() {
+        checkCursorReleasesRowsOfFetchedReferences(true);
+    }
+
+    private void checkCursorReleasesRowsOfFetchedReferences(boolean cachedReference) {
+        int count = 64;
+        EntityManager em = emfBatchFetch.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            BatchFetchReference reference = null;
+            if (cachedReference) {
+                reference = new BatchFetchReference(count);
+                em.persist(reference);
+            }
+            for (int id = 0; id < count; id++) {
+                em.persist(new BatchFetchEmbeddableEntity(id, new BatchFetchEmbeddable("embedded" + id, null, reference)));
+            }
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        try {
+            emfBatchFetch.getCache().evictAll();
+            em = emfBatchFetch.createEntityManager();
+            try {
+                if (cachedReference) {
+                    Assert.assertNotNull(em.find(BatchFetchReference.class, count));
+                }
+                CursoredStream cursor = (CursoredStream) em.createQuery("SELECT e.aggregateObjectMapping, e.id "
+                        + "FROM BatchFetchEmbeddableEntity e ORDER BY e.id")
+                        .setHint(QueryHints.CURSOR, HintValues.TRUE)
+                        .setHint(QueryHints.CURSOR_INITIAL_SIZE, 1)
+                        .setHint(QueryHints.CURSOR_PAGE_SIZE, 1)
+                        .setHint(QueryHints.BATCH_TYPE, BatchFetchType.IN)
+                        .getSingleResult();
+                try {
+                    int read = 0;
+                    while (cursor.hasNext()) {
+                        Object[] result = (Object[]) cursor.next();
+                        Assert.assertEquals(read, result[1]);
+                        BatchFetchReference lazyReference = ((BatchFetchEmbeddable) result[0]).getLazyReference();
+                        if (cachedReference) {
+                            Assert.assertNotNull("Lazy reference of embeddable " + read + " was not fetched", lazyReference);
+                            Assert.assertEquals(count, lazyReference.getId());
+                        } else {
+                            Assert.assertNull(lazyReference);
+                        }
+                        read++;
+                        cursor.releasePrevious();
+                    }
+                    Assert.assertEquals(count, read);
+                    assertRowsOfReleasedResultsNotKept(cursor);
+                } finally {
+                    cursor.close();
+                }
+            } finally {
+                em.close();
+            }
+        } finally {
+            deleteBatchFetchEntities();
+        }
+    }
+
+    /**
+     * Check that the batch fetching of the query of the cursor keeps the rows of one result at most for a mapping.
+     */
+    private void assertRowsOfReleasedResultsNotKept(Cursor cursor) {
+        Map<Object, List<AbstractRecord>> dataResults = ((ReportQuery) cursor.getQuery()).getBatchFetchPolicy().getDataResults();
+        for (Map.Entry<Object, List<AbstractRecord>> entry : dataResults.entrySet()) {
+            if (entry.getKey() instanceof DatabaseMapping) {
+                Assert.assertTrue("Rows of released results are kept for " + ((DatabaseMapping) entry.getKey()).getAttributeName()
+                        + ": " + entry.getValue().size(), entry.getValue().size() <= 1);
+            }
+        }
+    }
+
+    /**
+     * Test selecting an AggregateObjectMapping with an ElementCollection followed by the id of its entity.
+     * The collection is read with the id, which is not one of the columns of the embeddable.
+     */
+    @Test
+    public void testSelectAggregateObjectMappingWithElementCollection() {
+        int count = 3;
+        EntityManager em = emfCollection.createEntityManager();
+        try {
+            //populate the table, the transaction is rolled back at the end
+            em.getTransaction().begin();
+            for (int id = 1; id <= count; id++) {
+                em.persist(new CollectionEmbeddableEntity(id, new CollectionEmbeddable("embedded" + id, "tag" + id)));
+            }
+            em.flush();
+
+            List<Object[]> results = em.createQuery("SELECT e.aggregateObjectMapping, e.id "
+                    + "FROM CollectionEmbeddableEntity e ORDER BY e.id", Object[].class).getResultList();
+
+            Assert.assertEquals(count, results.size());
+            for (int id = 1; id <= count; id++) {
+                CollectionEmbeddable embeddable = (CollectionEmbeddable) results.get(id - 1)[0];
+                Assert.assertEquals(id, results.get(id - 1)[1]);
+                Assert.assertEquals("embedded" + id, embeddable.getEmbeddedField());
+                Assert.assertEquals(Collections.singletonList("tag" + id), embeddable.getTags());
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            if(em.isOpen()) {
+                em.close();
+            }
+        }
+    }
+
+    /**
+     * Test a ReportQuery selecting an AggregateObjectMapping followed by another item, with IN batch fetching of
+     * a relationship of the embeddable set on the query. The relationship is read with the nested query of the
+     * AggregateObjectMapping.
+     */
+    @Test
+    public void testReportQueryWithBatchReadAttributeOfAggregateObjectMapping() {
+        int count = 3;
+        populateBatchFetchEntities(count);
+        try {
+            emfBatchFetch.getCache().evictAll();
+            EntityManager em = emfBatchFetch.createEntityManager();
+            try {
+                ExpressionBuilder builder = new ExpressionBuilder();
+                ReportQuery query = new ReportQuery(BatchFetchEmbeddableEntity.class, builder);
+                query.addAttribute("aggregateObjectMapping", builder.get("aggregateObjectMapping"));
+                query.addAttribute("id", builder.get("id"));
+                query.addOrdering(builder.get("id").ascending());
+                query.returnWithoutReportQueryResult();
+                query.addBatchReadAttribute(builder.get("aggregateObjectMapping").get("lazyReference"));
+                query.setBatchFetchType(BatchFetchType.IN);
+                query.setBatchFetchSize(2);
+
+                List<?> results = em.unwrap(JpaEntityManager.class).createQuery(query).getResultList();
+
+                Assert.assertEquals(count, results.size());
+                for (int id = 0; id < count; id++) {
+                    Object[] result = (Object[]) results.get(id);
+                    Assert.assertEquals(id, result[1]);
+                    BatchFetchReference lazyReference = ((BatchFetchEmbeddable) result[0]).getLazyReference();
+                    Assert.assertNotNull("Lazy reference of embeddable " + id + " was not fetched", lazyReference);
+                    Assert.assertEquals(2 * count + id, lazyReference.getId());
+                }
+            } finally {
+                em.close();
+            }
+        } finally {
+            deleteBatchFetchEntities();
         }
     }
 

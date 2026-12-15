@@ -49,12 +49,24 @@ public class ReportItemRows {
         this.rows = new ArrayList<>(parentRows.size());
         this.rowsByParentRow = new IdentityHashMap<>(parentRows.size());
         for (AbstractRecord parentRow : parentRows) {
-            Vector<DatabaseField> trimedFields = new NonSynchronizedSubVector<>(parentRow.getFields(), startIndex, endIndex);
-            Vector trimedValues = new NonSynchronizedSubVector<>(parentRow.getValues(), startIndex, endIndex);
-            AbstractRecord row = new DatabaseRecord(trimedFields, trimedValues);
+            AbstractRecord row = limit(parentRow, startIndex, endIndex);
             this.rows.add(row);
             this.rowsByParentRow.put(parentRow, row);
         }
+    }
+
+    /**
+     * Limit the row to the fields from the start index (inclusive) to the end index (exclusive).
+     * A field which is not one of them is still read from the fields following them, as the key of the owner of an
+     * aggregate selected after it. So the fields of the item can not be read from the equal fields of another item.
+     */
+    public static AbstractRecord limit(AbstractRecord parentRow, int startIndex, int endIndex) {
+        Vector<DatabaseField> trimedFields = new NonSynchronizedSubVector<>(parentRow.getFields(), startIndex, endIndex);
+        Vector trimedValues = new NonSynchronizedSubVector<>(parentRow.getValues(), startIndex, endIndex);
+        if (endIndex == parentRow.size()) {
+            return new DatabaseRecord(trimedFields, trimedValues);
+        }
+        return new LimitedRecord(trimedFields, trimedValues, parentRow, endIndex);
     }
 
     /**
@@ -76,5 +88,48 @@ public class ReportItemRows {
      */
     public AbstractRecord getRow(AbstractRecord parentRow) {
         return this.rowsByParentRow.get(parentRow);
+    }
+
+    /**
+     * A row limited to the fields of a report item, reading the other fields from the fields following them.
+     */
+    private static final class LimitedRecord extends DatabaseRecord {
+
+        /** The row of the report query. */
+        private final AbstractRecord parentRow;
+
+        /** The index of the first field of the row of the report query following the fields of the item. */
+        private final int endIndex;
+
+        private LimitedRecord(Vector<DatabaseField> fields, Vector values, AbstractRecord parentRow, int endIndex) {
+            super(fields, values);
+            this.parentRow = parentRow;
+            this.endIndex = endIndex;
+        }
+
+        @Override
+        public Object getIndicatingNoEntry(DatabaseField key) {
+            Object value = super.getIndicatingNoEntry(key);
+            if (value == AbstractRecord.noEntry) {
+                List<DatabaseField> parentFields = this.parentRow.getFields();
+                for (int index = this.endIndex; index < parentFields.size(); index++) {
+                    if (parentFields.get(index).equals(key)) {
+                        return this.parentRow.getValues().get(index);
+                    }
+                }
+            }
+            return value;
+        }
+
+        @Override
+        public Object get(DatabaseField key) {
+            Object value = getIndicatingNoEntry(key);
+            return (value == AbstractRecord.noEntry) ? null : value;
+        }
+
+        @Override
+        public boolean containsKey(DatabaseField key) {
+            return getIndicatingNoEntry(key) != AbstractRecord.noEntry;
+        }
     }
 }

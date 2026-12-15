@@ -41,8 +41,6 @@ import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.helper.ConversionManager;
-import org.eclipse.persistence.internal.helper.DatabaseField;
-import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ReportItemRows;
@@ -281,17 +279,17 @@ public class ReportQueryResult implements Serializable, Map {
                         if (subRows == null || subRows.getParentRows() != toManyData) {
                             subRows = new ReportItemRows((Vector<AbstractRecord>) toManyData, itemIndex, subRowEnd);
                             batchFetchPolicy.setReportItemRows(item, subRows);
-                            // A mapping can be shared with another item, and a lazy one is fetched after all items are built.
-                            // So the sub-rows are added to the rows of the mapping and do not replace those of another item,
-                            // or those of the previous results of a cursor.
-                            addBatchRows(query, descriptor, subRows.getRows());
+                            ReadAllQuery batchQuery = query;
+                            if (mapping != null && mapping.isAggregateObjectMapping()) {
+                                // The relationships of an aggregate are read with its nested query.
+                                batchQuery = (ReadAllQuery) ((AggregateObjectMapping) mapping).prepareNestedQuery(query);
+                            }
+                            addBatchRows(batchQuery, descriptor, subRows.getRows());
                         }
 
                         subRow = subRows.getRow(row);
                     } else {
-                        Vector<DatabaseField> trimedFields = new NonSynchronizedSubVector<>(row.getFields(), itemIndex, subRowEnd);
-                        Vector trimedValues = new NonSynchronizedSubVector(row.getValues(), itemIndex, subRowEnd);
-                        subRow = new DatabaseRecord(trimedFields, trimedValues);
+                        subRow = ReportItemRows.limit(row, itemIndex, subRowEnd);
                     }
                 }
                 if (mapping != null && mapping.isAggregateObjectMapping()){
@@ -342,15 +340,24 @@ public class ReportQueryResult implements Serializable, Map {
      * Add the sub-rows of a report item to the rows of the relationships which are batch read from them.
      * This includes the relationships of nested aggregates, as they are built from the same sub-row.
      */
-    private static void addBatchRows(ReportQuery query, ClassDescriptor descriptor, List<AbstractRecord> subRows) {
+    private static void addBatchRows(ReadAllQuery query, ClassDescriptor descriptor, List<AbstractRecord> subRows) {
         for (DatabaseMapping mapping : descriptor.getMappings()) {
             if (mapping.isAggregateObjectMapping()) {
-                addBatchRows(query, mapping.getReferenceDescriptor(), subRows);
+                // The relationships of an aggregate are read with its nested query.
+                ReadAllQuery nestedQuery = (ReadAllQuery) ((AggregateObjectMapping) mapping).prepareNestedQuery(query);
+                addBatchRows(nestedQuery, mapping.getReferenceDescriptor(), subRows);
             } else if (mapping.isForeignReferenceMapping()
                     // Same check as for batch reading the value of the mapping from a row.
                     && (query.isAttributeBatchRead(mapping.getDescriptor(), mapping.getAttributeName())
                             || ((ForeignReferenceMapping) mapping).shouldUseBatchReading())) {
-                query.getBatchFetchPolicy().addDataResults(mapping, subRows);
+                if (query.getContainerPolicy().isCursorPolicy()) {
+                    // The rows of the previous results of a cursor are not kept, their relationships are read on their own.
+                    query.getBatchFetchPolicy().setDataResults(mapping, subRows);
+                } else {
+                    // A mapping can be shared with another item, and a lazy one is fetched after all items are built.
+                    // So the sub-rows are added to the rows of the mapping and do not replace those of another item.
+                    query.getBatchFetchPolicy().addDataResults(mapping, subRows);
+                }
             }
         }
     }
