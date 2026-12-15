@@ -32,6 +32,8 @@
 //       - 1728: Refresh an invalid shared object when a protected object is built from it
 //     12/08/2026 - Jonathan S. Fisher
 //       - 1728: Refresh the cached protected foreign keys when a protected object is refreshed
+//     12/15/2026 - Jonathan S. Fisher
+//       - 1728: Keep an invalid protected object invalid after a partial refresh
 package org.eclipse.persistence.internal.descriptors;
 
 import java.io.*;
@@ -1097,6 +1099,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     // A refreshed protected object must also refresh the foreign keys that are cached for its non-cacheable mappings.
                     if (isProtected && !cacheHit) {
                         cacheForeignKeyValues(databaseRow, cacheKey, session);
+                        // A partial row does not refresh the attributes outside the fetch group, so an invalid object stays invalid.
+                        if (isInvalidated && (fetchGroup != null) && (concreteFetchGroupManager != null) && !concreteFetchGroupManager.isFullFetchGroup(fetchGroup)) {
+                            cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+                        }
                     }
                 } else if ((concreteFetchGroupManager != null) && (concreteFetchGroupManager.isPartialObject(domainObject) && (!concreteFetchGroupManager.isObjectValidForFetchGroup(domainObject, concreteFetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
                     cacheHit = false;

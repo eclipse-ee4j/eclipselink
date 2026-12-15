@@ -17,6 +17,8 @@
 //       - 1728: Evicted child is not refreshed when read through a protected parent
 //     12/08/2026 - Jonathan S. Fisher
 //       - 1728: Protected foreign key is refreshed with the evicted child
+//     12/15/2026 - Jonathan S. Fisher
+//       - 1728: Partial read after eviction, and a NULL foreign key update that PostgreSQL accepts
 package org.eclipse.persistence.jpa.test.cache;
 
 import javax.persistence.EntityManager;
@@ -104,6 +106,33 @@ public class TestProtectedChildEviction {
         assertEquals("updated/null", readChildDirectly(5));
     }
 
+    @Test
+    public void testPartialReadAfterEviction() {
+        assumeTrue("Fetch groups require weaving",
+                FetchGroupTracker.class.isAssignableFrom(EvictionChild.class));
+
+        createChildAndTags(6, 50, 51);
+        assertEquals("original/50", readChildDirectly(6));
+        updateChildRow(6, 51);
+        emf.getCache().evict(EvictionChild.class, 6);
+
+        FetchGroup labelOnly = new FetchGroup();
+        labelOnly.addAttribute("label");
+        ReadObjectQuery read = new ReadObjectQuery(EvictionChild.class);
+        read.setSelectionId(6);
+        read.setFetchGroup(labelOnly);
+
+        ClientSession client = emf.unwrap(JpaEntityManagerFactory.class)
+                .getServerSession().acquireClientSession();
+        try {
+            assertEquals("updated", ((EvictionChild) client.executeQuery(read)).label);
+        } finally {
+            client.release();
+        }
+
+        assertEquals("updated/51", readChildDirectly(6));
+    }
+
     private void createChildAndTags(int childId, int oldTagId, int newTagId) {
         EntityManager em = emf.createEntityManager();
         try {
@@ -137,9 +166,16 @@ public class TestProtectedChildEviction {
         EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
-            assertEquals(1, em.createNativeQuery(
-                    "UPDATE EVICTIONCHILD SET LABEL = 'updated', TAG_ID = ? WHERE ID = ?")
-                    .setParameter(1, newTagId).setParameter(2, childId).executeUpdate());
+            // A bound null has no SQL type, and PostgreSQL rejects it for the integer TAG_ID column.
+            if (newTagId == null) {
+                assertEquals(1, em.createNativeQuery(
+                        "UPDATE EVICTIONCHILD SET LABEL = 'updated', TAG_ID = NULL WHERE ID = ?")
+                        .setParameter(1, childId).executeUpdate());
+            } else {
+                assertEquals(1, em.createNativeQuery(
+                        "UPDATE EVICTIONCHILD SET LABEL = 'updated', TAG_ID = ? WHERE ID = ?")
+                        .setParameter(1, newTagId).setParameter(2, childId).executeUpdate());
+            }
             em.getTransaction().commit();
         } finally {
             if (em.getTransaction().isActive()) {
