@@ -876,8 +876,8 @@ public class FunctionExpression extends BaseExpression {
                     // and undo the wiring of a temporal attribute, whose conversion must stay on the
                     // printing path that copies the value (#2982) - of an attribute the caller wired
                     // itself that wiring is kept, it is the conversion the caller asked for.
-                    if (!convertsFaithfully(wiredBase, child)
-                            || (isConversionWired(index) && temporalAttribute(wiredBase))) {
+                    if (isConversionWired(index) && (!convertsFaithfully(wiredBase, child)
+                            || temporalAttribute(wiredBase))) {
                         ExpressionBuilder builder = getBuilder();
                         if (builder != null) {
                             child.setLocalBase(builder);

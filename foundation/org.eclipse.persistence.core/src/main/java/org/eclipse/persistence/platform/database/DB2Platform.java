@@ -1034,6 +1034,13 @@ public class DB2Platform extends DatabasePlatform {
     // it, a longer value keeps its uncast printing then, which matches how it is stored anyway.
     private static final int MAX_VARCHAR_CAST_SIZE = 32672;
 
+    private static String caseVarcharType(ExpressionSQLPrinter printer, int size) {
+        // Sizes are in bytes even when Db2 LUW defaults to CODEUNITS32.
+        // Derby and the mainframe platforms inherit these printers.
+        String units = printer.getPlatform().getClass() == DB2Platform.class ? " OCTETS" : "";
+        return "VARCHAR(" + size + units + ")";
+    }
+
     /**
      * INTERNAL:
      * DB2 unifies the string literals of the result arguments of a CASE to a fixed CHAR of
@@ -1071,7 +1078,7 @@ public class DB2Platform extends DatabasePlatform {
                             constant.printSQL(sqlPrinter);
                             return;
                         }
-                        sqlPrinter.printString("CAST('" + value.replace("'", "''") + "' AS VARCHAR(" + size + "))");
+                        sqlPrinter.printString("CAST('" + value.replace("'", "''") + "' AS " + caseVarcharType(sqlPrinter, size) + ")");
                     }
                 });
             } else if (item instanceof ParameterExpression parameter
@@ -1091,7 +1098,7 @@ public class DB2Platform extends DatabasePlatform {
                         }
                         sqlPrinter.printString("CAST(");
                         parameter.printSQL(sqlPrinter);
-                        sqlPrinter.printString(" AS VARCHAR(" + size + "))");
+                        sqlPrinter.printString(" AS " + caseVarcharType(sqlPrinter, size) + ")");
                     }
                 });
             }
