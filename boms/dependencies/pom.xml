@@ -54,7 +54,7 @@
         <asm.version>9.11.1</asm.version>
         <angus-activation.version>2.1.0-M1</angus-activation.version>
         <angus-mail.version>2.1.0-M1</angus-mail.version>
-        <jaxb.version>4.0.9</jaxb.version>
+        <jaxb.version>4.0.10</jaxb.version>
         <jaxwsrt.version>4.0.5</jaxwsrt.version>
         <ant.version>1.10.18</ant.version>
         <apache.felix.framework.version>8.1.0</apache.felix.framework.version>
