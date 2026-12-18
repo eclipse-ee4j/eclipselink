@@ -28,6 +28,9 @@
 //     12/06/2026: Doug Clarke
 //       - #2856: map key is part of the identity of an element held in a map
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/18/2026: Doug Clarke
+//       - #3184: apply a field translation whatever the case of the aggregate's field name
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -1736,6 +1739,15 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
                 sourceField.setIsTranslated(true);
                 fieldTranslation.put(aggregateField, sourceField);
+
+                // 3184 - The translations are looked up with the fields of the aggregate descriptor. Those only compare
+                // by upper case name if they were created that way, which is not so for mappings defined in code and for
+                // delimited columns, so the translation has to be found by the exact name as well.
+                if (aggregateField.getUseUpperCaseForComparisons()) {
+                    DatabaseField exactNameField = aggregateField.clone();
+                    exactNameField.useUpperCaseForComparisons(false);
+                    fieldTranslation.put(exactNameField, sourceField);
+                }
             }
 
             // Translate the table and fields now.
