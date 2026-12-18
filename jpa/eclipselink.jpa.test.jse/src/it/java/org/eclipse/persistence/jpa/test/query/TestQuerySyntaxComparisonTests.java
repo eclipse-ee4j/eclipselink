@@ -20,6 +20,9 @@
 //     12/06/2026 - Doug Clarke
 //       - Issue 3049: add H2 and SQL Server expected SQL,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/17/2026 - Doug Clarke
+//       - Issue 3178: Derby now inlines all-value COALESCE arguments after #3128,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -12320,13 +12323,13 @@ public class TestQuerySyntaxComparisonTests {
             } catch(Exception e) {
                 exception = e;
             } finally {
-                if(platform.isDB2Z() || platform.isDerby()) {
+                if(platform.isDB2Z()) {
                     Assert.assertNotNull("Expected query '" + _sql.remove(0) + "' to fail", exception);
                 } else {
                     Assert.assertNull(exception);
                     if (platform.isDB2()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(?, ?, ?, ?, 12) = INTVAL2)", _sql.remove(0));
-                    } else if(platform.isH2()) {
+                    } else if(platform.isH2() || platform.isDerby()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(2, 7, 5, 9, 12) = INTVAL2)", _sql.remove(0));
                     } else {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(?, ?, ?, ?, ?) = INTVAL2)", _sql.remove(0));
@@ -12391,12 +12394,15 @@ public class TestQuerySyntaxComparisonTests {
             } catch(Exception e) {
                 exception = e;
             } finally {
-                if(platform.isDB2Z() || platform.isDerby()) {
+                if(platform.isDB2Z()) {
                     Assert.assertNotNull("Expected query '" + _sql.remove(0) + "' to fail", exception);
                 } else {
                     Assert.assertNull(exception);
                     if (platform.isDB2()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(?, ?, ?, ?, 12) = INTVAL2)", _sql.remove(0));
+                    } else if(platform.isDerby()) {
+                        // Derby rejects an untyped NULL, so the null parameter is printed with a CAST
+                        Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(CAST(NULL AS INTEGER), 7, 5, 9, 12) = INTVAL2)", _sql.remove(0));
                     } else if(platform.isH2()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(NULL, 7, 5, 9, 12) = INTVAL2)", _sql.remove(0));
                     } else {
@@ -12426,14 +12432,14 @@ public class TestQuerySyntaxComparisonTests {
             } catch(Exception e) {
                 exception = e;
             } finally {
-                if(platform.isDB2Z() || platform.isDerby()) {
-                    // These platforms require a typed, non-parameter COALESCE operand.
+                if(platform.isDB2Z()) {
+                    // DB2 z requires a typed, non-parameter COALESCE operand.
                     Assert.assertNotNull("Expected query '" + _sql.remove(0) + "' to fail", exception);
                 } else {
                     Assert.assertNull(exception);
                     if (platform.isDB2()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(?, ?, ?, 12) = INTVAL2)", _sql.remove(0));
-                    } else if(platform.isH2()) {
+                    } else if(platform.isH2() || platform.isDerby()) {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(7, 5, 9, 12) = INTVAL2)", _sql.remove(0));
                     } else {
                         Assert.assertEquals("SELECT STRVAL2 FROM QUERYSYNTAXENTITY WHERE (COALESCE(?, ?, ?, ?) = INTVAL2)", _sql.remove(0));
