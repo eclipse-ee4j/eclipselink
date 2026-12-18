@@ -31,6 +31,9 @@
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: CAST a character value to STRING too, as STRING holds any value,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/12/2026-6.0 Doug Clarke
+//       - 3127: honor eclipselink.jdbc.force-bind-parameters,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -187,10 +190,11 @@ public class H2Platform extends DatabasePlatform {
      * INTERNAL
      * H2 has some issues with using parameters on certain functions and relations.
      * This allows statements to disable binding only in these cases.
+     * Binding stays enabled if the user forces it with {@code eclipselink.jdbc.force-bind-parameters}.
      */
     @Override
     public boolean isDynamicSQLRequiredForFunctions() {
-        return true;
+        return !shouldForceBindAllParameters();
     }
 
     @Override
