@@ -22,7 +22,8 @@
 #   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
 #   - every module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
 #     job whose module list is computed from the reactor, so a new module can't be left out;
-#   - the OWASP dependency check runs as its own job, as in maven.yml;
+#   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts (default branch)
+#     and sbom.eclipse.org (released versions); maven.yml still runs OWASP;
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
 #   - optional, allowed to fail: JPA and Core tests on PostgreSQL (postgresql=true) and on H2 (h2=true).
 
@@ -172,49 +173,6 @@ jobs:
           name: el-m2
           path: el-m2.tgz
           retention-days: 2
-
-  dependency-check:
-    name: OWASP dependency check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-java@v6
-        with:
-          distribution: 'zulu'
-          java-version: 17
-      - name: Run the dependency check (same command as maven.yml, plus the NVD API key if one is set)
-        # Without a key the NVD rate-limits the vulnerability database download and the check can
-        # pass on partial data. Use a key made only for this workflow: it runs code from the ref under test.
-        env:
-          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
-        # The plugin logs NVD update failures (bad key, rate limit) but still passes, so check the log:
-        # with a key that is an error, without one a warning.
-        run: |
-          if [ -n "$NVD_API_KEY" ]; then
-            mvn -B -V org.owasp:dependency-check-maven:aggregate -DnvdApiKey="$NVD_API_KEY" | tee owasp.log
-          else
-            mvn -B -V org.owasp:dependency-check-maven:aggregate | tee owasp.log
-          fi
-          test "${PIPESTATUS[0]}" -eq 0
-          if grep -q -E "Error updating the NVD Data|NvdApiException" owasp.log; then
-            reason=$(grep -o -m1 -E "NvdApiException: [^:]*" owasp.log || echo "Error updating the NVD Data")
-            if [ -n "$NVD_API_KEY" ]; then
-              echo "::error title=OWASP dependency check::The NVD data could not be updated ($reason), so the check is incomplete."
-              exit 1
-            fi
-            echo "::warning title=OWASP dependency check::No NVD_API_KEY secret and the NVD data could not be updated ($reason), so the check is incomplete."
-          elif [ -z "$NVD_API_KEY" ]; then
-            echo "::warning title=OWASP dependency check::No NVD_API_KEY secret, so the NVD download is rate-limited and results may be incomplete."
-          fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: dependency-check.html
-          path: target/dependency-check-report.html
 
   test:
     name: ${{ matrix.leg }}
