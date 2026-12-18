@@ -1,0 +1,335 @@
+#
+# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Distribution License v. 1.0, which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Contributors:
+#     Doug Clarke - initial version (issue 3181), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#
+
+# Experimental: the maven.yml PR check split into parallel jobs (issue 3181).
+# Runs only when started by hand, so it does not affect maven.yml or Jenkins.
+#
+#   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge
+#   gh workflow run pr-split.yml -f ref=master
+#
+# Coverage is meant to be a superset of maven.yml:
+#   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
+#   - every module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
+#     job whose module list is computed from the reactor, so a new module can't be left out;
+#   - the OWASP dependency check runs as its own job, as in maven.yml;
+#   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
+#   - optional, allowed to fail: JPA and Core tests on PostgreSQL (postgresql=true) and on H2 (h2=true).
+
+name: PR split (experimental)
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Repository to test'
+        required: true
+        default: 'eclipse-ee4j/eclipselink'
+      ref:
+        description: 'Branch, tag, SHA or PR ref (refs/pull/N/merge, or refs/pull/N/head if the PR has conflicts)'
+        required: true
+        default: 'master'
+      postgresql:
+        description: 'Also run JPA and Core tests on PostgreSQL (2 extra jobs, allowed to fail)'
+        type: boolean
+        default: false
+      h2:
+        description: 'Also run JPA and Core tests on H2 (2 extra jobs, allowed to fail)'
+        type: boolean
+        default: false
+
+# Own group, so runs never cancel or get cancelled by maven.yml.
+concurrency:
+  group: pr-split-${{ inputs.repository }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -V -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn -Dgpg.skip=true -Dwarn.limit=15 -Dcomp.xlint=-Xlint:none -Dskip.jee.server.installation=true -DskipSurefireReport=true -DskipFailsafeReport=true -Daether.transport.http.retryHandler.count=8 -Daether.transport.http.retryHandler.interval=10000
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Checkout ${{ inputs.repository }} @ ${{ inputs.ref }}
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
+      # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
+      - uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      # Own cache (not setup-java's), so this workflow never writes into maven.yml's cache.
+      # EclipseLink's own artifacts are excluded, so a PR under test can't leak into later runs.
+      - name: Drop any EclipseLink artifacts that came with the restored cache
+        run: rm -rf ~/.m2/repository/org/eclipse/persistence
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: pr-split-m2-
+      # No test-lrg here: in the OXM and MOXy modules it overrides -DskipTests and runs their tests.
+      - name: Build and install the whole reactor (maven.yml's build profiles, no tests)
+        run: mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests | tee build.log; test "${PIPESTATUS[0]}" -eq 0
+      - name: Plan the test jobs
+        id: plan
+        env:
+          POSTGRESQL: ${{ inputs.postgresql }}
+          H2: ${{ inputs.h2 }}
+        shell: python
+        run: |
+          import json, os, re, subprocess
+          # Named jobs. Each lists the modules it tests; "amd" adds every module that depends on them.
+          # Profiles: maven.yml's (staging, test-lrg, mysql). SDO has no test-lrg profile, so it also gets
+          # test-sdo, the profile the Jenkins PR job uses for it.
+          legs = [
+              {'leg': 'Core LRG', 'pl': [':org.eclipse.persistence.core.test']},
+              {'leg': 'OXM LRG', 'pl': [':org.eclipse.persistence.oxm.test']},
+              {'leg': 'MOXy LRG', 'pl': [':org.eclipse.persistence.moxy']},
+              {'leg': 'SDO LRG', 'pl': [':org.eclipse.persistence.sdo'], 'profiles': 'test-sdo'},
+              {'leg': 'JPA test', 'pl': [':org.eclipse.persistence.jpa.test']},
+              {'leg': 'JPA testapps', 'pl': [':org.eclipse.persistence.jpa.testapps'], 'amd': True},
+              {'leg': 'JPA JSE, Spring, WDF', 'pl': [':org.eclipse.persistence.jpa.jse.test',
+                                                     ':org.eclipse.persistence.jpa.spring.test',
+                                                     ':org.eclipse.persistence.jpa.wdf.test']},
+          ]
+          header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
+          def reactor(log_lines):
+              return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
+          everything = reactor(open('build.log'))
+          covered = set()
+          for leg in legs:
+              if leg.get('amd'):
+                  out = subprocess.run(['mvn', '-B', '-o', '-Pstaging,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
+                                        '-pl', ','.join(leg['pl']), '-amd'],
+                                       capture_output=True, text=True, check=True).stdout.splitlines()
+                  covered.update(reactor(out))
+              else:
+                  covered.update(p.lstrip(':') for p in leg['pl'])
+          missing = sorted(p.lstrip(':') for leg in legs for p in leg['pl'] if p.lstrip(':') not in everything)
+          if missing:
+              raise SystemExit(f'Modules named in the plan are not in the reactor: {missing}')
+          rest = [a for a in everything if a not in covered]
+          print(f'{len(everything)} modules in the reactor, {len(covered)} in named jobs, {len(rest)} in "Remaining modules":')
+          print('\n'.join(rest))
+          include = []
+          for leg in legs:
+              profiles = ','.join(filter(None, ['staging', 'test-lrg', 'mysql', leg.get('profiles')]))
+              cmd = f"verify -pl {','.join(leg['pl'])}{' -amd' if leg.get('amd') else ''} -P{profiles}"
+              include.append({'leg': leg['leg'] + ' (MySQL)', 'mysql': True, 'cmd': cmd})
+          include.append({'leg': 'Remaining modules (MySQL)', 'mysql': True,
+                          'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
+          include.append({'leg': 'JPA JSE (Derby)', 'mysql': False,
+                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
+          # Optional databases. Informational for now: -fae runs every module even after a failure, and the
+          # jobs may fail without failing the run (known open issues: #3050 on PostgreSQL, #3127 on H2).
+          # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
+          # (container started by the test job), H2 embedded file database ~/h2/ecltests.
+          for flag, profile, label in [('POSTGRESQL', 'pgsql', 'PostgreSQL'), ('H2', 'h2', 'H2')]:
+              if os.environ.get(flag) != 'true':
+                  continue
+              for name, pl in [('JPA test, JPA SE, Core LRG', ':org.eclipse.persistence.jpa.test,'
+                                ':org.eclipse.persistence.jpa.jse.test,:org.eclipse.persistence.core.test'),
+                               ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
+                  include.append({'leg': f'{name} ({label}, allowed to fail)', 'mysql': False,
+                                  'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': True,
+                                  'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'})
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('matrix=' + json.dumps({'include': include}) + '\n')
+      - name: Package the installed EclipseLink artifacts
+        run: tar -C ~/.m2/repository -czf el-m2.tgz org/eclipse/persistence
+      - uses: actions/upload-artifact@v7
+        with:
+          name: el-m2
+          path: el-m2.tgz
+          retention-days: 2
+
+  dependency-check:
+    name: OWASP dependency check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 17
+      - name: Run the dependency check (same command as maven.yml, plus the NVD API key if one is set)
+        # Without a key the NVD rate-limits the vulnerability database download and the check can
+        # pass on partial data. Use a key made only for this workflow: it runs code from the ref under test.
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        # The plugin logs NVD update failures (bad key, rate limit) but still passes, so check the log:
+        # with a key that is an error, without one a warning.
+        run: |
+          if [ -n "$NVD_API_KEY" ]; then
+            mvn -B -V org.owasp:dependency-check-maven:aggregate -DnvdApiKey="$NVD_API_KEY" | tee owasp.log
+          else
+            mvn -B -V org.owasp:dependency-check-maven:aggregate | tee owasp.log
+          fi
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -q -E "Error updating the NVD Data|NvdApiException" owasp.log; then
+            reason=$(grep -o -m1 -E "NvdApiException: [^:]*" owasp.log || echo "Error updating the NVD Data")
+            if [ -n "$NVD_API_KEY" ]; then
+              echo "::error title=OWASP dependency check::The NVD data could not be updated ($reason), so the check is incomplete."
+              exit 1
+            fi
+            echo "::warning title=OWASP dependency check::No NVD_API_KEY secret and the NVD data could not be updated ($reason), so the check is incomplete."
+          elif [ -z "$NVD_API_KEY" ]; then
+            echo "::warning title=OWASP dependency check::No NVD_API_KEY secret, so the NVD download is rate-limited and results may be incomplete."
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dependency-check.html
+          path: target/dependency-check-report.html
+
+  test:
+    name: ${{ matrix.leg }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    continue-on-error: ${{ matrix.allow_failure == true }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - name: Start MySQL
+        if: matrix.mysql
+        run: |
+          sudo systemctl start mysql.service
+          mysql -e 'SET GLOBAL log_bin_trust_function_creators = 1;' -uroot -proot
+          mysql -e 'CREATE DATABASE ecltests;' -uroot -proot
+      - name: Start PostgreSQL
+        if: matrix.pgsql
+        run: |
+          docker run -d --name postgres -p 5432:5432 \
+            -e POSTGRES_USER=scott -e POSTGRES_PASSWORD=tiger -e POSTGRES_DB=ecltests postgres:17
+          for i in $(seq 1 60); do
+            docker exec postgres pg_isready -h localhost -U scott -d ecltests && exit 0
+            sleep 2
+          done
+          docker logs postgres; exit 1
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
+      # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
+      - uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: pr-split-m2-
+      - uses: actions/download-artifact@v7
+        with:
+          name: el-m2
+      - name: Restore the installed EclipseLink artifacts
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mkdir -p ~/.m2/repository
+          tar -C ~/.m2/repository -xzf el-m2.tgz
+      - name: Test
+        # -nsu: never replace the EclipseLink snapshots built above with published ones.
+        run: mvn $MAVEN_ARGS -nsu ${{ matrix.cmd }}
+      - name: Collect test reports
+        if: always()
+        env:
+          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}
+        run: |
+          mkdir -p reports
+          find . -path ./reports -prune -o \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print \
+            | while read -r f; do d="reports/${LEG}/$(dirname "$f" | sed 's|^\./||; s|/target/.*||; s|/|_|g')"; mkdir -p "$d"; cp "$f" "$d/"; done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reports-${{ strategy.job-index }}
+          path: reports
+          retention-days: 7
+
+  summary:
+    name: Test counts per module
+    needs: [build, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: reports-*
+          path: reports
+          merge-multiple: true
+      - name: Summarize
+        shell: python
+        run: |
+          import glob, os, collections
+          import xml.etree.ElementTree as ET
+          totals = collections.defaultdict(lambda: [0, 0, 0, 0])
+          for f in glob.glob('reports/*/*/TEST-*.xml'):
+              leg = os.path.basename(os.path.dirname(os.path.dirname(f)))
+              module = os.path.basename(os.path.dirname(f)) + ' (' + leg.split('-', 1)[1] + ')'
+              try:
+                  r = ET.parse(f).getroot()
+              except ET.ParseError:
+                  continue
+              suites = [r] if r.tag == 'testsuite' else r.findall('testsuite')
+              for s in suites:
+                  t = totals[module]
+                  t[0] += int(s.get('tests', 0)); t[1] += int(s.get('failures', 0))
+                  t[2] += int(s.get('errors', 0)); t[3] += int(s.get('skipped', 0))
+          lines = ['### Tests per module', '',
+                   f'Commit: `${{ needs.build.outputs.sha }}` ({os.environ.get("REPO")} @ {os.environ.get("REF")})', '',
+                   '| Module | Tests | Failures | Errors | Skipped |', '|---|---:|---:|---:|---:|']
+          grand = [0, 0, 0, 0]
+          for m in sorted(totals):
+              t = totals[m]; grand = [a + b for a, b in zip(grand, t)]
+              lines.append(f'| {m} | {t[0]} | {t[1]} | {t[2]} | {t[3]} |')
+          lines.append(f'| **Total** | **{grand[0]}** | **{grand[1]}** | **{grand[2]}** | **{grand[3]}** |')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('\n'.join(lines) + '\n')
+          print('\n'.join(lines))
+        env:
+          REPO: ${{ inputs.repository }}
+          REF: ${{ inputs.ref }}
