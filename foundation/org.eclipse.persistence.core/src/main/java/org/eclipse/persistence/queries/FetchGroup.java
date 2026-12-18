@@ -13,6 +13,9 @@
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
 //     ailitchev - Bug 244124 in 2.1 - Add AttributeGroup for nesting and LoadGroup support
+//     12/18/2026: Doug Clarke
+//       - #3050: PostLoad runs twice when a load graph marks a lazy relationship as LAZY
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.core.queries.CoreAttributeGroup;
@@ -370,6 +373,11 @@ public class FetchGroup extends AttributeGroup {
         }
         exclusions.addAll(excludedAttributes);
         if (shouldIncludeDefaultAttributes) {
+            // 3050 - An indirect holder already defers a lazy relationship. Excluding it as well would leave it without
+            // a holder, so that the first access has to read the whole object again. In a PostLoad callback of a locking
+            // query that repeats the callback, and the second read does not lock the rows.
+            ClassDescriptor owner = descriptor;
+            exclusions.removeIf(attribute -> isDeferredByMapping(owner, attribute));
             FetchGroupManager manager = descriptor.getFetchGroupManager();
             if (manager != null) {
                 FetchGroup defaults = manager.getDefaultFetchGroup();
@@ -435,6 +443,11 @@ public class FetchGroup extends AttributeGroup {
                 ((FetchGroup)group).resolveGraph(session, descriptor, includeBasicState, visited);
             }
         }
+    }
+
+    private static boolean isDeferredByMapping(ClassDescriptor descriptor, String attribute) {
+        return descriptor.getObjectBuilder().getMappingForAttributeName(attribute) instanceof ForeignReferenceMapping reference
+                && reference.isLazy() && reference.usesIndirection();
     }
 
     @Override
