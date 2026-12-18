@@ -9,6 +9,11 @@
  *
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
+
+// Contributors:
+//     12/18/2026 - Doug Clarke
+//       - Set the H2 time precision after login, when the platform is known,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.criteria;
 
 import java.io.ByteArrayInputStream;
@@ -56,6 +61,8 @@ import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaQuery;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
@@ -94,10 +101,17 @@ public class TestTemporalAndTypedCaseCriteria {
     public static class TemporalPrecision implements SessionCustomizer {
         @Override
         public void customize(Session session) {
-            if (session.getPlatform() instanceof H2Platform) {
-                session.getDescriptor(TemporalCriteriaRecord.class).getMappingForAttributeName("timeValue")
-                        .getField().setSecondPrecision(9);
-            }
+            // The database platform may only be detected at login, after this method. Tables are created after postLogin.
+            session.getEventManager().addListener(new SessionEventAdapter() {
+                @Override
+                public void postLogin(SessionEvent event) {
+                    Session loggedIn = event.getSession();
+                    if (loggedIn.getPlatform() instanceof H2Platform) {
+                        loggedIn.getDescriptor(TemporalCriteriaRecord.class).getMappingForAttributeName("timeValue")
+                                .getField().setSecondPrecision(9);
+                    }
+                }
+            });
         }
     }
 
