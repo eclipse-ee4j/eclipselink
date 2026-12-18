@@ -13,6 +13,20 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/01/2026-6.0 Doug Clarke
+//       - Keep an interrupt consumed by a cache-key wait on its own thread and let that thread's final
+//         deferred-lock release wait (follow-up to issue 2861), developed with assistance from Claude Code (Anthropic),
+//         per the Eclipse Foundation generative AI policy.
+//     12/12/2026-6.0 Doug Clarke
+//       - Record a restored interrupt on the thread's deferred lock manager, so it ends with the deferred-lock
+//         scope (follow-up to issue 2861), developed with assistance from Claude Code (Anthropic), per the
+//         Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - Keep the serialized form of master (reported in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -57,6 +71,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * </ul>
  */
 public class ConcurrencyManager implements Serializable {
+
+    // The value computed for this class before methods were added for issue 2861, so that instances serialized by an
+    // earlier build can still be read.
+    private static final long serialVersionUID = 5280095389599310426L;
 
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
@@ -658,6 +676,42 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
+     * INTERNAL:
+     * Release the deferred lock at the end of a block. If the block failed with
+     * {@code blockFailure}, a failure from the release is added to it as suppressed,
+     * so the block's failure stays the one reported. With no block failure this is
+     * the same as {@link #releaseDeferredLock()}.
+     */
+    public void releaseDeferredLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseDeferredLock();
+            return;
+        }
+        try {
+            releaseDeferredLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Release the read lock at the end of a block, keeping the block's failure as the
+     * one reported. See {@link #releaseDeferredLockAfter(Throwable)}.
+     */
+    public void releaseReadLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseReadLock();
+            return;
+        }
+        try {
+            releaseReadLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    /**
      * Release the deferred lock.
      * This uses a deadlock detection and resolution algorithm to avoid cache deadlocks.
      * The deferred lock manager keeps track of the lock for a thread, so that other
@@ -684,6 +738,26 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
 
+        // A cache-key wait on this thread may have consumed and restored an interrupt. Set it aside
+        // while waiting for other threads to finish building, so the release completes instead of
+        // failing at once, and give it back afterwards. An interrupt that arrives during the wait
+        // still ends it with ConcurrencyException.waitWasInterrupted.
+        final boolean restoredInterruptSetAside = setAsideRestoredInterrupt(lockManager);
+        try {
+            releaseDeferredLocksWhenBuildsComplete(currentThread, lockManager, readLockManager);
+        } finally {
+            if (restoredInterruptSetAside) {
+                currentThread.interrupt();
+            }
+        }
+    }
+
+    /**
+     * Wait until the threads this thread deferred on have finished building, then release this
+     * thread's active locks and remove its deferred lock manager.
+     */
+    private void releaseDeferredLocksWhenBuildsComplete(Thread currentThread, DeferredLockManager lockManager,
+                                                        ReadLockManager readLockManager) throws ConcurrencyException {
         lockManager.setIsThreadComplete(true);
 
         final long whileStartTimeMillis = System.currentTimeMillis();
@@ -777,6 +851,40 @@ public class ConcurrencyManager implements Serializable {
      */
     public static DeferredLockManager removeDeferredLockManager(Thread thread) {
         return getDeferredLockManagers().remove(thread);
+    }
+
+    /**
+     * INTERNAL:
+     * Restore, on the current thread, an interrupt that a cache-key wait consumed, so the caller
+     * still sees it. The interrupt belongs to this thread even if its deferred lock manager is later
+     * moved to another thread to complete the transaction.
+     * <p>
+     * If the thread is inside a deferred-lock scope, its deferred lock manager records this, so that
+     * the thread's own final {@link #releaseDeferredLock()} can wait for other threads to finish
+     * building objects instead of failing at once because of an interrupt the thread already handled.
+     * The record ends with that scope; outside one, nothing is recorded.
+     */
+    public static void restoreConsumedInterrupt() {
+        Thread currentThread = Thread.currentThread();
+        currentThread.interrupt();
+        DeferredLockManager lockManager = getDeferredLockManager(currentThread);
+        if (lockManager != null) {
+            lockManager.setInterruptRestoredOn(currentThread);
+        }
+    }
+
+    /**
+     * If the current thread is still interrupted by an interrupt that {@link #restoreConsumedInterrupt()}
+     * restored in this deferred-lock scope, clear it so a release can wait normally, and return
+     * {@code true}; the caller must interrupt the thread again when the release ends. A manager that was
+     * moved here from another thread does not count: its interrupt belongs to that thread.
+     */
+    private static boolean setAsideRestoredInterrupt(DeferredLockManager lockManager) {
+        if (lockManager.getInterruptRestoredOn() != Thread.currentThread()) {
+            return false;
+        }
+        lockManager.setInterruptRestoredOn(null);
+        return Thread.interrupted();
     }
 
     /**

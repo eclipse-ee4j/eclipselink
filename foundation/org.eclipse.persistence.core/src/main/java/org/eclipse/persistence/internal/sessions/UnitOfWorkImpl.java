@@ -42,6 +42,14 @@
 //       - #3038: detach() removes objects from the unit of work only after the whole
 //         graph has been visited, so a following merge() no longer deletes orphans
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/07/2026-6.0 Doug Clarke
+//       - A concurrency failure while merging a committed transaction into the shared cache is logged and the
+//         changed objects are invalidated instead of failing the commit (follow-up to issue 2861), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - That recovery also covers protected objects in the server session, bulk updates and deletes, and objects the
+//         merge was adding to the cache (reported in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.annotations.CacheKeyType;
@@ -50,6 +58,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorEvent;
 import org.eclipse.persistence.descriptors.DescriptorEventManager;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.EclipseLinkException;
@@ -68,6 +77,7 @@ import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
 import org.eclipse.persistence.internal.helper.IdentityWeakHashMap;
 import org.eclipse.persistence.internal.helper.ReadLockReleaser;
@@ -109,6 +119,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -3605,7 +3616,125 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
     }
 
     /**
+     * INTERNAL:
+     * Recover from a concurrency failure while merging a committed transaction into the shared cache.
+     * The database already holds the changes, so the shared cache may now hold a partial merge. Invalidate every
+     * object the transaction changed, or the merge was adding to the cache, so the next read goes to the database.
+     * Then release the merge locks. The commit itself completes normally.
+     * <p>
+     * A repaired cache needs no action from the application, so the failure is logged as a warning. It is logged as
+     * severe if the repair itself failed, because the cache may then return old data.
+     */
+    private void recoverFromSharedCacheMergeFailure(MergeManager manager, UnitOfWorkChangeSet uowChangeSet,
+                                                    Set<Class<?>> classesChanged, ConcurrencyException failure) {
+        // Invalidate before the locks are released, so that no other thread finds a partly merged object.
+        // Each step runs even if an earlier one failed.
+        boolean recovered = runRecoveryStep(failure, () -> invalidateMergeLocks(manager));
+        recovered &= runRecoveryStep(failure, () -> invalidateChangedObjects(uowChangeSet, classesChanged));
+        recovered &= runRecoveryStep(failure, () -> invalidateModifyAllQueryClasses(classesChanged));
+        if (!manager.getAcquiredLocks().isEmpty()) {
+            recovered &= runRecoveryStep(failure, () -> {
+                verifyMutexThreadIntegrityBeforeRelease();
+                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
+            });
+        }
+        int level = recovered ? SessionLog.WARNING : SessionLog.SEVERE;
+        this.parent.log(level, SessionLog.CACHE, recovered ? "post_commit_cache_merge_failed" : "post_commit_cache_merge_recovery_failed",
+                new Object[] {failure.getMessage()});
+        this.parent.logThrowable(level, SessionLog.CACHE, failure);
+    }
+
+    /**
+     * Run one step of the recovery from a failed merge. If it fails, add its exception to the merge failure.
+     *
+     * @return {@code true} if the step succeeded
+     */
+    private static boolean runRecoveryStep(ConcurrencyException failure, Runnable step) {
+        try {
+            step.run();
+            return true;
+        } catch (RuntimeException stepFailure) {
+            if (stepFailure != failure) {
+                failure.addSuppressed(stepFailure);
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Invalidate the cache keys this merge holds. They include unchanged objects that the merge was adding to the
+     * cache because a changed object refers to them; those have no change set.
+     */
+    private static void invalidateMergeLocks(MergeManager manager) {
+        for (CacheKey cacheKey : manager.getAcquiredLocks()) {
+            cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+        }
+        // After the transition to deferred locks, new locks are recorded in the thread's deferred lock manager only.
+        DeferredLockManager lockManager = manager.isTransitionedToDeferredLocks()
+                ? ConcurrencyManager.getDeferredLockManager(Thread.currentThread()) : null;
+        if (lockManager != null) {
+            for (ConcurrencyManager activeLock : lockManager.getActiveLocks()) {
+                if (activeLock instanceof CacheKey cacheKey) {
+                    cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+                }
+            }
+        }
+    }
+
+    private void invalidateChangedObjects(UnitOfWorkChangeSet uowChangeSet, Set<Class<?>> classesChanged) {
+        for (ObjectChangeSet changeSet : uowChangeSet.getAllChangeSets().keySet()) {
+            ClassDescriptor descriptor = changeSet.getDescriptor();
+            Object primaryKey = changeSet.getId();
+            if ((descriptor == null) || (primaryKey == null) || descriptor.getCachePolicy().shouldIsolateObjectsInUnitOfWork()) {
+                continue;
+            }
+            for (AbstractSession cacheSession : getMergeTargetSessions(descriptor)) {
+                CacheKey cacheKey = cacheSession.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, descriptor.getJavaClass(), descriptor);
+                if (cacheKey != null) {
+                    cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+                }
+            }
+            classesChanged.add(descriptor.getJavaClass());
+        }
+    }
+
+    /**
+     * Invalidate the classes changed by update-all and delete-all queries that ask for it. A successful merge
+     * invalidates only the objects that match the query, evaluated in memory, but that is not reliable on a cache
+     * that may be partly merged.
+     */
+    private void invalidateModifyAllQueryClasses(Set<Class<?>> classesChanged) {
+        if (this.modifyAllQueries == null) {
+            return;
+        }
+        for (ModifyAllQuery query : this.modifyAllQueries) {
+            if ((query.getCacheUsage() != ModifyAllQuery.INVALIDATE_CACHE) || query.shouldStoreBypassCache()) {
+                continue;
+            }
+            Class<?> referenceClass = query.getReferenceClass();
+            for (AbstractSession cacheSession : getMergeTargetSessions(this.parent.getDescriptor(referenceClass))) {
+                cacheSession.getIdentityMapAccessorInstance().invalidateClass(referenceClass);
+            }
+            classesChanged.add(referenceClass);
+        }
+    }
+
+    /**
+     * Return the sessions whose caches this unit of work merges objects of the given type into. A protected object is
+     * merged into the client session and into the server session.
+     */
+    private Set<AbstractSession> getMergeTargetSessions(ClassDescriptor descriptor) {
+        Set<AbstractSession> sessions = new LinkedHashSet<>();
+        sessions.add(getParentIdentityMapSession(descriptor, false, false));
+        sessions.add(getParentIdentityMapSession(descriptor, false, true));
+        return sessions;
+    }
+
+    /**
      * INTERNAL: Merge the changes to all objects to the parent.
+     * A non-nested merge runs after the transaction is committed. A {@link ConcurrencyException} raised while
+     * merging into the shared cache is therefore logged and the changed objects are invalidated, rather than
+     * being thrown as if the commit had failed.
      */
     protected void mergeChangesIntoParent() {
         UnitOfWorkChangeSet uowChangeSet = (UnitOfWorkChangeSet)getUnitOfWorkChangeSet();
@@ -3635,6 +3764,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // no MergeManager created for locks during commit
             manager = new MergeManager(this);
         }
+        Set<Class<?>> classesChanged = new HashSet<>();
         try {
             if (!isNestedUnitOfWork) {
                 preMergeChanges();
@@ -3645,56 +3775,66 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             if (this.parent.hasEventManager()) {
                 this.parent.getEventManager().preMergeUnitOfWorkChangeSet(uowChangeSet);
             }
-            if (!isNestedUnitOfWork && getDatasourceLogin().shouldSynchronizeObjectLevelReadWrite()) {
-                // Note shouldSynchronizeObjectLevelReadWrite is not the default, shouldSynchronizeObjectLevelReadWriteDatabase
-                // is the default, and locks are normally acquire before the commit transaction.
-                setMergeManager(manager);
-                //If we are merging into the shared cache acquire all required locks before merging.
-                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().acquireRequiredLocks(getMergeManager(), (UnitOfWorkChangeSet)getUnitOfWorkChangeSet());
-            }
-            Set<Class<?>> classesChanged = new HashSet<>();
-            if (! shouldStoreBypassCache()) {
-                for (Map<ObjectChangeSet, ObjectChangeSet> objectChangesList : ((UnitOfWorkChangeSet)getUnitOfWorkChangeSet()).getObjectChanges().values()) {
-                    // May be no changes for that class type.
-                    for (ObjectChangeSet changeSetToWrite : objectChangesList.values()) {
-                        if (changeSetToWrite.hasChanges()) {
-                            Object objectToWrite = changeSetToWrite.getUnitOfWorkClone();
-                            ClassDescriptor descriptor = changeSetToWrite.getDescriptor();
-                            // PERF: Do not merge into the session cache if set to unit of work isolated.
-                            if ((!isNestedUnitOfWork) && descriptor.getCachePolicy().shouldIsolateObjectsInUnitOfWork() ) {
-                                break;
+            try {
+                if (!isNestedUnitOfWork && getDatasourceLogin().shouldSynchronizeObjectLevelReadWrite()) {
+                    // Note shouldSynchronizeObjectLevelReadWrite is not the default, shouldSynchronizeObjectLevelReadWriteDatabase
+                    // is the default, and locks are normally acquire before the commit transaction.
+                    setMergeManager(manager);
+                    //If we are merging into the shared cache acquire all required locks before merging.
+                    this.parent.getIdentityMapAccessorInstance().getWriteLockManager().acquireRequiredLocks(getMergeManager(), (UnitOfWorkChangeSet)getUnitOfWorkChangeSet());
+                }
+                if (! shouldStoreBypassCache()) {
+                    for (Map<ObjectChangeSet, ObjectChangeSet> objectChangesList : ((UnitOfWorkChangeSet)getUnitOfWorkChangeSet()).getObjectChanges().values()) {
+                        // May be no changes for that class type.
+                        for (ObjectChangeSet changeSetToWrite : objectChangesList.values()) {
+                            if (changeSetToWrite.hasChanges()) {
+                                Object objectToWrite = changeSetToWrite.getUnitOfWorkClone();
+                                ClassDescriptor descriptor = changeSetToWrite.getDescriptor();
+                                // PERF: Do not merge into the session cache if set to unit of work isolated.
+                                if ((!isNestedUnitOfWork) && descriptor.getCachePolicy().shouldIsolateObjectsInUnitOfWork() ) {
+                                    break;
+                                }
+                                manager.mergeChanges(objectToWrite, changeSetToWrite, this.getParentIdentityMapSession(descriptor, false, false));
+                                classesChanged.add(objectToWrite.getClass());
                             }
-                            manager.mergeChanges(objectToWrite, changeSetToWrite, this.getParentIdentityMapSession(descriptor, false, false));
-                            classesChanged.add(objectToWrite.getClass());
                         }
                     }
                 }
-            }
 
-            // Notify the queries to merge into the shared cache
-            if (this.modifyAllQueries != null) {
-                int size = this.modifyAllQueries.size();
-                for (int index = 0; index < size; index++) {
-                    ModifyAllQuery query = this.modifyAllQueries.get(index);
-                    query.setSession(this.parent);// ensure the query knows which cache to update
-                    query.mergeChangesIntoSharedCache();
+                // Notify the queries to merge into the shared cache
+                if (this.modifyAllQueries != null) {
+                    int size = this.modifyAllQueries.size();
+                    for (int index = 0; index < size; index++) {
+                        ModifyAllQuery query = this.modifyAllQueries.get(index);
+                        query.setSession(this.parent);// ensure the query knows which cache to update
+                        query.mergeChangesIntoSharedCache();
+                    }
                 }
-            }
 
-            if (isNestedUnitOfWork) {
-                for (Map<ObjectChangeSet, ObjectChangeSet> objectChangesList : ((UnitOfWorkChangeSet)getUnitOfWorkChangeSet()).getNewObjectChangeSets().values()) {
-                    for (ObjectChangeSet changeSetToWrite : objectChangesList.values()) {
-                        if (changeSetToWrite.hasChanges()) {
-                            Object objectToWrite = changeSetToWrite.getUnitOfWorkClone();
-                            manager.mergeChanges(objectToWrite, changeSetToWrite, this.parent);
+                if (isNestedUnitOfWork) {
+                    for (Map<ObjectChangeSet, ObjectChangeSet> objectChangesList : ((UnitOfWorkChangeSet)getUnitOfWorkChangeSet()).getNewObjectChangeSets().values()) {
+                        for (ObjectChangeSet changeSetToWrite : objectChangesList.values()) {
+                            if (changeSetToWrite.hasChanges()) {
+                                Object objectToWrite = changeSetToWrite.getUnitOfWorkClone();
+                                manager.mergeChanges(objectToWrite, changeSetToWrite, this.parent);
+                            }
                         }
                     }
                 }
+                if (!isNestedUnitOfWork) {
+                    //If we are merging into the shared cache release all of the locks that we acquired.
+                    // We will not check If the current thread and the active thread on the mutex do not match
+                    this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
+                }
+            } catch (ConcurrencyException exception) {
+                if (isNestedUnitOfWork) {
+                    throw exception;
+                }
+                // The transaction is already committed, so a failure to merge it into the shared cache must not be
+                // reported as a failed commit: the caller could retry work that is already in the database.
+                recoverFromSharedCacheMergeFailure(manager, uowChangeSet, classesChanged, exception);
             }
             if (!isNestedUnitOfWork) {
-                //If we are merging into the shared cache release all of the locks that we acquired.
-                // We will not check If the current thread and the active thread on the mutex do not match
-                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
                 setMergeManager(null);
 
                 postMergeChanges(classesChanged);

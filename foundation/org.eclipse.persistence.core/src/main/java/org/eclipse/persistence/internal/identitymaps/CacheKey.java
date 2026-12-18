@@ -12,6 +12,12 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     11/27/2026-6.0 Doug Clarke
+//       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - Keep the serialized form of master (reported in review by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
@@ -32,6 +38,10 @@ import java.util.concurrent.TimeUnit;
  * @since TOPLink/Java 1.0
  */
 public class CacheKey extends ConcurrencyManager implements Cloneable {
+
+    // The value computed for this class before methods were added for issue 2861, so that instances serialized by an
+    // earlier build can still be read.
+    private static final long serialVersionUID = 9090688755813909690L;
 
     //These constants are used in extended cache logging to compare cache item creation thread and thread which picking item from the cache
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
@@ -623,6 +633,35 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
             return this.object;
         } finally {
             getInstanceLock().unlock();
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Wait while another thread holds this key for writing. A writer can publish the object
+     * before it has finished building it, so readers must wait for the release rather than
+     * for the object. The caller must hold the instance lock.
+     * Like {@link #waitForObject()}, the wait is capped at {@link #MAX_WAIT_TRIES} retries.
+     *
+     * @throws ConcurrencyException if the other thread still holds the key after the cap
+     * @throws InterruptedException if the current thread is interrupted while waiting
+     */
+    public void waitWhileAcquiredByAnotherWriter() throws InterruptedException {
+        waitWhileAcquiredByAnotherWriter(MAX_WAIT_TRIES);
+    }
+
+    /**
+     * INTERNAL:
+     * Same as {@link #waitWhileAcquiredByAnotherWriter()} with an explicit retry cap.
+     */
+    public void waitWhileAcquiredByAnotherWriter(int maxTries) throws InterruptedException {
+        int count = 0;
+        while (isAcquiredForWritingAndOwnedByDifferentThread()) {
+            if (count > maxTries) {
+                throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(getActiveThread(), Thread.currentThread());
+            }
+            getInstanceLockCondition().await(5, TimeUnit.MILLISECONDS);
+            ++count;
         }
     }
 

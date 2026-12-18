@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/12/2026-6.0 Doug Clarke
+//       - Record the thread on which a consumed interrupt was restored (follow-up to issue 2861), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import java.util.Iterator;
@@ -35,6 +38,8 @@ public class DeferredLockManager {
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
     protected boolean isThreadComplete;
+    /** The thread that restored an interrupt consumed by a cache-key wait in this scope, or null. */
+    private Thread interruptRestoredOn;
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -82,6 +87,13 @@ public class DeferredLockManager {
      */
     public Vector<ConcurrencyManager> getDeferredLocks() {
         return deferredLocks;
+    }
+
+    /**
+     * Return the thread that restored an interrupt consumed by a cache-key wait in this scope, or null
+     */
+    Thread getInterruptRestoredOn() {
+        return interruptRestoredOn;
     }
 
     /**
@@ -139,6 +151,13 @@ public class DeferredLockManager {
      */
     public void setDeferredLocks(Vector<ConcurrencyManager> deferredLocks) {
         this.deferredLocks = deferredLocks;
+    }
+
+    /**
+     * set the thread that restored an interrupt consumed by a cache-key wait in this scope
+     */
+    void setInterruptRestoredOn(Thread interruptRestoredOn) {
+        this.interruptRestoredOn = interruptRestoredOn;
     }
 
     /**
