@@ -29,11 +29,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.LockModeType;
 
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
@@ -117,11 +119,27 @@ public class TestPessimisticLocking {
             };
             Future<LockingDog> future = executor.submit(blocked);
             cdl.countDown();
-            Thread.sleep(3000);
-            // Two PESSIMISTIC_READ holders should not block each other (FOR SHARE)
-            Assert.assertTrue(future.isDone());
-            em.getTransaction().rollback();
-            Assert.assertEquals(locked.getId(), future.get().getId());
+            DatabasePlatform platform = (DatabasePlatform) getPlatform();
+            boolean supportsSharedLock = !platform.getSelectForShareString().equals(platform.getSelectForUpdateString());
+            if (supportsSharedLock) {
+                // Two PESSIMISTIC_READ holders should not block each other (FOR SHARE / LOCK IN SHARE MODE):
+                // the second read completes while the first transaction still holds its lock.
+                Assert.assertEquals(locked.getId(), future.get(30, TimeUnit.SECONDS).getId());
+                em.getTransaction().rollback();
+            } else {
+                // Platforms retaining the exclusive-lock fallback still block the second reader
+                Thread.sleep(3000);
+                LockContention.assertBlocked(future, "The second PESSIMISTIC_READ should wait for the exclusive lock");
+                // Rolling back of tran should allow worker to complete
+                em.getTransaction().rollback();
+                LockingDog read = LockContention.getAfterRelease(future, em2, new Callable<LockingDog>() {
+                    @Override
+                    public LockingDog call() {
+                        return em2.find(LockingDog.class, dogs.get(0).getId(), LockModeType.PESSIMISTIC_READ);
+                    }
+                });
+                Assert.assertEquals(locked.getId(), read.getId());
+            }
 
         } finally {
             if (em.getTransaction().isActive()) {

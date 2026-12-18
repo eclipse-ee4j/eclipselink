@@ -1647,6 +1647,8 @@ public class ObjectPersistenceRuntimeXMLProject extends NamespaceResolvableProje
         lockModeConverter.addConversionValue("default", Short.valueOf(ObjectLevelReadQuery.DEFAULT_LOCK_MODE));
         lockModeConverter.addConversionValue("lock", Short.valueOf(ObjectLevelReadQuery.LOCK));
         lockModeConverter.addConversionValue("lock-no-wait", Short.valueOf(ObjectLevelReadQuery.LOCK_NOWAIT));
+        lockModeConverter.addConversionValue("lock-shared", Short.valueOf(ObjectLevelReadQuery.LOCK_SHARED));
+        lockModeConverter.addConversionValue("lock-shared-no-wait", Short.valueOf(ObjectLevelReadQuery.LOCK_SHARED_NOWAIT));
         lockModeConverter.addConversionValue("none", Short.valueOf(ObjectLevelReadQuery.NO_LOCK));
         lockModeMapping.setConverter(lockModeConverter);
         lockModeMapping.setNullValue(Short.valueOf(ObjectLevelReadQuery.DEFAULT_LOCK_MODE));
