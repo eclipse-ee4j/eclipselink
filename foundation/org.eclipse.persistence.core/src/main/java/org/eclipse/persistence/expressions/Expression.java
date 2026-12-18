@@ -1683,17 +1683,16 @@ public abstract class Expression implements Serializable, Cloneable {
             } else {
                 // We don't know which side of the relationship cares about the other one, so notify both
                 // However for 3107049 value.equal(value) would cause infinite loop if did that.
-                base.setLocalBase(exp);
-                // A constant or parameter argument of CASE, COALESCE or NULLIF is converted like the attribute
-                // on the other side. Only an attribute is passed down, a value would create a cycle (3107049).
-                if (exp.isFunctionExpression() && ((org.eclipse.persistence.internal.expressions.FunctionExpression) exp).returnsArgument()) {
-                    Expression conversionBase = org.eclipse.persistence.internal.expressions.FunctionExpression.conversionBase(base);
-                    if (conversionBase != null) {
-                        // The function itself can be used twice: its conversion belongs to this use,
-                        // so it is applied to a copy of the node (review of PR #2850).
-                        exp = org.eclipse.persistence.internal.expressions.FunctionExpression.copyForConversion(exp);
-                        exp.setLocalBase(conversionBase);
-                    }
+                // A CASE, COALESCE or NULLIF compared with an attribute is copied and wired when the
+                // query is normalized, not here (review of PR #2850): a Criteria expression is
+                // completed after the comparison is built, and the node is shared with the other uses,
+                // so wiring it while the comparison is built would capture an incomplete expression
+                // and change the node the other uses keep. RelationExpression.normalize makes the copy.
+                boolean deferredConversion = base.isFunctionExpression()
+                        && ((org.eclipse.persistence.internal.expressions.FunctionExpression) base).returnsArgument()
+                        && org.eclipse.persistence.internal.expressions.FunctionExpression.conversionBase(exp) != null;
+                if (!deferredConversion) {
+                    base.setLocalBase(exp);
                 }
             }
             return exp;

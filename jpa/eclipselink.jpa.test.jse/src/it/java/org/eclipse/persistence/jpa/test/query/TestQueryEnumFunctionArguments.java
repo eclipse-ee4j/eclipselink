@@ -64,8 +64,9 @@ import org.junit.runner.RunWith;
  * Rows before each test: 1 PENDING, 2 PENDING, 3 DONE; tests named Nested also add 4 with a null
  * status, so the database evaluates the fallback of COALESCE and of the nested CASE. Tests for a
  * reused expression use rows 1 and 2 with the plain and the converted String attribute, those for
- * a temporal value row 1 with the value of the temporal attribute, the native number tests row 1
- * with null number columns so the database evaluates the fallback that carries its own conversion.
+ * a temporal value row 1 with the value of the temporal attribute, the native number tests and the
+ * COALESCE completed after the comparison rely on null number columns so the database evaluates
+ * the fallback that carries its own conversion.
  */
 @RunWith(EmfRunner.class)
 public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
@@ -471,6 +472,107 @@ public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
             return ids(em.createQuery(criteria).getResultList());
         });
         Assert.assertEquals(ids, swapped);
+    }
+
+    // --- review of PR #2850 of Dec 18: an expression completed after the comparison is built ---
+
+    @Test
+    public void testCriteriaCoalesceCompletedAfterComparison() {
+        // The COALESCE gets its fallback after the comparison is built: the query must use the
+        // completed expression, row 1 matches through the fallback only, the null number column
+        // makes the database evaluate it.
+        List<Integer> ids = inTransaction(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.Coalesce<Integer> coalesce = cb.coalesce();
+            coalesce.value(root.get("optionalNum"));
+            cq.where(cb.equal(coalesce, root.get("id")));
+            coalesce.value(1);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Collections.singletonList(1), ids);
+    }
+
+    @Test
+    public void testCriteriaCoalesceCompletedAfterComparisonOnTheRight() {
+        // The completed COALESCE is the right operand of the comparison.
+        List<Integer> ids = inTransaction(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.Coalesce<Integer> coalesce = cb.coalesce();
+            coalesce.value(root.get("optionalNum"));
+            cq.where(cb.equal(root.get("id"), coalesce));
+            coalesce.value(1);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Collections.singletonList(1), ids);
+    }
+
+    @Test
+    public void testCriteriaSearchedCaseCompletedAfterComparison() {
+        // The searched CASE gets its ELSE after the comparison is built: row 2 matches through the
+        // ELSE only, each through the conversion of the converted attribute it is compared with.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.Case<String> valueCase = cb.selectCase();
+            valueCase.when(cb.equal(root.get("id"), 1), OTHER);
+            cq.where(cb.equal(valueCase, root.get("convertedVal")));
+            valueCase.otherwise(SHARED);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testCriteriaSearchedCaseCompletedAfterComparisonOnTheRight() {
+        // The completed searched CASE is the right operand of the comparison.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.Case<String> valueCase = cb.selectCase();
+            valueCase.when(cb.equal(root.get("id"), 1), OTHER);
+            cq.where(cb.equal(root.get("convertedVal"), valueCase));
+            valueCase.otherwise(SHARED);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testCriteriaSimpleCaseCompletedAfterComparison() {
+        // The simple CASE gets its ELSE after the comparison is built.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.SimpleCase<Integer, String> valueCase = cb.selectCase(root.get("id"));
+            valueCase.when(1, OTHER);
+            cq.where(cb.equal(valueCase, root.get("convertedVal")));
+            valueCase.otherwise(SHARED);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
+    }
+
+    @Test
+    public void testCriteriaSimpleCaseCompletedAfterComparisonOnTheRight() {
+        // The completed simple CASE is the right operand of the comparison.
+        List<Integer> ids = inTransactionWithStrings(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            CriteriaBuilder.SimpleCase<Integer, String> valueCase = cb.selectCase(root.get("id"));
+            valueCase.when(1, OTHER);
+            cq.where(cb.equal(root.get("convertedVal"), valueCase));
+            valueCase.otherwise(SHARED);
+            return ids(em.createQuery(cq).getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2), ids);
     }
 
     @Test
