@@ -36,6 +36,9 @@
 //     12/08/2026-6.0 Doug Clarke
 //       - 2776: bind a value longer than 32,767 bytes, ASCII and multi-byte, also on Oracle,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/13/2026-6.0 Doug Clarke
+//       - 3109: CAST to STRING with columns of another collation, on MySQL and MariaDB,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
@@ -50,6 +53,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.jpa.JpaHelper;
+import org.eclipse.persistence.jpa.jpqlcast.model.CastCollation;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastLob;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastNationalText;
 import org.eclipse.persistence.jpa.jpqlcast.model.CastStatus;
@@ -60,6 +64,7 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.platform.database.DB2Platform;
 import org.eclipse.persistence.platform.database.DerbyPlatform;
+import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.platform.database.OraclePlatform;
 import org.junit.After;
 import org.junit.Assume;
@@ -93,6 +98,10 @@ public class TestJPQLCastTypes {
     /** Its table is created by {@link #testStringTargetKeepsNationalCharacterValue()}, on Oracle only. */
     @Emf(name = "jpql-cast-national-text", createTables = DDLGen.NONE, classes = {CastNationalText.class})
     private EntityManagerFactory nationalEmf;
+
+    /** Its table is created by {@link #testStringTargetKeepsCollation()}, on MySQL and MariaDB only. */
+    @Emf(name = "jpql-cast-collation", createTables = DDLGen.NONE, classes = {CastCollation.class})
+    private EntityManagerFactory collationEmf;
 
     @Before
     public void seed() {
@@ -725,6 +734,69 @@ public class TestJPQLCastTypes {
         } catch (RuntimeException e) {
             // ORA-00942: the table does not exist yet
         }
+    }
+
+    /**
+     * On MySQL and MariaDB, whose platform extends the MySQL platform, CAST to STRING of a number can
+     * be compared with a column of any collation, and a character column, including a {@code TEXT} or
+     * {@code LONGTEXT} one, keeps its collation and its whole value. {@code CAST(x AS CHAR)} has the
+     * collation of the connection instead.
+     */
+    @Test
+    public void testStringTargetKeepsCollation() {
+        Assume.assumeTrue("the collations are MySQL and MariaDB ones",
+                JpaHelper.getDatabaseSession(collationEmf).getPlatform() instanceof MySQLPlatform);
+        String content = "x".repeat(CastCollation.LENGTH - 3) + "End";
+        List<String> failures = new ArrayList<>();
+        dropCollationTable();
+        collationEmf.runInTransaction(em -> em.createNativeQuery(CastCollation.DDL).executeUpdate());
+        try {
+            collationEmf.runInTransaction(em -> {
+                em.persist(new CastCollation(1, 6, "6", "6", "6"));
+                em.persist(new CastCollation(2, 7, "Abc", "Abc", "Abc"));
+                em.persist(new CastCollation(3, 8, "abc", "abc", content));
+            });
+            collationEmf.getCache().evictAll();
+            try (EntityManager em = collationEmf.createEntityManager()) {
+                Map<String, List<Integer>> conditions = new LinkedHashMap<>();
+                // a number has no collation, so the one of the column is used
+                for (String field : List.of("label", "note", "contents")) {
+                    conditions.put("CAST(t.amount AS STRING) = t." + field, List.of(1));
+                    conditions.put("t." + field + " = CAST(t.amount AS STRING)", List.of(1));
+                    conditions.put("CAST(t.amount AS STRING) = CAST(t." + field + " AS STRING)", List.of(1));
+                    conditions.put("CAST(t." + field + " AS STRING) = t." + field, List.of(1, 2, 3));
+                }
+                // LABEL ignores case
+                conditions.put("CAST(t.label AS STRING) = 'ABC'", List.of(2, 3));
+                conditions.put("CAST(t.label AS STRING) IN ('ABC', 'x')", List.of(2, 3));
+                conditions.put("CAST(t.label AS STRING) LIKE 'AB%'", List.of(2, 3));
+                // NOTE and CONTENTS do not
+                for (String field : List.of("note", "contents")) {
+                    conditions.put("CAST(t." + field + " AS STRING) = 'Abc'", List.of(2));
+                    conditions.put("CAST(t." + field + " AS STRING) = 'ABC'", List.of());
+                    conditions.put("CAST(t." + field + " AS STRING) IN ('Abc', 'ABC')", List.of(2));
+                    conditions.put("CAST(t." + field + " AS STRING) LIKE 'Ab%'", List.of(2));
+                    conditions.put("CAST(t." + field + " AS STRING) LIKE 'AB%'", List.of());
+                }
+                conditions.put("CAST(t.contents AS STRING) LIKE '%End'", List.of(3));
+                conditions.put("LENGTH(CAST(t.contents AS STRING)) = " + CastCollation.LENGTH, List.of(3));
+                conditions.forEach((condition, ids) -> check(failures, condition, ids, () -> em.createQuery(
+                        "SELECT t.id FROM CastCollation t WHERE " + condition + " ORDER BY t.id").getResultList()));
+                check(failures, "CAST(t.contents AS STRING) = :whole", List.of(3), () -> em.createQuery(
+                        "SELECT t.id FROM CastCollation t WHERE CAST(t.contents AS STRING) = :whole")
+                        .setParameter("whole", content).getResultList());
+                assertStoredValue(content, em.createQuery(
+                        "SELECT CAST(t.contents AS STRING) FROM CastCollation t WHERE t.id = 3").getSingleResult(),
+                        "SELECT CAST(t.contents AS STRING)");
+            }
+        } finally {
+            dropCollationTable();
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    private void dropCollationTable() {
+        collationEmf.runInTransaction(em -> em.createNativeQuery("DROP TABLE IF EXISTS JPA_CAST_COLLATION").executeUpdate());
     }
 
     /** Compares the whole value, reporting the lengths rather than both strings. */
