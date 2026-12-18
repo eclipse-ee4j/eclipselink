@@ -125,7 +125,8 @@ public class XMLHelper {
      * Unless XML security is disabled, the factory does not resolve external entities
      * and does not load external DTDs (access is limited to the value of {@code javax.xml.accessExternalDTD}
      * system property when it is set explicitly). If the StAX implementation does not support
-     * the properties needed for that, DTD processing is disabled altogether. If even that is not
+     * the properties needed for that, DTD processing is disabled altogether, which also means that
+     * internal entities are not expanded. If even that is not
      * supported, {@code null} is returned so callers fall back to the SAX based parsing.
      *
      * @param disableSecureProcessing whether XML security features should be disabled
@@ -150,15 +151,12 @@ public class XMLHelper {
             return factory;
         }
         boolean externalEntitiesDisabled = setProperty(factory, XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE, logger);
-        boolean externalDTDRestricted;
-        if (PrivilegedAccessHelper.getSystemProperty(PROP_ACCESS_EXTERNAL_DTD) != null) {
-            if (logger.shouldLog(SessionLog.FINE, SessionLog.MOXY)) {
-                logger.log(SessionLog.FINE, SessionLog.MOXY, "jaxp_sec_explicit", new Object[] {"DTD"});
-            }
-            externalDTDRestricted = true;
-        } else {
-            externalDTDRestricted = setProperty(factory, ACCESS_EXTERNAL_DTD, "", logger);
+        String accessExternalDTD = PrivilegedAccessHelper.getSystemProperty(PROP_ACCESS_EXTERNAL_DTD);
+        if (accessExternalDTD != null && logger.shouldLog(SessionLog.FINE, SessionLog.MOXY)) {
+            logger.log(SessionLog.FINE, SessionLog.MOXY, "jaxp_sec_explicit", new Object[] {"DTD"});
         }
+        // not every StAX implementation reads the system property on its own
+        boolean externalDTDRestricted = setProperty(factory, ACCESS_EXTERNAL_DTD, accessExternalDTD != null ? accessExternalDTD : "", logger);
         if (!externalEntitiesDisabled || !externalDTDRestricted) {
             // cannot restrict external access selectively, disable DTD processing completely
             if (!setProperty(factory, XMLInputFactory.SUPPORT_DTD, Boolean.FALSE, logger)) {
