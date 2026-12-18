@@ -122,12 +122,12 @@ public class XMLHelper {
     /**
      * Returns StAX input factory configured the same way as the other JAXP factories.
      * <p>
-     * Unless XML security is disabled, the factory does not resolve external entities
-     * and does not load external DTDs (access is limited to the value of {@code javax.xml.accessExternalDTD}
-     * system property when it is set explicitly). If the StAX implementation does not support
-     * the properties needed for that, DTD processing is disabled altogether, which also means that
-     * internal entities are not expanded. If even that is not
-     * supported, {@code null} is returned so callers fall back to the SAX based parsing.
+     * Unless XML security is disabled, parsing fails when the document loads an external DTD or references
+     * an external entity, same as with the SAX parser (access is limited to the value of
+     * {@code javax.xml.accessExternalDTD} system property when it is set explicitly). If the StAX implementation
+     * does not support the property needed for that, DTD processing is disabled altogether, which also means that
+     * internal entities are not expanded. If even that is not supported, {@code null} is returned so callers fall
+     * back to the SAX based parsing.
      *
      * @param disableSecureProcessing whether XML security features should be disabled
      * @return configured factory or {@code null} if the factory cannot be created or configured
@@ -150,19 +150,21 @@ public class XMLHelper {
             }
             return factory;
         }
-        boolean externalEntitiesDisabled = setProperty(factory, XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE, logger);
         String accessExternalDTD = PrivilegedAccessHelper.getSystemProperty(PROP_ACCESS_EXTERNAL_DTD);
         if (accessExternalDTD != null && logger.shouldLog(SessionLog.FINE, SessionLog.MOXY)) {
             logger.log(SessionLog.FINE, SessionLog.MOXY, "jaxp_sec_explicit", new Object[] {"DTD"});
         }
-        // not every StAX implementation reads the system property on its own
-        boolean externalDTDRestricted = setProperty(factory, ACCESS_EXTERNAL_DTD, accessExternalDTD != null ? accessExternalDTD : "", logger);
-        if (!externalEntitiesDisabled || !externalDTDRestricted) {
-            // cannot restrict external access selectively, disable DTD processing completely
-            if (!setProperty(factory, XMLInputFactory.SUPPORT_DTD, Boolean.FALSE, logger)) {
-                // factory cannot be configured, let callers use the SAX parser instead
-                return null;
-            }
+        if (setProperty(factory, ACCESS_EXTERNAL_DTD, accessExternalDTD != null ? accessExternalDTD : "", logger)) {
+            // the parser checks external DTDs and external entities against this property and reports an error
+            // for the ones it does not allow, same as SAX. Do not turn off IS_SUPPORTING_EXTERNAL_ENTITIES here,
+            // the JDK parser would then skip references to external entities without reporting them.
+            return factory;
+        }
+        setProperty(factory, XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE, logger);
+        // cannot restrict external access selectively, disable DTD processing completely
+        if (!setProperty(factory, XMLInputFactory.SUPPORT_DTD, Boolean.FALSE, logger)) {
+            // factory cannot be configured, let callers use the SAX parser instead
+            return null;
         }
         return factory;
     }
