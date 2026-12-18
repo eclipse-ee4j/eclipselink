@@ -12,11 +12,13 @@
 
 package org.eclipse.persistence.jpa.test.mapping.model;
 
+import java.io.Serializable;
+
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
 @Entity
-public class BatchFetchReference {
+public class BatchFetchReference implements Serializable {
     @Id
     private int id;
 

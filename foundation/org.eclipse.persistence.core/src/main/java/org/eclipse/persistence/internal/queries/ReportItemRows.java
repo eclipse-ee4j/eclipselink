@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.queries;
 
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
+import org.eclipse.persistence.internal.helper.NonSynchronizedVector;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
@@ -130,6 +131,25 @@ public class ReportItemRows {
         @Override
         public boolean containsKey(DatabaseField key) {
             return getIndicatingNoEntry(key) != AbstractRecord.noEntry;
+        }
+
+        /**
+         * Serialize a DatabaseRecord in place of this row, as the versions before this class do not know it.
+         * It has the fields of the item and the fields following them which this row reads the other fields from.
+         */
+        private Object writeReplace() {
+            Vector<DatabaseField> fields = new NonSynchronizedVector<>(getFields());
+            Vector values = new NonSynchronizedVector<>(getValues());
+            List<DatabaseField> parentFields = this.parentRow.getFields();
+            for (int index = this.endIndex; index < parentFields.size(); index++) {
+                DatabaseField field = parentFields.get(index);
+                // A field is read from the first of the equal fields, so only that one is kept.
+                if (!fields.contains(field)) {
+                    fields.add(field);
+                    values.add(this.parentRow.getValues().get(index));
+                }
+            }
+            return new DatabaseRecord(fields, values);
         }
     }
 }

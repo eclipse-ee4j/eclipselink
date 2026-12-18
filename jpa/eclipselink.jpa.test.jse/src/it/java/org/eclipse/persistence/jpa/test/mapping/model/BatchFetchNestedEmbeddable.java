@@ -12,6 +12,8 @@
 
 package org.eclipse.persistence.jpa.test.mapping.model;
 
+import java.io.Serializable;
+
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.ManyToOne;
@@ -20,7 +22,7 @@ import org.eclipse.persistence.annotations.BatchFetch;
 import org.eclipse.persistence.annotations.BatchFetchType;
 
 @Embeddable
-public class BatchFetchNestedEmbeddable {
+public class BatchFetchNestedEmbeddable implements Serializable {
     private int ownerId;
 
     @ManyToOne(fetch = FetchType.LAZY)

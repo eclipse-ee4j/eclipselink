@@ -17,6 +17,12 @@
 //       - 471144: Add support for AggregateObjectMappings to eclipselink.cursor impl
 package org.eclipse.persistence.jpa.test.mapping;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
@@ -53,6 +59,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.ReportQuery;
+import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
@@ -584,6 +591,45 @@ public class TestAggregateObjectMappings {
                 }
             } finally {
                 em.close();
+            }
+        } finally {
+            deleteBatchFetchEntities();
+        }
+    }
+
+    /**
+     * Test serializing a selected AggregateObjectMapping with a lazy relationship which is not fetched yet.
+     * The row the relationship is read from is serialized with it. It has to be a row of a class which the versions
+     * before the row was limited to the columns of the embeddable know, so that they can read it.
+     */
+    @Test
+    public void testSerializeAggregateObjectMappingWithLazyBatchFetchIn() throws IOException, ClassNotFoundException {
+        int count = 3;
+        populateBatchFetchEntities(count);
+        try {
+            BatchFetchEmbeddable embeddable = (BatchFetchEmbeddable) selectBatchFetchEmbeddables(count, 2).get(0)[0];
+
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+                out.writeObject(embeddable);
+            }
+            List<String> classNames = new ArrayList<>();
+            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())) {
+                @Override
+                protected Class<?> resolveClass(ObjectStreamClass description) throws IOException, ClassNotFoundException {
+                    classNames.add(description.getName());
+                    return super.resolveClass(description);
+                }
+            }) {
+                BatchFetchEmbeddable copy = (BatchFetchEmbeddable) in.readObject();
+                Assert.assertEquals("embedded0", copy.getEmbeddedField());
+            }
+
+            Assert.assertTrue("The row of the lazy relationship was not serialized: " + classNames,
+                    classNames.contains(DatabaseRecord.class.getName()));
+            for (String className : classNames) {
+                Assert.assertFalse("A row of a class unknown to previous versions was serialized: " + className,
+                        className.startsWith("org.eclipse.persistence.internal.queries.ReportItemRows"));
             }
         } finally {
             deleteBatchFetchEntities();
