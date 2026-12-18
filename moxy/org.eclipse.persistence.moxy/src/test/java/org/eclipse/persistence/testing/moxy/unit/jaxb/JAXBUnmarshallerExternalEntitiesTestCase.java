@@ -42,6 +42,7 @@ import javax.xml.stream.util.XMLEventAllocator;
 import javax.xml.transform.Source;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
+import javax.xml.stream.XMLStreamException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -86,25 +87,69 @@ public class JAXBUnmarshallerExternalEntitiesTestCase {
     private static Unmarshaller createUnmarshaller() throws JAXBException {
         return JAXBContextFactory.createContext(new Class<?>[] {Doc.class}, null).createUnmarshaller();
     }
-    private static void assertNotResolved(Unmarshaller u, String xml, boolean reader) {
-        Doc doc;
-        try {
-            doc = (Doc) (reader ? u.unmarshal(new StringReader(xml)) : u.unmarshal(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))));
-        } catch (JAXBException e) { return; }
-        assertFalse("External content was resolved: " + doc.value, doc.value != null && doc.value.contains(EXTERNAL_CONTENT));
+    private static Object unmarshal(Unmarshaller u, String xml, boolean reader) throws JAXBException {
+        return reader ? u.unmarshal(new StringReader(xml)) : u.unmarshal(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
     }
-    @Test public void testFactoryRestrictsExternalEntities() throws JAXBException {
+    private static Throwable rootCause(Throwable t) {
+        while (t.getCause() != null && t.getCause() != t) { t = t.getCause(); }
+        return t;
+    }
+    /** StAX based parsing has to fail with the same exception type and the same parser message as the SAX based one. */
+    private static void assertRejectedSameAsSax(String xml, boolean reader) throws JAXBException {
+        JAXBException sax = assertThrows(JAXBException.class, () -> createUnmarshaller().unmarshal(new InputSource(new StringReader(xml))));
+        JAXBException stax = assertThrows(JAXBException.class, () -> unmarshal(createUnmarshaller(), xml, reader));
+        assertEquals(sax.getClass(), stax.getClass());
+        String saxMessage = rootCause(sax).getMessage();
+        String staxMessage = rootCause(stax).getMessage();
+        if (XMLInputFactory.newInstance().getClass().getName().startsWith("com.sun.")) {
+            // other StAX implementations have their own messages
+            assertTrue("SAX: " + saxMessage + ", StAX: " + staxMessage, staxMessage.contains(saxMessage));
+        }
+        assertFalse("External content was resolved: " + staxMessage, staxMessage.contains(EXTERNAL_CONTENT));
+    }
+    @Test public void testFactoryRestrictsExternalEntities() throws JAXBException, XMLStreamException {
         JAXBContext ctx = (JAXBContext) JAXBContextFactory.createContext(new Class<?>[] {Doc.class}, null);
         XMLInputFactory factory = ctx.getXMLInputFactory();
         assertNotNull(factory);
-        boolean externalEntities = Boolean.TRUE.equals(factory.getProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES));
-        boolean dtd = Boolean.TRUE.equals(factory.getProperty(XMLInputFactory.SUPPORT_DTD));
-        assertFalse("External entities are enabled", externalEntities && dtd);
+        XMLStreamReader xmlStreamReader = factory.createXMLStreamReader(new StringReader(externalEntityDoc()));
+        assertThrows(Exception.class, () -> { while (xmlStreamReader.hasNext()) { xmlStreamReader.next(); } });
     }
-    @Test public void testExternalEntityInputStream() throws JAXBException { assertNotResolved(createUnmarshaller(), externalEntityDoc(), false); }
-    @Test public void testExternalEntityReader() throws JAXBException { assertNotResolved(createUnmarshaller(), externalEntityDoc(), true); }
-    @Test public void testExternalDtdInputStream() throws JAXBException { assertNotResolved(createUnmarshaller(), externalDtdDoc(), false); }
-    @Test public void testExternalDtdReader() throws JAXBException { assertNotResolved(createUnmarshaller(), externalDtdDoc(), true); }
+    @Test public void testExternalEntityInputStream() throws JAXBException { assertRejectedSameAsSax(externalEntityDoc(), false); }
+    @Test public void testExternalEntityReader() throws JAXBException { assertRejectedSameAsSax(externalEntityDoc(), true); }
+    @Test public void testExternalDtdInputStream() throws JAXBException { assertRejectedSameAsSax(externalDtdDoc(), false); }
+    @Test public void testExternalDtdReader() throws JAXBException { assertRejectedSameAsSax(externalDtdDoc(), true); }
+    @Test public void testExternalParameterEntity() throws JAXBException {
+        String xml = "<?xml version=\"1.0\"?>" + "<!DOCTYPE doc [<!ENTITY % p SYSTEM \"" + externalDtd.toUri() + "\"> %p;]>" + "<doc>&ext;</doc>";
+        assertRejectedSameAsSax(xml, false);
+        assertRejectedSameAsSax(xml, true);
+    }
+    @Test public void testUnusedExternalEntity() throws JAXBException {
+        String xml = externalEntityDoc().replace("&external;", "value");
+        assertEquals("value", ((Doc) createUnmarshaller().unmarshal(new InputSource(new StringReader(xml)))).value);
+        assertEquals("value", ((Doc) unmarshal(createUnmarshaller(), xml, false)).value);
+        assertEquals("value", ((Doc) unmarshal(createUnmarshaller(), xml, true)).value);
+    }
+    @Test public void testSecureProcessingDisabled() throws JAXBException {
+        for (boolean reader : new boolean[] {false, true}) {
+            Unmarshaller u = createUnmarshaller();
+            u.setProperty(UnmarshallerProperties.DISABLE_SECURE_PROCESSING, Boolean.TRUE);
+            assertEquals(EXTERNAL_CONTENT, ((Doc) unmarshal(u, externalEntityDoc(), reader)).value);
+        }
+    }
+    @Test public void testExplicitAccessExternalDTD() throws JAXBException {
+        assumeTrue(XMLInputFactory.newInstance().isPropertySupported(XMLConstants.ACCESS_EXTERNAL_DTD));
+        withAccessExternalDTD("file", () -> {
+            for (String xml : new String[] {externalEntityDoc(), externalDtdDoc()}) {
+                assertEquals(EXTERNAL_CONTENT, ((Doc) createUnmarshaller().unmarshal(new InputSource(new StringReader(xml)))).value);
+                assertEquals(EXTERNAL_CONTENT, ((Doc) unmarshal(createUnmarshaller(), xml, false)).value);
+                assertEquals(EXTERNAL_CONTENT, ((Doc) unmarshal(createUnmarshaller(), xml, true)).value);
+            }
+        });
+        withAccessExternalDTD("http", () -> {
+            assertRejectedSameAsSax(externalEntityDoc(), false);
+            assertRejectedSameAsSax(externalDtdDoc(), true);
+        });
+    }
     /** Reads a document with secure processing disabled, enables it again and checks that the next read does not use the old parser. */
     private static void assertNotResolvedAfterEnabling(boolean reader, boolean source) throws JAXBException {
         Unmarshaller u = createUnmarshaller();
@@ -143,8 +188,8 @@ public class JAXBUnmarshallerExternalEntitiesTestCase {
     @Test public void testExplicitAccessExternalDTDDenied() throws JAXBException {
         withAccessExternalDTD("", () -> {
             for (boolean reader : new boolean[] {false, true}) {
-                assertNotResolved(createUnmarshaller(), externalDtdDoc(), reader);
-                assertNotResolved(createUnmarshaller(), externalEntityDoc(), reader);
+                assertRejectedSameAsSax(externalDtdDoc(), reader);
+                assertRejectedSameAsSax(externalEntityDoc(), reader);
             }
         });
     }
