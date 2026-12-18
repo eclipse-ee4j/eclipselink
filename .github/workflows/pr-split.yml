@@ -15,8 +15,11 @@
 # Experimental: the maven.yml PR check split into parallel jobs (issue 3181).
 # Runs only when started by hand, so it does not affect maven.yml or Jenkins.
 #
-#   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge
-#   gh workflow run pr-split.yml -f ref=master
+#   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
+#   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
+#   gh workflow run pr-split.yml -f repository=someone/eclipselink -f ref=their-branch
+# With repository and ref left empty, the run tests the branch it was started from.
+# With only repository set, it tests that repository's master.
 #
 # Coverage is meant to be a superset of maven.yml:
 #   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
@@ -28,18 +31,19 @@
 #   - optional, allowed to fail: JPA and Core tests on PostgreSQL (postgresql=true) and on H2 (h2=true).
 
 name: PR split (experimental)
+run-name: PR split - ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
 
 on:
   workflow_dispatch:
     inputs:
       repository:
-        description: 'Repository to test'
-        required: true
-        default: 'eclipse-ee4j/eclipselink'
+        description: 'Repository to test (empty = this repository)'
+        required: false
+        default: ''
       ref:
-        description: 'Branch, tag, SHA or PR ref (refs/pull/N/merge, or refs/pull/N/head if the PR has conflicts)'
-        required: true
-        default: 'master'
+        description: 'Branch, tag, SHA or PR ref, e.g. refs/pull/N/merge (empty = the branch picked in "Use workflow from")'
+        required: false
+        default: ''
       postgresql:
         description: 'Also run JPA and Core tests on PostgreSQL (2 extra jobs, allowed to fail)'
         type: boolean
@@ -51,7 +55,7 @@ on:
 
 # Own group, so runs never cancel or get cancelled by maven.yml.
 concurrency:
-  group: pr-split-${{ inputs.repository }}-${{ inputs.ref }}
+  group: pr-split-${{ inputs.repository || github.repository }}-${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -69,11 +73,11 @@ jobs:
       sha: ${{ steps.sha.outputs.sha }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - name: Checkout ${{ inputs.repository }} @ ${{ inputs.ref }}
+      - name: Checkout ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
         uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6
@@ -202,7 +206,7 @@ jobs:
           docker logs postgres; exit 1
       - uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.repository }}
+          repository: ${{ inputs.repository || github.repository }}
           ref: ${{ needs.build.outputs.sha }}
       - uses: actions/setup-java@v6
         with:
@@ -289,5 +293,5 @@ jobs:
               out.write('\n'.join(lines) + '\n')
           print('\n'.join(lines))
         env:
-          REPO: ${{ inputs.repository }}
-          REF: ${{ inputs.ref }}
+          REPO: ${{ inputs.repository || github.repository }}
+          REF: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
