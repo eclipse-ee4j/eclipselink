@@ -1,0 +1,89 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+// Contributors:
+//     EclipseLink contributors - initial API and implementation
+package example.model;
+
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.sessions.coordination.Command;
+
+import java.io.Serializable;
+import java.sql.SQLException;
+
+/**
+ * Application types for the remote filter tests.
+ * They must not live in an EclipseLink or java package, or the filter allows them by prefix.
+ */
+public final class FilterTypes {
+    private FilterTypes() {
+    }
+
+    public static class Value implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Owner implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Parent implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Child extends Parent {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class CommandParent extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class ApplicationCommand extends CommandParent {
+        private static final long serialVersionUID = 1L;
+        public static boolean called;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            called = true;
+        }
+    }
+
+    public static class UnregisteredCommand extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class VendorDatabaseException extends DatabaseException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorDatabaseException(SQLException exception) {
+            super(exception);
+        }
+    }
+
+    public static class VendorSqlException extends SQLException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorSqlException() {
+            super("test", "23505", 111);
+        }
+    }
+}
