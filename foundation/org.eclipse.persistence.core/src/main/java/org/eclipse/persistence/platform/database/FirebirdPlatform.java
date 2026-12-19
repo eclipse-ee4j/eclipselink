@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -17,13 +18,18 @@
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
 import java.io.Writer;
@@ -32,6 +38,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public class FirebirdPlatform extends DatabasePlatform {
 
@@ -383,5 +390,60 @@ public class FirebirdPlatform extends DatabasePlatform {
     @Override
     public String getSelectForUpdateString() {
         return " WITH LOCK";
+    }
+
+    /**
+     * INTERNAL:
+     * Empty the tables with {@code DELETE FROM} statements in child-first
+     * order: Firebird has no {@code TRUNCATE} statement at all, so the
+     * statements generated for the other platforms fail there before any row is
+     * removed.
+     * <p>
+     * Firebird enforces foreign keys per row and has no way to suspend the
+     * enforcement, so a self referencing table cannot be emptied by a single
+     * {@code DELETE}: the referencing column of every self reference is set to
+     * {@code NULL} first, which requires that column to accept {@code NULL}. A
+     * self reference on a {@code NOT NULL} column makes the table impossible to
+     * empty by any statement, so the whole request is rejected before the first
+     * table is touched, like the foreign key cycles and the cascading outside
+     * references.
+     *
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @param session the session executing the statements
+     */
+    @Override
+    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
+        checkTruncateRequest(tables, foreignKeys);
+        for (TableDefinition table : tables) {
+            String name = getTruncationTableName(table);
+            for (ForeignKeyReferences.ForeignKey selfReference : foreignKeys.selfReferences(name)) {
+                if (Boolean.FALSE.equals(selfReference.isReferencingColumnNullable())) {
+                    throw ValidationException.truncateNotNullSelfReference(name, selfReference.getForeignKeyColumn());
+                }
+            }
+        }
+        List<TableDefinition> ordered = new ArrayList<>(tables.size());
+        for (String name : foreignKeys.childFirstOrder(tables.stream().map(this::getTruncationTableName).collect(Collectors.toList()))) {
+            for (TableDefinition table : tables) {
+                if (getTruncationTableName(table).equalsIgnoreCase(name)) {
+                    ordered.add(table);
+                    break;
+                }
+            }
+        }
+        DatabaseException failure = null;
+        for (TableDefinition table : ordered) {
+            String name = getTruncationTableName(table);
+            for (ForeignKeyReferences.ForeignKey selfReference : foreignKeys.selfReferences(name)) {
+                // Detach the rows from each other before deleting them.
+                failure = executeTruncationStatement("UPDATE " + name + " SET " + selfReference.getForeignKeyColumn()
+                        + " = NULL WHERE " + selfReference.getForeignKeyColumn() + " IS NOT NULL", session, failure);
+            }
+            failure = deleteTable(table, session, failure);
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 }

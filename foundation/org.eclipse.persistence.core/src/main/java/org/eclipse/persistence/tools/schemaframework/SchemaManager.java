@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1131,8 +1132,14 @@ public class SchemaManager {
 
     /**
      * Truncate all tables in the default table schema for the project this session is associated with.
+     * <p>
+     * The tables are emptied without modifying the foreign key constraints of
+     * the schema. If a table cannot be emptied the {@link DatabaseException}
+     * is thrown once the remaining tables were attempted too: the truncation is
+     * not transactional, tables already emptied stay empty.
      *
      * @param generateFKConstraints attempt to create fk constraints when {@code true}
+     * @throws DatabaseException if a table could not be emptied
      */
     public void truncateDefaultTables(boolean generateFKConstraints) {
         boolean shouldLogExceptionStackTrace = getSession().getSessionLog().shouldLogExceptionStackTrace();
@@ -1143,6 +1150,7 @@ public class SchemaManager {
             tableCreator.truncateTables(session, this, generateFKConstraints);
         } catch (DatabaseException exception) {
             session.log(SessionLog.FINEST, SessionLog.DDL, "schema_default_truncate_tables_failed", exception.getLocalizedMessage());
+            throw exception;
         } finally {
             session.getSessionLog().setShouldLogExceptionStackTrace(shouldLogExceptionStackTrace);
         }

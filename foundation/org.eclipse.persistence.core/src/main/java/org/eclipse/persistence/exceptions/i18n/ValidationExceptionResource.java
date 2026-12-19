@@ -375,6 +375,9 @@ public final class ValidationExceptionResource extends ListResourceBundle {
                                            { "7359", "No any ASM service available."},
                                            { "7360", "Database password was encrypted by deprecated algorithm. Reencrypt it by `passwordUpdate.sh` from eclipselink.zip bundle."},
                                            { "7364", "In the entity [{0}] in NamedNativeQuery [{1}], an implicit SqlResultSetMapping (\"entities\", \"classes\", or \"columns\" attribute) is used together with an external SqlResultSetMapping that is referred to by the \"resultSetMapping\" attribute. This combination is not allowed."},
+                                           { "7366", "Unable to truncate: {0} references a truncated table from a table outside the truncated set with delete rule {1}; emptying the referenced table would change rows outside the set"},
+                                           { "7367", "Unable to truncate: foreign key cycle {0} cannot be emptied in child-first order"},
+                                           { "7368", "Unable to truncate: table {0} references itself through NOT NULL column {1} and its rows can never all be deleted"},
  };
 
     /**
