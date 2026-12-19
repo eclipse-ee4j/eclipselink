@@ -538,6 +538,31 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * INTERNAL:
+     * A partial working-copy read skips omitted mappings. A woven protected owner is a
+     * shallow clone, so an omitted record still refers to the cached instance and its
+     * children. Rebuild that record so existing children are registered; transient
+     * children remain unregistered for cascade validation.
+     */
+    public void isolateOmittedSharedRecord(Object clone, CacheKey cacheKey, AbstractRecord databaseRow, UnitOfWorkImpl uow) {
+        if (this.getReferenceClass() == null || !this.getReferenceClass().isRecord()) {
+            return;
+        }
+        Object aggregate = getAttributeValueFromObject(clone);
+        if (!(aggregate instanceof Record cachedRecord) || !sharesCachedAggregate(clone, aggregate, cacheKey)) {
+            return;
+        }
+        ClassDescriptor referenceDescriptor = getReferenceDescriptor();
+        Object isolated = referenceDescriptor.getObjectBuilder().buildNewRecordInstance(
+                (Class<Record>) this.getReferenceClass(), referenceDescriptor.getMappings(),
+                databaseRow, uow, cachedRecord, cacheKey);
+        if (isolated != null) {
+            assignAggregateChangeListener(clone, isolated, uow);
+        }
+        setAttributeValueInObject(clone, isolated);
+    }
+
+    /**
+     * INTERNAL:
      * Wrap the aggregate represented by this mapping in a cachekey so it can be processed my
      * methods down the stack.
      * @param owningCacheKey - the cache key holding the object to extract the aggregate from

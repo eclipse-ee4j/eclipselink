@@ -161,6 +161,29 @@ public class TestProtectedEmbeddableIsolation {
     }
 
     @Test
+    public void partialReadRegistersOmittedRecordChild() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            ProtectedEmbedOwner owner = readPartialOwner(em, "details.value");
+            // Read the omitted mapping directly so a fetch-group getter cannot hide an unregistered child.
+            ProtectedEmbedRecord record = (ProtectedEmbedRecord) em.unwrap(JpaEntityManager.class).getUnitOfWork()
+                    .getDescriptor(owner).getObjectBuilder().getMappingForAttributeName("recordValue")
+                    .getAttributeValueFromObject(owner);
+            ProtectedEmbedChild child = record.children().getFirst();
+            Assert.assertTrue("Omitted record child must be managed after a partial protected read", em.contains(child));
+            Assert.assertSame(child, em.find(ProtectedEmbedChild.class, 1));
+            owner.getDetails().setNote("changed");
+            sql.clear();
+            em.getTransaction().commit();
+        }
+        assertUpdate();
+        emf.getCache().evictAll();
+        try (EntityManager reader = emf.createEntityManager()) {
+            Assert.assertEquals("changed", readOwner(reader).getDetails().getNote());
+        }
+    }
+
+    @Test
     public void partialReadKeepsReadOnlyEmbeddablePrivate() {
         try (EntityManager first = emf.createEntityManager(); EntityManager second = emf.createEntityManager()) {
             first.unwrap(JpaEntityManager.class).getUnitOfWork().addReadOnlyClass(ProtectedEmbedDetails.class);

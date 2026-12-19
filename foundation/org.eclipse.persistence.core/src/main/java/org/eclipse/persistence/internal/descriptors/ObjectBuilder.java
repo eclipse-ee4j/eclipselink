@@ -2384,6 +2384,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             DatabaseMapping mapping = mappings.get(index);
             if (readAllMappings || query.shouldReadMapping(mapping, executionFetchGroup)) {
                 mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
+            } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                // Omitted record attributes stay as the shallow-cloned cache instance.
+                aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, databaseRow, unitOfWork);
             }
         }
 
