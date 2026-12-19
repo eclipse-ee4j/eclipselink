@@ -539,26 +539,26 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     /**
      * INTERNAL:
      * A partial working-copy read skips omitted mappings. A woven protected owner is a
-     * shallow clone, so an omitted record still refers to the cached instance and its
-     * children. Rebuild that record so existing children are registered; transient
-     * children remain unregistered for cascade validation.
+     * shallow clone, so an omitted record still refers to the original instance and its
+     * children. Clone that record through the mapping so existing children are registered;
+     * transient children remain unregistered for cascade validation.
+     * Refresh clears the cache key, so the original is also resolved from the unit of work.
      */
-    public void isolateOmittedSharedRecord(Object clone, CacheKey cacheKey, AbstractRecord databaseRow, UnitOfWorkImpl uow) {
-        if (this.getReferenceClass() == null || !this.getReferenceClass().isRecord()) {
+    public void isolateOmittedSharedRecord(Object clone, CacheKey cacheKey, UnitOfWorkImpl uow) {
+        if (this.getReferenceClass() == null || !this.getReferenceClass().isRecord() || uow == null) {
             return;
+        }
+        Object original = cacheKey == null ? null : cacheKey.getObject();
+        if (original == null) {
+            original = uow.getCloneToOriginals().get(clone);
         }
         Object aggregate = getAttributeValueFromObject(clone);
-        if (!(aggregate instanceof Record cachedRecord) || !sharesCachedAggregate(clone, aggregate, cacheKey)) {
+        if (!(aggregate instanceof Record) || original == null || original == clone
+                || !this.descriptor.getJavaClass().isInstance(original)
+                || aggregate != getAttributeValueFromObject(original)) {
             return;
         }
-        ClassDescriptor referenceDescriptor = getReferenceDescriptor();
-        Object isolated = referenceDescriptor.getObjectBuilder().buildNewRecordInstance(
-                (Class<Record>) this.getReferenceClass(), referenceDescriptor.getMappings(),
-                databaseRow, uow, cachedRecord, cacheKey);
-        if (isolated != null) {
-            assignAggregateChangeListener(clone, isolated, uow);
-        }
-        setAttributeValueInObject(clone, isolated);
+        buildClone(original, cacheKey, clone, null, uow);
     }
 
     /**
@@ -834,6 +834,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
+     * INTERNAL:
      * Records are not {@link ChangeTracker}s, so nest collection listeners under the
      * woven parent. Otherwise mutations like {@code orders().add} stay invisible to
      * attribute change tracking after a shared-cache clone.
@@ -851,6 +852,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
+     * INTERNAL:
      * Attach {@link CollectionChangeTracker}s inside a record embeddable to the parent's
      * attribute-change listener so nested collection mutations are recorded.
      */
@@ -1088,6 +1090,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     }
 
     /**
+     * INTERNAL:
      * Rebuild a record when a collection component is not yet an {@link IndirectContainer}.
      * Elements keep application identity so cascade persist registers those instances.
      */
@@ -1103,6 +1106,10 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         return policy.buildClone(record, uow);
     }
 
+    /**
+     * INTERNAL:
+     * Return whether a record or nested record still holds an unmanaged collection.
+     */
     private boolean recordCollectionsNeedWrapping(Record record, ClassDescriptor descriptor) {
         for (DatabaseMapping mapping : descriptor.getMappings()) {
             if (mapping.isCollectionMapping()) {

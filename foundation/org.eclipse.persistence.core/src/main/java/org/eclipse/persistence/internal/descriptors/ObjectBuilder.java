@@ -149,7 +149,6 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
 
     @Serial
     private static final long serialVersionUID = -1015680718847155509L;
-
     protected ClassDescriptor descriptor;
     /** Mappings keyed by attribute name. */
     protected Map<String, DatabaseMapping> mappingsByAttribute;
@@ -2385,8 +2384,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (readAllMappings || query.shouldReadMapping(mapping, executionFetchGroup)) {
                 mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
             } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
-                // Omitted record attributes stay as the shallow-cloned cache instance.
-                aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, databaseRow, unitOfWork);
+                // Omitted record attributes stay as the shallow-cloned original instance.
+                aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
             }
         }
 
@@ -2433,6 +2432,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                             mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
                         }
                     }
+                } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                    aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
                 }
             }
             // PERF: Avoid events if no listeners.
@@ -2461,6 +2462,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                                 databaseRow.setSopObject(sopObject);
                                 mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
                             }
+                        } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                            aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
                         }
                     }
                     // PERF: Avoid events if no listeners.
@@ -4611,6 +4614,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             for (DatabaseMapping mapping : mappings) {
                 String attribute = mapping.getAttributeName();
                 if (!manager.isAttributeFetched(original, attribute)) {
+                    isolateUnfetchedSharedRecord(mapping, clone, cacheKey, cloningSession);
                     continue;
                 }
                 if (!selection.containsAttributeInternal(attribute)
@@ -4630,6 +4634,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 DatabaseMapping mapping = mappings.get(index);
                 if (fetchGroupManager.isAttributeFetched(original, mapping.getAttributeName())) {
                     mapping.buildClone(original, cacheKey, clone, refreshCascade, cloningSession);
+                } else {
+                    isolateUnfetchedSharedRecord(mapping, clone, cacheKey, cloningSession);
                 }
             }
         } else {
@@ -4650,6 +4656,17 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             } else {
                 cloningSession.deferEvent(event);
             }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * A shallow working copy may still share an unfetched record with the original.
+     * Clone that record so nested entities are registered in the unit of work.
+     */
+    private void isolateUnfetchedSharedRecord(DatabaseMapping mapping, Object clone, CacheKey cacheKey, AbstractSession cloningSession) {
+        if (cloningSession.isUnitOfWork() && mapping instanceof AggregateObjectMapping aggregateMapping) {
+            aggregateMapping.isolateOmittedSharedRecord(clone, cacheKey, (UnitOfWorkImpl) cloningSession);
         }
     }
 
