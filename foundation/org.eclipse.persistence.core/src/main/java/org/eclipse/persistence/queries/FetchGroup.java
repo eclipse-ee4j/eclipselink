@@ -376,6 +376,8 @@ public class FetchGroup extends AttributeGroup {
             // 3050 - An indirect holder already defers a lazy relationship. Excluding it as well would leave it without
             // a holder, so that the first access has to read the whole object again. In a PostLoad callback of a locking
             // query that repeats the callback, and the second read does not lock the rows.
+            // A relationship with a mapping-level join fetch is not deferred: it has to stay excluded, because the query
+            // joins every such relationship that is in the fetch group.
             ClassDescriptor owner = descriptor;
             exclusions.removeIf(attribute -> isDeferredByMapping(owner, attribute));
             FetchGroupManager manager = descriptor.getFetchGroupManager();
@@ -447,7 +449,7 @@ public class FetchGroup extends AttributeGroup {
 
     private static boolean isDeferredByMapping(ClassDescriptor descriptor, String attribute) {
         return descriptor.getObjectBuilder().getMappingForAttributeName(attribute) instanceof ForeignReferenceMapping reference
-                && reference.isLazy() && reference.usesIndirection();
+                && reference.isLazy() && reference.usesIndirection() && !reference.isJoinFetched();
     }
 
     @Override
