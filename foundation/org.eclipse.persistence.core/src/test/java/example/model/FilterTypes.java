@@ -14,6 +14,7 @@
 //     EclipseLink contributors - initial API and implementation
 package example.model;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.sessions.coordination.Command;
 
@@ -44,12 +45,37 @@ public final class FilterTypes {
         private static final long serialVersionUID = 1L;
     }
 
-    public static class ApplicationCommand extends Command {
+    public static class CommandParent extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class ApplicationCommand extends CommandParent {
+        private static final long serialVersionUID = 1L;
         public static boolean called;
 
         @Override
         public void executeWithSession(AbstractSession session) {
             called = true;
+        }
+    }
+
+    public static class UnregisteredCommand extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class VendorDatabaseException extends DatabaseException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorDatabaseException(SQLException exception) {
+            super(exception);
         }
     }
 

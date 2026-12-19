@@ -239,7 +239,7 @@ public class RemoteCommandManager implements org.eclipse.persistence.sessions.co
             if (serializer != null) {
                 this.commandProcessor.startOperationProfile(SessionProfiler.CacheCoordinationSerialize);
                 try {
-                    commandBytes = (byte[])serializer.serialize(command, (AbstractSession)getCommandProcessor());
+                    commandBytes = (byte[])JavaSerializer.serializeRemote(serializer, command, (AbstractSession)getCommandProcessor());
                 } finally {
                     this.commandProcessor.endOperationProfile(SessionProfiler.CacheCoordinationSerialize);
                 }

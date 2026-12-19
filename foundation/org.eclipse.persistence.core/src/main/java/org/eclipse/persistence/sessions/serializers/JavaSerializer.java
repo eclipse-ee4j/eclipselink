@@ -24,6 +24,11 @@ import java.io.IOException;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.OutputStream;
+import java.sql.SQLException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 /**
  * Plain old Java serialization.
@@ -47,17 +52,58 @@ public class JavaSerializer extends AbstractSerializer {
      */
     private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
+    /**
+     * Set only while writing bytes that {@link #deserializeRemote} will read.
+     * Column converters never set it.
+     */
+    private static final ThreadLocal<Boolean> remoteWrite = new ThreadLocal<>();
+
+    /**
+     * Trust an application {@code Command} subclass for remote reads on this JVM.
+     * EclipseLink commands need no registration. An unregistered subclass is rejected.
+     */
+    public static void registerRemoteCommandClass(Class<?> commandClass) {
+        EclipseLinkSerialFilter.registerCommandClass(commandClass);
+    }
+
     @Override
     public Object serialize(Object object, Session session) {
         ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
         try {
-            ObjectOutputStream objectOut = new ObjectOutputStream(byteOut);
+            boolean remote = Boolean.TRUE.equals(remoteWrite.get());
+            ObjectOutputStream objectOut = remote
+                    ? new RemoteExceptionOutputStream(byteOut)
+                    : new ObjectOutputStream(byteOut);
             objectOut.writeObject(object);
             objectOut.flush();
         } catch (IOException exception) {
             throw new RuntimeException(exception);
         }
         return byteOut.toByteArray();
+    }
+
+    /**
+     * Serialize for a later {@link #deserializeRemote} read.
+     * Java serialization replaces a driver SQLException subclass with
+     * {@code java.sql.SQLException}. The surrounding exception object is not replaced,
+     * so its message and stack stay. Other serializers are unchanged.
+     * An override of {@link #serialize(Object, Session)} still runs.
+     */
+    public static Object serializeRemote(Serializer serializer, Object object, Session session) {
+        if (serializer instanceof JavaSerializer) {
+            Boolean previous = remoteWrite.get();
+            remoteWrite.set(Boolean.TRUE);
+            try {
+                return serializer.serialize(object, session);
+            } finally {
+                if (previous == null) {
+                    remoteWrite.remove();
+                } else {
+                    remoteWrite.set(previous);
+                }
+            }
+        }
+        return serializer.serialize(object, session);
     }
 
     @Override
@@ -115,5 +161,70 @@ public class JavaSerializer extends AbstractSerializer {
     @Override
     public String toString() {
         return getClass().getSimpleName();
+    }
+
+    /**
+     * Writes a driver SQLException as java.sql.SQLException so the remote filter
+     * never has to allow that driver class. DatabaseException itself is left as-is.
+     */
+    private static final class RemoteExceptionOutputStream extends ObjectOutputStream {
+        private final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        private RemoteExceptionOutputStream(OutputStream out) throws IOException {
+            super(out);
+            enableReplaceObject(true);
+        }
+
+        @Override
+        protected Object replaceObject(Object object) {
+            if (object instanceof SQLException sql) {
+                return plainSql(sql);
+            }
+            return object;
+        }
+
+        private SQLException plainSql(SQLException sql) {
+            if (sql == null) {
+                return null;
+            }
+            if (!seen.add(sql)) {
+                return new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
+            }
+            SQLException plainNext = plainSql(sql.getNextException());
+            Throwable cause = sql.getCause();
+            Throwable plainCause = null;
+            boolean causeChanged = false;
+            if (cause != null && cause != sql) {
+                if (cause instanceof SQLException nested) {
+                    plainCause = plainSql(nested);
+                    causeChanged = plainCause != nested;
+                } else if (!isPlatformType(cause.getClass())) {
+                    plainCause = new SQLException(cause.toString());
+                    causeChanged = true;
+                } else {
+                    plainCause = cause;
+                }
+            }
+            if (isPlatformType(sql.getClass()) && plainNext == sql.getNextException() && !causeChanged) {
+                return sql;
+            }
+            SQLException plain = new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
+            plain.setStackTrace(sql.getStackTrace());
+            if (plainNext != null) {
+                plain.setNextException(plainNext);
+            }
+            if (plainCause != null) {
+                plain.initCause(plainCause);
+            }
+            return plain;
+        }
+
+        private static boolean isPlatformType(Class<?> type) {
+            String name = type.getName();
+            return name.startsWith("java.")
+                    || name.startsWith("javax.")
+                    || name.startsWith("jakarta.")
+                    || name.startsWith("org.eclipse.persistence.");
+        }
     }
 }

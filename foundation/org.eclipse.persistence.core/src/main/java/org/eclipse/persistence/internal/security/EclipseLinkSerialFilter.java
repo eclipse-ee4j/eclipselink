@@ -15,6 +15,7 @@
 package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.sessions.Session;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Limits classes read from a remote command or remote-session byte stream.
@@ -35,6 +37,12 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static final int MAX_DEPTH = 128;
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
 
+    /**
+     * Application command classes this JVM has agreed to read.
+     * EclipseLink command classes are already allowed by package name.
+     */
+    private static final Set<Class<?>> registeredCommands = ConcurrentHashMap.newKeySet();
+
     private final Session session;
     private volatile Set<Class<?>> sessionClasses;
 
@@ -44,6 +52,29 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     public static ObjectInputFilter create(Session session) {
         return new EclipseLinkSerialFilter(session);
+    }
+
+    /**
+     * Trust one application command class on this JVM.
+     * Superclasses are included because the stream names them too.
+     * An unregistered subclass is not trusted.
+     */
+    public static void registerCommandClass(Class<?> type) {
+        if (type == null || !Command.class.isAssignableFrom(type)) {
+            throw new IllegalArgumentException("Expected a Command subclass: " + type);
+        }
+        Class<?> current = type;
+        while (current != null && current != Object.class) {
+            if (current.isPrimitive() || isPlatformType(current)) {
+                break;
+            }
+            registeredCommands.add(current);
+            if (current.isArray()) {
+                current = current.getComponentType();
+            } else {
+                current = current.getSuperclass();
+            }
+        }
     }
 
     @Override
@@ -60,7 +91,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         }
         Class<?> type = serialClass;
         while (type != null) {
-            if (type.isPrimitive() || isPlatformType(type) || isTrusted(type) || isCommandType(type)) {
+            if (type.isPrimitive() || isPlatformType(type) || isTrusted(type)
+                    || isRegisteredCommand(type) || isDatabaseException(type)) {
                 return Status.ALLOWED;
             }
             if (!type.isArray()) {
@@ -80,12 +112,16 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
                 || name.startsWith("jakarta.");
     }
 
+    private static boolean isRegisteredCommand(Class<?> type) {
+        return registeredCommands.contains(type);
+    }
+
     /**
-     * Command is the documented remote-command extension point.
-     * Other application classes are not allowed unless the session registered them.
+     * A DatabaseException subclass stays in the remote stream.
+     * The driver SQLException it wraps does not, and is not allowed here.
      */
-    private static boolean isCommandType(Class<?> type) {
-        return Command.class.isAssignableFrom(type);
+    private static boolean isDatabaseException(Class<?> type) {
+        return DatabaseException.class.isAssignableFrom(type);
     }
 
     private boolean isTrusted(Class<?> type) {

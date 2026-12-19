@@ -102,7 +102,7 @@ public class JGroupsRemoteConnection extends BroadcastRemoteConnection {
             if (serializer == null) {
                 serializer = JavaSerializer.instance;
             }
-            command = serializer.serialize(command, abstractSession);
+            command = JavaSerializer.serializeRemote(serializer, command, abstractSession);
         }
         Message message;
         if (command instanceof byte[]) {

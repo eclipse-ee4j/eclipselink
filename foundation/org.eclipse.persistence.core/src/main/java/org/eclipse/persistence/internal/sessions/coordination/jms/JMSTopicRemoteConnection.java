@@ -171,7 +171,7 @@ public class JMSTopicRemoteConnection extends BroadcastRemoteConnection implemen
                     if (serializer == null) {
                         serializer = JavaSerializer.instance;
                     }
-                    command = serializer.serialize(command, (AbstractSession) processor);
+                    command = JavaSerializer.serializeRemote(serializer, command, (AbstractSession) processor);
                 }
                 BytesMessage bytesMessage = publishingSession.createBytesMessage();
                 bytesMessage.writeBytes((byte[]) command);

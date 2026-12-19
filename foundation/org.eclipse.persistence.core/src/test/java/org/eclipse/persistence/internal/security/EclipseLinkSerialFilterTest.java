@@ -36,6 +36,7 @@ import java.net.URLClassLoader;
 import java.sql.SQLException;
 import java.util.HashMap;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -72,7 +73,15 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
-    void applicationCommandIsExecuted() {
+    void unregisteredApplicationCommandIsRejected() {
+        DatabaseSessionImpl session = newSession();
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.UnregisteredCommand(), session);
+        rejected(() -> new RemoteCommandManager(session).processCommandFromRemoteConnection(bytes));
+    }
+
+    @Test
+    void registeredApplicationCommandIsExecuted() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
         DatabaseSessionImpl session = newSession();
         FilterTypes.ApplicationCommand.called = false;
         byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.ApplicationCommand(), session);
@@ -117,17 +126,36 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
-    void remoteDatabaseErrorKeepsVendorCode() {
+    void remoteDatabaseErrorKeepsSubclassMessageAndStack() {
+        FilterTypes.VendorDatabaseException original = new FilterTypes.VendorDatabaseException(new FilterTypes.VendorSqlException());
+        original.setHasBeenLogged(true);
+        original.setIndentationString("..");
+        String detail = original.getInternalException().toString();
+        StackTraceElement[] stack = original.getStackTrace();
+
         DatabaseSessionImpl session = newSession();
         session.setSerializer(JavaSerializer.instance);
         Transporter transporter = new Transporter();
-        transporter.setException(DatabaseException.sqlException(new FilterTypes.VendorSqlException()));
+        transporter.setException(original);
         transporter.prepare(session);
         transporter.expand(session);
-        DatabaseException error = assertInstanceOf(DatabaseException.class, transporter.getException());
+
+        FilterTypes.VendorDatabaseException error = assertInstanceOf(
+                FilterTypes.VendorDatabaseException.class, transporter.getException());
         assertEquals(111, error.getDatabaseErrorCode());
-        assertInstanceOf(SQLException.class, error.getInternalException());
         assertEquals(SQLException.class, error.getInternalException().getClass());
+        assertTrue(error.getMessage().contains(detail));
+        assertArrayEquals(stack, error.getStackTrace());
+        assertEquals("..", error.getIndentationString());
+        assertTrue(error.hasBeenLogged());
+    }
+
+    @Test
+    void columnSerializeKeepsDriverException() {
+        DatabaseException original = DatabaseException.sqlException(new FilterTypes.VendorSqlException());
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(original, null);
+        DatabaseException read = assertInstanceOf(DatabaseException.class, JavaSerializer.instance.deserialize(bytes, null));
+        assertInstanceOf(FilterTypes.VendorSqlException.class, read.getInternalException());
     }
 
     @Test

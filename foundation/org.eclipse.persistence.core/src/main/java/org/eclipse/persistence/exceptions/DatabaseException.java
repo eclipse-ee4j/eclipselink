@@ -23,9 +23,6 @@ import org.eclipse.persistence.sessions.DataRecord;
 
 import java.io.StringWriter;
 import java.sql.SQLException;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.Set;
 
 /**
  * <P><B>Purpose</B>:
@@ -410,70 +407,6 @@ public class DatabaseException extends EclipseLinkException {
 
     public void setCommunicationFailure(boolean isCommunicationFailure) {
         this.isCommunicationFailure = isCommunicationFailure;
-    }
-
-    /**
-     * Driver SQLException subclasses are not on the remote allow list.
-     * Write a java.sql.SQLException that keeps the message, SQLState, and vendor code
-     * so a remote failure is not replaced by a deserialization error.
-     */
-    private Object writeReplace() {
-        Throwable internal = getInternalException();
-        if (!(internal instanceof SQLException sqlException)) {
-            return this;
-        }
-        SQLException plain = plainSql(sqlException, Collections.newSetFromMap(new IdentityHashMap<>()));
-        if (plain == sqlException) {
-            return this;
-        }
-        DatabaseException copy = new DatabaseException(plain);
-        copy.setErrorCode(getErrorCode());
-        copy.setCommunicationFailure(isCommunicationFailure);
-        return copy;
-    }
-
-    private static boolean isPlatformType(Class<?> type) {
-        String name = type.getName();
-        return name.startsWith("java.")
-                || name.startsWith("javax.")
-                || name.startsWith("jakarta.")
-                || name.startsWith("org.eclipse.persistence.");
-    }
-
-    private static SQLException plainSql(SQLException sql, Set<Throwable> seen) {
-        if (sql == null) {
-            return null;
-        }
-        if (!seen.add(sql)) {
-            return new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
-        }
-        SQLException plainNext = plainSql(sql.getNextException(), seen);
-        Throwable cause = sql.getCause();
-        Throwable plainCause = null;
-        boolean causeChanged = false;
-        if (cause != null && cause != sql) {
-            if (cause instanceof SQLException nested) {
-                plainCause = plainSql(nested, seen);
-                causeChanged = plainCause != nested;
-            } else if (!isPlatformType(cause.getClass())) {
-                plainCause = new SQLException(cause.toString());
-                causeChanged = true;
-            } else {
-                plainCause = cause;
-            }
-        }
-        if (isPlatformType(sql.getClass()) && plainNext == sql.getNextException() && !causeChanged) {
-            return sql;
-        }
-        SQLException plain = new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
-        plain.setStackTrace(sql.getStackTrace());
-        if (plainNext != null) {
-            plain.setNextException(plainNext);
-        }
-        if (plainCause != null) {
-            plain.initCause(plainCause);
-        }
-        return plain;
     }
 
 }
