@@ -18,6 +18,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.ObjectInputFilter;
 import java.util.HashSet;
@@ -35,7 +36,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
 
     private final Session session;
-    private Set<Class<?>> sessionClasses;
+    private volatile Set<Class<?>> sessionClasses;
 
     private EclipseLinkSerialFilter(Session session) {
         this.session = session;
@@ -57,55 +58,86 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (serialClass == null) {
             return Status.UNDECIDED;
         }
-        while (serialClass.isArray()) {
-            serialClass = serialClass.getComponentType();
-        }
-        if (serialClass.isPrimitive()) {
-            return Status.ALLOWED;
-        }
-        String name = serialClass.getName();
-        if (name.startsWith("org.eclipse.persistence.")
-                || name.startsWith("java.")
-                || name.startsWith("javax.")
-                || name.startsWith("jakarta.")) {
-            return Status.ALLOWED;
-        }
-        if (sessionClasses().contains(serialClass)) {
-            return Status.ALLOWED;
+        Class<?> type = serialClass;
+        while (type != null) {
+            if (type.isPrimitive() || isPlatformType(type) || isTrusted(type) || isCommandType(type)) {
+                return Status.ALLOWED;
+            }
+            if (!type.isArray()) {
+                break;
+            }
+            // Attribute classifications keep the array type. The stream also names the component.
+            type = type.getComponentType();
         }
         return Status.REJECTED;
     }
 
+    private static boolean isPlatformType(Class<?> type) {
+        String name = type.getName();
+        return name.startsWith("org.eclipse.persistence.")
+                || name.startsWith("java.")
+                || name.startsWith("javax.")
+                || name.startsWith("jakarta.");
+    }
+
+    /**
+     * Command is the documented remote-command extension point.
+     * Other application classes are not allowed unless the session registered them.
+     */
+    private static boolean isCommandType(Class<?> type) {
+        return Command.class.isAssignableFrom(type);
+    }
+
+    private boolean isTrusted(Class<?> type) {
+        return sessionClasses().contains(type);
+    }
+
     private Set<Class<?>> sessionClasses() {
-        if (sessionClasses != null) {
-            return sessionClasses;
+        Set<Class<?>> cached = sessionClasses;
+        if (cached != null) {
+            return cached;
         }
-        sessionClasses = new HashSet<>();
-        if (!(session instanceof AbstractSession abstractSession) || abstractSession.getProject() == null) {
-            return sessionClasses;
-        }
-        Map<Class<?>, ClassDescriptor> descriptors = abstractSession.getProject().getDescriptors();
-        if (descriptors == null) {
-            return sessionClasses;
-        }
-        for (ClassDescriptor descriptor : descriptors.values()) {
-            if (descriptor == null) {
-                continue;
-            }
-            if (descriptor.getJavaClass() != null) {
-                sessionClasses.add(descriptor.getJavaClass());
-            }
-            List<DatabaseMapping> mappings = descriptor.getMappings();
-            if (mappings == null) {
-                continue;
-            }
-            for (DatabaseMapping mapping : mappings) {
-                Class<?> classification = mapping.getAttributeClassification();
-                if (classification != null) {
-                    sessionClasses.add(classification);
+        Set<Class<?>> found = new HashSet<>();
+        if (session instanceof AbstractSession abstractSession && abstractSession.getProject() != null) {
+            Map<Class<?>, ClassDescriptor> descriptors = abstractSession.getProject().getDescriptors();
+            if (descriptors != null) {
+                for (ClassDescriptor descriptor : descriptors.values()) {
+                    if (descriptor == null) {
+                        continue;
+                    }
+                    addTrustedType(found, descriptor.getJavaClass());
+                    List<DatabaseMapping> mappings = descriptor.getMappings();
+                    if (mappings == null) {
+                        continue;
+                    }
+                    for (DatabaseMapping mapping : mappings) {
+                        addTrustedType(found, mapping.getAttributeClassification());
+                    }
                 }
             }
         }
-        return sessionClasses;
+        sessionClasses = found;
+        return found;
+    }
+
+    /**
+     * Deserialization names the array component and every serializable superclass,
+     * not only the class stored on the descriptor.
+     */
+    private static void addTrustedType(Set<Class<?>> trusted, Class<?> type) {
+        Class<?> current = type;
+        while (current != null && current != Object.class) {
+            if (current.isPrimitive() || isPlatformType(current)) {
+                break;
+            }
+            if (!trusted.add(current)) {
+                break;
+            }
+            if (current.isArray()) {
+                current = current.getComponentType();
+            } else {
+                current = current.getSuperclass();
+            }
+        }
     }
 }

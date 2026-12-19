@@ -31,7 +31,21 @@ import java.io.ObjectOutputStream;
  */
 public class JavaSerializer extends AbstractSerializer {
 
+    /**
+     * UID from before {@link #deserialize(Object, Session, ObjectInputFilter)} existed.
+     * SerializedObjectConverter persists this serializer, so a computed UID would
+     * reject converters written by EclipseLink 5.0.
+     */
+    private static final long serialVersionUID = -8692275974328669779L;
+
     public static final JavaSerializer instance = new JavaSerializer();
+
+    /**
+     * Set only for a remote read. A subclass can still override
+     * {@link #deserialize(Object, Session)}; {@code super.deserialize} keeps the filter.
+     * Column converters never set it, so they stay unfiltered.
+     */
+    private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
     @Override
     public Object serialize(Object object, Session session) {
@@ -53,16 +67,28 @@ public class JavaSerializer extends AbstractSerializer {
 
     @Override
     public Object deserialize(Object bytes, Session session) {
-        return deserialize(bytes, session, null);
+        return deserialize(bytes, session, remoteFilter.get());
     }
 
     /**
      * Deserialize bytes from a remote command or remote session.
      * Java serialization is filtered. Other serializers are unchanged.
+     * The call goes through {@link Serializer#deserialize(Object, Session)} so an
+     * existing override is not skipped.
      */
     public static Object deserializeRemote(Serializer serializer, Object bytes, Session session) {
-        if (serializer instanceof JavaSerializer javaSerializer) {
-            return javaSerializer.deserialize(bytes, session, EclipseLinkSerialFilter.create(session));
+        if (serializer instanceof JavaSerializer) {
+            ObjectInputFilter previous = remoteFilter.get();
+            remoteFilter.set(EclipseLinkSerialFilter.create(session));
+            try {
+                return serializer.deserialize(bytes, session);
+            } finally {
+                if (previous == null) {
+                    remoteFilter.remove();
+                } else {
+                    remoteFilter.set(previous);
+                }
+            }
         }
         return serializer.deserialize(bytes, session);
     }
@@ -76,7 +102,9 @@ public class JavaSerializer extends AbstractSerializer {
                 ? new ObjectInputStream(byteIn)
                 : new CustomObjectInputStream(byteIn, session)) {
             if (filter != null) {
-                objectIn.setObjectInputFilter(filter);
+                // The JDK factory replaces the stream filter and drops jdk.serialFilter.
+                // merge rejects when either filter rejects. merge is null-safe for the current filter.
+                objectIn.setObjectInputFilter(ObjectInputFilter.merge(filter, objectIn.getObjectInputFilter()));
             }
             return objectIn.readObject();
         } catch (IOException | ClassNotFoundException exception) {

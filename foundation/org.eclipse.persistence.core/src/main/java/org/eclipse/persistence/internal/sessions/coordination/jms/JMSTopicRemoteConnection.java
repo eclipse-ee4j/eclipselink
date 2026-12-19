@@ -25,6 +25,7 @@ import jakarta.jms.TopicConnectionFactory;
 import jakarta.jms.TopicPublisher;
 import jakarta.jms.TopicSession;
 import jakarta.jms.TopicSubscriber;
+import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManagerException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.coordination.broadcast.BroadcastRemoteConnection;
@@ -32,6 +33,8 @@ import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.coordination.jms.JMSTopicTransportManager;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.sessions.serializers.Serializer;
+
+import java.io.Serializable;
 
 
 /**
@@ -154,15 +157,26 @@ public class JMSTopicRemoteConnection extends BroadcastRemoteConnection implemen
                 topicPublisher = publishingSession.createPublisher(topic);
             }
 
-            if (!(command instanceof byte[])) {
-                Serializer serializer = this.rcm.getSerializer();
-                if (serializer == null) {
-                    serializer = JavaSerializer.instance;
+            Message message;
+            CommandProcessor processor = this.rcm.getCommandProcessor();
+            if (!(command instanceof byte[]) && !(processor instanceof AbstractSession)) {
+                // CommandProcessor may be an application type, not a session.
+                // That path published an ObjectMessage before byte messages were required.
+                ObjectMessage objectMessage = publishingSession.createObjectMessage();
+                objectMessage.setObject((Serializable) command);
+                message = objectMessage;
+            } else {
+                if (!(command instanceof byte[])) {
+                    Serializer serializer = this.rcm.getSerializer();
+                    if (serializer == null) {
+                        serializer = JavaSerializer.instance;
+                    }
+                    command = serializer.serialize(command, (AbstractSession) processor);
                 }
-                command = serializer.serialize(command, (AbstractSession) this.rcm.getCommandProcessor());
+                BytesMessage bytesMessage = publishingSession.createBytesMessage();
+                bytesMessage.writeBytes((byte[]) command);
+                message = bytesMessage;
             }
-            BytesMessage message = publishingSession.createBytesMessage();
-            message.writeBytes((byte[]) command);
 
             Object[] debugInfo = null;
             if (rcm.shouldLogDebugMessage()) {
@@ -207,11 +221,14 @@ public class JMSTopicRemoteConnection extends BroadcastRemoteConnection implemen
 
         Object object = null;
         try {
-            if (message instanceof ObjectMessage) {
-                // The JMS provider deserializes ObjectMessage before this method runs.
-                Object[] args = {message.getClass().getName(), topic == null ? "" : topic};
-                this.rcm.logWarningWithoutLevelCheck("received_unexpected_message_type", args);
-                return;
+            if (message instanceof ObjectMessage objectMessage) {
+                if (this.rcm.getCommandProcessor() instanceof AbstractSession) {
+                    // The JMS provider deserializes ObjectMessage before this method runs.
+                    Object[] args = {message.getClass().getName(), topic == null ? "" : topic};
+                    this.rcm.logWarningWithoutLevelCheck("received_unexpected_message_type", args);
+                    return;
+                }
+                object = objectMessage.getObject();
             } else if (message instanceof BytesMessage byteMessage) {
                 byte[] bytes = new byte[(int)byteMessage.getBodyLength()];
                 byteMessage.readBytes(bytes);
@@ -219,7 +236,9 @@ public class JMSTopicRemoteConnection extends BroadcastRemoteConnection implemen
                 if (serializer == null) {
                     serializer = JavaSerializer.instance;
                 }
-                object = JavaSerializer.deserializeRemote(serializer, bytes, (AbstractSession)this.rcm.getCommandProcessor());
+                CommandProcessor processor = this.rcm.getCommandProcessor();
+                AbstractSession session = processor instanceof AbstractSession abstractSession ? abstractSession : null;
+                object = JavaSerializer.deserializeRemote(serializer, bytes, session);
             } else {
                 if (this.rcm.shouldLogWarningMessage() && (topic == null)) {
                     try {
