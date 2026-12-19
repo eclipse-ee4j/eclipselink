@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -30,6 +31,7 @@ import java.security.PrivilegedActionException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
@@ -565,19 +567,22 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
             if (originalPolicy.isIN()) {
                 // Need to extract all foreign key values from all parent rows for IN parameter.
                 List<AbstractRecord> parentRows = originalPolicy.getDataResults(this);
+                int startIndex = parentRows.indexOf(sourceRow);
+                // The source row may not be one of the remaining rows, as the row of a previous result of a cursor.
+                // Then only its foreign key is read, and the remaining rows are kept for their batches.
+                boolean isRemainingRow = startIndex != -1;
+                if (!isRemainingRow) {
+                    parentRows = Collections.singletonList(sourceRow);
+                }
                 // Execute queries by batch if too many rows.
                 int rowsSize = parentRows.size();
                 int size = Math.min(rowsSize, originalPolicy.getSize());
                 if (size == 0) {
                     return null;
                 }
-                int startIndex = 0;
-                if (size != rowsSize) {
-                    // If only fetching a page, need to make sure the row we want is in the page.
-                    startIndex = parentRows.indexOf(sourceRow);
-                }
-                if (startIndex == -1) {
-                    return null;
+                if (size == rowsSize) {
+                    // If fetching all rows, the row we want is in the page.
+                    startIndex = 0;
                 }
                 List foreignKeyValues = new ArrayList(size);
                 Set foreignKeys = new HashSet(size);
@@ -636,7 +641,9 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
                     // Middle
                     remainingParentRows = new ArrayList<>(parentRows.subList(offset + index, startIndex));
                 }
-                originalPolicy.setDataResults(this, remainingParentRows);
+                if (isRemainingRow) {
+                    originalPolicy.setDataResults(this, remainingParentRows);
+                }
                 translationRow = translationRow.clone();
                 translationRow.put(QUERY_BATCH_PARAMETER, foreignKeyValues);
                 // Register each id as null, in case it has no relationship.
