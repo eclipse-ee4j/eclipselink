@@ -70,8 +70,26 @@ public class AggregateCollectionFieldTranslationTest {
     /** The primary key fields of the aggregate are translated separately from the fields of its mappings. */
     @Test
     public void testPrimaryKeyFieldForcedToUpperCase() {
-        ClassDescriptor part = initialize(true, field("part->DIRECT", false), "part->DIRECT", true);
+        ClassDescriptor part = initialize(true, field("part->DIRECT", false), "part->DIRECT", true,
+                "OWNER_PART.OWNER_ID").getReferenceDescriptor();
         Assert.assertEquals(List.of(new DatabaseField("OWNER_PART.PART_COLUMN")), part.getPrimaryKeyFields());
+    }
+
+    /** A field with an upper case name is still translated if it is looked up after the descriptor is initialized. */
+    @Test
+    public void testUpperCaseFieldIsTranslatedAfterInitialization() {
+        ClassDescriptor part = initialize(true, field("PART_VALUE", false), "PART_VALUE", false,
+                "OWNER_PART.OWNER_ID").getReferenceDescriptor();
+        Assert.assertEquals("OWNER_PART.PART_COLUMN", part.buildField(new DatabaseField("PART_VALUE")).getQualifiedName());
+    }
+
+    /** A join column with the name of a field of the aggregate is a different column. */
+    @Test
+    public void testJoinColumnIsNotTranslated() {
+        AggregateCollectionMapping parts = initialize(true, field("partValue", false), "partValue", false, "OWNER_PART.partValue");
+        Assert.assertEquals("OWNER_PART.partValue", parts.getTargetForeignKeyFields().get(0).getQualifiedName());
+        Assert.assertEquals("OWNER_PART.PART_COLUMN",
+                parts.getReferenceDescriptor().getMappingForAttributeName("value").getField().getQualifiedName());
     }
 
     private static DatabaseField field(String name, boolean upperCaseForComparisons) {
@@ -81,7 +99,8 @@ public class AggregateCollectionFieldTranslationTest {
     }
 
     private static void assertTranslated(boolean forceUpperCase, DatabaseField aggregateField, String translatedName) {
-        ClassDescriptor part = initialize(forceUpperCase, aggregateField, translatedName, false);
+        ClassDescriptor part = initialize(forceUpperCase, aggregateField, translatedName, false,
+                "OWNER_PART.OWNER_ID").getReferenceDescriptor();
         Assert.assertEquals("OWNER_PART.PART_COLUMN", part.getMappingForAttributeName("value").getField().getQualifiedName());
         ClassDescriptor nested = part.getMappingForAttributeName("nested").getReferenceDescriptor();
         Assert.assertEquals("OWNER_PART.NESTED_COLUMN",
@@ -91,9 +110,9 @@ public class AggregateCollectionFieldTranslationTest {
         }
     }
 
-    /** Return the part descriptor as translated for the collection of the owner. */
-    private static ClassDescriptor initialize(boolean forceUpperCase, DatabaseField aggregateField, String translatedName,
-            boolean primaryKey) {
+    /** Return the mapping of the owner's collection. Its reference descriptor is the translated part descriptor. */
+    private static AggregateCollectionMapping initialize(boolean forceUpperCase, DatabaseField aggregateField, String translatedName,
+            boolean primaryKey, String joinColumn) {
         DatabaseLogin login = new DatabaseLogin(new DatabasePlatform());
         login.setShouldForceFieldNamesToUpperCase(forceUpperCase);
         DatabaseSessionImpl session = new DatabaseSessionImpl(login);
@@ -107,7 +126,7 @@ public class AggregateCollectionFieldTranslationTest {
         parts.setAttributeName("parts");
         parts.setReferenceClass(Part.class);
         parts.dontUseIndirection();
-        parts.addTargetForeignKeyFieldName("OWNER_PART.OWNER_ID", "OWNER.ID");
+        parts.addTargetForeignKeyFieldName(joinColumn, "OWNER.ID");
         parts.addFieldNameTranslation("OWNER_PART.PART_COLUMN", translatedName);
         parts.addNestedFieldNameTranslation("nested", "OWNER_PART.NESTED_COLUMN", "nested->DIRECT");
         owner.addMapping(parts);
@@ -136,7 +155,7 @@ public class AggregateCollectionFieldTranslationTest {
         session.addDescriptor(nested);
 
         session.initializeDescriptors();
-        return parts.getReferenceDescriptor();
+        return parts;
     }
 
     public static class Owner {
