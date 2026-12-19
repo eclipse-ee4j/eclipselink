@@ -24,6 +24,8 @@
 //       - 389090: JPA 2.1 DDL Generation Support (foreign key metadata support)
 //     08/12/2015-2.6 Mythily Parthasarathy
 //       - 474752: Address NPE for Embeddable with 1-M association
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -2586,7 +2588,8 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
                 Object sourceKey = this.descriptor.getObjectBuilder().extractPrimaryKeyFromRow(row, executionSession);
                 nestedDataResults = joinManager.getDataResultsByPrimaryKey().get(sourceKey);
             }
-            nestedDataResults = new ArrayList(nestedDataResults);
+            // The rows are rejected if pagination may have split them, the nested collection is then read by its own query.
+            nestedDataResults = nestedDataResults == null ? new ArrayList() : new ArrayList(nestedDataResults);
             Object indexObject = joinManager.getJoinedMappingIndexes_().get(this);
             // Trim results to start at nested row index.
             for (int index = 0; index < nestedDataResults.size(); index++) {

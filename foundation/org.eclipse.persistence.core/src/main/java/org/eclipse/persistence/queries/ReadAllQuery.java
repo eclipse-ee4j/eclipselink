@@ -17,6 +17,8 @@
 //       - 337323: Multi-tenant with shared schema support (part 2)
 //     09/09/2011-2.3.1 Guy Pelletier
 //       - 356197: Add new VPD type to MultitenantType
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -837,7 +839,9 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
         if (hasJoining() && isExpressionQuery()) {
             // 1-m join fetching with pagination requires an order by.
-            if (this.joinedAttributeManager.isToManyJoin()
+            // An order by replaces the order of a hierarchical query, and is not valid in the first operand of a set
+            // operation query. The joined rows of these are not used to build the collections, see JoinedAttributeManager.
+            if (this.joinedAttributeManager.isToManyJoin() && !hasHierarchicalExpressions() && !hasUnionExpressions()
                     && ((this.maxRows > 0) || (this.firstResult > 0) || this.containerPolicy.isCursorPolicy())) {
                 if (!hasOrderByExpressions()) {
                     for (DatabaseField primaryKey : this.descriptor.getPrimaryKeyFields()) {
