@@ -285,8 +285,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             ReadAllQuery readAllquery = (ReadAllQuery)query;
             boolean isPaginated = query.getMaxRows() > 0 || query.getFirstResult() > 0;
             if (isPaginated && !query.isReportQuery() && !query.isDistinctComputed() && !query.hasOrderByExpressions()
-                    && query.hasJoining() && query.getJoinedAttributeManager().isToManyJoin()) {
+                    && query.hasJoining() && query.getJoinedAttributeManager().isToManyJoin()
+                    && !readAllquery.getContainerPolicy().isCursorPolicy()) {
                 // The distinct of a to-many join would lose the order of the hierarchy, and so the rows of the page.
+                // A cursor keeps it: it builds an object from adjacent rows, and the repeated rows would split more objects.
                 selectStatement.dontUseDistinct();
             }
             Expression startsWith = readAllquery.getStartWithExpression();

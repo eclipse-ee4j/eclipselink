@@ -23,7 +23,10 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.BaseExpression;
+import org.eclipse.persistence.internal.expressions.DataExpression;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
+import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -1179,11 +1182,80 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
 
     /**
      * Return whether a paginated query with a 1-m join keeps the joined rows of one object together. A hierarchical query
-     * and a set operation query get no primary key ordering, see {@link ReadAllQuery}.
+     * and a set operation query get no primary key ordering, see {@link ReadAllQuery}. The ordering of a hierarchical
+     * query itself may include the primary key.
      */
     private static boolean isOrderedByOwner(ObjectBuildingQuery query) {
-        return !(query instanceof ReadAllQuery readAllQuery)
-                || !(readAllQuery.hasHierarchicalExpressions() || readAllQuery.hasUnionExpressions());
+        if (!(query instanceof ReadAllQuery readAllQuery)) {
+            return true;
+        }
+        return !readAllQuery.hasUnionExpressions()
+                && (!readAllQuery.hasHierarchicalExpressions() || isOrderedByPrimaryKey(readAllQuery));
+    }
+
+    /**
+     * Return whether the orderings of the query include its primary key, preceded only by orderings which have the same
+     * value in all of the joined rows of one object.
+     */
+    private static boolean isOrderedByPrimaryKey(ReadAllQuery query) {
+        if (!query.hasOrderByExpressions()) {
+            return false;
+        }
+        List<DatabaseField> primaryKeyFields = new ArrayList<>(query.getDescriptor().getPrimaryKeyFields());
+        for (Expression orderBy : query.getOrderByExpressions()) {
+            Expression ordering = orderBy;
+            while (ordering instanceof FunctionExpression function && function.getOperator().isOrderOperator()) {
+                ordering = function.getBaseExpression();
+            }
+            if (ordering.isExpressionBuilder()) {
+                // An ordering by the object itself is an ordering by its primary key.
+                return ordering == query.getExpressionBuilder();
+            }
+            if (!isSingleValued(ordering, query.getExpressionBuilder())) {
+                return false;
+            }
+            if (isOwnField(ordering)) {
+                if (isEmbeddable(ordering)) {
+                    primaryKeyFields.removeAll(((QueryKeyExpression) ordering).getMapping().getFields());
+                } else {
+                    primaryKeyFields.remove(((DataExpression) ordering).getField());
+                }
+                if (primaryKeyFields.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the expression is a path of attributes from the given builder which does not cross a collection.
+     */
+    private static boolean isSingleValued(Expression expression, ExpressionBuilder builder) {
+        Expression path = expression;
+        if (path instanceof FieldExpression field) {
+            path = field.getBaseExpression();
+        }
+        while (path instanceof QueryKeyExpression queryKey && !queryKey.shouldQueryToManyRelationship()) {
+            path = queryKey.getBaseExpression();
+        }
+        return path == builder;
+    }
+
+    /**
+     * Return whether the path is a field of the object itself, or of its embeddables, and not of a referenced object.
+     */
+    private static boolean isOwnField(Expression path) {
+        Expression base = ((DataExpression) path).getBaseExpression();
+        while (isEmbeddable(base)) {
+            base = ((QueryKeyExpression) base).getBaseExpression();
+        }
+        return base.isExpressionBuilder();
+    }
+
+    private static boolean isEmbeddable(Expression path) {
+        return path instanceof QueryKeyExpression queryKey && queryKey.getMapping() != null
+                && queryKey.getMapping().isAggregateObjectMapping();
     }
 
     /**

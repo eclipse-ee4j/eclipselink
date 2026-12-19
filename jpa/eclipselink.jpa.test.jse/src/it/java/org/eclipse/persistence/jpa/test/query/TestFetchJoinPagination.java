@@ -17,21 +17,29 @@ package org.eclipse.persistence.jpa.test.query;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import jakarta.persistence.EntityAgent;
+import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.TypedQuery;
 
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
+import org.eclipse.persistence.jpa.JpaQuery;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.HierarchyItem;
 import org.eclipse.persistence.jpa.test.query.model.HierarchyNode;
+import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.junit.Assume;
@@ -135,6 +143,92 @@ public class TestFetchJoinPagination {
                 query.union(operand);
             });
             assertFalse(ids.isEmpty());
+        }
+    }
+
+    /** A cursor with room for all the rows returns each node once, with its complete collection. */
+    @Test
+    public void testHierarchyCursor() {
+        assumeHierarchicalQuery();
+        for (boolean orderSiblings : new boolean[] { false, true }) {
+            assertEquals(List.of(1L, 5L, 7L, 10L), readCursor(orderSiblings, query -> query.useCursoredStream(1, 1)));
+            assertEquals(List.of(1L, 5L, 7L, 10L), readCursor(orderSiblings, query -> query.useScrollableCursor(1)));
+        }
+    }
+
+    /** An explicit ordering by the primary key keeps the rows of one node together, so the page has its collection. */
+    @Test
+    public void testHierarchyOrderByPrimaryKey() {
+        assumeHierarchicalQuery();
+        assertFirstItemsFetched("n.id", 1);
+        assertFirstItemsFetched("n.id DESC", 10);
+        assertFirstItemsFetched("n.id DESC NULLS LAST", 10);
+        assertFirstItemsFetched("n.name, n.id", 7);
+    }
+
+    /** An ordering by an attribute which nodes share does not keep the rows of one node together. */
+    @Test
+    public void testHierarchyOrderBySharedAttribute() {
+        assumeHierarchicalQuery();
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.createQuery("UPDATE HierarchyNode n SET n.name = 'same'").executeUpdate();
+            em.getTransaction().commit();
+        }
+        for (int maxResults : new int[] { 3, 4, 5, 100 }) {
+            emf.getCache().evictAll();
+            try (EntityManager em = emf.createEntityManager()) {
+                assertFalse(assertComplete(createHierarchyQuery(em, "n.name", maxResults).getResultList()).isEmpty());
+            }
+        }
+    }
+
+    private void assertFirstItemsFetched(String orderBy, long firstId) {
+        // The hierarchy repeats the rows of node 1, which take up to 8 rows. A smaller page could end within them.
+        for (int maxResults : new int[] { 10, 100 }) {
+            emf.getCache().evictAll();
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                // An entity agent does not read a collection on access.
+                assertNodes(List.of(firstId), createHierarchyQuery(agent, orderBy, maxResults).getResultList().subList(0, 1));
+            }
+            for (boolean readOnly : new boolean[] { false, true }) {
+                emf.getCache().evictAll();
+                try (EntityManager em = emf.createEntityManager()) {
+                    List<HierarchyNode> nodes = createHierarchyQuery(em, orderBy, maxResults)
+                            .setHint(QueryHints.READ_ONLY, readOnly).getResultList();
+                    assertTrue(orderBy + ", " + maxResults, emf.getPersistenceUnitUtil().isLoaded(nodes.get(0), "items"));
+                    assertEquals(firstId, nodes.get(0).getId());
+                    assertComplete(nodes);
+                }
+            }
+        }
+    }
+
+    private static TypedQuery<HierarchyNode> createHierarchyQuery(EntityHandler handler, String orderBy, int maxResults) {
+        return handler.createQuery("SELECT n FROM HierarchyNode n JOIN FETCH n.items "
+                + "START WITH n.id = 10 CONNECT BY n.children ORDER BY " + orderBy, HierarchyNode.class)
+                .setMaxResults(maxResults);
+    }
+
+    /** Returns the sorted ids of the nodes, because the order of the hierarchy is not what is tested. */
+    private List<Long> readCursor(boolean orderSiblings, Consumer<ReadAllQuery> cursorType) {
+        emf.getCache().evictAll();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("items"));
+        setHierarchy(query, orderSiblings);
+        query.setMaxRows(100);
+        cursorType.accept(query);
+        List<HierarchyNode> nodes = new ArrayList<>();
+        try (EntityManager em = emf.createEntityManager()) {
+            Cursor cursor = (Cursor) em.unwrap(JpaEntityManager.class).createQuery(query).unwrap(JpaQuery.class).getResultCursor();
+            try {
+                while (cursor.hasNext()) {
+                    nodes.add((HierarchyNode) cursor.next());
+                }
+            } finally {
+                cursor.close();
+            }
+            return assertComplete(nodes).stream().sorted().toList();
         }
     }
 
