@@ -21,6 +21,9 @@
 //       - 462498: Missing isolation level expression in SQL for Derby platform
 //     08/14/2015-2.7.0 Tomas Kraus
 //       - 453208: Tests disabled for Oracle platform
+//     12/18/2026 - Doug Clarke
+//       - Run on H2: skip FOR UPDATE on an aggregate, wait longer than the lock check,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.util.ArrayList;
@@ -106,6 +109,11 @@ public class TestPessimisticLocking {
         try {
             em.getTransaction().begin();
             em2.getTransaction().begin();
+
+            if (getPlatform().isH2()) {
+                // By default, H2 stops waiting for a lock after 2 seconds, before the check below.
+                em2.createNativeQuery("SET LOCK_TIMEOUT 30000").executeUpdate();
+            }
 
             LockingDog locked = em.find(LockingDog.class, dogs.get(0).getId(), LockModeType.PESSIMISTIC_READ);
             Assert.assertNotNull(locked);
@@ -223,7 +231,7 @@ public class TestPessimisticLocking {
     public void testAggregateResultPessimisticForceIncrement() {
         Platform platform = getPlatform();
         // ORA-01786: FOR UPDATE of this query expression is not allowed
-        Assume.assumeFalse("Platform " + platform + " is not supported for this test", platform.isDerby() || platform.isOracle() || platform.isPostgreSQL());
+        Assume.assumeFalse("Platform " + platform + " is not supported for this test", platform.isDerby() || platform.isOracle() || platform.isPostgreSQL() || platform.isH2());
 
         EntityManager em = emf.createEntityManager();
         try {

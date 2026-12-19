@@ -13,6 +13,9 @@
 // Contributors:
 //     IBM - Fix for issue 2903: H2 SQL type mismatch when comparing boolean attribute to integer
 //     Additional null and JDBC binding controls generated with OpenAI Codex.
+//     12/18/2026 - Doug Clarke
+//       - Test that the local time functions have no time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.platform.database;
 
 import java.io.StringWriter;
@@ -22,6 +25,7 @@ import java.sql.PreparedStatement;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
@@ -92,6 +96,15 @@ public class H2PlatformTest {
     @Test
     public void testIsH2() {
         Assert.assertTrue("H2Platform.isH2() must return true", h2Platform.isH2());
+    }
+
+    /** CURRENT_TIME and CURRENT_TIMESTAMP have a time zone on H2 and cannot be read as LocalTime and LocalDateTime. */
+    @Test
+    public void testLocalTimeFunctionsHaveNoTimeZone() {
+        Assert.assertArrayEquals(new String[] {"LOCALTIME"},
+                h2Platform.getOperator(ExpressionOperator.LocalTime).getDatabaseStrings());
+        Assert.assertArrayEquals(new String[] {"LOCALTIMESTAMP"},
+                h2Platform.getOperator(ExpressionOperator.LocalDateTime).getDatabaseStrings());
     }
 
     @Test
