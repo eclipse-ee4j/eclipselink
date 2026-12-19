@@ -615,7 +615,7 @@ public class SchemaManager {
                 definition.setInitialCounterValue(ts.getInitialCounterValue());
                 definition.tableDeclaredInSchema = ts.isTableDeclaredInSchema();
             }
-            definition.setSequenceTableName(ts.getTableName());
+            definition.setSequenceTableName(ts.getTable().getNameDelimited(getSession().getPlatform()));
             definition.setSequenceTableQualifier(ts.getQualifier());
             definition.setSequenceNameFieldName(ts.getNameFieldName());
             definition.setSequenceCounterFieldName(ts.getCounterFieldName());
