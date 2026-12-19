@@ -249,6 +249,9 @@ public class TestDelimitedIndexes {
         var configuration = new PersistenceConfiguration(url).managedClass(entity)
                 .property("jakarta.persistence.jdbc.url", url)
                 .property("jakarta.persistence.jdbc.driver", "org.h2.Driver")
+                // Match the empty login used by DriverManager.getConnection(url) for this H2 database.
+                .property(PersistenceUnitProperties.JDBC_USER, "")
+                .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
                 .property("eclipselink.weaving", "false");
         if (defaults != null) {
             configuration.mappingFile(defaults);
