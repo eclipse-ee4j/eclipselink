@@ -19,14 +19,17 @@ import example.outside.Outside;
 import jakarta.example.ProjectCommand;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.DirectMapChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DirectMapMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
+import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
@@ -37,8 +40,10 @@ import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
+import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectStreamClass;
+import java.io.UncheckedIOException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.sql.BatchUpdateException;
@@ -471,6 +476,130 @@ class EclipseLinkSerialFilterTest {
         } finally {
             System.clearProperty(key);
         }
+    }
+
+    @Test
+    void columnCallbackDoesNotDisableAnIndependentCommandRead() {
+        DatabaseSessionImpl session = newSession();
+        Command command = new FilterTypes.UnregisteredCommand();
+        rejectedCommand(session, command);
+        SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
+            @Override
+            public Object deserialize(Object data, Session context) {
+                rejectedCommand(session, command);
+                return super.deserialize(data, context);
+            }
+        });
+        Object column = converter.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, converter.convertDataValueToObjectValue(column, session));
+        rejectedCommand(session, command);
+    }
+
+    @Test
+    void columnCallbackDoesNotSkipANestedCommandWrite() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Command command = new FilterTypes.UnregisteredCommand();
+        SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
+            @Override
+            public Object serialize(Object data, Session context) {
+                rejectedCommand(session, command);
+                Transporter nested = new Transporter();
+                nested.setException(new FilterTypes.ApplicationFailure("nested write"));
+                nested.prepare(session);
+                nested.expand(session);
+                RuntimeException failure = nested.getException();
+                assertEquals(RuntimeException.class, failure.getClass());
+                assertEquals("nested write", failure.getMessage());
+                return super.serialize(data, context);
+            }
+        });
+        Object column = converter.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, converter.convertDataValueToObjectValue(column, session));
+    }
+
+    @Test
+    void applicationFailureRemainsARuntimeException() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Transporter transporter = new Transporter();
+        transporter.setException(new FilterTypes.ApplicationFailure("query failed"));
+        transporter.prepare(session);
+        transporter.expand(session);
+        assertFalse(transporter.wasOperationSuccessful());
+        RuntimeException failure = transporter.getException();
+        assertEquals(RuntimeException.class, failure.getClass());
+        assertEquals("query failed", failure.getMessage());
+    }
+
+    @Test
+    void uncheckedIOExceptionRetainsACompatibleCause() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        UncheckedIOException failure = new UncheckedIOException(new FilterTypes.ApplicationIOException());
+        UncheckedIOException read = assertInstanceOf(UncheckedIOException.class, roundTrip(session, failure));
+        assertEquals(IOException.class, read.getCause().getClass());
+    }
+
+    @Test
+    void vendorBatchExceptionKeepsLargeCounts() {
+        long[] counts = {1, Integer.MAX_VALUE + 1L};
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class,
+                roundTripSql(new FilterTypes.VendorBatchException(counts)));
+        assertArrayEquals(counts, read.getLargeUpdateCounts());
+        assertEquals(7, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertEquals(Exception.class, read.getCause().getClass());
+    }
+
+    @Test
+    void enumKeyUsesTheKeyConverter() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, String.class);
+        mapping.setKeyConverter(new EnumTypeConverter(mapping, FilterTypes.MapKey.class, false));
+        assertNull(mapping.getKeyClass());
+        assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
+    }
+
+    @Test
+    void mapKeyUsesTheNestedAttributeClassification() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, String.class);
+        DirectToFieldMapping key = new DirectToFieldMapping();
+        key.setAttributeClassification(FilterTypes.Amount.class);
+        ((MappedKeyMapContainerPolicy) mapping.getContainerPolicy()).setKeyMapping(key);
+        FilterTypes.Amount read = assertInstanceOf(FilterTypes.Amount.class,
+                roundTrip(session, new FilterTypes.Amount("five")));
+        assertEquals("five", read.text);
+        rejected(() -> roundTrip(session, new FilterTypes.Value()));
+    }
+
+    @Test
+    void embeddedValueUsesTheInitializedDescriptor() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        RelationalDescriptor owner = new RelationalDescriptor();
+        owner.setJavaClass(FilterTypes.Owner.class);
+        RelationalDescriptor embedded = new RelationalDescriptor();
+        embedded.setJavaClass(FilterTypes.Value.class);
+        DirectToFieldMapping field = new DirectToFieldMapping();
+        field.setAttributeName("kind");
+        field.setAttributeClassification(FilterTypes.MapKey.class);
+        embedded.addMapping(field);
+        AggregateObjectMapping mapping = new AggregateObjectMapping() {
+            @Override
+            public RelationalDescriptor getReferenceDescriptor() {
+                return embedded;
+            }
+        };
+        mapping.setAttributeName("data");
+        mapping.setReferenceClass(FilterTypes.Value.class);
+        owner.addMapping(mapping);
+        session.getProject().addDescriptor(owner);
+        assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
+        rejected(() -> roundTrip(session, new FilterTypes.ColumnValue()));
     }
 
     private static DatabaseSessionImpl newSession() {

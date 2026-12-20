@@ -26,6 +26,7 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
+import java.sql.BatchUpdateException;
 import java.sql.SQLException;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -64,11 +65,6 @@ public class JavaSerializer extends AbstractSerializer {
      */
     private static final ThreadLocal<Boolean> remoteWrite = new ThreadLocal<>();
 
-    /**
-     * Greater than zero while a column converter is using a serializer on this thread.
-     */
-    private static final ThreadLocal<Integer> remoteSuspend = new ThreadLocal<>();
-
     private static final String COLUMN_CONVERTER =
             "org.eclipse.persistence.mappings.converters.SerializedObjectConverter";
 
@@ -98,35 +94,40 @@ public class JavaSerializer extends AbstractSerializer {
 
     /**
      * Column conversion stays on the historical unfiltered path, including when
-     * the converter uses this same serializer. Other callers keep the remote state.
-     * The caller check keeps a deserialized object's {@code readObject} from
-     * clearing the filter for the rest of the stream.
+     * the converter uses this same serializer. The remote owner is cleared for
+     * that call and restored after, so a new remote read or write started inside
+     * the callback still installs its own filter. The caller check keeps a
+     * deserialized object's {@code readObject} from clearing the filter for the
+     * rest of the stream.
      */
     public static <T> T callIgnoringRemoteState(Supplier<T> action) {
         Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
         if (!COLUMN_CONVERTER.equals(caller.getName())) {
             return action.get();
         }
-        int depth = remoteSuspendDepth() + 1;
-        remoteSuspend.set(depth);
+        JavaSerializer owner = remoteOwner.get();
+        ObjectInputFilter filter = remoteFilter.get();
+        Boolean write = remoteWrite.get();
+        remoteOwner.remove();
+        remoteFilter.remove();
+        remoteWrite.remove();
         try {
             return action.get();
         } finally {
-            if (depth <= 1) {
-                remoteSuspend.remove();
+            restoreOwner(owner);
+            if (filter != null) {
+                remoteFilter.set(filter);
+            }
+            if (write == null) {
+                remoteWrite.remove();
             } else {
-                remoteSuspend.set(depth - 1);
+                remoteWrite.set(write);
             }
         }
     }
 
     private boolean useRemoteState() {
-        return remoteSuspendDepth() == 0 && this == remoteOwner.get();
-    }
-
-    private static int remoteSuspendDepth() {
-        Integer depth = remoteSuspend.get();
-        return depth == null ? 0 : depth;
+        return this == remoteOwner.get();
     }
 
     /**
@@ -280,7 +281,16 @@ public class JavaSerializer extends AbstractSerializer {
                 return already;
             }
             String message = throwable.getMessage() != null ? throwable.getMessage() : throwable.toString();
-            Exception plain = new Exception(message);
+            // Transporter.getException casts to RuntimeException.
+            // UncheckedIOException requires an IOException cause.
+            Exception plain;
+            if (throwable instanceof RuntimeException) {
+                plain = new RuntimeException(message);
+            } else if (throwable instanceof IOException) {
+                plain = new IOException(message);
+            } else {
+                plain = new Exception(message);
+            }
             plain.setStackTrace(throwable.getStackTrace());
             replacedCauses.put(throwable, plain);
             return plain;
@@ -308,7 +318,10 @@ public class JavaSerializer extends AbstractSerializer {
                 replaced.put(sql, sql);
                 return sql;
             }
-            SQLException plain = new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
+            SQLException plain = sql instanceof BatchUpdateException batch
+                    ? new BatchUpdateException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode(),
+                            batch.getLargeUpdateCounts(), batch.getCause())
+                    : new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
             plain.setStackTrace(sql.getStackTrace());
             replaced.put(sql, plain);
             SQLException plainNext = plainSql(sql.getNextException());

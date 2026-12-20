@@ -18,7 +18,9 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.sessions.coordination.Command;
 
+import java.io.IOException;
 import java.io.Serializable;
+import java.sql.BatchUpdateException;
 import java.sql.SQLException;
 import java.util.GregorianCalendar;
 import java.util.Map;
@@ -116,6 +118,26 @@ public final class FilterTypes {
 
         public VendorCause() {
             super("Invalid identifier");
+        }
+    }
+
+    public static class ApplicationFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        public ApplicationFailure(String message) {
+            super(message);
+        }
+    }
+
+    public static class ApplicationIOException extends IOException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class VendorBatchException extends BatchUpdateException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorBatchException(long[] counts) {
+            super("batch", "42000", 7, counts, new VendorCause());
         }
     }
 

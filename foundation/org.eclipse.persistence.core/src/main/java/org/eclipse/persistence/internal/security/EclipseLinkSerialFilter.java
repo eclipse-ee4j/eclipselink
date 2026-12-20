@@ -15,18 +15,22 @@
 package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectCollectionMapping;
-import org.eclipse.persistence.mappings.DirectMapMapping;
 import org.eclipse.persistence.mappings.converters.Converter;
+import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.ObjectInputFilter;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.List;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -190,18 +194,9 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (session instanceof AbstractSession abstractSession && abstractSession.getProject() != null) {
             Map<Class<?>, ClassDescriptor> descriptors = abstractSession.getProject().getDescriptors();
             if (descriptors != null) {
+                Set<ClassDescriptor> visited = Collections.newSetFromMap(new IdentityHashMap<>());
                 for (ClassDescriptor descriptor : descriptors.values()) {
-                    if (descriptor == null) {
-                        continue;
-                    }
-                    addTrustedType(found, descriptor.getJavaClass());
-                    List<DatabaseMapping> mappings = descriptor.getMappings();
-                    if (mappings == null) {
-                        continue;
-                    }
-                    for (DatabaseMapping mapping : mappings) {
-                        addMappingTypes(found, mapping);
-                    }
+                    addDescriptorTypes(found, descriptor, visited);
                 }
             }
         }
@@ -209,24 +204,46 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         return found;
     }
 
+    private static void addDescriptorTypes(Set<Class<?>> trusted, ClassDescriptor descriptor, Set<ClassDescriptor> visited) {
+        if (descriptor == null || !visited.add(descriptor)) {
+            return;
+        }
+        addTrustedType(trusted, descriptor.getJavaClass());
+        if (descriptor.getMappings() == null) {
+            return;
+        }
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            addMappingTypes(trusted, mapping, visited);
+        }
+    }
+
     /**
-     * Attribute classification is the value. A direct map also names its key,
-     * and {@code setValueClass} stores the value on the converter when the
-     * attribute classification is still null.
+     * Attribute classification is the value. A converter, a map-key mapping,
+     * and an embeddable descriptor each store their own class.
      */
-    private static void addMappingTypes(Set<Class<?>> trusted, DatabaseMapping mapping) {
+    private static void addMappingTypes(Set<Class<?>> trusted, DatabaseMapping mapping, Set<ClassDescriptor> visited) {
         addTrustedType(trusted, mapping.getAttributeClassification());
+        if (mapping instanceof AbstractDirectMapping direct) {
+            addConverterObjectClass(trusted, direct.getConverter());
+        }
         if (mapping instanceof DirectCollectionMapping collection) {
             addConverterObjectClass(trusted, collection.getValueConverter());
-            if (collection instanceof DirectMapMapping directMap) {
-                addTrustedType(trusted, directMap.getKeyClass());
-            }
+        }
+        if (mapping instanceof CollectionMapping map
+                && map.getContainerPolicy() instanceof MappedKeyMapContainerPolicy policy
+                && policy.getKeyMapping() instanceof DatabaseMapping key) {
+            addMappingTypes(trusted, key, visited);
+        }
+        if (mapping.isAggregateMapping() || mapping.isAggregateCollectionMapping()) {
+            addDescriptorTypes(trusted, mapping.getReferenceDescriptor(), visited);
         }
     }
 
     private static void addConverterObjectClass(Set<Class<?>> trusted, Converter converter) {
         if (converter instanceof TypeConversionConverter conversion) {
             addTrustedType(trusted, conversion.getObjectClass());
+        } else if (converter instanceof EnumTypeConverter enumeration) {
+            addTrustedType(trusted, enumeration.getEnumClass());
         }
     }
 
