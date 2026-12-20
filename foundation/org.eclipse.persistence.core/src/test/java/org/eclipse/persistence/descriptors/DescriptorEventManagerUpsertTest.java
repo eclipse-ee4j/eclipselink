@@ -1176,8 +1176,10 @@ class DescriptorEventManagerUpsertTest {
         @Override
         protected Object buildObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord row,
                 AbstractSession session, Object primaryKey, CacheKey key, ClassDescriptor descriptor,
-                JoinedAttributeManager joinManager) {
-            return session.getIdentityMapAccessorInstance().getCacheKeyForObject(source);
+                JoinedAttributeManager joinManager, Object[] cachedObject) {
+            CacheKey sourceKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(source);
+            cachedObject[0] = sourceKey.getObject();
+            return sourceKey;
         }
     }
 
@@ -1290,7 +1292,7 @@ class DescriptorEventManagerUpsertTest {
         }
 
         void source(ObjectBuildingQuery query) {
-            buildRefreshSource(query, null, query.getSession(), 1, null, getDescriptor(), null);
+            buildRefreshSource(query, null, query.getSession(), 1, null, getDescriptor(), null, new Object[1]);
         }
 
         void emit(ObjectBuildingQuery query) {
@@ -1304,8 +1306,9 @@ class DescriptorEventManagerUpsertTest {
         @Override
         protected Object buildObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord row,
                 AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey,
-                ClassDescriptor descriptor, JoinedAttributeManager joinManager) {
+                ClassDescriptor descriptor, JoinedAttributeManager joinManager, Object[] cachedObject) {
             onBuild.accept(query);
+            cachedObject[0] = cachedSource;
             return new CacheKey(primaryKey, cachedSource, null);
         }
     }
