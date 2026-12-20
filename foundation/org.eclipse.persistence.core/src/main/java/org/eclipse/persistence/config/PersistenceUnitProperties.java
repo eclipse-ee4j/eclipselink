@@ -2087,6 +2087,24 @@ public final class PersistenceUnitProperties {
     public static final String WEAVING_REST = "eclipselink.weaving.rest";
 
     /**
+     * The {@code eclipselink.jpars.session-bean-call} property configures whether
+     * the JPA-RS version-root POST may look up a JNDI name from the request and
+     * invoke a method on the result.
+     * <p>
+     * This is a system property, read before a persistence unit is selected.
+     * The default is {@code false}. When a deployer sets it to {@code true}, the
+     * resource still accepts only {@code java} and {@code ejb} names, and the
+     * application must authenticate that resource itself.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>{@code true}
+     * <li>{@code false} (DEFAULT)
+     * </ul>
+     */
+    public static final String JPARS_SESSION_BEAN_CALL = "eclipselink.jpars.session-bean-call";
+
+    /**
      * The {@code eclipselink.target-server} property configures the
      * {@link org.eclipse.persistence.platform.server.ServerPlatform} that will be used to enable integration with a
      * host container.

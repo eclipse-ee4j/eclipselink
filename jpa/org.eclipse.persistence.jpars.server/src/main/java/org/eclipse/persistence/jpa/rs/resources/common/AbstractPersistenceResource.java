@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -32,12 +32,14 @@ import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Unmarshaller;
 import javax.xml.transform.stream.StreamSource;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.jpa.rs.metadata.model.Link;
 import org.eclipse.persistence.internal.jpa.rs.metadata.model.Parameter;
 import org.eclipse.persistence.internal.jpa.rs.metadata.model.SessionBeanCall;
 import org.eclipse.persistence.internal.jpa.rs.metadata.model.v2.ContextsCatalog;
 import org.eclipse.persistence.internal.jpa.rs.metadata.model.v2.Resource;
+import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.jaxb.JAXBContext;
 import org.eclipse.persistence.jaxb.JAXBContextFactory;
 import org.eclipse.persistence.jaxb.UnmarshallerProperties;
@@ -82,7 +84,19 @@ public abstract class AbstractPersistenceResource extends AbstractResource {
     }
 
     @SuppressWarnings("rawtypes")
+    /**
+     * Return whether the version-root POST may look up a JNDI name and invoke a method.
+     * The default is off.
+     */
+    static boolean sessionBeanCallsEnabled() {
+        return PrivilegedAccessHelper.getSystemPropertyBoolean(PersistenceUnitProperties.JPARS_SESSION_BEAN_CALL, false);
+    }
+
     protected Response callSessionBeanInternal(String version, HttpHeaders headers, UriInfo uriInfo, InputStream is) {
+        if (!sessionBeanCallsEnabled()) {
+            JPARSLogger.DEFAULT_LOGGER.error(null, "jpars_session_bean_call_disabled", new Object[] {});
+            throw JPARSException.sessionBeanCallDisabled();
+        }
         JPARSLogger.DEFAULT_LOGGER.entering(null, CLASS_NAME, "callSessionBeanInternal", new Object[] { "POST", headers.getMediaType(), version, uriInfo.getRequestUri().toASCIIString() });
         try {
             if (!isValidVersion(version)) {
