@@ -30,6 +30,9 @@
 //     12/13/2026-6.0 Doug Clarke
 //       - Keep a strong reference to an object built into a weak or soft cache, developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/20/2026-6.0 Doug Clarke
+//       - Use an object that replaced the built one in the cache (reported by Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -1215,7 +1218,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     CacheKey parentCacheKey = deferRefresh
                             ? buildRefreshSource(query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject)
                             : (CacheKey)buildObject(true, query, databaseRow, session, primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, cachedObject);
-                    original = cachedObject[0];
+                    original = getCachedObject(parentCacheKey, cachedObject);
                     if (query.shouldCacheQueryResults()) {
                         query.cacheResult(original);
                     }
@@ -1285,10 +1288,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
     }
 
     /**
-     * Build or find the object like the method above, and also return the object held by the returned cache key in
-     * {@code cachedObject[0]}. A caller that needs the object must take it from there and not from the cache key: with
-     * a weak or soft cache nothing else refers to the object, so it may be garbage collected as soon as this method
-     * returns, and {@code CacheKey.getObject()} is then {@code null}.
+     * Build or find the object like the method above, and also return the object put into the returned cache key in
+     * {@code cachedObject[0]}. With a weak or soft cache nothing else refers to the object, so without that reference
+     * it may be garbage collected as soon as this method returns, and {@code CacheKey.getObject()} is then
+     * {@code null}. A caller that needs the object must use {@link #getCachedObject(CacheKey, Object[])}.
      */
     protected Object buildObject(boolean returnCacheKey, ObjectBuildingQuery query, AbstractRecord databaseRow, AbstractSession session, Object primaryKey, CacheKey preFetchedCacheKey, ClassDescriptor concreteDescriptor, JoinedAttributeManager joinManager, Object[] cachedObject) throws DatabaseException, QueryException {
         Map<Object, CacheKey> materializedObjects = null;
@@ -1505,6 +1508,21 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
     }
 
     /**
+     * Return the object to use after {@code buildObject} returned the cache key. This is the object the key holds now,
+     * because user code, such as a postBuild listener, may have replaced the built object in the identity map. The
+     * strong reference in {@code builtObject[0]} keeps the built object from being garbage collected until it has been
+     * read from the key, and is used if the key is empty.
+     */
+    private static Object getCachedObject(CacheKey cacheKey, Object[] builtObject) {
+        try {
+            Object object = cacheKey.getObject();
+            return (object != null) ? object : builtObject[0];
+        } finally {
+            Reference.reachabilityFence(builtObject[0]);
+        }
+    }
+
+    /**
      * Return an instance of the receivers javaClass. Set the attributes of an instance
      * from the values stored in the database row.
      */
@@ -1567,7 +1585,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     cachedObject = sharedCacheKey.getObject();
                     if (cachedObject == null){
                         sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
-                        cachedObject = sharedObject[0];
+                        cachedObject = getCachedObject(sharedCacheKey, sharedObject);
                     }
                 }
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
@@ -1595,7 +1613,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 cachedObject = sharedCacheKey.getObject();
                 if (cachedObject == null){
                     sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
-                    cachedObject = sharedObject[0];
+                    cachedObject = getCachedObject(sharedCacheKey, sharedObject);
                 }
 
                 //check if the cached object has been invalidated
