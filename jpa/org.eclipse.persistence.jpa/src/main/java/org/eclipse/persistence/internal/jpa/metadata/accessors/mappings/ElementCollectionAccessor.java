@@ -59,6 +59,9 @@
 //       - 412384: Applying Converter for parameterized basic-type for joda-time's DateTime does not work
 //     07/07/2014-2.5.3  Rick Curtis
 //       - 375101: Date and Calendar should not require @Temporal.
+//     12/19/2026: Doug Clarke
+//       - #3184: keep the translations of delimited fields of an element collection apart
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.jpa.metadata.accessors.mappings;
 
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ASSOCIATION_OVERRIDE;
@@ -1040,7 +1043,7 @@ public class ElementCollectionAccessor extends DirectCollectionAccessor implemen
                             for (DatabaseField fkField : oneToOneMapping.getForeignKeyFields()) {
                                 DatabaseField collectionTableField = fkField.clone();
                                 collectionTableField.setTable(getReferenceDatabaseTable());
-                                embeddableMapping.addFieldTranslation(collectionTableField, fkField.getName());
+                                embeddableMapping.addFieldTranslation(collectionTableField, fkField);
                             }
                         } else {
                             ((ObjectAccessor) mappingAccessor).processAssociationOverride(associationOverride, embeddableMapping, getReferenceDatabaseTable(), getDescriptor());
