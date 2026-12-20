@@ -12,10 +12,9 @@
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
-# The check for pull requests to master: maven.yml's build and tests, split into parallel jobs (issue 3181).
-# maven.yml still runs after each merge, and Jenkins keeps the continuous, nightly and release jobs.
-# The job "PR check" is the one to require before merging: its name stays the same if the test jobs change.
-# It can also be started by hand, for a branch or with the optional H2 jobs.
+# Experimental: the maven.yml PR check split into parallel jobs (issue 3181).
+# Runs only when started by hand, so it does not affect maven.yml or Jenkins.
+# The last job fails unless the build and all required test jobs passed.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
@@ -34,12 +33,10 @@
 #   - extra: the Core and JPA tests also run on PostgreSQL;
 #   - optional, allowed to fail: the Core and JPA tests on H2 (h2=true).
 
-name: PR check
-run-name: ${{ github.event.pull_request.title || format('PR check - {0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
+name: PR split (experimental)
+run-name: PR split - ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
 
 on:
-  pull_request:
-    branches: [ master ]
   workflow_dispatch:
     inputs:
       repository:
@@ -258,7 +255,7 @@ jobs:
           retention-days: 7
 
   summary:
-    name: PR check
+    name: Result
     needs: [build, test]
     if: always()
     runs-on: ubuntu-24.04
