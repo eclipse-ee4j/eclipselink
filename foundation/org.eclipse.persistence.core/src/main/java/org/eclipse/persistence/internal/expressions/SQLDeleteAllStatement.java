@@ -54,6 +54,14 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
 
     protected boolean shouldExtractWhereClauseFromSelectCallForExist;
 
+    // Key fields of the other tables, qualified with the alias used in selectCallForExist.
+    // Each list corresponds to originalFields.
+    protected List<List<DatabaseField>> additionalAliasedFieldsForExist;
+
+    // Key fields of the other tables. Each list corresponds to originalFields.
+    // If set, a separate NOT EXISTS is printed for each table instead of selectCallForNotExist.
+    protected List<List<DatabaseField>> keyFieldsForNotExist;
+
     public SQLDeleteAllStatement() {
     }
 
@@ -121,6 +129,19 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
         return shouldExtractWhereClauseFromSelectCallForExist;
     }
 
+    public void setAdditionalAliasedFieldsForExist(List<List<DatabaseField>> additionalAliasedFieldsForExist) {
+        this.additionalAliasedFieldsForExist = additionalAliasedFieldsForExist;
+    }
+    public List<List<DatabaseField>> getAdditionalAliasedFieldsForExist() {
+        return additionalAliasedFieldsForExist;
+    }
+    public void setKeyFieldsForNotExist(List<List<DatabaseField>> keyFieldsForNotExist) {
+        this.keyFieldsForNotExist = keyFieldsForNotExist;
+    }
+    public List<List<DatabaseField>> getKeyFieldsForNotExist() {
+        return keyFieldsForNotExist;
+    }
+
     /**
      * Return SQL call for the statement, through generating the SQL string.
      */
@@ -151,6 +172,13 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                     // EXIST Example: selectCallForExist.sqlString:
                     // "SELECT t0.EMP_ID FROM EMPLOYEE t0, SALARY t1 WHERE (((t0.F_NAME LIKE 'a') AND (t1.SALARY = 0)) AND (t1.EMP_ID = t0.EMP_ID))"
                     writeSelect(writer, selectCallForExist, tableAliasInSelectCallForExist, call, session.getPlatform());
+                    if (additionalAliasedFieldsForExist != null) {
+                        // Example: " AND t0.EMP_ID = SALARY.EMP_ID"
+                        for (List<DatabaseField> fields : additionalAliasedFieldsForExist) {
+                            writer.write(" AND ");
+                            writeKeyComparison(writer, fields, session.getPlatform());
+                        }
+                    }
                     // closing bracket for EXISTS
                     writer.write(")");
                     // The result is (target table is SALARY):
@@ -173,7 +201,12 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                 whereWasPrinted = false;
             }
 
-            if(selectCallForNotExist != null) {
+            if (keyFieldsForNotExist != null) {
+                writer.write(whereWasPrinted ? " AND " : " WHERE ");
+                writeNotExistsForEachTable(writer, session.getPlatform());
+                // The result is (target table is EMPLOYEE):
+                // "WHERE NOT EXISTS(SELECT SALARY.EMP_ID FROM SALARY WHERE SALARY.EMP_ID = EMPLOYEE.EMP_ID)"
+            } else if(selectCallForNotExist != null) {
                 if(whereWasPrinted) {
                     writer.write(" AND");
                 } else {
@@ -230,6 +263,55 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
         call.getParameters().addAll(selectCall.getParameters());
         call.getParameterTypes().addAll(selectCall.getParameterTypes());
         call.getParameterBindings().addAll(selectCall.getParameterBindings());
+    }
+
+    /**
+     * Print the condition that at least one of the other tables has no row with the key of the row being deleted.
+     * It is equivalent to NOT EXISTS of the join of all the tables by key.
+     */
+    private void writeNotExistsForEachTable(Writer writer, DatasourcePlatform platform) throws IOException {
+        boolean isSeveralTables = keyFieldsForNotExist.size() > 1;
+        if (isSeveralTables) {
+            writer.write("(");
+        }
+        for (int i = 0; i < keyFieldsForNotExist.size(); i++) {
+            List<DatabaseField> fields = keyFieldsForNotExist.get(i);
+            if (i > 0) {
+                writer.write(" OR ");
+            }
+            writer.write("NOT EXISTS(SELECT ");
+            writeQualifiedField(writer, fields.get(0), platform);
+            writer.write(" FROM ");
+            writer.write(fields.get(0).getTable().getQualifiedNameDelimited(platform));
+            writer.write(" WHERE ");
+            writeKeyComparison(writer, fields, platform);
+            writer.write(")");
+        }
+        if (isSeveralTables) {
+            writer.write(")");
+        }
+    }
+
+    /**
+     * Print comparison of the passed fields with the key of the table being deleted from.
+     */
+    private void writeKeyComparison(Writer writer, List<DatabaseField> fields, DatasourcePlatform platform) throws IOException {
+        for (int i = 0; i < originalFields.size(); i++) {
+            if (i > 0) {
+                writer.write(" AND ");
+            }
+            writeQualifiedField(writer, fields.get(i), platform);
+            writer.write(" = ");
+            writer.write(table.getQualifiedNameDelimited(platform));
+            writer.write('.');
+            writer.write(originalFields.get(i).getNameDelimited(platform));
+        }
+    }
+
+    private static void writeQualifiedField(Writer writer, DatabaseField field, DatasourcePlatform platform) throws IOException {
+        writer.write(field.getTable().getQualifiedNameDelimited(platform));
+        writer.write('.');
+        writer.write(field.getNameDelimited(platform));
     }
 
     protected boolean writeWhere(Writer writer, SQLCall selectCall, SQLCall call) throws IOException {
