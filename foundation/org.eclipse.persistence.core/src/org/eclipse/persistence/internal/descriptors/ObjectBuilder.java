@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -27,6 +28,8 @@
 //       - 499335: Multiple embeddable fields can't reference same object
 //     02/20/2018-2.7 Will Dazey
 //       - 529602: Added support for CLOBs in DELETE statements for Oracle
+//     12/02/2026 - Jonathan S. Fisher
+//       - 1439: Do not leave a partially built or refreshed object in the cache when its attributes fail to build
 package org.eclipse.persistence.internal.descriptors;
 
 import java.io.*;
@@ -1053,7 +1056,15 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     cacheKey = new CacheKey(primaryKey);
                     cacheKey.setObject(domainObject);
                 }
-                concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                try {
+                    concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                } catch (RuntimeException exception) {
+                    // Do not leave a partially built object in the cache if its attributes fail to build.
+                    if (shouldMaintainCache && !shouldStoreBypassCache) {
+                        cacheKey.setObject(null);
+                    }
+                    throw exception;
+                }
                 if (isProtected && (cacheKey != null)) {
                     cacheForeignKeyValues(databaseRow, cacheKey, session);
                 }
@@ -1094,7 +1105,15 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     // The fetched object is not sufficient for the fetch group of the query
                     // refresh attributes of the query's fetch group.
                     concreteFetchGroupManager.unionEntityFetchGroupIntoObject(domainObject, concreteFetchGroupManager.getEntityFetchGroup(fetchGroup), session, false);
-                    concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                    try {
+                        concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                    } catch (RuntimeException exception) {
+                        // The fetch group may already mark the object as fully loaded.
+                        if (cacheKey.getObject() == domainObject) {
+                            cacheKey.setObject(null);
+                        }
+                        throw exception;
+                    }
                     if (cacheKey != null){
                         cacheForeignKeyValues(databaseRow, cacheKey, session);
                     }
@@ -1197,20 +1216,28 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 }
 
 
-                // The object must be registered before building its attributes to resolve circular dependencies.
-                if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
-                    if (preFetchedCacheKey == null){
-                        sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                    }else{
-                        sharedCacheKey = preFetchedCacheKey;
-                        cacheKey.acquireLock(query);
+                try {
+                    // The object must be registered before building its attributes to resolve circular dependencies.
+                    if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
+                        if (preFetchedCacheKey == null){
+                            sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
+                        }else{
+                            sharedCacheKey = preFetchedCacheKey;
+                            cacheKey.acquireLock(query);
+                        }
+                        if (sharedCacheKey.getObject() == null){
+                            sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
+                            cachedObject = sharedCacheKey.getObject();
+                        }
                     }
-                    if (sharedCacheKey.getObject() == null){
-                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager);
-                        cachedObject = sharedCacheKey.getObject();
+                    concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                } catch (RuntimeException exception) {
+                    // Do not leave a partially built object in the isolated cache if it or its shared object fails to build.
+                    if (query.shouldMaintainCache() && !query.shouldStoreBypassCache()) {
+                        cacheKey.setObject(null);
                     }
+                    throw exception;
                 }
-                concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
 
                 //if !protected the returned object and the domain object are the same.
                 if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
@@ -1247,16 +1274,28 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 // fight to overwrite the object ( this also will avoid potential deadlock situations
                 if ((sharedCacheKey.getActiveThread() == Thread.currentThread()) && ((query.shouldRefreshIdentityMapResult() || concreteDescriptor.shouldAlwaysRefreshCache() || isInvalidated) && ((sharedCacheKey.getLastUpdatedQueryId() != query.getQueryId()) && !sharedCacheKey.isLockedByMergeManager()))) {
 
-                    //need to refresh. shared cache instance
-                    cacheHit = refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, cachedObject, query, joinManager, databaseRow, session.getParent(), true);
-                    //shared cache was refreshed and a refresh has been requested so lets refresh the protected object as well
-                    refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, protectedObject, query, joinManager, databaseRow, session, true);
+                    try {
+                        //need to refresh. shared cache instance
+                        cacheHit = refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, cachedObject, query, joinManager, databaseRow, session.getParent(), true);
+                        //shared cache was refreshed and a refresh has been requested so lets refresh the protected object as well
+                        refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, protectedObject, query, joinManager, databaseRow, session, true);
+                    } catch (RuntimeException exception) {
+                        // Discard the isolated copy if either refresh fails.
+                        cacheKey.setObject(null);
+                        throw exception;
+                    }
                 } else if (fetchGroupManager != null && (fetchGroupManager.isPartialObject(protectedObject) && (!fetchGroupManager.isObjectValidForFetchGroup(protectedObject, fetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
                     cacheHit = false;
                     // The fetched object is not sufficient for the fetch group of the query
                     // refresh attributes of the query's fetch group.
                     fetchGroupManager.unionEntityFetchGroupIntoObject(protectedObject, fetchGroupManager.getEntityFetchGroup(fetchGroup), session, false);
-                    concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                    try {
+                        concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                    } catch (RuntimeException exception) {
+                        // Do not leave a partially extended object in the isolated cache.
+                        cacheKey.setObject(null);
+                        throw exception;
+                    }
                 }
                 // 3655915: a query with join/batch'ing that gets a cache hit
                 // may require some attributes' valueholders to be re-built.
@@ -1329,7 +1368,15 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         // Bug 276362 - set the CacheKey's read time (to re-validate the CacheKey) before buildAttributesIntoObject is called
         cacheKey.setReadTime(query.getExecutionTime());
         //read in the fetch group data only
-        concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+        try {
+            concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+        } catch (RuntimeException exception) {
+            // The new fetch group may already cover every attribute.
+            if (cacheKey.getObject() == domainObject) {
+                cacheKey.setObject(null);
+            }
+            throw exception;
+        }
         //set refresh on fetch group
         fetchGroupManager.setRefreshOnFetchGroupToObject(domainObject, (query.shouldRefreshIdentityMapResult() || concreteDescriptor.shouldAlwaysRefreshCache()));
         //set query id to prevent infinite recursion on refresh object cascade all
@@ -2196,9 +2243,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         Object workingClone = unitOfWorkCacheKey.getObject();
         FetchGroup fetchGroup = query.getExecutionFetchGroup(descriptor);
         FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        // If there is a clone, and it is not a refresh then just return it.
+        boolean wasAClone = workingClone != null;
         try {
-            // If there is a clone, and it is not a refresh then just return it.
-            boolean wasAClone = workingClone != null;
             boolean isARefresh = query.shouldRefreshIdentityMapResult() || (query.isLockQuery() && (!wasAClone || !query.isClonePessimisticLocked(workingClone, unitOfWork)));
             // Also need to refresh if the clone is a partial object and query requires more than its fetch group.
             if (wasAClone && fetchGroupManager != null && (fetchGroupManager.isPartialObject(workingClone) && (!fetchGroupManager.isObjectValidForFetchGroup(workingClone, fetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
@@ -2325,6 +2372,14 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (workingClone instanceof PersistenceEntity) {
                 ((PersistenceEntity)workingClone)._persistence_setId(primaryKey);
             }
+        } catch (RuntimeException exception) {
+            // Do not leave a partially built clone in the unit of work if it or its original fails to build.
+            if (!wasAClone && (workingClone != null)) {
+                unitOfWorkCacheKey.setObject(null);
+                unitOfWork.getCloneMapping().remove(workingClone);
+                unitOfWork.getCloneToOriginals().remove(workingClone);
+            }
+            throw exception;
         } finally {
             unitOfWorkCacheKey.release();
         }
@@ -4389,7 +4444,15 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 cacheKey.setLastUpdatedQueryId(query.getQueryId());
                 // Bug 276362 - set the CacheKey's read time (re-validating the CacheKey) before buildAttributesIntoObject is called
                 cacheKey.setReadTime(query.getExecutionTime());
-                concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, true, session);
+                try {
+                    concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, true, session);
+                } catch (RuntimeException exception) {
+                    // The version may already match the row. Force a rebuild on the next read.
+                    if (cacheKey.getObject() == domainObject) {
+                        cacheKey.setObject(null);
+                    }
+                    throw exception;
+                }
             }
         }
         if (session.getProject().allowExtendedCacheLogging() && cacheKey != null && cacheKey.getObject() != null) {
