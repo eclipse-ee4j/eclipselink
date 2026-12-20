@@ -1809,6 +1809,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         Map<DatabaseField, DatabaseField> fieldsMap = clonedDescriptor.getObjectBuilder().getFieldsMap();
         fieldsMap.keySet().removeAll(exactNameTranslation.keySet());
         fieldsMap.putAll(defaultTranslation);
+        for (DatabaseField primaryKey : clonedDescriptor.getPrimaryKeyFields()) {
+            fieldsMap.putIfAbsent(primaryKey, primaryKey);
+        }
 
         // Apply any converters to their cloned mappings (after initialization)
         for (String attributeName : converters.keySet()) {

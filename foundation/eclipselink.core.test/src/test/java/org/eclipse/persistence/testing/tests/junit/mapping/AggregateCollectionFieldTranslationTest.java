@@ -92,6 +92,102 @@ public class AggregateCollectionFieldTranslationTest {
                 parts.getReferenceDescriptor().getMappingForAttributeName("value").getField().getQualifiedName());
     }
 
+    /** The column of the primary key has the name of another field of the aggregate, so it must not be translated again. */
+    @Test
+    public void testPrimaryKeyColumnIsNotTranslatedAgain() {
+        assertPrimaryKeyTranslatedOnce(true, "partValue");
+    }
+
+    /** JPA metadata processing creates its fields this way. */
+    @Test
+    public void testPrimaryKeyColumnComparedByUpperCaseIsNotTranslatedAgain() {
+        assertPrimaryKeyTranslatedOnce(true, field("partValue", true));
+    }
+
+    /** The primary key of a subclass is that of its parent. */
+    @Test
+    public void testInheritedPrimaryKeyColumnIsNotTranslatedAgain() {
+        for (boolean forceUpperCase : new boolean[] {true, false}) {
+            for (String name : List.of("partValue", "PART_VALUE")) {
+                AggregateCollectionMapping parts = initializeItems(forceUpperCase, field(name, false), true);
+                ClassDescriptor item = parts.getReferenceDescriptor();
+                ClassDescriptor special = item.getInheritancePolicy().getChildDescriptors().get(0);
+                List<DatabaseField> expected = List.of(new DatabaseField("OWNER_PART." + name));
+                Assert.assertEquals(expected, item.getPrimaryKeyFields());
+                Assert.assertEquals(expected, special.getPrimaryKeyFields());
+            }
+        }
+    }
+
+    @Test
+    public void testPrimaryKeyColumnIsNotTranslatedAgainNotForced() {
+        assertPrimaryKeyTranslatedOnce(false, "partValue");
+    }
+
+    @Test
+    public void testUpperCasePrimaryKeyColumnIsNotTranslatedAgain() {
+        assertPrimaryKeyTranslatedOnce(true, "PART_VALUE");
+    }
+
+    @Test
+    public void testUpperCasePrimaryKeyColumnIsNotTranslatedAgainNotForced() {
+        assertPrimaryKeyTranslatedOnce(false, "PART_VALUE");
+    }
+
+    private static void assertPrimaryKeyTranslatedOnce(boolean forceUpperCase, String name) {
+        assertPrimaryKeyTranslatedOnce(forceUpperCase, field(name, false));
+    }
+
+    private static void assertPrimaryKeyTranslatedOnce(boolean forceUpperCase, DatabaseField amountField) {
+        String name = amountField.getName();
+        ClassDescriptor translated = initializeItems(forceUpperCase, amountField, false).getReferenceDescriptor();
+        DatabaseField id = translated.getMappingForAttributeName("id").getField();
+        DatabaseField amount = translated.getMappingForAttributeName("amount").getField();
+        Assert.assertEquals("OWNER_PART." + name, id.getQualifiedName());
+        Assert.assertEquals("OWNER_PART.PART_COLUMN", amount.getQualifiedName());
+        Assert.assertEquals(List.of(id), translated.getPrimaryKeyFields());
+        Assert.assertTrue(id.isPrimaryKey());
+        Assert.assertFalse(amount.isPrimaryKey());
+        Assert.assertEquals(List.of(translated.getMappingForAttributeName("id")),
+                translated.getObjectBuilder().getPrimaryKeyMappings());
+    }
+
+    /** Return the mapping of a collection of items. The column of their id has the name of the field of their amount. */
+    private static AggregateCollectionMapping initializeItems(boolean forceUpperCase, DatabaseField amountField, boolean subclass) {
+        String name = amountField.getName();
+        DatabaseSessionImpl session = newSession(forceUpperCase);
+
+        AggregateCollectionMapping parts = addOwner(session, Item.class, "OWNER_PART.OWNER_ID");
+        parts.addFieldNameTranslation("OWNER_PART." + name, "PART_ID");
+        parts.addFieldNameTranslation("OWNER_PART.PART_COLUMN", name);
+
+        RelationalDescriptor item = new RelationalDescriptor();
+        item.setJavaClass(Item.class);
+        item.descriptorIsAggregate();
+        item.addPrimaryKeyFieldName("PART_ID");
+        item.addDirectMapping("id", "PART_ID");
+        DirectToFieldMapping amount = new DirectToFieldMapping();
+        amount.setAttributeName("amount");
+        amount.setField(amountField);
+        item.addMapping(amount);
+        session.addDescriptor(item);
+
+        if (subclass) {
+            parts.addFieldNameTranslation("OWNER_PART.PART_TYPE", "TYPE");
+            item.getInheritancePolicy().setClassIndicatorFieldName("TYPE");
+            item.getInheritancePolicy().addClassIndicator(Item.class, "I");
+            item.getInheritancePolicy().addClassIndicator(SpecialItem.class, "S");
+            RelationalDescriptor special = new RelationalDescriptor();
+            special.setJavaClass(SpecialItem.class);
+            special.descriptorIsAggregate();
+            special.getInheritancePolicy().setParentClass(Item.class);
+            session.addDescriptor(special);
+        }
+
+        session.initializeDescriptors();
+        return parts;
+    }
+
     private static DatabaseField field(String name, boolean upperCaseForComparisons) {
         DatabaseField field = new DatabaseField(name);
         field.useUpperCaseForComparisons(upperCaseForComparisons);
@@ -113,24 +209,11 @@ public class AggregateCollectionFieldTranslationTest {
     /** Return the mapping of the owner's collection. Its reference descriptor is the translated part descriptor. */
     private static AggregateCollectionMapping initialize(boolean forceUpperCase, DatabaseField aggregateField, String translatedName,
             boolean primaryKey, String joinColumn) {
-        DatabaseLogin login = new DatabaseLogin(new DatabasePlatform());
-        login.setShouldForceFieldNamesToUpperCase(forceUpperCase);
-        DatabaseSessionImpl session = new DatabaseSessionImpl(login);
+        DatabaseSessionImpl session = newSession(forceUpperCase);
 
-        RelationalDescriptor owner = new RelationalDescriptor();
-        owner.setJavaClass(Owner.class);
-        owner.addTableName("OWNER");
-        owner.addPrimaryKeyFieldName("OWNER.ID");
-        owner.addDirectMapping("id", "OWNER.ID");
-        AggregateCollectionMapping parts = new AggregateCollectionMapping();
-        parts.setAttributeName("parts");
-        parts.setReferenceClass(Part.class);
-        parts.dontUseIndirection();
-        parts.addTargetForeignKeyFieldName(joinColumn, "OWNER.ID");
+        AggregateCollectionMapping parts = addOwner(session, Part.class, joinColumn);
         parts.addFieldNameTranslation("OWNER_PART.PART_COLUMN", translatedName);
         parts.addNestedFieldNameTranslation("nested", "OWNER_PART.NESTED_COLUMN", "nested->DIRECT");
-        owner.addMapping(parts);
-        session.addDescriptor(owner);
 
         RelationalDescriptor part = new RelationalDescriptor();
         part.setJavaClass(Part.class);
@@ -158,6 +241,29 @@ public class AggregateCollectionFieldTranslationTest {
         return parts;
     }
 
+    private static DatabaseSessionImpl newSession(boolean forceUpperCase) {
+        DatabaseLogin login = new DatabaseLogin(new DatabasePlatform());
+        login.setShouldForceFieldNamesToUpperCase(forceUpperCase);
+        return new DatabaseSessionImpl(login);
+    }
+
+    /** Add the owner's descriptor to the session and return the mapping of its collection, without translations. */
+    private static AggregateCollectionMapping addOwner(DatabaseSessionImpl session, Class<?> partClass, String joinColumn) {
+        RelationalDescriptor owner = new RelationalDescriptor();
+        owner.setJavaClass(Owner.class);
+        owner.addTableName("OWNER");
+        owner.addPrimaryKeyFieldName("OWNER.ID");
+        owner.addDirectMapping("id", "OWNER.ID");
+        AggregateCollectionMapping parts = new AggregateCollectionMapping();
+        parts.setAttributeName("parts");
+        parts.setReferenceClass(partClass);
+        parts.dontUseIndirection();
+        parts.addTargetForeignKeyFieldName(joinColumn, "OWNER.ID");
+        owner.addMapping(parts);
+        session.addDescriptor(owner);
+        return parts;
+    }
+
     public static class Owner {
         public int id;
         public List<Part> parts = new ArrayList<>();
@@ -166,6 +272,14 @@ public class AggregateCollectionFieldTranslationTest {
     public static class Part {
         public int value;
         public Nested nested;
+    }
+
+    public static class Item {
+        public int id;
+        public int amount;
+    }
+
+    public static class SpecialItem extends Item {
     }
 
     public static class Nested {
