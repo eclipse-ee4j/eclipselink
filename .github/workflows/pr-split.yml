@@ -12,9 +12,9 @@
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
-# Experimental: the maven.yml PR check split into parallel jobs (issue 3181).
-# Runs only when started by hand, so it does not affect maven.yml or Jenkins.
-# The last job fails unless the build and all required test jobs passed.
+# PR check: the maven.yml PR check split into parallel jobs (issue 3181).
+# Runs on every pull request to master, alongside maven.yml and Jenkins (which it does not affect),
+# and can also be started by hand. The last job fails unless the build and all required test jobs passed.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
@@ -30,13 +30,14 @@
 #   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts (default branch)
 #     and sbom.eclipse.org (released versions); maven.yml still runs OWASP;
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
-#   - extra: the Core and JPA tests also run on PostgreSQL;
-#   - optional, allowed to fail: the Core and JPA tests on H2 (h2=true).
+#   - extra: the Core and JPA tests also run on PostgreSQL and on H2.
 
-name: PR split (experimental)
-run-name: PR split - ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+name: PR check
+run-name: PR check - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
 
 on:
+  pull_request:
+    branches: [ master ]
   workflow_dispatch:
     inputs:
       repository:
@@ -47,14 +48,10 @@ on:
         description: 'Branch, tag, SHA or PR ref, e.g. refs/pull/N/merge (empty = the branch picked in "Use workflow from")'
         required: false
         default: ''
-      h2:
-        description: 'Also run the Core and JPA tests on H2 (3 extra jobs, allowed to fail)'
-        type: boolean
-        default: false
 
 # Own group, so runs never cancel or get cancelled by maven.yml.
 concurrency:
-  group: pr-split-${{ inputs.repository || github.repository }}-${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+  group: pr-check-${{ inputs.repository || github.repository }}-${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -106,8 +103,6 @@ jobs:
         run: mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests | tee build.log; test "${PIPESTATUS[0]}" -eq 0
       - name: Plan the test jobs
         id: plan
-        env:
-          H2: ${{ inputs.h2 }}
         shell: python
         run: |
           import json, os, re, subprocess
@@ -156,11 +151,9 @@ jobs:
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
-          # (container started by the test job), H2 embedded file database ~/h2/ecltests.
-          # PostgreSQL is required. H2 is optional and may fail without failing the run.
-          databases = [('PostgreSQL', 'pgsql', False)]
-          if os.environ.get('H2') == 'true':
-              databases.append(('H2', 'h2', True))
+          # (container started by the test job), H2 embedded file database ~/h2/ecltests-6.
+          # Both are required.
+          databases = [('PostgreSQL', 'pgsql', False), ('H2', 'h2', False)]
           for label, profile, optional in databases:
               for name, pl in [('Core LRG', ':org.eclipse.persistence.core.test'),
                                ('JPA test, JPA JSE', ':org.eclipse.persistence.jpa.test,:org.eclipse.persistence.jpa.jse.test'),
