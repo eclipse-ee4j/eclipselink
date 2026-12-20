@@ -53,6 +53,8 @@ import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.ForUpdateClause;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.SQLDeleteStatement;
@@ -377,7 +379,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         if (!this.orderByExpressions.isEmpty()) {
             List<Expression> orderings = new ArrayList<>(this.orderByExpressions.size());
             for (Expression ordering : this.orderByExpressions) {
-                orderings.add(ordering.rebuildOn(builder.getTable(this.referenceTable)));
+                orderings.add(delimitDirectField(ordering.rebuildOn(builder.getTable(this.referenceTable))));
             }
             batchStatement.setOrderByExpressions(orderings);
         }
@@ -1840,12 +1842,42 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         // Nothing required.
     }
 
+    /**
+     * Give the direct field its delimiters in a copy of an ordering, which is built from the name of the field and so
+     * loses them.
+     */
+    private Expression delimitDirectField(Expression ordering) {
+        if (this.directField.shouldUseDelimiters()) {
+            new ExpressionIterator<Void>() {
+                @Override
+                public void iterate(Expression expression) {
+                    if (expression.isFieldExpression()) {
+                        DatabaseField field = ((FieldExpression) expression).getField();
+                        if (!field.shouldUseDelimiters() && field.getName().equals(directField.getName())
+                                && (!field.hasTableName() || field.getTable().equals(referenceTable))) {
+                            ((FieldExpression) expression).setField(directField.clone());
+                        }
+                    }
+                }
+            }.iterateOn(ordering);
+        }
+        return ordering;
+    }
+
     protected void initializeSelectionStatement(AbstractSession session) {
         SQLSelectStatement statement = new SQLSelectStatement();
         statement.addTable(getReferenceTable());
         statement.addField(getDirectField().clone());
         statement.setWhereClause(getSelectionCriteria());
-        statement.setOrderByExpressions(orderByExpressions);
+        if (getDirectField().shouldUseDelimiters() && !this.orderByExpressions.isEmpty()) {
+            List<Expression> orderings = new ArrayList<>(this.orderByExpressions.size());
+            for (Expression ordering : this.orderByExpressions) {
+                orderings.add(delimitDirectField(ordering.copiedVersionFrom(new IdentityHashMap<>())));
+            }
+            statement.setOrderByExpressions(orderings);
+        } else {
+            statement.setOrderByExpressions(orderByExpressions);
+        }
         getSelectionQuery().setSQLStatement(statement);
         getContainerPolicy().addAdditionalFieldsToQuery(selectionQuery, getAdditionalFieldsBaseExpression(getSelectionQuery()));
         statement.normalize(session, null);
