@@ -14,6 +14,10 @@
 //     12/14/2026-6.0 Doug Clarke
 //       - initial API and implementation, developed with assistance from Claude Code (Anthropic), per the Eclipse
 //         Foundation generative AI policy.
+//     12/20/2026-6.0 Doug Clarke
+//       - tests based on the reproducers from the review: a clone wait through a mapping and a postBuild listener
+//         that catches a failed read, developed with assistance from Claude Code (Anthropic), per the Eclipse
+//         Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.identitymaps;
 
 import java.util.ArrayList;
@@ -27,18 +31,26 @@ import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorEvent;
+import org.eclipse.persistence.descriptors.DescriptorEventAdapter;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.mappings.OneToOneMapping;
+import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -329,6 +341,204 @@ public class ReadWaitCycleTest {
         } finally {
             own.releaseDeferredLock();
         }
+    }
+
+    /**
+     * Based on a reproducer from the review. The clone of a parent waits for the key of its eager child, which is then
+     * removed from the parent. The clone no longer needs the child once it resumes, so the thread that owns the child
+     * again and reads a key the cloner owns must not be taken for part of a cycle.
+     */
+    @Test
+    @Timeout(60)
+    void cloneThatNoLongerNeedsTheChildIsNotPartOfACycle() throws Exception {
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        session.dontLogMessages();
+        ClassDescriptor parentDescriptor = descriptor(Parent.class, "PARENT");
+        OneToOneMapping child = new OneToOneMapping();
+        child.setAttributeName("child");
+        child.setGetMethodName("getChild");
+        child.setSetMethodName("setChild");
+        child.setReferenceClass(Child.class);
+        child.addForeignKeyFieldName("PARENT.CHILD_ID", "CHILD.ID");
+        child.dontUseIndirection();
+        parentDescriptor.addMapping(child);
+        session.addDescriptor(descriptor(Child.class, "CHILD"));
+        session.addDescriptor(parentDescriptor);
+        session.initializeDescriptors();
+        assertTrue(parentDescriptor.shouldAcquireCascadedLocks());
+
+        Parent parent = new Parent();
+        parent.id = 1;
+        Child oldChild = new Child();
+        oldChild.id = 2;
+        parent.setChild(oldChild);
+        session.getIdentityMapAccessorInstance().putInIdentityMap(oldChild, oldChild.id);
+        session.getIdentityMapAccessorInstance().putInIdentityMap(parent, parent.id);
+        CacheKey parentKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(parent);
+        CacheKey childKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(oldChild);
+        CacheKey outerKey = new CacheKey(3);
+        CountDownLatch childIsOwned = new CountDownLatch(1);
+
+        FutureTask<Boolean> clone = new FutureTask<>(() -> {
+            childIsOwned.await(30, TimeUnit.SECONDS);
+            outerKey.acquire();
+            try {
+                Map<?, ?> locked = new WriteLockManager().acquireLocksForClone(parent, parentDescriptor, parentKey, session);
+                locked.values().forEach(key -> ((CacheKey) key).releaseReadLock());
+                return locked.containsKey(parent) && !locked.containsKey(oldChild);
+            } finally {
+                outerKey.release();
+            }
+        });
+        Thread cloner = daemon(clone);
+        FutureTask<Boolean> read = new FutureTask<>(() -> {
+            childKey.acquire();
+            try {
+                childIsOwned.countDown();
+                awaitCondition(() -> isWaitingToRead(cloner, childKey));
+                parentKey.acquire();
+                try {
+                    parent.setChild(null);
+                } finally {
+                    parentKey.release();
+                }
+            } finally {
+                childKey.release();
+            }
+            // Own the child again only after the cloner has resumed and found that it no longer needs it.
+            parent.childRemoved.await(30, TimeUnit.SECONDS);
+            childKey.acquire();
+            try {
+                parent.childOwnedAgain.countDown();
+                outerKey.acquireReadLock();
+                outerKey.releaseReadLock();
+                return true;
+            } catch (ConcurrencyException deadlock) {
+                return false;
+            } finally {
+                childKey.release();
+            }
+        });
+        // The detector lets the thread with the higher id fail, so the reader must be created last.
+        Thread reader = daemon(read);
+        parent.traceRemovedChild = true;
+        cloner.start();
+        reader.start();
+
+        assertTrue(clone.get(30, TimeUnit.SECONDS), "The clone must lock the parent and not the removed child");
+        assertTrue(read.get(30, TimeUnit.SECONDS), "The reader must not be aborted");
+        assertReleased(parentKey);
+        assertReleased(childKey);
+        assertReleased(outerKey);
+    }
+
+    /**
+     * Based on a reproducer from the review. Two objects are built with deferred locks, and the postBuild listener of
+     * each reads the other one. The listener that catches the failed read must still own the key of its object while
+     * it completes it, and the other listener must only see that object once it is complete.
+     */
+    @Test
+    @Timeout(60)
+    void listenerThatCatchesAFailedReadStillOwnsItsObject() throws Exception {
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        session.dontLogMessages();
+        ClassDescriptor descriptor = descriptor(Item.class, "ITEM");
+        CyclicBarrier bothBuild = new CyclicBarrier(2);
+        AtomicInteger failedReads = new AtomicInteger();
+        AtomicBoolean ownershipLost = new AtomicBoolean();
+        AtomicBoolean incompleteObjectSeen = new AtomicBoolean();
+        descriptor.getEventManager().addListener(new DescriptorEventAdapter() {
+            @Override
+            public void postBuild(DescriptorEvent event) {
+                Item self = (Item) event.getSource();
+                CacheKey ownKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(self);
+                try {
+                    bothBuild.await(30, TimeUnit.SECONDS);
+                    Item other = (Item) session.getIdentityMapAccessorInstance().getFromIdentityMap(3 - self.id, Item.class);
+                    if (!other.complete) {
+                        incompleteObjectSeen.set(true);
+                    }
+                } catch (ConcurrencyException deadlock) {
+                    failedReads.incrementAndGet();
+                    if (ownKey.getActiveThread() != Thread.currentThread()) {
+                        ownershipLost.set(true);
+                    }
+                } catch (Exception unexpected) {
+                    throw new IllegalStateException(unexpected);
+                }
+                self.complete = true;
+            }
+        });
+        session.addDescriptor(descriptor);
+        session.initializeDescriptors();
+
+        ExecutorService builders = Executors.newFixedThreadPool(2, ReadWaitCycleTest::daemon);
+        try {
+            Future<Item> first = builders.submit(() -> buildWithDeferredLocks(session, descriptor, 1));
+            Future<Item> second = builders.submit(() -> buildWithDeferredLocks(session, descriptor, 2));
+            assertTrue(first.get(30, TimeUnit.SECONDS).complete);
+            assertTrue(second.get(30, TimeUnit.SECONDS).complete);
+        } finally {
+            builders.shutdownNow();
+        }
+        assertEquals(1, failedReads.get(), "Exactly one read fails");
+        assertFalse(ownershipLost.get(), "The listener whose read failed must still own its object");
+        assertFalse(incompleteObjectSeen.get(), "The other listener must not see an incomplete object");
+    }
+
+    public static class Item {
+        public int id;
+        public volatile boolean complete;
+    }
+
+    public static class Child {
+        public int id;
+    }
+
+    public static class Parent {
+        public int id;
+        private volatile Child child;
+        volatile boolean traceRemovedChild;
+        final CountDownLatch childRemoved = new CountDownLatch(1);
+        final CountDownLatch childOwnedAgain = new CountDownLatch(1);
+
+        public Child getChild() {
+            Child current = child;
+            if (traceRemovedChild && current == null) {
+                // The clone has resumed without the child. Give the reader time to wait for a key the cloner owns.
+                childRemoved.countDown();
+                try {
+                    childOwnedAgain.await(30, TimeUnit.SECONDS);
+                    Thread.sleep(250);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return current;
+        }
+
+        public void setChild(Child child) {
+            this.child = child;
+        }
+    }
+
+    private static ClassDescriptor descriptor(Class<?> type, String table) {
+        ClassDescriptor descriptor = new ClassDescriptor();
+        descriptor.setJavaClass(type);
+        descriptor.setTableName(table);
+        descriptor.addPrimaryKeyFieldName(table + ".ID");
+        descriptor.addDirectMapping("id", "ID");
+        return descriptor;
+    }
+
+    private static Item buildWithDeferredLocks(DatabaseSessionImpl session, ClassDescriptor descriptor, int id) {
+        ReadObjectQuery query = new ReadObjectQuery(Item.class);
+        query.setDescriptor(descriptor);
+        query.setSession(session);
+        query.setRequiresDeferredLocks(true);
+        DatabaseRecord row = new DatabaseRecord();
+        row.put(new DatabaseField("ITEM.ID"), id);
+        return (Item) descriptor.getObjectBuilder().buildObject(query, row);
     }
 
     private static boolean readWhileOwning(CacheKey own, CacheKey other, CyclicBarrier bothOwnTheirKey) throws Exception {
