@@ -14,6 +14,7 @@
 //      Oracle - initial impl
 package org.eclipse.persistence.sessions.serializers;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.helper.CustomObjectInputStream;
 import org.eclipse.persistence.internal.security.EclipseLinkSerialFilter;
 import org.eclipse.persistence.sessions.Session;
@@ -28,6 +29,7 @@ import java.io.OutputStream;
 import java.sql.SQLException;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Plain old Java serialization.
@@ -45,17 +47,30 @@ public class JavaSerializer extends AbstractSerializer {
     public static final JavaSerializer instance = new JavaSerializer();
 
     /**
+     * Serializer currently inside {@link #serializeRemote} or a remote read.
+     * Another {@code JavaSerializer} on this thread does not see that state.
+     * {@code super.deserialize} on this instance still does.
+     */
+    private static final ThreadLocal<JavaSerializer> remoteOwner = new ThreadLocal<>();
+
+    /**
      * Set only for a remote read. A subclass can still override
      * {@link #deserialize(Object, Session)}; {@code super.deserialize} keeps the filter.
-     * Column converters never set it, so they stay unfiltered.
      */
     private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
     /**
      * Set only while writing bytes that {@link #deserializeRemote} will read.
-     * Column converters never set it.
      */
     private static final ThreadLocal<Boolean> remoteWrite = new ThreadLocal<>();
+
+    /**
+     * Greater than zero while a column converter is using a serializer on this thread.
+     */
+    private static final ThreadLocal<Integer> remoteSuspend = new ThreadLocal<>();
+
+    private static final String COLUMN_CONVERTER =
+            "org.eclipse.persistence.mappings.converters.SerializedObjectConverter";
 
     /**
      * Trust an application {@code Command} subclass for remote reads on this JVM.
@@ -69,9 +84,9 @@ public class JavaSerializer extends AbstractSerializer {
     public Object serialize(Object object, Session session) {
         ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
         try {
-            boolean remote = Boolean.TRUE.equals(remoteWrite.get());
+            boolean remote = useRemoteState() && Boolean.TRUE.equals(remoteWrite.get());
             ObjectOutputStream objectOut = remote
-                    ? new RemoteExceptionOutputStream(byteOut)
+                    ? new RemoteExceptionOutputStream(byteOut, session)
                     : new ObjectOutputStream(byteOut);
             objectOut.writeObject(object);
             objectOut.flush();
@@ -82,6 +97,39 @@ public class JavaSerializer extends AbstractSerializer {
     }
 
     /**
+     * Column conversion stays on the historical unfiltered path, including when
+     * the converter uses this same serializer. Other callers keep the remote state.
+     * The caller check keeps a deserialized object's {@code readObject} from
+     * clearing the filter for the rest of the stream.
+     */
+    public static <T> T callIgnoringRemoteState(Supplier<T> action) {
+        Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
+        if (!COLUMN_CONVERTER.equals(caller.getName())) {
+            return action.get();
+        }
+        int depth = remoteSuspendDepth() + 1;
+        remoteSuspend.set(depth);
+        try {
+            return action.get();
+        } finally {
+            if (depth <= 1) {
+                remoteSuspend.remove();
+            } else {
+                remoteSuspend.set(depth - 1);
+            }
+        }
+    }
+
+    private boolean useRemoteState() {
+        return remoteSuspendDepth() == 0 && this == remoteOwner.get();
+    }
+
+    private static int remoteSuspendDepth() {
+        Integer depth = remoteSuspend.get();
+        return depth == null ? 0 : depth;
+    }
+
+    /**
      * Serialize for a later {@link #deserializeRemote} read.
      * Java serialization replaces a driver SQLException subclass with
      * {@code java.sql.SQLException}. The surrounding exception object is not replaced,
@@ -89,12 +137,15 @@ public class JavaSerializer extends AbstractSerializer {
      * An override of {@link #serialize(Object, Session)} still runs.
      */
     public static Object serializeRemote(Serializer serializer, Object object, Session session) {
-        if (serializer instanceof JavaSerializer) {
+        if (serializer instanceof JavaSerializer javaSerializer) {
+            JavaSerializer previousOwner = remoteOwner.get();
             Boolean previous = remoteWrite.get();
+            remoteOwner.set(javaSerializer);
             remoteWrite.set(Boolean.TRUE);
             try {
                 return serializer.serialize(object, session);
             } finally {
+                restoreOwner(previousOwner);
                 if (previous == null) {
                     remoteWrite.remove();
                 } else {
@@ -112,7 +163,8 @@ public class JavaSerializer extends AbstractSerializer {
 
     @Override
     public Object deserialize(Object bytes, Session session) {
-        return deserialize(bytes, session, remoteFilter.get());
+        ObjectInputFilter filter = useRemoteState() ? remoteFilter.get() : null;
+        return deserialize(bytes, session, filter);
     }
 
     /**
@@ -134,14 +186,17 @@ public class JavaSerializer extends AbstractSerializer {
     }
 
     private static Object deserializeFiltered(Serializer serializer, Object bytes, Session session, boolean commandRoot) {
-        if (serializer instanceof JavaSerializer) {
+        if (serializer instanceof JavaSerializer javaSerializer) {
+            JavaSerializer previousOwner = remoteOwner.get();
             ObjectInputFilter previous = remoteFilter.get();
+            remoteOwner.set(javaSerializer);
             remoteFilter.set(commandRoot
                     ? EclipseLinkSerialFilter.createForCommand(session)
                     : EclipseLinkSerialFilter.create(session));
             try {
                 return serializer.deserialize(bytes, session);
             } finally {
+                restoreOwner(previousOwner);
                 if (previous == null) {
                     remoteFilter.remove();
                 } else {
@@ -150,6 +205,14 @@ public class JavaSerializer extends AbstractSerializer {
             }
         }
         return serializer.deserialize(bytes, session);
+    }
+
+    private static void restoreOwner(JavaSerializer previousOwner) {
+        if (previousOwner == null) {
+            remoteOwner.remove();
+        } else {
+            remoteOwner.set(previousOwner);
+        }
     }
 
     /**
@@ -183,19 +246,54 @@ public class JavaSerializer extends AbstractSerializer {
      * the caller built. Their driver cause is still replaced when it is written.
      */
     private static final class RemoteExceptionOutputStream extends ObjectOutputStream {
+        private final Session session;
         private final Map<SQLException, SQLException> replaced = new IdentityHashMap<>();
+        private final Map<Throwable, Throwable> replacedCauses = new IdentityHashMap<>();
+        private EclipseLinkSerialFilter trust;
 
-        private RemoteExceptionOutputStream(OutputStream out) throws IOException {
+        private RemoteExceptionOutputStream(OutputStream out, Session session) throws IOException {
             super(out);
+            this.session = session;
             enableReplaceObject(true);
         }
 
         @Override
         protected Object replaceObject(Object object) {
-            if (object instanceof SQLException sql && !isPlatformType(sql.getClass())) {
+            if (object instanceof SQLException sql) {
+                if (isPlatformType(sql.getClass()) || isTrusted(sql.getClass())) {
+                    return object;
+                }
                 return plainSql(sql);
             }
+            if (object instanceof Throwable throwable
+                    && !isPlatformType(throwable.getClass())
+                    && !(throwable instanceof DatabaseException)
+                    && !isTrusted(throwable.getClass())) {
+                return plainForeign(throwable);
+            }
             return object;
+        }
+
+        private Throwable plainForeign(Throwable throwable) {
+            Throwable already = replacedCauses.get(throwable);
+            if (already != null) {
+                return already;
+            }
+            String message = throwable.getMessage() != null ? throwable.getMessage() : throwable.toString();
+            Exception plain = new Exception(message);
+            plain.setStackTrace(throwable.getStackTrace());
+            replacedCauses.put(throwable, plain);
+            return plain;
+        }
+
+        private boolean isTrusted(Class<?> type) {
+            if (session == null || type == null) {
+                return false;
+            }
+            if (trust == null) {
+                trust = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(session);
+            }
+            return trust.trusts(type);
         }
 
         private SQLException plainSql(SQLException sql) {

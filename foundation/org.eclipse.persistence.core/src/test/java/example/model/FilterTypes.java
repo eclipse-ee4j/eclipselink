@@ -21,6 +21,7 @@ import org.eclipse.persistence.sessions.coordination.Command;
 import java.io.Serializable;
 import java.sql.SQLException;
 import java.util.GregorianCalendar;
+import java.util.Map;
 
 /**
  * Application types for the remote filter tests.
@@ -104,6 +105,116 @@ public final class FilterTypes {
 
         public VendorSqlException() {
             super("test", "23505", 111);
+        }
+    }
+
+    /**
+     * A driver cause that does not extend SQLException.
+     */
+    public static class VendorCause extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public VendorCause() {
+            super("Invalid identifier");
+        }
+    }
+
+    public static class MappedFailure extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public MappedFailure(String message) {
+            super(message);
+        }
+    }
+
+    public static class FailureHolder implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public MappedFailure failure;
+    }
+
+    public enum MapKey {
+        FIRST
+    }
+
+    public static class MapOwner implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public Map<MapKey, String> values;
+    }
+
+    public static class Amount implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String text;
+
+        public Amount(String text) {
+            this.text = text;
+        }
+    }
+
+    public static class ColumnValue implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class VendorError extends SQLException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class ParentCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class ChildCommand extends ParentCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class TrunkCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class LeafCommand extends TrunkCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class SideCommand extends TrunkCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class SproutCommand extends LeafCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
         }
     }
 }

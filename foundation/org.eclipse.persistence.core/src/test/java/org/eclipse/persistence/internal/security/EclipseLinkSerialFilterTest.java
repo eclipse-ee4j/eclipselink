@@ -16,14 +16,21 @@ package org.eclipse.persistence.internal.security;
 
 import example.model.FilterTypes;
 import example.outside.Outside;
+import jakarta.example.ProjectCommand;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.DirectMapChangeRecord;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.mappings.DirectMapMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
+import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.coordination.Command;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
@@ -36,6 +43,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.sql.BatchUpdateException;
 import java.sql.SQLException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.HashMap;
@@ -245,6 +253,204 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
+    void registeringChildDoesNotAuthorizeParentExecution() {
+        FilterTypes.ParentCommand.ran = false;
+        FilterTypes.ChildCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new FilterTypes.ParentCommand());
+        rejectedCommand(session, new FilterTypes.ChildCommand());
+        assertFalse(FilterTypes.ParentCommand.ran);
+        assertFalse(FilterTypes.ChildCommand.ran);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ChildCommand.class);
+        FilterTypes.ChildCommand.ran = false;
+        sendCommand(session, new FilterTypes.ChildCommand());
+        assertTrue(FilterTypes.ChildCommand.ran);
+
+        FilterTypes.ParentCommand.ran = false;
+        rejectedCommand(session, new FilterTypes.ParentCommand());
+        assertFalse(FilterTypes.ParentCommand.ran);
+    }
+
+    @Test
+    void registeredChildDoesNotAuthorizeSubclassOrSibling() {
+        FilterTypes.SideCommand.ran = false;
+        FilterTypes.SproutCommand.ran = false;
+        FilterTypes.LeafCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.LeafCommand.class);
+        rejectedCommand(session, new FilterTypes.SideCommand());
+        rejectedCommand(session, new FilterTypes.SproutCommand());
+        assertFalse(FilterTypes.SideCommand.ran);
+        assertFalse(FilterTypes.SproutCommand.ran);
+        sendCommand(session, new FilterTypes.LeafCommand());
+        assertTrue(FilterTypes.LeafCommand.ran);
+    }
+
+    @Test
+    void packageNameDoesNotAuthorizeApplicationCommand() {
+        ProjectCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new ProjectCommand());
+        assertFalse(ProjectCommand.ran);
+    }
+
+    @Test
+    void standardSqlExceptionWithVendorCause() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        SQLSyntaxErrorException sql = new SQLSyntaxErrorException(
+                "Invalid identifier", "42000", 904, new FilterTypes.VendorCause());
+        Transporter transporter = new Transporter();
+        transporter.setException(DatabaseException.sqlException(sql));
+        transporter.prepare(session);
+        transporter.expand(session);
+
+        SQLSyntaxErrorException read = assertInstanceOf(SQLSyntaxErrorException.class,
+                ((DatabaseException) transporter.getException()).getInternalException());
+        assertEquals(904, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertEquals("Invalid identifier", read.getMessage());
+        assertFalse(read.getCause() instanceof FilterTypes.VendorCause);
+    }
+
+    @Test
+    void batchUpdateKeepsCountsWhenCauseIsNotSqlException() {
+        BatchUpdateException original = new BatchUpdateException(
+                "batch", "42000", 7, new int[] {1, 2}, new FilterTypes.VendorCause());
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class, roundTripSql(original));
+        assertArrayEquals(new int[] {1, 2}, read.getUpdateCounts());
+        assertEquals(7, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertFalse(read.getCause() instanceof FilterTypes.VendorCause);
+    }
+
+    @Test
+    void mappedExceptionFieldIsNotRewritten() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        addDescriptor(session, FilterTypes.FailureHolder.class, FilterTypes.MappedFailure.class);
+        FilterTypes.FailureHolder holder = new FilterTypes.FailureHolder();
+        holder.failure = new FilterTypes.MappedFailure("kept");
+
+        FilterTypes.FailureHolder read = assertInstanceOf(FilterTypes.FailureHolder.class, roundTrip(session, holder));
+        assertInstanceOf(FilterTypes.MappedFailure.class, read.failure);
+        assertEquals("kept", read.failure.getMessage());
+    }
+
+    @Test
+    void directMapKeySurvivesChangeRecord() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, FilterTypes.MapKey.class, String.class);
+        ObjectChangeSet changes = new ObjectChangeSet(1, mapping.getDescriptor(), new FilterTypes.MapOwner(),
+                new UnitOfWorkChangeSet(session), false);
+        mapping.simpleAddToCollectionChangeRecord(FilterTypes.MapKey.FIRST, "one", changes, session);
+        DirectMapChangeRecord record = (DirectMapChangeRecord) changes.getChangesForAttributeNamed("values");
+
+        Transporter transporter = new Transporter(record);
+        transporter.prepare(session);
+        transporter.expand(session);
+        DirectMapChangeRecord received = (DirectMapChangeRecord) transporter.getObject();
+        assertEquals("one", received.getAddObjects().get(FilterTypes.MapKey.FIRST));
+    }
+
+    @Test
+    void directMapValueClassIsTrustedWithoutAttributeClassification() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, FilterTypes.Amount.class);
+        assertNull(mapping.getAttributeClassification());
+        ObjectChangeSet changes = new ObjectChangeSet(1, mapping.getDescriptor(), new FilterTypes.MapOwner(),
+                new UnitOfWorkChangeSet(session), false);
+        mapping.simpleAddToCollectionChangeRecord("k", new FilterTypes.Amount("n"), changes, session);
+        DirectMapChangeRecord record = (DirectMapChangeRecord) changes.getChangesForAttributeNamed("values");
+
+        Transporter transporter = new Transporter(record);
+        transporter.prepare(session);
+        transporter.expand(session);
+        DirectMapChangeRecord received = (DirectMapChangeRecord) transporter.getObject();
+        FilterTypes.Amount amount = assertInstanceOf(FilterTypes.Amount.class, received.getAddObjects().get("k"));
+        assertEquals("n", amount.text);
+    }
+
+    @Test
+    void columnReadInsideRemoteRead() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, session));
+        session.setSerializer(new JavaSerializer() {
+            @Override
+            public Object deserialize(Object input, Session active) {
+                assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, active));
+                return super.deserialize(input, active);
+            }
+        });
+        Transporter transporter = new Transporter("message");
+        transporter.prepare(session);
+        transporter.expand(session);
+        assertEquals("message", transporter.getObject());
+    }
+
+    @Test
+    void columnWriteInsideRemoteWrite() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object[] stored = new Object[1];
+        session.setSerializer(new JavaSerializer() {
+            @Override
+            public Object serialize(Object input, Session active) {
+                stored[0] = column.convertObjectValueToDataValue(new FilterTypes.VendorError(), active);
+                return super.serialize(input, active);
+            }
+        });
+        Transporter transporter = new Transporter("message");
+        transporter.prepare(session);
+        assertEquals(FilterTypes.VendorError.class, column.convertDataValueToObjectValue(stored[0], session).getClass());
+    }
+
+    @Test
+    void columnConversionOnSameSerializerStaysUnfiltered() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object columnBytes = new SerializedObjectConverter().convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        Object[] stored = new Object[1];
+        JavaSerializer serializer = new JavaSerializer() {
+            private int reads;
+            private int writes;
+
+            @Override
+            public Object deserialize(Object input, Session active) {
+                if (reads++ == 0) {
+                    assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(columnBytes, active));
+                }
+                return super.deserialize(input, active);
+            }
+
+            @Override
+            public Object serialize(Object input, Session active) {
+                if (writes++ == 0) {
+                    stored[0] = column.convertObjectValueToDataValue(new FilterTypes.VendorError(), active);
+                }
+                return super.serialize(input, active);
+            }
+        };
+        column.setSerializer(serializer);
+        session.setSerializer(serializer);
+
+        Transporter write = new Transporter("message");
+        write.prepare(session);
+        Object written = new SerializedObjectConverter().convertDataValueToObjectValue(stored[0], session);
+        assertEquals(FilterTypes.VendorError.class, written.getClass());
+
+        Transporter read = new Transporter("message");
+        read.prepare(session);
+        read.expand(session);
+        assertEquals("message", read.getObject());
+    }
+
+    @Test
     void rejectedClassIsNotInitialized() throws Exception {
         // Do not reference SerialFilterMarker here. That would initialize the receiver's copy.
         String className = "example.model.SerialFilterMarker";
@@ -294,6 +500,35 @@ class EclipseLinkSerialFilterTest {
             descriptor.addMapping(mapping);
         }
         session.getProject().addDescriptor(descriptor);
+    }
+
+    private static void sendCommand(DatabaseSessionImpl session, Command command) {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, session);
+        new RemoteCommandManager(session).processCommandFromRemoteConnection(bytes);
+    }
+
+    private static void rejectedCommand(DatabaseSessionImpl session, Command command) {
+        rejected(() -> sendCommand(session, command));
+    }
+
+    private static DirectMapMapping mapWithKey(DatabaseSessionImpl session, Class<?> keyClass, Class<?> valueClass) {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(FilterTypes.MapOwner.class);
+        DirectMapMapping mapping = new DirectMapMapping();
+        mapping.setAttributeName("values");
+        mapping.setDescriptor(descriptor);
+        mapping.setReferenceTableName("OWNER_VALUES");
+        mapping.setDirectFieldName("OWNER_VALUES.VAL");
+        mapping.setDirectKeyFieldName("OWNER_VALUES.KEY_FIELD");
+        mapping.addReferenceKeyFieldName("OWNER_VALUES.ID", "OWNER.ID");
+        mapping.setReferenceClass(HashMap.class);
+        mapping.setUsesIndirection(false);
+        mapping.useMapClass(HashMap.class);
+        mapping.setKeyClass(keyClass);
+        mapping.setValueClass(valueClass);
+        descriptor.addMapping(mapping);
+        session.getProject().addDescriptor(descriptor);
+        return mapping;
     }
 
     private static void rejected(Executable action) {

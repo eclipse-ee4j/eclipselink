@@ -17,6 +17,10 @@ package org.eclipse.persistence.internal.security;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
+import org.eclipse.persistence.mappings.DirectMapMapping;
+import org.eclipse.persistence.mappings.converters.Converter;
+import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
 
@@ -37,11 +41,17 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
 
     /**
-     * Application command classes this JVM has agreed to execute.
+     * Application command classes this JVM has agreed to execute as the root.
      * A class that is only present on a session descriptor is not in this set.
-     * EclipseLink command classes are already allowed by package name.
+     * EclipseLink command classes are allowed by their package name.
      */
-    private static final Set<Class<?>> registeredCommands = ConcurrentHashMap.newKeySet();
+    private static final Set<Class<?>> executableCommands = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Classes named while reading a registered command, including its application
+     * superclasses. Membership here does not authorize that class as the root.
+     */
+    private static final Set<Class<?>> streamCommandClasses = ConcurrentHashMap.newKeySet();
 
     private final Session session;
     private final boolean commandRoot;
@@ -67,25 +77,35 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     /**
      * Trust one application command class on this JVM.
-     * Superclasses are included because the stream names them too.
+     * The stream also names application superclasses, so those names stay readable.
+     * Only {@code type} itself may arrive as the root command.
      * An unregistered subclass is not trusted.
      */
     public static void registerCommandClass(Class<?> type) {
         if (type == null || !Command.class.isAssignableFrom(type)) {
             throw new IllegalArgumentException("Expected a Command subclass: " + type);
         }
+        executableCommands.add(type);
         Class<?> current = type;
         while (current != null && current != Object.class) {
             if (current.isPrimitive() || isPlatformType(current)) {
                 break;
             }
-            registeredCommands.add(current);
+            streamCommandClasses.add(current);
             if (current.isArray()) {
                 current = current.getComponentType();
             } else {
                 current = current.getSuperclass();
             }
         }
+    }
+
+    /**
+     * A mapped class the remote read may name. Used when a remote write decides
+     * whether an application exception must stay itself.
+     */
+    public boolean trusts(Class<?> type) {
+        return type != null && isTrusted(type);
     }
 
     @Override
@@ -124,13 +144,17 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     /**
      * Root of a command stream. Descriptor classes are not commands, even when
-     * they extend {@link Command}.
+     * they extend {@link Command}. A package prefix that lets nested JDK classes
+     * through does not authorize an application command.
      */
     private static boolean isExecutableCommand(Class<?> type) {
-        if (type.isInterface() || !Command.class.isAssignableFrom(type)) {
+        if (type.isInterface() || type.isArray() || !Command.class.isAssignableFrom(type)) {
             return false;
         }
-        return isRegisteredCommand(type) || isPlatformType(type);
+        if (executableCommands.contains(type)) {
+            return true;
+        }
+        return type.getName().startsWith("org.eclipse.persistence.");
     }
 
     /**
@@ -150,7 +174,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     private static boolean isRegisteredCommand(Class<?> type) {
-        return registeredCommands.contains(type);
+        return streamCommandClasses.contains(type);
     }
 
     private boolean isTrusted(Class<?> type) {
@@ -176,13 +200,34 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
                         continue;
                     }
                     for (DatabaseMapping mapping : mappings) {
-                        addTrustedType(found, mapping.getAttributeClassification());
+                        addMappingTypes(found, mapping);
                     }
                 }
             }
         }
         sessionClasses = found;
         return found;
+    }
+
+    /**
+     * Attribute classification is the value. A direct map also names its key,
+     * and {@code setValueClass} stores the value on the converter when the
+     * attribute classification is still null.
+     */
+    private static void addMappingTypes(Set<Class<?>> trusted, DatabaseMapping mapping) {
+        addTrustedType(trusted, mapping.getAttributeClassification());
+        if (mapping instanceof DirectCollectionMapping collection) {
+            addConverterObjectClass(trusted, collection.getValueConverter());
+            if (collection instanceof DirectMapMapping directMap) {
+                addTrustedType(trusted, directMap.getKeyClass());
+            }
+        }
+    }
+
+    private static void addConverterObjectClass(Set<Class<?>> trusted, Converter converter) {
+        if (converter instanceof TypeConversionConverter conversion) {
+            addTrustedType(trusted, conversion.getObjectClass());
+        }
     }
 
     /**
