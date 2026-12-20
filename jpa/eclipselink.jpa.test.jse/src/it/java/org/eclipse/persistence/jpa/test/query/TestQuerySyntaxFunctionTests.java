@@ -20,6 +20,9 @@
 //     12/06/2026 - Doug Clarke
 //       - Issue 3049: add H2 and SQL Server expected SQL,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/18/2026 - Doug Clarke
+//       - Add H2 expected SQL to the SIZE tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -6907,7 +6910,7 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -6918,7 +6921,7 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -6939,7 +6942,7 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -6956,7 +6959,7 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -6986,7 +6989,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -6995,7 +7000,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -7014,7 +7021,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -7029,7 +7038,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -7057,7 +7068,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -7066,7 +7079,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -7085,7 +7100,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -7100,7 +7117,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));

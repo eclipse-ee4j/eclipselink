@@ -34,6 +34,9 @@
 //     12/12/2026-6.0 Doug Clarke
 //       - 3127: honor eclipselink.jdbc.force-bind-parameters,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/18/2026 - Doug Clarke
+//       - Return local time and local timestamp without a time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -306,6 +309,9 @@ public class H2Platform extends DatabasePlatform {
         addOperator(toNumberOperator());
         addOperator(monthsBetweenOperator());
         addOperator(h2ExtractOperator());
+        // CURRENT_TIME and CURRENT_TIMESTAMP have a time zone and are read as OffsetTime and OffsetDateTime.
+        addOperator(ExpressionOperator.simpleFunctionNoParentheses(ExpressionOperator.LocalTime, "LOCALTIME"));
+        addOperator(ExpressionOperator.simpleFunctionNoParentheses(ExpressionOperator.LocalDateTime, "LOCALTIMESTAMP"));
     }
 
     /**
