@@ -88,6 +88,7 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.ContainerMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
@@ -689,6 +690,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         // The copy policy builds clone    .
         ClassDescriptor descriptor = this.descriptor;
         Object backup = descriptor.getCopyPolicy().buildClone(clone, unitOfWork);
+        // A record is already complete: its components are final, so the mapping loop cannot write them.
+        if (backup instanceof Record) {
+            return backup;
+        }
 
         // PERF: Avoid synchronized enumerator as is concurrency bottleneck.
         List<DatabaseMapping> mappings = getCloningMappings();
@@ -765,7 +770,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * As this kind of class is immutable all values must be passed during creation as constructor parameters.
      */
     public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session) {
-        return buildNewRecordInstance(clazz, mappings, databaseRow, session, null, null);
+        return buildNewRecordInstance(clazz, mappings, databaseRow, session, null, null, null, null, true);
     }
 
     /**
@@ -773,9 +778,30 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * replacing a record shared with the cached owner. Relationship values are not in the row.
      */
     public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session, Record cachedRecord, CacheKey cacheKey) {
+        return buildNewRecordInstance(clazz, mappings, databaseRow, session, null, null, cachedRecord, cacheKey, true);
+    }
+
+    /**
+     * Return a new {@code java.lang.Record} instance.
+     * Relationship mappings are read through {@link ForeignReferenceMapping#valueFromRow} when a source query
+     * is available so {@code @OneToMany} collections inside record embeddables are populated (and mutable).
+     */
+    public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session,
+            ObjectBuildingQuery sourceQuery, JoinedAttributeManager joinManager, CacheKey cacheKey, boolean isTargetProtected) {
+        return buildNewRecordInstance(clazz, mappings, databaseRow, session, sourceQuery, joinManager, null, cacheKey, isTargetProtected);
+    }
+
+    /**
+     * Build a record from the row. When {@code sourceQuery} is present, relationship components are loaded
+     * through the mapping. When {@code cachedRecord} is present, components missing from the row are cloned
+     * from that shared-cache instance into the unit of work.
+     */
+    public Object buildNewRecordInstance(Class<Record> clazz, List<DatabaseMapping> mappings, AbstractRecord databaseRow, AbstractSession session,
+            ObjectBuildingQuery sourceQuery, JoinedAttributeManager joinManager, Record cachedRecord, CacheKey cacheKey, boolean isTargetProtected) {
         Map<String, Object> mappedValues = new HashMap<>();
         for (DatabaseMapping mapping : mappings) {
-            mappedValues.put(mapping.getAttributeName(), recordComponentValue(mapping, databaseRow, session, cachedRecord, cacheKey));
+            mappedValues.put(mapping.getAttributeName(),
+                    recordComponentValue(mapping, databaseRow, session, sourceQuery, joinManager, cachedRecord, cacheKey, isTargetProtected));
         }
 
         List<Object> values = new ArrayList<>();
@@ -809,7 +835,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
     }
 
-    private Object recordComponentValue(DatabaseMapping mapping, AbstractRecord row, AbstractSession session, Record cachedRecord, CacheKey cacheKey) {
+    private Object recordComponentValue(DatabaseMapping mapping, AbstractRecord row, AbstractSession session,
+            ObjectBuildingQuery sourceQuery, JoinedAttributeManager joinManager, Record cachedRecord, CacheKey cacheKey,
+            boolean isTargetProtected) {
         if (mapping instanceof DirectToFieldMapping direct) {
             if (cachedRecord != null && !row.containsKey(direct.getField())) {
                 return direct.buildElementClone(direct.getAttributeValueFromObject(cachedRecord), null, cacheKey, null, session, true, true);
@@ -827,16 +855,19 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
         Object original = cachedRecord == null ? null : mapping.getAttributeValueFromObject(cachedRecord);
         if (mapping instanceof AggregateObjectMapping embedded) {
-            ClassDescriptor descriptor = cachedRecord == null ? session.getClassDescriptor(embedded.getReferenceClass()) : embedded.getReferenceDescriptor();
+            // Prefer the mapping's initialized descriptor so AttributeOverride column renames apply.
+            ClassDescriptor descriptor = embedded.getReferenceDescriptor();
+            if (descriptor == null) {
+                descriptor = session.getClassDescriptor(embedded.getReferenceClass());
+            }
             if (cachedRecord != null && embedded.isNullAllowed() && isNullRecordComponent(descriptor, row, original)) {
                 return null;
             }
             ObjectBuilder builder = descriptor.getObjectBuilder();
             if (embedded.getReferenceClass().isRecord()) {
                 Class<Record> recordClass = (Class<Record>) embedded.getReferenceClass();
-                return original == null
-                        ? builder.buildNewRecordInstance(recordClass, descriptor.getMappings(), row, session)
-                        : builder.buildNewRecordInstance(recordClass, descriptor.getMappings(), row, session, (Record) original, cacheKey);
+                return builder.buildNewRecordInstance(recordClass, descriptor.getMappings(), row, session,
+                        sourceQuery, joinManager, (Record) original, cacheKey, isTargetProtected);
             }
             if (original != null) {
                 Object clone = builder.instantiateWorkingCopyClone(original, session);
@@ -845,12 +876,25 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             }
             return cachedRecord == null ? builder.buildNewInstance() : null;
         }
-        if (cachedRecord != null && mapping instanceof ForeignReferenceMapping reference) {
-            if (!reference.usesIndirection()) {
-                // The record under construction cannot be registered yet, but the target is known to be from the shared cache.
-                return reference.buildCloneForPartObject(original, cachedRecord, cacheKey, null, session, null, true, true);
+        if (mapping instanceof ForeignReferenceMapping reference) {
+            if (sourceQuery != null) {
+                Object value = reference.valueFromRow(row, joinManager, sourceQuery, cacheKey, session, isTargetProtected, null);
+                if (value instanceof ValueHolderInterface) {
+                    value = ((ValueHolderInterface<?>) value).getValue();
+                }
+                return value;
             }
-            return reference.getIndirectionPolicy().cloneAttribute(original, cachedRecord, cacheKey, null, null, session, false);
+            if (cachedRecord != null) {
+                if (!reference.usesIndirection()) {
+                    // The record under construction cannot be registered yet, but the target is known to be from the shared cache.
+                    return reference.buildCloneForPartObject(original, cachedRecord, cacheKey, null, session, null, true, true);
+                }
+                return reference.getIndirectionPolicy().cloneAttribute(original, cachedRecord, cacheKey, null, null, session, false);
+            }
+            if (mapping.isCollectionMapping()) {
+                // No query context (e.g. IdClass construction): still supply a mutable container.
+                return ((CollectionMapping) mapping).getContainerPolicy().containerInstance();
+            }
         }
         return original;
     }
@@ -1290,7 +1334,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                             domainObject = concreteDescriptor.getSerializedObjectPolicy().getObjectFromRow(databaseRow, session, (ObjectLevelReadQuery)query);
                         }
                         if (domainObject == null) {
-                            domainObject = concreteObjectBuilder.buildNewInstance();
+                            if (concreteDescriptor.getJavaClass().isRecord()) {
+                                // Records are immutable: construct from the row, do not field-set afterward.
+                                @SuppressWarnings("unchecked")
+                                Class<Record> recordClass = (Class<Record>) (Class<?>) concreteDescriptor.getJavaClass();
+                                domainObject = concreteObjectBuilder.buildNewRecordInstance(
+                                        recordClass, concreteDescriptor.getMappings(), databaseRow, session,
+                                        query, joinManager, cacheKey, true);
+                            } else {
+                                domainObject = concreteObjectBuilder.buildNewInstance();
+                            }
                         }
                     }
                 }
@@ -1310,7 +1363,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     // publishing the source to any shared identity map.
                     materializedObjects.put(primaryKey, cacheKey);
                 }
-                concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                if (!(domainObject instanceof Record)) {
+                    concreteObjectBuilder.buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
+                }
                 if (isProtected && (cacheKey != null)) {
                     cacheForeignKeyValues(databaseRow, cacheKey, session);
                 }
@@ -2328,6 +2383,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             DatabaseMapping mapping = mappings.get(index);
             if (readAllMappings || query.shouldReadMapping(mapping, executionFetchGroup)) {
                 mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
+            } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                // Omitted record attributes stay as the shallow-cloned original instance.
+                aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
             }
         }
 
@@ -2374,6 +2432,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                             mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
                         }
                     }
+                } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                    aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
                 }
             }
             // PERF: Avoid events if no listeners.
@@ -2402,6 +2462,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                                 databaseRow.setSopObject(sopObject);
                                 mapping.buildCloneFromRow(databaseRow, joinManager, clone, sharedCacheKey, query, unitOfWork, unitOfWork, forRefresh);
                             }
+                        } else if (mapping instanceof AggregateObjectMapping aggregateMapping) {
+                            aggregateMapping.isolateOmittedSharedRecord(clone, sharedCacheKey, unitOfWork);
                         }
                     }
                     // PERF: Avoid events if no listeners.
@@ -2537,7 +2599,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         // What happens if a copy policy is defined is not pleasant.
                         //workingClone = instantiateWorkingCopyCloneFromRow(databaseRow, query, primaryKey, unitOfWork);
                         // Create a new instance instead. The object is populated later by buildAttributesIntoWorkingCopyClone method.
-                        workingClone = buildNewInstance();
+                        if (descriptor.getJavaClass().isRecord()) {
+                            // Record aggregate-collection elements (e.g. @ElementCollection OrderItem):
+                            // buildNewInstance() returns null; construct from the row instead.
+                            @SuppressWarnings("unchecked")
+                            Class<Record> recordClass = (Class<Record>) (Class<?>) descriptor.getJavaClass();
+                            workingClone = buildNewRecordInstance(recordClass, descriptor.getMappings(),
+                                    databaseRow, unitOfWork, query, joinManager, unitOfWorkCacheKey, true);
+                        } else {
+                            workingClone = buildNewInstance();
+                        }
                     }
                 }
 
@@ -2583,8 +2654,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 //cache.  This should be updated to force the buildAttributesIntoWorkingCopyClone to refresh the objects
                 originalCacheKey = null;
             }
-            // Build/refresh the clone from the row.
-            buildAttributesIntoWorkingCopyClone(workingClone, originalCacheKey, query, joinManager, databaseRow, unitOfWork, wasAClone);
+            // Build/refresh the clone from the row (records were fully built above).
+            if (!(workingClone instanceof Record)) {
+                buildAttributesIntoWorkingCopyClone(workingClone, originalCacheKey, query, joinManager, databaseRow, unitOfWork, wasAClone);
+            }
             // Set fetch group after building object if not a refresh to avoid checking fetch during building.
             if ((!isARefresh) && fetchGroupManager != null) {
                if (wasAnOriginal) {
@@ -4541,6 +4614,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             for (DatabaseMapping mapping : mappings) {
                 String attribute = mapping.getAttributeName();
                 if (!manager.isAttributeFetched(original, attribute)) {
+                    isolateUnfetchedSharedRecord(mapping, clone, cacheKey, cloningSession);
                     continue;
                 }
                 if (!selection.containsAttributeInternal(attribute)
@@ -4560,6 +4634,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 DatabaseMapping mapping = mappings.get(index);
                 if (fetchGroupManager.isAttributeFetched(original, mapping.getAttributeName())) {
                     mapping.buildClone(original, cacheKey, clone, refreshCascade, cloningSession);
+                } else {
+                    isolateUnfetchedSharedRecord(mapping, clone, cacheKey, cloningSession);
                 }
             }
         } else {
@@ -4580,6 +4656,17 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             } else {
                 cloningSession.deferEvent(event);
             }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * A shallow working copy may still share an unfetched record with the original.
+     * Clone that record so nested entities are registered in the unit of work.
+     */
+    private void isolateUnfetchedSharedRecord(DatabaseMapping mapping, Object clone, CacheKey cacheKey, AbstractSession cloningSession) {
+        if (cloningSession.isUnitOfWork() && mapping instanceof AggregateObjectMapping aggregateMapping) {
+            aggregateMapping.isolateOmittedSharedRecord(clone, cacheKey, (UnitOfWorkImpl) cloningSession);
         }
     }
 

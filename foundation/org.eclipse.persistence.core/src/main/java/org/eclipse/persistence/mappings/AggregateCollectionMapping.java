@@ -428,7 +428,10 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
         // bug 2612602 as we are building the working copy make sure that we call to correct clone method.
         Object clonedElement = aggregateDescriptor.getObjectBuilder().instantiateWorkingCopyClone(element, cloningSession);
-        aggregateDescriptor.getObjectBuilder().populateAttributesForClone(element, parentCacheKey, clonedElement, refreshCascade, cloningSession);
+        // RecordCopyPolicy already copies every component. Field population cannot write final record components.
+        if (!(clonedElement instanceof Record)) {
+            aggregateDescriptor.getObjectBuilder().populateAttributesForClone(element, parentCacheKey, clonedElement, refreshCascade, cloningSession);
+        }
 
         if (cloningSession.isUnitOfWork()){
             // CR 4155 add the originals to the UnitOfWork so that we can find it later in the merge
@@ -2320,12 +2323,18 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
             // cr 4155 Load the target from the UnitOfWork.  This will be the original
             // aggregate object that has the original indirection in it.
-            Object targetAggregate = ((UnitOfWorkImpl)mergeManager.getSession()).getCloneToOriginals().get(sourceAggregate);
-
-            if (targetAggregate == null) {
-                targetAggregate = getReferenceDescriptor(localClassType, session).getObjectBuilder().buildNewInstance();
+            ClassDescriptor aggregateDescriptor = getReferenceDescriptor(localClassType, session);
+            Object targetAggregate;
+            if (sourceAggregate instanceof Record) {
+                // buildNewInstance() returns null for a record, and the components cannot be field-set.
+                targetAggregate = aggregateDescriptor.getCopyPolicy().buildClone(sourceAggregate, targetSession);
+            } else {
+                targetAggregate = ((UnitOfWorkImpl)mergeManager.getSession()).getCloneToOriginals().get(sourceAggregate);
+                if (targetAggregate == null) {
+                    targetAggregate = aggregateDescriptor.getObjectBuilder().buildNewInstance();
+                }
+                aggregateDescriptor.getObjectBuilder().mergeChangesIntoObject(targetAggregate, objectChanges, sourceAggregate, mergeManager, targetSession);
             }
-            getReferenceDescriptor(localClassType, session).getObjectBuilder().mergeChangesIntoObject(targetAggregate, objectChanges, sourceAggregate, mergeManager, targetSession);
             containerPolicy.addInto(objectChanges.getNewKey(), targetAggregate, valueOfTarget, session);
         }
         setRealAttributeValueInObject(target, valueOfTarget);
@@ -2379,9 +2388,15 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             // For some odd reason support for having null in the collection was added. This does not make sense...
             Object originalValue = null;
             if (sourceValue != null) {
-                //CR#2896 - TW
-                originalValue = getReferenceDescriptor(sourceValue.getClass(), mergeManager.getSession()).getObjectBuilder().buildNewInstance();
-                getReferenceDescriptor(sourceValue.getClass(), mergeManager.getSession()).getObjectBuilder().mergeIntoObject(originalValue, true, sourceValue, mergeManager, targetSession);
+                ClassDescriptor aggregateDescriptor = getReferenceDescriptor(sourceValue.getClass(), mergeManager.getSession());
+                if (sourceValue instanceof Record) {
+                    // Records cannot be field-populated after buildNewInstance(); clone instead.
+                    originalValue = aggregateDescriptor.getCopyPolicy().buildClone(sourceValue, targetSession);
+                } else {
+                    //CR#2896 - TW
+                    originalValue = aggregateDescriptor.getObjectBuilder().buildNewInstance();
+                    aggregateDescriptor.getObjectBuilder().mergeIntoObject(originalValue, true, sourceValue, mergeManager, targetSession);
+                }
                 containerPolicy.addInto(containerPolicy.keyFromIterator(sourceValuesIterator), originalValue, valueOfTarget, mergeManager.getSession());
             }
         }
@@ -2656,7 +2671,12 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         // old event mechanism, even though for AggregateCollections there is no
         // way to get a backup directly from a clone.
         if (session.isUnitOfWork()) {
-            Object backupAttributeValue = getReferenceDescriptor(object.getClass(), session).getObjectBuilder().buildNewInstance();
+            Object backupAttributeValue;
+            if (object instanceof Record) {
+                backupAttributeValue = objReferenceDescriptor.getCopyPolicy().buildClone(object, session);
+            } else {
+                backupAttributeValue = objReferenceDescriptor.getObjectBuilder().buildNewInstance();
+            }
             insertQuery.setBackupClone(backupAttributeValue);
         }
         return insertQuery;
