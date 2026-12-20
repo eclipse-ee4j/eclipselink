@@ -12,8 +12,10 @@
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
-# Experimental: the maven.yml PR check split into parallel jobs (issue 3181).
-# Runs only when started by hand, so it does not affect maven.yml or Jenkins.
+# The check for pull requests to master: maven.yml's build and tests, split into parallel jobs (issue 3181).
+# maven.yml still runs after each merge, and Jenkins keeps the continuous, nightly and release jobs.
+# The job "PR check" is the one to require before merging: its name stays the same if the test jobs change.
+# It can also be started by hand, for a branch or with the optional H2 jobs.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
@@ -21,19 +23,23 @@
 # With repository and ref left empty, the run tests the branch it was started from.
 # With only repository set, it tests that repository's master.
 #
-# Coverage is meant to be a superset of maven.yml:
+# Apart from SDO, coverage is meant to be a superset of maven.yml:
 #   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
-#   - every module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
+#   - every other module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
 #     job whose module list is computed from the reactor, so a new module can't be left out;
+#   - no SDO tests: SDO is built, but it is being removed in 6.0 (issue 3186);
 #   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts (default branch)
 #     and sbom.eclipse.org (released versions); maven.yml still runs OWASP;
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
-#   - optional, allowed to fail: JPA and Core tests on PostgreSQL (postgresql=true) and on H2 (h2=true).
+#   - extra: the Core and JPA tests also run on PostgreSQL;
+#   - optional, allowed to fail: the Core and JPA tests on H2 (h2=true).
 
-name: PR split (experimental)
-run-name: PR split - ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+name: PR check
+run-name: ${{ github.event.pull_request.title || format('PR check - {0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
 
 on:
+  pull_request:
+    branches: [ master ]
   workflow_dispatch:
     inputs:
       repository:
@@ -44,12 +50,8 @@ on:
         description: 'Branch, tag, SHA or PR ref, e.g. refs/pull/N/merge (empty = the branch picked in "Use workflow from")'
         required: false
         default: ''
-      postgresql:
-        description: 'Also run JPA and Core tests on PostgreSQL (2 extra jobs, allowed to fail)'
-        type: boolean
-        default: false
       h2:
-        description: 'Also run JPA and Core tests on H2 (2 extra jobs, allowed to fail)'
+        description: 'Also run the Core and JPA tests on H2 (3 extra jobs, allowed to fail)'
         type: boolean
         default: false
 
@@ -108,25 +110,24 @@ jobs:
       - name: Plan the test jobs
         id: plan
         env:
-          POSTGRESQL: ${{ inputs.postgresql }}
           H2: ${{ inputs.h2 }}
         shell: python
         run: |
           import json, os, re, subprocess
           # Named jobs. Each lists the modules it tests; "amd" adds every module that depends on them.
-          # Profiles: maven.yml's (staging, test-lrg, mysql). SDO has no test-lrg profile, so it also gets
-          # test-sdo, the profile the Jenkins PR job uses for it.
+          # Profiles: maven.yml's (staging, test-lrg, mysql).
           legs = [
               {'leg': 'Core LRG', 'pl': [':org.eclipse.persistence.core.test']},
               {'leg': 'OXM LRG', 'pl': [':org.eclipse.persistence.oxm.test']},
               {'leg': 'MOXy LRG', 'pl': [':org.eclipse.persistence.moxy']},
-              {'leg': 'SDO LRG', 'pl': [':org.eclipse.persistence.sdo'], 'profiles': 'test-sdo'},
               {'leg': 'JPA test', 'pl': [':org.eclipse.persistence.jpa.test']},
               {'leg': 'JPA testapps', 'pl': [':org.eclipse.persistence.jpa.testapps'], 'amd': True},
               {'leg': 'JPA JSE, Spring, WDF', 'pl': [':org.eclipse.persistence.jpa.jse.test',
                                                      ':org.eclipse.persistence.jpa.spring.test',
                                                      ':org.eclipse.persistence.jpa.wdf.test']},
           ]
+          # Built but not tested: SDO is being removed in 6.0 (issue 3186). Delete this with the modules.
+          not_tested = {'org.eclipse.persistence.sdo', 'org.eclipse.persistence.sdo.server.test'}
           header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
           def reactor(log_lines):
               return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
@@ -143,7 +144,8 @@ jobs:
           missing = sorted(p.lstrip(':') for leg in legs for p in leg['pl'] if p.lstrip(':') not in everything)
           if missing:
               raise SystemExit(f'Modules named in the plan are not in the reactor: {missing}')
-          rest = [a for a in everything if a not in covered]
+          rest = [a for a in everything if a not in covered and a not in not_tested]
+          print('Not tested:', [a for a in everything if a in not_tested])
           print(f'{len(everything)} modules in the reactor, {len(covered)} in named jobs, {len(rest)} in "Remaining modules":')
           print('\n'.join(rest))
           include = []
@@ -155,18 +157,19 @@ jobs:
                           'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
           include.append({'leg': 'JPA JSE (Derby)', 'mysql': False,
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
-          # Optional databases. Informational for now: -fae runs every module even after a failure, and the
-          # jobs may fail without failing the run (known open issues: #3050 on PostgreSQL, #3127 on H2).
+          # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
           # (container started by the test job), H2 embedded file database ~/h2/ecltests.
-          for flag, profile, label in [('POSTGRESQL', 'pgsql', 'PostgreSQL'), ('H2', 'h2', 'H2')]:
-              if os.environ.get(flag) != 'true':
-                  continue
-              for name, pl in [('JPA test, JPA SE, Core LRG', ':org.eclipse.persistence.jpa.test,'
-                                ':org.eclipse.persistence.jpa.jse.test,:org.eclipse.persistence.core.test'),
+          # PostgreSQL is required. H2 is optional and may fail without failing the run.
+          databases = [('PostgreSQL', 'pgsql', False)]
+          if os.environ.get('H2') == 'true':
+              databases.append(('H2', 'h2', True))
+          for label, profile, optional in databases:
+              for name, pl in [('Core LRG', ':org.eclipse.persistence.core.test'),
+                               ('JPA test, JPA JSE', ':org.eclipse.persistence.jpa.test,:org.eclipse.persistence.jpa.jse.test'),
                                ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
-                  include.append({'leg': f'{name} ({label}, allowed to fail)', 'mysql': False,
-                                  'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': True,
+                  include.append({'leg': f"{name} ({label}{', allowed to fail' if optional else ''})", 'mysql': False,
+                                  'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': optional,
                                   'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('matrix=' + json.dumps({'include': include}) + '\n')
@@ -197,6 +200,8 @@ jobs:
       - name: Start PostgreSQL
         if: matrix.pgsql
         run: |
+          # A required job: don't fail it because of one failed image download.
+          for i in 1 2 3; do docker pull -q postgres:17 && break; sleep 15; done
           docker run -d --name postgres -p 5432:5432 \
             -e POSTGRES_USER=scott -e POSTGRES_PASSWORD=tiger -e POSTGRES_DB=ecltests postgres:17
           for i in $(seq 1 60); do
@@ -253,7 +258,7 @@ jobs:
           retention-days: 7
 
   summary:
-    name: Test counts per module
+    name: PR check
     needs: [build, test]
     if: always()
     runs-on: ubuntu-24.04
@@ -295,3 +300,10 @@ jobs:
         env:
           REPO: ${{ inputs.repository || github.repository }}
           REF: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+      # Runs whatever happened above, so a failed, cancelled or skipped job can't leave this check green.
+      # Jobs that are allowed to fail don't count.
+      - name: Fail unless the build and all required test jobs passed
+        if: always()
+        run: |
+          echo "build: ${{ needs.build.result }}, tests: ${{ needs.test.result }}"
+          test "${{ needs.build.result }}" = success && test "${{ needs.test.result }}" = success
