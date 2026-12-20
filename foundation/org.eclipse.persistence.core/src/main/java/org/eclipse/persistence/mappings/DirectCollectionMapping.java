@@ -27,6 +27,8 @@
 //     06/03/2013-2.5.1 Guy Pelletier
 //       - 402380: 3 jpa21/advanced tests failed on server with
 //         "java.lang.NoClassDefFoundError: org/eclipse/persistence/testing/models/jpa21/advanced/enums/Gender"
+//     12/20/2026: Doug Clarke
+//       - #3162, #3147: Keep the order of a direct collection which is read in batches (developed with AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -372,6 +374,13 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
 
         batchStatement.addField(builder.getTable(this.referenceTable).getField(this.directField));
         batchStatement.setWhereClause(batchSelectionCriteria);
+        if (!this.orderByExpressions.isEmpty()) {
+            List<Expression> orderings = new ArrayList<>(this.orderByExpressions.size());
+            for (Expression ordering : this.orderByExpressions) {
+                orderings.add(ordering.rebuildOn(builder.getTable(this.referenceTable)));
+            }
+            batchStatement.setOrderByExpressions(orderings);
+        }
         batchQuery.setSQLStatement(batchStatement);
         this.containerPolicy.addAdditionalFieldsToQuery(batchQuery, getAdditionalFieldsBaseExpression(batchQuery));
 

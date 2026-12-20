@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import jakarta.persistence.EntityAgent;
+import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
@@ -248,14 +250,28 @@ public class TestMappedFetchJoinPagination {
     @Test
     public void testCompositeKey() {
         try (EntityManager em = emf.createEntityManager()) {
-            List<JoinFetchKeyParent> parents = em.createQuery("SELECT p FROM JoinFetchKeyParent p ORDER BY p.a, p.b", JoinFetchKeyParent.class)
-                    .setFirstResult(1).setMaxResults(2).getResultList();
-            assertEquals(List.of(3L, 4L), parents.stream().map(JoinFetchKeyParent::getB).toList());
-            for (JoinFetchKeyParent parent : parents) {
-                assertEquals(Set.of("x" + parent.getB(), "y" + parent.getB()), parent.getTags());
-                assertEquals(List.of("m" + parent.getB(), "n" + parent.getB()),
-                        parent.getNotes().stream().map(JoinFetchKeyParent.Note::getText).sorted().toList());
-            }
+            assertKeyParents(em);
+        }
+    }
+
+    /** An entity agent does not read a collection on access. */
+    @Test
+    public void testEntityAgent() {
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            assertParents(List.of(1L, 2L, 5L), agent.createQuery(JPQL, JoinFetchParent.class).setMaxResults(3).getResultList());
+            assertParents(List.of(1L, 2L, 5L, 7L, 10L), agent.createQuery(JPQL, JoinFetchParent.class).setMaxResults(100).getResultList());
+            assertKeyParents(agent);
+        }
+    }
+
+    private static void assertKeyParents(EntityHandler handler) {
+        List<JoinFetchKeyParent> parents = handler.createQuery("SELECT p FROM JoinFetchKeyParent p ORDER BY p.a, p.b", JoinFetchKeyParent.class)
+                .setFirstResult(1).setMaxResults(2).getResultList();
+        assertEquals(List.of(3L, 4L), parents.stream().map(JoinFetchKeyParent::getB).toList());
+        for (JoinFetchKeyParent parent : parents) {
+            assertEquals(Set.of("x" + parent.getB(), "y" + parent.getB()), parent.getTags());
+            assertEquals(List.of("m" + parent.getB(), "n" + parent.getB()),
+                    parent.getNotes().stream().map(JoinFetchKeyParent.Note::getText).sorted().toList());
         }
     }
 

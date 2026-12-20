@@ -1442,7 +1442,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
-     * Load the collections of the fetch joins of the query which are left out of its statement.
+     * Load the collections of the fetch joins which are left out of the statement.
      *
      * @param result the result of the query, or one object of a cursor
      */
@@ -3693,10 +3693,12 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     /**
      * Read the collections left out of the statement in batches, if the query has no other type of batch fetching. The
      * keys of one batch are passed as a list, which not every database supports for a composite key. Otherwise each
-     * collection is read by its own query.
+     * collection is read by its own query. So is the collection of an object of a cursor, which has no other rows to
+     * read in the batch, and must not keep the rows of the objects it released.
      */
     private void addSeparatedJoinsToBatch() {
-        if (!hasJoining() || !this.joinedAttributeManager.hasSeparatedJoins() || this.descriptor.getPrimaryKeyFields().size() != 1) {
+        if (!hasJoining() || !this.joinedAttributeManager.hasSeparatedJoins() || this.descriptor.getPrimaryKeyFields().size() != 1
+                || (this instanceof ReadAllQuery query && query.getContainerPolicy().isCursorPolicy())) {
             return;
         }
         List<Expression> separated = new ArrayList<>();

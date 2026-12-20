@@ -97,6 +97,12 @@ public class JoinedOrderByExclusionTest {
         others.addAscendingOrdering("title");
         others.dontUseIndirection();
         node.addMapping(others);
+        OneToManyMapping children = new OneToManyMapping();
+        children.setAttributeName("children");
+        children.setReferenceClass(Node.class);
+        children.addTargetForeignKeyFieldName("HIERARCHY_NODE.PARENT_ID", "HIERARCHY_NODE.ID");
+        children.dontUseIndirection();
+        node.addMapping(children);
         session.addDescriptor(node);
         RelationalDescriptor item = new RelationalDescriptor();
         item.setJavaClass(Item.class);
@@ -440,6 +446,50 @@ public class JoinedOrderByExclusionTest {
                 sql.matches(".* WHERE EXISTS .* START WITH .*"));
     }
 
+    /** Joins below one join of a collection are met by one object of the collection. Other joins are independent. */
+    @Test
+    public void testInnerJoinsLeftOutOfHierarchyShareTheirCollection() {
+        for (boolean isShared : List.of(true, false)) {
+            for (boolean hasClass : List.of(true, false)) {
+                ExpressionBuilder node = hasClass ? new ExpressionBuilder(Node.class) : new ExpressionBuilder();
+                ReadAllQuery query = new ReadAllQuery(Node.class, node);
+                Expression child = node.anyOf("children");
+                query.addJoinedAttribute(child);
+                query.addJoinedAttribute(child.anyOf("items"));
+                query.addJoinedAttribute((isShared ? child : node.anyOf("children")).anyOf("others"));
+                setHierarchy(query, null);
+                // The statement joins the node and each collection of children once.
+                String unpaged = prepare(query);
+                int collections = unpaged.split("HIERARCHY_NODE ", -1).length - 2;
+                // Equal joins are the same join if the builder has no class.
+                Assert.assertEquals(unpaged, isShared || !hasClass ? 1 : 2, collections);
+                query.setMaxRows(2);
+                query.setIsPrepared(false);
+                String sql = prepare(query);
+                String startWith = sql.substring(sql.indexOf(" START WITH "), sql.indexOf(" CONNECT BY "));
+                Assert.assertEquals(sql, collections, startWith.split("EXISTS", -1).length - 1);
+                // The node of the sub-select and its child.
+                Assert.assertEquals(sql, 2 * collections, startWith.split("HIERARCHY_NODE ", -1).length - 1);
+            }
+        }
+    }
+
+    /** A cursor reads each collection by its own query, so it has no batch which keeps the rows of released objects. */
+    @Test
+    public void testCursorDoesNotBatchJoinsLeftOut() {
+        for (boolean isCursor : List.of(true, false)) {
+            ReadAllQuery query = new ReadAllQuery(Node.class);
+            query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("items"));
+            setHierarchy(query, null);
+            query.setMaxRows(2);
+            if (isCursor) {
+                query.useCursoredStream();
+            }
+            Assert.assertFalse(prepare(query).contains("HIERARCHY_ITEM"));
+            Assert.assertEquals(!isCursor, query.hasBatchReadAttributes());
+        }
+    }
+
     private String prepare(ReadAllQuery query) {
         query.prepareCall(session, new DatabaseRecord());
         return query.getSQLString();
@@ -609,6 +659,7 @@ public class JoinedOrderByExclusionTest {
         public Node parent;
         public List<Item> items = new ArrayList<>();
         public List<Item> others = new ArrayList<>();
+        public List<Node> children = new ArrayList<>();
     }
 
     public static class Key {

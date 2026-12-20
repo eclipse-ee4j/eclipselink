@@ -34,6 +34,7 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
 
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
@@ -44,6 +45,7 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.HierarchyItem;
 import org.eclipse.persistence.jpa.test.query.model.HierarchyNode;
 import org.eclipse.persistence.queries.Cursor;
+import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.junit.Assume;
@@ -215,6 +217,98 @@ public class TestFetchJoinPagination {
             assertNodes(List.of(10L, 7L), nodes);
             assertEquals(List.of(5L, 7L), assertComplete(nodes.get(0).getChildren()).stream().sorted().toList());
             assertEquals(List.of(1L), assertComplete(nodes.get(1).getChildren()));
+        }
+    }
+
+    /** Two inner joins below one join of the children need the same child to have both, not one child for each. */
+    @Test
+    public void testHierarchyInnerJoinsBelowSameCollection() {
+        assumeHierarchicalQuery();
+        // 7 has a child but no items, and 5 has items but no child.
+        deleteItems(7);
+        for (boolean isShared : new boolean[] { true, false }) {
+            // Equal joins are the same join if the builder has no class yet.
+            for (boolean hasClass : new boolean[] { true, false }) {
+                List<Long> unpaged = readNodesWithChildAndItems(isShared, hasClass, 0);
+                assertEquals(isShared || !hasClass ? List.of() : List.of(10L), unpaged);
+                assertEquals(unpaged, readNodesWithChildAndItems(isShared, hasClass, 100));
+            }
+        }
+    }
+
+    private List<Long> readNodesWithChildAndItems(boolean isShared, boolean hasClass, int max) {
+        emf.getCache().evictAll();
+        ExpressionBuilder node = hasClass ? new ExpressionBuilder(HierarchyNode.class) : new ExpressionBuilder();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class, node);
+        Expression child = node.anyOf("children");
+        query.addJoinedAttribute(child);
+        query.addJoinedAttribute(child.anyOf("items"));
+        Expression otherChild = isShared ? child : node.anyOf("children");
+        query.addJoinedAttribute(otherChild);
+        query.addJoinedAttribute(otherChild.anyOf("children"));
+        setHierarchy(query, true);
+        query.setMaxRows(max);
+        try (EntityManager em = emf.createEntityManager()) {
+            return execute(em, query).stream().map(HierarchyNode::getId).distinct().toList();
+        }
+    }
+
+    /** The joins below a shared join select the same nodes with and without pagination, whichever of them are outer joins. */
+    @Test
+    public void testHierarchyJoinTypesBelowSameCollection() {
+        assumeHierarchicalQuery();
+        for (long nodeWithoutItems : new long[] { 0, 5, 7, 1 }) {
+            persistNodes();
+            deleteItems(nodeWithoutItems);
+            for (int joinTypes = 0; joinTypes < 8; joinTypes++) {
+                List<Long> unpaged = readNodesWithChildJoins(joinTypes, 0);
+                assertEquals("join types " + joinTypes + ", no items of " + nodeWithoutItems, unpaged, readNodesWithChildJoins(joinTypes, 10000));
+            }
+        }
+    }
+
+    private List<Long> readNodesWithChildJoins(int joinTypes, int max) {
+        emf.getCache().evictAll();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+        ExpressionBuilder node = query.getExpressionBuilder();
+        Expression child = (joinTypes & 1) == 0 ? node.anyOf("children") : node.anyOfAllowingNone("children");
+        query.addJoinedAttribute(child);
+        query.addJoinedAttribute((joinTypes & 2) == 0 ? child.anyOf("items") : child.anyOfAllowingNone("items"));
+        query.addJoinedAttribute((joinTypes & 4) == 0 ? child.anyOf("children") : child.anyOfAllowingNone("children"));
+        setHierarchy(query, true);
+        query.setMaxRows(max);
+        try (EntityManager em = emf.createEntityManager()) {
+            return execute(em, query).stream().map(HierarchyNode::getId).distinct().toList();
+        }
+    }
+
+    private void deleteItems(long nodeId) {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.createQuery("DELETE FROM HierarchyItem i WHERE i.node.id = :id").setParameter("id", nodeId).executeUpdate();
+            em.getTransaction().commit();
+        }
+    }
+
+    /** A stream which releases the nodes it returned does not keep their rows either. */
+    @Test
+    public void testHierarchyCursorReleasesRows() {
+        assumeHierarchicalQuery();
+        ReadAllQuery query = new ReadAllQuery(HierarchyNode.class);
+        query.addJoinedAttribute(query.getExpressionBuilder().anyOfAllowingNone("items"));
+        setHierarchy(query, true);
+        query.useCursoredStream(1, 1);
+        try (EntityManager em = emf.createEntityManager()) {
+            CursoredStream stream = (CursoredStream)em.unwrap(JpaEntityManager.class).getActiveSession().executeQuery(query);
+            List<HierarchyNode> nodes = new ArrayList<>();
+            while (stream.hasMoreElements()) {
+                nodes.add((HierarchyNode)stream.nextElement());
+                stream.releasePrevious();
+                int rows = ((ReadAllQuery)stream.getQuery()).getBatchFetchPolicy().getDataResults().values().stream().mapToInt(List::size).sum();
+                assertEquals("after " + nodes.size() + " nodes", 0, rows);
+            }
+            stream.close();
+            assertNodes(List.of(10L, 7L, 1L, 5L), nodes);
         }
     }
 

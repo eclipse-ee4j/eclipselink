@@ -1198,16 +1198,16 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
 
     /**
      * INTERNAL:
-     * Return the attributes of the joins of the query which are left out of the statement, null if there are none. A fetch
-     * join of the query returns them loaded.
+     * Return the attributes of the joins which are left out of the statement, null if there are none. A fetch join of the
+     * query or of a mapping returns them loaded. They may not be readable later, such as with an entity agent.
      */
     public LoadGroup buildLoadGroupOfSeparatedJoins() {
-        if (this.separatedAttributeExpressions == null) {
+        if (!hasSeparatedJoins()) {
             return null;
         }
         LoadGroup group = new LoadGroup();
         group.setIsConcurrent(false);
-        for (Expression separated : this.separatedAttributeExpressions) {
+        for (Expression separated : getSeparatedJoins()) {
             QueryKeyExpression attribute = (QueryKeyExpression) separated;
             StringBuilder path = new StringBuilder(attribute.getName());
             while (!attribute.getBaseExpression().isExpressionBuilder()) {
@@ -1222,24 +1222,55 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
     /**
      * INTERNAL:
      * Return the condition which selects the same objects as the inner joins left out of the statement, null if there is
-     * none.
+     * none. The joins below one join of a collection need one object of that collection to have all of them, so they are
+     * in one sub-select. Joins which share no collection are independent.
      */
     public Expression buildCriteriaOfSeparatedJoins(ExpressionBuilder builder) {
-        Expression criteria = null;
-        for (Expression separated : getSeparatedJoins()) {
-            if (((QueryKeyExpression) separated).shouldUseOuterJoin()) {
-                continue;
+        Map<Expression, List<QueryKeyExpression>> joinsByCollection = new IdentityHashMap<>();
+        List<List<QueryKeyExpression>> joinGroups = new ArrayList<>();
+        for (QueryKeyExpression separated : mergeEqualJoins(getSeparatedJoins())) {
+            if (!separated.shouldUseOuterJoin()) {
+                joinsByCollection.computeIfAbsent(getFirstToManyJoin(separated), collection -> {
+                    List<QueryKeyExpression> joins = new ArrayList<>();
+                    joinGroups.add(joins);
+                    return joins;
+                }).add(separated);
             }
+        }
+        Expression criteria = null;
+        for (List<QueryKeyExpression> joins : joinGroups) {
             ExpressionBuilder subBuilder = new ExpressionBuilder(getDescriptor().getJavaClass());
-            Expression joined = rebuildAsInnerJoin((QueryKeyExpression) separated, subBuilder);
+            Expression subCriteria = subBuilder.equal(builder);
+            Map<Expression, Expression> rebuiltJoins = new IdentityHashMap<>();
+            for (QueryKeyExpression join : joins) {
+                subCriteria = subCriteria.and(buildJoinedRowCriteria(rebuildAsInnerJoin(join, subBuilder, rebuiltJoins), join.getMapping()));
+            }
             ReportQuery subQuery = new ReportQuery(getDescriptor().getJavaClass(), subBuilder);
             subQuery.setShouldRetrieveFirstPrimaryKey(true);
-            subQuery.setSelectionCriteria(subBuilder.equal(builder).and(
-                    buildJoinedRowCriteria(joined, ((QueryKeyExpression) separated).getMapping())));
+            subQuery.setSelectionCriteria(subCriteria);
             Expression exists = builder.exists(subQuery);
             criteria = criteria == null ? exists : criteria.and(exists);
         }
         return criteria;
+    }
+
+    /**
+     * Return the joins with equal joins replaced by the same one, if the statement does that too. It rebuilds the joins of
+     * a builder which had no class on its own builder, see SQLSelectStatement.rebuildExpression().
+     */
+    private List<QueryKeyExpression> mergeEqualJoins(List<Expression> joins) {
+        ExpressionBuilder builder = new ExpressionBuilder(getDescriptor().getJavaClass());
+        builder.setSession(getBaseQuery().getSession().getRootSession(null));
+        Set<QueryKeyExpression> merged = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<QueryKeyExpression> result = new ArrayList<>();
+        for (Expression expression : joins) {
+            QueryKeyExpression join = (QueryKeyExpression) (expression.getBuilder().wasQueryClassSetInternally()
+                    ? expression.rebuildOn(builder) : expression);
+            if (merged.add(join)) {
+                result.add(join);
+            }
+        }
+        return result;
     }
 
     /** Return a condition which each joined row meets. It makes the statement contain the join. */
@@ -1255,10 +1286,16 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         return joined.getField(mapping.getReferenceDescriptor().getPrimaryKeyFields().get(0)).notNull();
     }
 
-    private static Expression rebuildAsInnerJoin(QueryKeyExpression join, ExpressionBuilder builder) {
-        Expression base = join.getBaseExpression().isExpressionBuilder()
-                ? builder : rebuildAsInnerJoin((QueryKeyExpression) join.getBaseExpression(), builder);
-        return join.shouldQueryToManyRelationship() ? base.anyOf(join.getName()) : base.get(join.getName());
+    /** Each call of anyOf is another join, so a join which is shared is rebuilt once. */
+    private static Expression rebuildAsInnerJoin(QueryKeyExpression join, ExpressionBuilder builder, Map<Expression, Expression> rebuiltJoins) {
+        Expression rebuilt = rebuiltJoins.get(join);
+        if (rebuilt == null) {
+            Expression base = join.getBaseExpression().isExpressionBuilder()
+                    ? builder : rebuildAsInnerJoin((QueryKeyExpression) join.getBaseExpression(), builder, rebuiltJoins);
+            rebuilt = join.shouldQueryToManyRelationship() ? base.anyOf(join.getName()) : base.get(join.getName());
+            rebuiltJoins.put(join, rebuilt);
+        }
+        return rebuilt;
     }
 
     /** Return the outermost to-many join which the given join is, or goes through, null if there is none. */
