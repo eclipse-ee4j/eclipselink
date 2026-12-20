@@ -666,7 +666,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
         try {
             int count = 0;
             while (isAcquiredForWritingAndOwnedByDifferentThread()) {
-                failIfThisWaitClosesACycle();
+                failIfThisWaitClosesACycle(false);
                 if (count > maxTries) {
                     throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(getActiveThread(), currentThread);
                 }

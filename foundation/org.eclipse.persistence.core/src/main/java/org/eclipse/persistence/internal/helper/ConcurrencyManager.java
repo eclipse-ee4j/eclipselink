@@ -30,6 +30,10 @@
 //     12/14/2026-6.0 Doug Clarke
 //       - Detect a cycle of waiting readers, developed with assistance from Claude Code (Anthropic), per the
 //         Eclipse Foundation generative AI policy.
+//     12/20/2026-6.0 Doug Clarke
+//       - Keep the locks of the enclosing build when a read fails, honor the configuration (reported by
+//         Robert Patrick), developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -46,6 +50,7 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -110,8 +115,6 @@ public class ConcurrencyManager implements Serializable {
     private final Lock instanceLock  = new ReentrantLock();
     private final Condition instanceLockCondition = instanceLock.newCondition();
 
-    /** Longest chain of waiting readers that is followed to find a cycle. */
-    private static final int MAX_CYCLE_LENGTH = 16;
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK = new ConcurrentHashMap<>();
     private static final Map<Thread, String> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_NAME_OF_METHOD_CREATING_TRACE = new ConcurrentHashMap<>();
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE = new ConcurrentHashMap<>();
@@ -397,11 +400,13 @@ public class ConcurrencyManager implements Serializable {
             // Cannot check for starving writers as will lead to deadlocks.
             while ((this.activeThread != null) && (this.activeThread != Thread.currentThread())) {
                 try {
-                    failIfThisWaitClosesACycle();
+                    failIfThisWaitClosesACycle(true);
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                     ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (ConcurrencyException exception) {
-                    releaseAllLocksAcquiredByThread(lockManager);
+                    // Do not release the locks of the thread: they belong to the enclosing object builds, which release
+                    // them when they end. Until then no other thread may see those objects. User code may also catch
+                    // this exception and continue the build.
                     if (currentThreadWillEnterTheWhileWait) {
                         removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
                     }
@@ -431,28 +436,61 @@ public class ConcurrencyManager implements Serializable {
     /**
      * INTERNAL:
      * Fail if the current thread waits for this lock and the owner of this lock waits, directly or through other
-     * waiting readers, for a lock the current thread owns. None of those threads can continue by itself. This happens
-     * if user code that runs while an object is being built, such as a postBuild listener, reads an object that
-     * another thread is building. Only one thread of the cycle fails, so that the others can continue.
+     * threads, for a lock the current thread owns. None of those threads can continue by itself. This happens if user
+     * code that runs while an object is being built, such as a postBuild listener, reads an object that another thread
+     * is building. Of several waiting readers in the cycle only one fails, and the others can continue once its builds
+     * have ended. Nothing fails if the configuration does not allow deadlocks to be resolved with an exception.
      * The caller must hold the instance lock and must be registered as waiting to acquire this lock for reading.
+     *
+     * @param followDeferredLocks
+     *            also follow threads that wait for the builds they deferred on. Not needed by a wait with a retry cap.
      */
-    protected void failIfThisWaitClosesACycle() throws ConcurrencyException {
-        Thread currentThread = Thread.currentThread();
-        ConcurrencyManager lock = this;
-        for (int hops = 0; (lock != null) && (hops < MAX_CYCLE_LENGTH); hops++) {
-            Thread owner = lock.activeThread;
-            if (owner == null) {
-                return;
-            }
-            if (owner == currentThread) {
-                throw ConcurrencyException.waitWasInterrupted("Deadlock: " + currentThread.getName()
-                        + " and " + this.activeThread + " each wait to read an object that the other is building.");
-            }
-            if (owner.getId() > currentThread.getId()) {
-                return; // If this is a cycle, that thread fails.
-            }
-            lock = THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner);
+    protected void failIfThisWaitClosesACycle(boolean followDeferredLocks) throws ConcurrencyException {
+        if (!ConcurrencyUtil.SINGLETON.isAllowConcurrencyExceptionToBeFiredUp()
+                || !ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired()) {
+            return;
         }
+        Thread currentThread = Thread.currentThread();
+        Thread owner = this.activeThread;
+        if ((owner != currentThread) && isBlockedBy(currentThread, followDeferredLocks, new HashSet<>())) {
+            throw ConcurrencyException.waitWasInterrupted("Deadlock: " + currentThread.getName() + " waits to read an object that "
+                    + owner + " is building, and that thread waits for an object that " + currentThread.getName() + " is building.");
+        }
+    }
+
+    /**
+     * Return if this lock is not released before the given waiting reader continues. The other threads keep running, so
+     * each step is checked again after the steps behind it: if those are blocked by the reader, they cannot change
+     * any more, and this step cannot either.
+     */
+    private boolean isBlockedBy(Thread reader, boolean followDeferredLocks, Set<Thread> visited) {
+        Thread owner = this.activeThread;
+        if (owner == reader) {
+            return true;
+        }
+        if ((owner == null) || !visited.add(owner)) {
+            return false;
+        }
+        ConcurrencyManager lockToRead = THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner);
+        if (lockToRead != null) {
+            // If this is a cycle, the waiting reader with the highest id fails.
+            return (owner.getId() < reader.getId()) && lockToRead.isBlockedBy(reader, followDeferredLocks, visited)
+                    && (THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner) == lockToRead) && (this.activeThread == owner);
+        }
+        if (!followDeferredLocks) {
+            return false;
+        }
+        // The owner may have finished its own builds and wait for those of the threads it deferred on.
+        DeferredLockManager lockManager = getDeferredLockManager(owner);
+        if ((lockManager == null) || !lockManager.isWaitingForBuilds()) {
+            return false;
+        }
+        for (ConcurrencyManager deferredLock : lockManager.getDeferredLocks().toArray(new ConcurrencyManager[0])) {
+            if (deferredLock.isBlockedBy(reader, followDeferredLocks, visited)) {
+                return lockManager.isWaitingForBuilds() && (this.activeThread == owner);
+            }
+        }
+        return false;
     }
 
     /**
@@ -813,7 +851,7 @@ public class ConcurrencyManager implements Serializable {
             try{
                 // 2612538 - the default size of Map (32) is appropriate
                 Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
-                if (isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), isBuildObjectCompleteSlow)) {// Thread job done.
+                if (!lockManager.updateWaitingForBuilds(() -> !isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), isBuildObjectCompleteSlow))) {// Thread job done.
                     // Remove from debug metadata the fact that the current thread needed to wait
                     // for one or more build objects to be completed by other threads.
                     if(currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete) {
