@@ -26,9 +26,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Plain old Java serialization.
@@ -123,9 +122,23 @@ public class JavaSerializer extends AbstractSerializer {
      * existing override is not skipped.
      */
     public static Object deserializeRemote(Serializer serializer, Object bytes, Session session) {
+        return deserializeFiltered(serializer, bytes, session, false);
+    }
+
+    /**
+     * Command bytes. The root class must be an EclipseLink command or a class
+     * passed to {@link #registerRemoteCommandClass}. Nested mapped classes stay allowed.
+     */
+    public static Object deserializeRemoteCommand(Serializer serializer, Object bytes, Session session) {
+        return deserializeFiltered(serializer, bytes, session, true);
+    }
+
+    private static Object deserializeFiltered(Serializer serializer, Object bytes, Session session, boolean commandRoot) {
         if (serializer instanceof JavaSerializer) {
             ObjectInputFilter previous = remoteFilter.get();
-            remoteFilter.set(EclipseLinkSerialFilter.create(session));
+            remoteFilter.set(commandRoot
+                    ? EclipseLinkSerialFilter.createForCommand(session)
+                    : EclipseLinkSerialFilter.create(session));
             try {
                 return serializer.deserialize(bytes, session);
             } finally {
@@ -165,10 +178,12 @@ public class JavaSerializer extends AbstractSerializer {
 
     /**
      * Writes a driver SQLException as java.sql.SQLException so the remote filter
-     * never has to allow that driver class. DatabaseException itself is left as-is.
+     * never has to allow that driver class. JDK exceptions, including
+     * BatchUpdateException and a chain of SQLException, stay the instances
+     * the caller built. Their driver cause is still replaced when it is written.
      */
     private static final class RemoteExceptionOutputStream extends ObjectOutputStream {
-        private final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Map<SQLException, SQLException> replaced = new IdentityHashMap<>();
 
         private RemoteExceptionOutputStream(OutputStream out) throws IOException {
             super(out);
@@ -177,7 +192,7 @@ public class JavaSerializer extends AbstractSerializer {
 
         @Override
         protected Object replaceObject(Object object) {
-            if (object instanceof SQLException sql) {
+            if (object instanceof SQLException sql && !isPlatformType(sql.getClass())) {
                 return plainSql(sql);
             }
             return object;
@@ -187,34 +202,29 @@ public class JavaSerializer extends AbstractSerializer {
             if (sql == null) {
                 return null;
             }
-            if (!seen.add(sql)) {
-                return new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
+            SQLException already = replaced.get(sql);
+            if (already != null) {
+                return already;
             }
-            SQLException plainNext = plainSql(sql.getNextException());
-            Throwable cause = sql.getCause();
-            Throwable plainCause = null;
-            boolean causeChanged = false;
-            if (cause != null && cause != sql) {
-                if (cause instanceof SQLException nested) {
-                    plainCause = plainSql(nested);
-                    causeChanged = plainCause != nested;
-                } else if (!isPlatformType(cause.getClass())) {
-                    plainCause = new SQLException(cause.toString());
-                    causeChanged = true;
-                } else {
-                    plainCause = cause;
-                }
-            }
-            if (isPlatformType(sql.getClass()) && plainNext == sql.getNextException() && !causeChanged) {
+            if (isPlatformType(sql.getClass())) {
+                replaced.put(sql, sql);
                 return sql;
             }
             SQLException plain = new SQLException(sql.getMessage(), sql.getSQLState(), sql.getErrorCode());
             plain.setStackTrace(sql.getStackTrace());
+            replaced.put(sql, plain);
+            SQLException plainNext = plainSql(sql.getNextException());
             if (plainNext != null) {
                 plain.setNextException(plainNext);
             }
-            if (plainCause != null) {
-                plain.initCause(plainCause);
+            Throwable cause = sql.getCause();
+            if (cause != null && cause != sql && cause != sql.getNextException()) {
+                Throwable plainCause = cause instanceof SQLException nested
+                        ? plainSql(nested)
+                        : (isPlatformType(cause.getClass()) ? cause : new SQLException(cause.toString()));
+                if (plainCause != null && plain.getCause() == null) {
+                    plain.initCause(plainCause);
+                }
             }
             return plain;
         }

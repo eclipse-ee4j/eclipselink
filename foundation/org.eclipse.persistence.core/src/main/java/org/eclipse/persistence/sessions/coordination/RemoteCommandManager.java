@@ -20,7 +20,6 @@ package org.eclipse.persistence.sessions.coordination;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.localization.TraceLocalization;
-import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.CommandPropagator;
@@ -163,7 +162,7 @@ public class RemoteCommandManager implements org.eclipse.persistence.sessions.co
 
         Serializer serializer = getSerializer();
         if (serializer != null) {
-            serializer.initialize(UnitOfWorkChangeSet.class, null, (AbstractSession)getCommandProcessor());
+            serializer.initialize(UnitOfWorkChangeSet.class, null, commandProcessorSession());
         }
     }
 
@@ -239,7 +238,7 @@ public class RemoteCommandManager implements org.eclipse.persistence.sessions.co
             if (serializer != null) {
                 this.commandProcessor.startOperationProfile(SessionProfiler.CacheCoordinationSerialize);
                 try {
-                    commandBytes = (byte[])JavaSerializer.serializeRemote(serializer, command, (AbstractSession)getCommandProcessor());
+                    commandBytes = (byte[])JavaSerializer.serializeRemote(serializer, newCommand, commandProcessorSession());
                 } finally {
                     this.commandProcessor.endOperationProfile(SessionProfiler.CacheCoordinationSerialize);
                 }
@@ -270,7 +269,7 @@ public class RemoteCommandManager implements org.eclipse.persistence.sessions.co
             if (serializer == null) {
                 serializer = JavaSerializer.instance;
             }
-            command = (Command)JavaSerializer.deserializeRemote(serializer, commandBytes, (AbstractSession)getCommandProcessor());
+            command = (Command)JavaSerializer.deserializeRemoteCommand(serializer, commandBytes, commandProcessorSession());
         } finally {
             this.commandProcessor.endOperationProfile(SessionProfiler.CacheCoordinationSerialize);
         }
@@ -309,6 +308,18 @@ public class RemoteCommandManager implements org.eclipse.persistence.sessions.co
             this.commandProcessor.endOperationProfile(SessionProfiler.CacheCoordination);
         }
         this.commandProcessor.incrementProfile(SessionProfiler.RemoteChangeSet);
+    }
+
+    /**
+     * An application {@link CommandProcessor} is not a session.
+     * Serialization still runs; it just has no project to trust.
+     */
+    private Session commandProcessorSession() {
+        CommandProcessor processor = getCommandProcessor();
+        if (processor instanceof Session session) {
+            return session;
+        }
+        return null;
     }
 
     @Override

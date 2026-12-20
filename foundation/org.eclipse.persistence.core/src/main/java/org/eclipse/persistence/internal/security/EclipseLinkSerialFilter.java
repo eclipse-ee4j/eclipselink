@@ -15,7 +15,6 @@
 package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
-import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.sessions.Session;
@@ -38,20 +37,32 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
 
     /**
-     * Application command classes this JVM has agreed to read.
+     * Application command classes this JVM has agreed to execute.
+     * A class that is only present on a session descriptor is not in this set.
      * EclipseLink command classes are already allowed by package name.
      */
     private static final Set<Class<?>> registeredCommands = ConcurrentHashMap.newKeySet();
 
     private final Session session;
+    private final boolean commandRoot;
     private volatile Set<Class<?>> sessionClasses;
 
-    private EclipseLinkSerialFilter(Session session) {
+    private EclipseLinkSerialFilter(Session session, boolean commandRoot) {
         this.session = session;
+        this.commandRoot = commandRoot;
     }
 
     public static ObjectInputFilter create(Session session) {
-        return new EclipseLinkSerialFilter(session);
+        return new EclipseLinkSerialFilter(session, false);
+    }
+
+    /**
+     * Command bytes. The root object must be an EclipseLink command or a class
+     * registered with {@link #registerCommandClass}. A mapped class may still
+     * appear inside that command.
+     */
+    public static ObjectInputFilter createForCommand(Session session) {
+        return new EclipseLinkSerialFilter(session, true);
     }
 
     /**
@@ -89,10 +100,17 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (serialClass == null) {
             return Status.UNDECIDED;
         }
+        // depth 1 is the object the caller will use. Nested values start at 2.
+        if (commandRoot && info.depth() == 1) {
+            if (isExecutableCommand(serialClass)) {
+                return Status.ALLOWED;
+            }
+            return Status.REJECTED;
+        }
         Class<?> type = serialClass;
         while (type != null) {
-            if (type.isPrimitive() || isPlatformType(type) || isTrusted(type)
-                    || isRegisteredCommand(type) || isDatabaseException(type)) {
+            if (type.isPrimitive() || isPlatformType(type) || isCalendarSupport(type)
+                    || isTrusted(type) || isRegisteredCommand(type)) {
                 return Status.ALLOWED;
             }
             if (!type.isArray()) {
@@ -102,6 +120,25 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
             type = type.getComponentType();
         }
         return Status.REJECTED;
+    }
+
+    /**
+     * Root of a command stream. Descriptor classes are not commands, even when
+     * they extend {@link Command}.
+     */
+    private static boolean isExecutableCommand(Class<?> type) {
+        if (type.isInterface() || !Command.class.isAssignableFrom(type)) {
+            return false;
+        }
+        return isRegisteredCommand(type) || isPlatformType(type);
+    }
+
+    /**
+     * {@link java.util.GregorianCalendar} with a named zone writes this JDK class.
+     * It is not covered by the {@code java.} prefix.
+     */
+    private static boolean isCalendarSupport(Class<?> type) {
+        return "sun.util.calendar.ZoneInfo".equals(type.getName());
     }
 
     private static boolean isPlatformType(Class<?> type) {
@@ -114,14 +151,6 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     private static boolean isRegisteredCommand(Class<?> type) {
         return registeredCommands.contains(type);
-    }
-
-    /**
-     * A DatabaseException subclass stays in the remote stream.
-     * The driver SQLException it wraps does not, and is not allowed here.
-     */
-    private static boolean isDatabaseException(Class<?> type) {
-        return DatabaseException.class.isAssignableFrom(type);
     }
 
     private boolean isTrusted(Class<?> type) {

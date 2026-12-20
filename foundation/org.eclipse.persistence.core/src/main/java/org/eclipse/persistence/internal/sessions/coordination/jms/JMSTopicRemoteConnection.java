@@ -238,7 +238,7 @@ public class JMSTopicRemoteConnection extends BroadcastRemoteConnection implemen
                 }
                 CommandProcessor processor = this.rcm.getCommandProcessor();
                 AbstractSession session = processor instanceof AbstractSession abstractSession ? abstractSession : null;
-                object = JavaSerializer.deserializeRemote(serializer, bytes, session);
+                object = JavaSerializer.deserializeRemoteCommand(serializer, bytes, session);
             } else {
                 if (this.rcm.shouldLogWarningMessage() && (topic == null)) {
                     try {

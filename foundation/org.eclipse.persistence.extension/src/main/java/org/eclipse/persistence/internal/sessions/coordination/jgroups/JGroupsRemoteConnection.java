@@ -149,7 +149,7 @@ public class JGroupsRemoteConnection extends BroadcastRemoteConnection {
                 }
                 CommandProcessor processor = this.rcm.getCommandProcessor();
                 AbstractSession session = processor instanceof AbstractSession abstractSession ? abstractSession : null;
-                object = JavaSerializer.deserializeRemote(serializer, message.getArray(), session);
+                object = JavaSerializer.deserializeRemoteCommand(serializer, message.getArray(), session);
             } else if (!(this.rcm.getCommandProcessor() instanceof AbstractSession)) {
                 object = message.getObject();
             } else {

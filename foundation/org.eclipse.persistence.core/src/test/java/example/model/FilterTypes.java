@@ -20,6 +20,7 @@ import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.Serializable;
 import java.sql.SQLException;
+import java.util.GregorianCalendar;
 
 /**
  * Application types for the remote filter tests.
@@ -56,11 +57,30 @@ public final class FilterTypes {
     public static class ApplicationCommand extends CommandParent {
         private static final long serialVersionUID = 1L;
         public static boolean called;
+        public Object nested;
 
         @Override
         public void executeWithSession(AbstractSession session) {
             called = true;
         }
+    }
+
+    /**
+     * A command that is also a mapped class. Mapping it must not make it executable.
+     */
+    public static class GraphCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean called;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            called = true;
+        }
+    }
+
+    public static class CalendarHolder implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public GregorianCalendar when;
     }
 
     public static class UnregisteredCommand extends Command {

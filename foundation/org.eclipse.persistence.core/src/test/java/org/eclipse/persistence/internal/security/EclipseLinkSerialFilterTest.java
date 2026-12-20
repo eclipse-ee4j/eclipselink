@@ -24,6 +24,7 @@ import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.junit.jupiter.api.Test;
@@ -33,11 +34,16 @@ import java.io.InvalidClassException;
 import java.io.ObjectStreamClass;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.sql.BatchUpdateException;
 import java.sql.SQLException;
+import java.util.Calendar;
+import java.util.GregorianCalendar;
 import java.util.HashMap;
+import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,11 +132,10 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
-    void remoteDatabaseErrorKeepsSubclassMessageAndStack() {
-        FilterTypes.VendorDatabaseException original = new FilterTypes.VendorDatabaseException(new FilterTypes.VendorSqlException());
+    void remoteDatabaseErrorKeepsEclipseLinkExceptionAndRejectsApplicationSubclass() {
+        DatabaseException original = DatabaseException.sqlException(new FilterTypes.VendorSqlException());
         original.setHasBeenLogged(true);
         original.setIndentationString("..");
-        String detail = original.getInternalException().toString();
         StackTraceElement[] stack = original.getStackTrace();
 
         DatabaseSessionImpl session = newSession();
@@ -140,14 +145,95 @@ class EclipseLinkSerialFilterTest {
         transporter.prepare(session);
         transporter.expand(session);
 
-        FilterTypes.VendorDatabaseException error = assertInstanceOf(
-                FilterTypes.VendorDatabaseException.class, transporter.getException());
+        DatabaseException error = assertInstanceOf(DatabaseException.class, transporter.getException());
+        assertEquals(DatabaseException.class, error.getClass());
         assertEquals(111, error.getDatabaseErrorCode());
-        assertEquals(SQLException.class, error.getInternalException().getClass());
-        assertTrue(error.getMessage().contains(detail));
+        SQLException sql = assertInstanceOf(SQLException.class, error.getInternalException());
+        assertEquals(SQLException.class, sql.getClass());
+        assertEquals("test", sql.getMessage());
         assertArrayEquals(stack, error.getStackTrace());
         assertEquals("..", error.getIndentationString());
         assertTrue(error.hasBeenLogged());
+
+        Transporter applicationSubclass = new Transporter();
+        applicationSubclass.setException(new FilterTypes.VendorDatabaseException(new FilterTypes.VendorSqlException()));
+        applicationSubclass.prepare(session);
+        rejected(() -> applicationSubclass.expand(session));
+    }
+
+    @Test
+    void sqlExceptionChainKeepsEveryLink() {
+        SQLException first = new SQLException("one", "1", 1);
+        SQLException second = new SQLException("two", "2", 2);
+        SQLException third = new SQLException("three", "3", 3);
+        first.setNextException(second);
+        second.setNextException(third);
+
+        SQLException read = roundTripSql(first);
+        assertEquals("one", read.getMessage());
+        assertEquals("two", read.getNextException().getMessage());
+        assertEquals("three", read.getNextException().getNextException().getMessage());
+        assertNull(read.getNextException().getNextException().getNextException());
+    }
+
+    @Test
+    void batchUpdateKeepsCountsAndDriverCause() {
+        BatchUpdateException original = new BatchUpdateException(
+                "batch", "42000", 7, new int[] {1, 2}, new FilterTypes.VendorSqlException());
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class, roundTripSql(original));
+        assertArrayEquals(new int[] {1, 2}, read.getUpdateCounts());
+        SQLException cause = assertInstanceOf(SQLException.class, read.getCause());
+        assertEquals(SQLException.class, cause.getClass());
+        assertEquals("test", cause.getMessage());
+        assertEquals(111, cause.getErrorCode());
+    }
+
+    @Test
+    void mappedCalendarKeepsNamedZone() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        addDescriptor(session, FilterTypes.CalendarHolder.class, GregorianCalendar.class);
+        FilterTypes.CalendarHolder holder = new FilterTypes.CalendarHolder();
+        holder.when = new GregorianCalendar(TimeZone.getTimeZone("America/New_York"));
+        holder.when.set(2026, Calendar.DECEMBER, 20, 8, 30, 0);
+        holder.when.set(Calendar.MILLISECOND, 0);
+
+        FilterTypes.CalendarHolder read = assertInstanceOf(FilterTypes.CalendarHolder.class, roundTrip(session, holder));
+        assertEquals("America/New_York", read.when.getTimeZone().getID());
+        assertEquals(holder.when.getTimeInMillis(), read.when.getTimeInMillis());
+    }
+
+    @Test
+    void mappedCommandIsNotExecutableUntilRegistered() {
+        FilterTypes.GraphCommand.called = false;
+        DatabaseSessionImpl session = newSession();
+        addDescriptor(session, FilterTypes.GraphCommand.class, null);
+        byte[] asRoot = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.GraphCommand(), session);
+        rejected(() -> new RemoteCommandManager(session).processCommandFromRemoteConnection(asRoot));
+        assertFalse(FilterTypes.GraphCommand.called);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.GraphCommand();
+        byte[] nested = (byte[]) JavaSerializer.instance.serialize(command, session);
+        FilterTypes.ApplicationCommand.called = false;
+        new RemoteCommandManager(session).processCommandFromRemoteConnection(nested);
+        assertTrue(FilterTypes.ApplicationCommand.called);
+        assertFalse(FilterTypes.GraphCommand.called);
+    }
+
+    @Test
+    void applicationProcessorAcceptsCommandBytes() {
+        RecordingProcessor processor = new RecordingProcessor();
+        RemoteCommandManager manager = new RemoteCommandManager(processor);
+        manager.setShouldPropagateAsynchronously(false);
+        MetadataRefreshCommand command = new MetadataRefreshCommand(new HashMap<>());
+        manager.propagateCommand(command);
+
+        manager.setSerializer(null);
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, null);
+        manager.processCommandFromRemoteConnection(bytes);
+        assertInstanceOf(MetadataRefreshCommand.class, processor.received);
     }
 
     @Test
@@ -185,6 +271,12 @@ class EclipseLinkSerialFilterTest {
         return new DatabaseSessionImpl(new DatabaseLogin());
     }
 
+    private static SQLException roundTripSql(SQLException value) {
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        return assertInstanceOf(SQLException.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+    }
+
     private static Object roundTrip(DatabaseSessionImpl session, Object value) {
         Transporter transporter = new Transporter(value);
         transporter.prepare(session);
@@ -211,6 +303,54 @@ class EclipseLinkSerialFilterTest {
             cause = cause.getCause();
         }
         assertInstanceOf(InvalidClassException.class, cause);
+    }
+
+    private static final class RecordingProcessor implements CommandProcessor {
+        Object received;
+
+        @Override
+        public void processCommand(Object command) {
+            received = command;
+        }
+
+        @Override
+        public org.eclipse.persistence.sessions.coordination.CommandManager getCommandManager() {
+            return null;
+        }
+
+        @Override
+        public void setCommandManager(org.eclipse.persistence.sessions.coordination.CommandManager commandManager) {
+        }
+
+        @Override
+        public boolean shouldLogMessages(int logLevel) {
+            return false;
+        }
+
+        @Override
+        public void logMessage(int logLevel, String message) {
+        }
+
+        @Override
+        public void incrementProfile(String counter) {
+        }
+
+        @Override
+        public void updateProfile(String info, Object value) {
+        }
+
+        @Override
+        public void startOperationProfile(String operationName) {
+        }
+
+        @Override
+        public void endOperationProfile(String operationName) {
+        }
+
+        @Override
+        public Object handleException(RuntimeException exception) {
+            throw exception;
+        }
     }
 
     public static final class CountingSerializer extends JavaSerializer {
