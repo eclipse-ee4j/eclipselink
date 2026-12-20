@@ -14,6 +14,8 @@
 
 // Contributors:
 //     James Sutherland - initial API and implementation
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -60,6 +62,12 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     private transient Map<ReportItem, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
+    /** The fetch joins which the query left out of its statement, and reads in batches instead. */
+    private List<Expression> separatedJoins;
+    /** The type to restore when the fetch joins return to the statement. */
+    private BatchFetchType replacedType;
+    /** Whether the query had no policy before its fetch joins were added. */
+    private boolean isForSeparatedJoinsOnly;
 
     public BatchFetchPolicy() {
         this(BatchFetchType.JOIN);
@@ -186,6 +194,61 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
             this.attributeExpressions = new ArrayList<>();
         }
         return this.attributeExpressions;
+    }
+
+    /**
+     * INTERNAL:
+     * Also read the given fetch joins in batches, until {@link #removeSeparatedJoins()}.
+     */
+    void addSeparatedJoins(List<Expression> joins, BatchFetchType replacedType, boolean isNewPolicy) {
+        List<Expression> expressions = new ArrayList<>(getAttributeExpressions());
+        expressions.addAll(joins);
+        this.attributeExpressions = expressions;
+        this.separatedJoins = joins;
+        this.replacedType = replacedType;
+        this.isForSeparatedJoinsOnly = isNewPolicy;
+    }
+
+    /**
+     * INTERNAL:
+     * Remove the fetch joins added by {@link #addSeparatedJoins}, and return whether the policy was created for them.
+     */
+    boolean removeSeparatedJoins() {
+        if (this.separatedJoins == null) {
+            return false;
+        }
+        List<Expression> expressions = new ArrayList<>(getAttributeExpressions());
+        for (Expression join : this.separatedJoins) {
+            expressions.removeIf(expression -> expression == join);
+        }
+        this.attributeExpressions = expressions;
+        this.attributes = null;
+        this.separatedJoins = null;
+        if (this.replacedType != null) {
+            this.type = this.replacedType;
+            this.replacedType = null;
+        }
+        return this.isForSeparatedJoinsOnly;
+    }
+
+    /**
+     * INTERNAL:
+     * Detach the expressions of a cloned policy using the query's copy map.
+     */
+    void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        this.attributeExpressions = copyExpressions(this.attributeExpressions, alreadyDone);
+        this.separatedJoins = copyExpressions(this.separatedJoins, alreadyDone);
+    }
+
+    private static List<Expression> copyExpressions(List<Expression> expressions, Map<Expression, Expression> alreadyDone) {
+        if (expressions == null) {
+            return null;
+        }
+        List<Expression> copies = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            copies.add(expression.copiedVersionFrom(alreadyDone));
+        }
+        return copies;
     }
 
     /**

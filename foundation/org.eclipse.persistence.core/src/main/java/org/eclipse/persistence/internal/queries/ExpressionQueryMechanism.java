@@ -22,6 +22,8 @@
 //       - #253: Add support for embedded constructor results with CriteriaBuilder
 //     12/12/2026: Doug Clarke
 //       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.internal.queries;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -278,13 +280,22 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         if (query.hasNonFetchJoinedAttributeExpressions()) {
             selectStatement.setNonSelectFields(cloneExpressions(query.getNonFetchJoinAttributeExpressions(), clonedExpressions));
         }
+        Expression separatedJoinCriteria = null;
+        if (!isSubSelect && !query.isReportQuery() && query.hasJoining() && query.getJoinedAttributeManager().hasSeparatedJoins()) {
+            separatedJoinCriteria = query.getJoinedAttributeManager().buildCriteriaOfSeparatedJoins(
+                    (ExpressionBuilder)query.getExpressionBuilder().copiedVersionFrom(clonedExpressions));
+            if (separatedJoinCriteria != null && !isHierarchicalQuery) {
+                selectStatement.setWhereClause(selectStatement.getWhereClause().and(separatedJoinCriteria));
+            }
+        }
         if (query.hasUnionExpressions()) {
             selectStatement.setUnionExpressions(cloneExpressions(query.getUnionExpressions(), clonedExpressions));
         }
         if (isHierarchicalQuery) {
             ReadAllQuery readAllquery = (ReadAllQuery)query;
             boolean isPaginated = query.getMaxRows() > 0 || query.getFirstResult() > 0;
-            if (isPaginated && !query.isReportQuery() && !query.isDistinctComputed() && !query.hasOrderByExpressions()
+            boolean isOrdered = readAllquery.getOrderSiblingsByExpressions() != null && !readAllquery.getOrderSiblingsByExpressions().isEmpty();
+            if ((isPaginated || isOrdered) && !query.isReportQuery() && !query.isDistinctComputed() && !query.hasOrderByExpressions()
                     && query.hasJoining() && query.getJoinedAttributeManager().isToManyJoin()
                     && !readAllquery.getContainerPolicy().isCursorPolicy()) {
                 // The distinct of a to-many join would lose the order of the hierarchy, and so the rows of the page.
@@ -300,6 +311,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     readAllquery.getConnectByExpression().copiedVersionFrom(clonedExpressions),
                     cloneExpressions(readAllquery.getOrderSiblingsByExpressions(), clonedExpressions),
                     readAllquery.getDirection());
+            if (separatedJoinCriteria != null) {
+                // The inner join also left out the objects below an object without joined rows.
+                selectStatement.addHierarchicalCriteria(separatedJoinCriteria);
+            }
         }
         selectStatement.setHintString(query.getHintString());
         selectStatement.setTranslationRow(getTranslationRow());
