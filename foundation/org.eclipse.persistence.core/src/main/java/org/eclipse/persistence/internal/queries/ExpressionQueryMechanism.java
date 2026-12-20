@@ -415,7 +415,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 if (selectCallForNotExist != null) {
                     deleteAllStatement.setKeyFieldsForNotExist(keyFieldsOfOtherTables);
                 }
-                if (selectCallForExist != null && !deleteAllStatement.shouldExtractWhereClauseFromSelectCallForExist()) {
+                // An intermediate inheritance delete can use an ancestor's SELECT. An alias for
+                // a leaf table there may denote a relationship rather than the row being deleted.
+                if (selectCallForExist != null && selectStatementForExist.getQuery().getDescriptor() == getDescriptor()
+                        && !deleteAllStatement.shouldExtractWhereClauseFromSelectCallForExist()) {
                     deleteAllStatement.setAdditionalAliasedFieldsForExist(aliasKeyFields(keyFieldsOfOtherTables, selectStatementForExist));
                 }
             }
@@ -449,7 +452,19 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
             if (!otherTable.equals(table)) {
-                keyFieldsOfOtherTables.add(getPrimaryKeyFieldsForTable(otherTable));
+                // A nested table with the same SQL name may shadow the outer DELETE target.
+                if (otherTable.getName().equalsIgnoreCase(table.getName())) {
+                    return List.of();
+                }
+                // An explicitly mapped key may predate application of the descriptor's qualifier.
+                // Render the actual descriptor table without changing the mapping's fields.
+                List<DatabaseField> fields = new ArrayList<>();
+                for (DatabaseField key : getPrimaryKeyFieldsForTable(otherTable)) {
+                    DatabaseField field = key.clone();
+                    field.setTable(otherTable);
+                    fields.add(field);
+                }
+                keyFieldsOfOtherTables.add(fields);
             }
         }
         return keyFieldsOfOtherTables;

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -95,6 +96,7 @@ public class QueryFrameworkTestSuite extends TestSuite {
         addTest(new MultipleOrderByWithSameFieldNameNullsFirstTest());
         addTest(new MultipleOrderByWithSameFieldNameTest());
         addTest(buildUnionTest());
+        addTests(DeleteAllMultipleTablesDatabaseTest.buildTests());
     }
 
     //SRG test set is maintained by QA only, do NOT add any new test cases into it.

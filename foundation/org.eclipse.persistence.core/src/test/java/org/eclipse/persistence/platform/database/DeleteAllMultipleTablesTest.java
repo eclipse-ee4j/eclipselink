@@ -20,6 +20,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.queries.DatasourceCallQueryMechanism;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.DatabaseLogin;
@@ -100,6 +101,84 @@ public class DeleteAllMultipleTablesTest {
                 deleteAll(new DatabasePlatform(), descriptor(List.of("ID"), "A", "B"), true));
     }
 
+    @Test
+    public void descriptorQualifierAppliesToExplicitKeys() {
+        RelationalDescriptor descriptor = descriptor(List.of("ID"), "A", "B");
+        descriptor.addForeignKeyFieldNameForMultipleTable("B.A_ID", "A.ID");
+        descriptor.setTableQualifier("S");
+        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT S.B.A_ID FROM S.B WHERE S.B.A_ID = S.A.ID)",
+                deleteAll(new DerbyPlatform(), descriptor, true).get(1));
+    }
+
+    @Test
+    public void platformQualifierAppliesToExplicitKeys() {
+        HSQLPlatform platform = new HSQLPlatform();
+        platform.setTableQualifier("S");
+        RelationalDescriptor descriptor = descriptor(List.of("ID"), "A", "B");
+        descriptor.addForeignKeyFieldNameForMultipleTable("B.A_ID", "A.ID");
+        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT S.B.A_ID FROM S.B WHERE S.B.A_ID = S.A.ID)",
+                deleteAll(platform, descriptor, true).get(1));
+    }
+
+    @Test
+    public void innerTableCannotShadowTheDeleteTarget() {
+        assertEquals(deleteAll(new DatabasePlatform(), descriptor(List.of("ID"), "a", "S.A"), true),
+                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), "a", "S.A"), true));
+    }
+
+    @Test
+    public void ancestorSelectDoesNotCorrelateTheRelatedLeafTable() {
+        RelationalDescriptor root = descriptor(List.of("ID"), "A");
+        root.getInheritancePolicy().setClassIndicatorFieldName("A.TY");
+        root.getInheritancePolicy().addClassIndicator(Entity.class, "A");
+        root.getInheritancePolicy().addClassIndicator(Middle.class, "B");
+        root.getInheritancePolicy().addClassIndicator(Leaf.class, "C");
+        RelationalDescriptor middle = new RelationalDescriptor();
+        middle.setJavaClass(Middle.class);
+        middle.setTableName("B");
+        middle.getInheritancePolicy().setParentClass(Entity.class);
+        OneToOneMapping ref = new OneToOneMapping();
+        ref.setAttributeName("ref");
+        ref.setReferenceClass(Reference.class);
+        ref.dontUseIndirection();
+        ref.addForeignKeyFieldName("B.REF_ID", "C.ID");
+        middle.addMapping(ref);
+        middle.getQueryManager().setAdditionalJoinExpression(new ExpressionBuilder().get("ref").get("flags").equal(1));
+        RelationalDescriptor leaf = new RelationalDescriptor();
+        leaf.setJavaClass(Leaf.class);
+        leaf.setTableName("C");
+        leaf.getInheritancePolicy().setParentClass(Middle.class);
+        RelationalDescriptor reference = new RelationalDescriptor();
+        reference.setJavaClass(Reference.class);
+        reference.setTableName("C");
+        reference.addPrimaryKeyFieldName("C.ID");
+        reference.addDirectMapping("id", "C.ID");
+        reference.addDirectMapping("flags", "C.FLAGS");
+
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin(new DerbyPlatform()));
+        session.dontLogMessages();
+        for (RelationalDescriptor descriptor : List.of(root, middle, leaf, reference)) {
+            session.addDescriptor(descriptor);
+        }
+        session.initializeDescriptors();
+        String sql = deleteAll(session, new DeleteAllQuery(Leaf.class, new ExpressionBuilder().get("name").equal("x"))).get(1);
+        // The ancestor SELECT joins C via REF_ID. Only the alias for B should correlate to the DELETE target.
+        String exists = sql.substring(0, sql.indexOf(" AND (NOT EXISTS"));
+        assertEquals(1, exists.split(" = B\\.ID", -1).length - 1, sql);
+    }
+
+    public static class Middle extends Entity {
+        public Reference ref;
+    }
+
+    public static class Leaf extends Middle {
+    }
+
+    public static class Reference {
+        public int id;
+        public int flags;
+    }
+
     private static RelationalDescriptor descriptor(List<String> primaryKey, String... tables) {
         RelationalDescriptor descriptor = new RelationalDescriptor();
         descriptor.setJavaClass(Entity.class);
@@ -120,7 +199,10 @@ public class DeleteAllMultipleTablesTest {
         session.addDescriptor(descriptor);
         session.initializeDescriptors();
         Expression criteria = useCriteria ? new ExpressionBuilder().get("name").equal("x") : null;
-        DeleteAllQuery query = new DeleteAllQuery(Entity.class, criteria);
+        return deleteAll(session, new DeleteAllQuery(Entity.class, criteria));
+    }
+
+    private static List<String> deleteAll(DatabaseSessionImpl session, DeleteAllQuery query) {
         query.prepareCall(session, new DatabaseRecord());
         DatasourceCallQueryMechanism mechanism = (DatasourceCallQueryMechanism) query.getQueryMechanism();
         // The calls are kept in the insert order of the tables, and executed in the reverse order.
