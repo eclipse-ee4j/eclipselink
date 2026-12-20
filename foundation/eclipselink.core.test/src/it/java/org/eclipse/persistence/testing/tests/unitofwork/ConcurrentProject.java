@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,6 +26,8 @@ public class ConcurrentProject {
     protected String name;
 
     public static int RUNNING_TEST;
+    /** What setName does instead of sleeping to let another thread go, sleeping by default. */
+    public static volatile Runnable pause;
     public static final int NONE = Integer.MIN_VALUE;
     public static int READ_WITH_UOW_LOCKS_TESTS = 1;
 
@@ -42,9 +45,15 @@ public class ConcurrentProject {
 
     public void setName(String name) {
         if (ConcurrentProject.RUNNING_TEST == ConcurrentProject.READ_WITH_UOW_LOCKS_TESTS) {
-            try{
-                Thread.sleep(5000); // let the read go
-            } catch (InterruptedException ex) {}
+            Runnable current = pause;
+            if (current != null) {
+                current.run(); // let the read go
+            } else {
+                try {
+                    Thread.sleep(5000); // let the read go
+                } catch (InterruptedException ex) {
+                }
+            }
         }
         this.name = name;
     }
