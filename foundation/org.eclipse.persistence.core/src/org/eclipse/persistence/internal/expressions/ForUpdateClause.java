@@ -26,6 +26,8 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
  *  @since   Oracle Toplink 10g AS
  */
 public class ForUpdateClause implements Serializable, Cloneable {
+    private static final long serialVersionUID = 525502117262875362L;
+
     protected static final ForUpdateClause NO_LOCK_CLAUSE = new ForUpdateClause();
     short lockMode;
     Integer waitTimeout;
@@ -40,6 +42,11 @@ public class ForUpdateClause implements Serializable, Cloneable {
 
     public ForUpdateClause(Integer waitTimeout) {
         this.lockMode = ObjectBuildingQuery.LOCK;
+        this.waitTimeout = waitTimeout;
+    }
+
+    public ForUpdateClause(short lockMode, Integer waitTimeout) {
+        this.lockMode = lockMode;
         this.waitTimeout = waitTimeout;
     }
 
@@ -61,6 +68,10 @@ public class ForUpdateClause implements Serializable, Cloneable {
 
     public static ForUpdateClause newInstance(Integer waitTimeout) {
         return new ForUpdateClause(waitTimeout);
+    }
+
+    public static ForUpdateClause newInstance(short lockMode, Integer waitTimeout) {
+        return new ForUpdateClause(lockMode, waitTimeout);
     }
 
     public boolean isForUpdateOfClause() {
@@ -94,7 +105,13 @@ public class ForUpdateClause implements Serializable, Cloneable {
         } else if (lockMode == ObjectBuildingQuery.LOCK_NOWAIT) {
             printer.printString(printer.getPlatform().getSelectForUpdateNoWaitString());
         } else if (lockMode == ObjectBuildingQuery.LOCK_SHARED) {
-            printer.printString(printer.getPlatform().getSelectForShareString());
+            if (waitTimeout == null) {
+                printer.printString(printer.getPlatform().getSelectForShareString());
+            } else {
+                printer.printString(printer.getPlatform().getSelectForShareWaitString(waitTimeout));
+            }
+        } else if (lockMode == ObjectBuildingQuery.LOCK_SHARED_NOWAIT) {
+            printer.printString(printer.getPlatform().getSelectForShareNoWaitString());
         }
     }
 
