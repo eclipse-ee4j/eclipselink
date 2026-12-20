@@ -1,0 +1,242 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+// Contributors:
+//     EclipseLink contributors - initial API and implementation
+package example.model;
+
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.sessions.coordination.Command;
+
+import java.io.IOException;
+import java.io.Serializable;
+import java.sql.BatchUpdateException;
+import java.sql.SQLException;
+import java.util.GregorianCalendar;
+import java.util.Map;
+
+/**
+ * Application types for the remote filter tests.
+ * They must not live in an EclipseLink or java package, or the filter allows them by prefix.
+ */
+public final class FilterTypes {
+    private FilterTypes() {
+    }
+
+    public static class Value implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Owner implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Parent implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class Child extends Parent {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class CommandParent extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class ApplicationCommand extends CommandParent {
+        private static final long serialVersionUID = 1L;
+        public static boolean called;
+        public Object nested;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            called = true;
+        }
+    }
+
+    /**
+     * A command that is also a mapped class. Mapping it must not make it executable.
+     */
+    public static class GraphCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean called;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            called = true;
+        }
+    }
+
+    public static class CalendarHolder implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public GregorianCalendar when;
+    }
+
+    public static class UnregisteredCommand extends Command {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    public static class VendorDatabaseException extends DatabaseException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorDatabaseException(SQLException exception) {
+            super(exception);
+        }
+    }
+
+    public static class VendorSqlException extends SQLException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorSqlException() {
+            super("test", "23505", 111);
+        }
+    }
+
+    /**
+     * A driver cause that does not extend SQLException.
+     */
+    public static class VendorCause extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public VendorCause() {
+            super("Invalid identifier");
+        }
+    }
+
+    public static class ApplicationFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        public ApplicationFailure(String message) {
+            super(message);
+        }
+    }
+
+    public static class ApplicationIOException extends IOException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class VendorBatchException extends BatchUpdateException {
+        private static final long serialVersionUID = 1L;
+
+        public VendorBatchException(long[] counts) {
+            super("batch", "42000", 7, counts, new VendorCause());
+        }
+    }
+
+    public static class MappedFailure extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public MappedFailure(String message) {
+            super(message);
+        }
+    }
+
+    public static class FailureHolder implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public MappedFailure failure;
+    }
+
+    public enum MapKey {
+        FIRST
+    }
+
+    public static class MapOwner implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public Map<MapKey, String> values;
+    }
+
+    public static class Amount implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String text;
+
+        public Amount(String text) {
+            this.text = text;
+        }
+    }
+
+    public static class ColumnValue implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class VendorError extends SQLException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static class ParentCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class ChildCommand extends ParentCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class TrunkCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class LeafCommand extends TrunkCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class SideCommand extends TrunkCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+
+    public static class SproutCommand extends LeafCommand {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
+}
