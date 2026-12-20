@@ -31,8 +31,8 @@
 //       - Detect a cycle of waiting readers, developed with assistance from Claude Code (Anthropic), per the
 //         Eclipse Foundation generative AI policy.
 //     12/20/2026-6.0 Doug Clarke
-//       - Keep the locks of the enclosing build when a read fails, honor the configuration (reported by
-//         Robert Patrick), developed with assistance from
+//       - Keep the locks of the enclosing build when a read fails, honor the configuration, never take a clone wait
+//         for part of a cycle (reported by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
@@ -117,6 +117,12 @@ public class ConcurrencyManager implements Serializable {
 
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK = new ConcurrentHashMap<>();
     private static final Map<Thread, String> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_NAME_OF_METHOD_CREATING_TRACE = new ConcurrentHashMap<>();
+    /**
+     * Threads of {@link #THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK} that look again at what they need once their wait ends,
+     * such as a clone that locks an object graph. Such a wait never closes a cycle: when the thread wakes up it may no
+     * longer need the lock, even if another thread has acquired it again in the meantime.
+     */
+    private static final Set<Thread> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_THAT_RETRY = ConcurrentHashMap.newKeySet();
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE = new ConcurrentHashMap<>();
     private static final Map<Thread, String> THREADS_TO_WAIT_ON_ACQUIRE_NAME_OF_METHOD_CREATING_TRACE = new ConcurrentHashMap<>();
 
@@ -473,6 +479,9 @@ public class ConcurrencyManager implements Serializable {
         }
         ConcurrencyManager lockToRead = THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner);
         if (lockToRead != null) {
+            if (THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_THAT_RETRY.contains(owner)) {
+                return false;
+            }
             // If this is a cycle, the waiting reader with the highest id fails.
             return (owner.getId() < reader.getId()) && lockToRead.isBlockedBy(reader, followDeferredLocks, visited)
                     && (THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.get(owner) == lockToRead) && (this.activeThread == owner);
@@ -1144,6 +1153,22 @@ public class ConcurrencyManager implements Serializable {
     public void removeThreadNoLongerWaitingToAcquireLockForReading(Thread thread) {
         THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK.remove(thread);
         THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_NAME_OF_METHOD_CREATING_TRACE.remove(thread);
+    }
+
+    /**
+     * Same as {@link #putThreadAsWaitingToAcquireLockForReading(Thread, String)} for a thread that looks again at what
+     * it needs once the wait ends. The wait is reported in the diagnostics, but is never taken for part of a cycle.
+     * End it with {@link #removeThreadNoLongerWaitingToRetryToAcquireLockForReading(Thread)}.
+     */
+    public void putThreadAsWaitingToRetryToAcquireLockForReading(Thread currentThread, String methodName) {
+        // Marked before it is registered and unmarked after, so the detector never sees it unmarked.
+        THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_THAT_RETRY.add(currentThread);
+        putThreadAsWaitingToAcquireLockForReading(currentThread, methodName);
+    }
+
+    public void removeThreadNoLongerWaitingToRetryToAcquireLockForReading(Thread thread) {
+        removeThreadNoLongerWaitingToAcquireLockForReading(thread);
+        THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_THAT_RETRY.remove(thread);
     }
 
     /** Getter for {@link #concurrencyManagerId} */

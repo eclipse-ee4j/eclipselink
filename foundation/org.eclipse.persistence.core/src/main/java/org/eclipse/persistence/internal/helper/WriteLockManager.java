@@ -25,8 +25,9 @@
 //       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/20/2026-6.0 Doug Clarke
-//       - Register a thread as waiting only during its wait (reported by Robert Patrick), developed with assistance from
-//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//       - Register a thread as waiting only during its wait, and never as part of a cycle (reported by Robert
+//         Patrick), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI
+//         policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -177,11 +178,10 @@ public class WriteLockManager {
 
                 toWaitOn.getInstanceLock().lock();
                 try {
-                    // Record in the metadata of the concurrency manager that the current thread waits for this cache key.
-                    // It is used for the massive log dump and to detect a cycle of waiting threads, so it must not
-                    // outlive the wait: it is set and removed while the instance lock is held, and no other thread can
-                    // acquire the key in between.
-                    toWaitOn.putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_LOCK_FOR_CLONE_METHOD_NAME);
+                    // Record in the metadata of the concurrency manager that the current thread waits for this cache key,
+                    // for the massive log dump. After the wait the object graph is traversed again, and the key may no
+                    // longer be needed, so the wait is never taken for part of a cycle of waiting threads.
+                    toWaitOn.putThreadAsWaitingToRetryToAcquireLockForReading(currentThread, ACQUIRE_LOCK_FOR_CLONE_METHOD_NAME);
                     // Since we know this one of those methods that can appear in the dead locks
                     // we threads frozen here forever inside of the wait that used to have no timeout
                     // we will now always check for how long the current thread is stuck in this while loop going nowhere
@@ -195,7 +195,7 @@ public class WriteLockManager {
                         }
                     }
                 } finally {
-                    toWaitOn.removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+                    toWaitOn.removeThreadNoLongerWaitingToRetryToAcquireLockForReading(currentThread);
                     toWaitOn.getInstanceLock().unlock();
                 }
                 Object waitObject = toWaitOn.getObject();

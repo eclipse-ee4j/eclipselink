@@ -15,7 +15,7 @@
 //       - initial API and implementation, developed with assistance from Claude Code (Anthropic), per the Eclipse
 //         Foundation generative AI policy.
 //     12/20/2026-6.0 Doug Clarke
-//       - tests based on the reproducers from the review: a clone wait through a mapping and a postBuild listener
+//       - tests based on the reproducers from the review: clone waits through a mapping and a postBuild listener
 //         that catches a failed read, developed with assistance from Claude Code (Anthropic), per the Eclipse
 //         Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.identitymaps;
@@ -351,21 +351,8 @@ public class ReadWaitCycleTest {
     @Test
     @Timeout(60)
     void cloneThatNoLongerNeedsTheChildIsNotPartOfACycle() throws Exception {
-        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
-        session.dontLogMessages();
-        ClassDescriptor parentDescriptor = descriptor(Parent.class, "PARENT");
-        OneToOneMapping child = new OneToOneMapping();
-        child.setAttributeName("child");
-        child.setGetMethodName("getChild");
-        child.setSetMethodName("setChild");
-        child.setReferenceClass(Child.class);
-        child.addForeignKeyFieldName("PARENT.CHILD_ID", "CHILD.ID");
-        child.dontUseIndirection();
-        parentDescriptor.addMapping(child);
-        session.addDescriptor(descriptor(Child.class, "CHILD"));
-        session.addDescriptor(parentDescriptor);
-        session.initializeDescriptors();
-        assertTrue(parentDescriptor.shouldAcquireCascadedLocks());
+        DatabaseSessionImpl session = parentAndChildSession();
+        ClassDescriptor parentDescriptor = session.getDescriptor(Parent.class);
 
         Parent parent = new Parent();
         parent.id = 1;
@@ -430,6 +417,83 @@ public class ReadWaitCycleTest {
         assertReleased(parentKey);
         assertReleased(childKey);
         assertReleased(outerKey);
+    }
+
+    /**
+     * Based on a second reproducer from the review. As above, but the reader takes the child back as soon as it has
+     * released it, before the cloner has woken up. The cloner is then still registered as waiting for the child, but
+     * once it wakes up it no longer needs it. The window is short, so the scenario is repeated.
+     */
+    @Test
+    @Timeout(120)
+    void cloneWokenUpAfterTheChildIsTakenBackIsNotPartOfACycle() throws Exception {
+        DatabaseSessionImpl session = parentAndChildSession();
+        ClassDescriptor parentDescriptor = session.getDescriptor(Parent.class);
+        int falseDeadlocks = 0;
+        for (int i = 0; i < 20; i++) {
+            Parent parent = new Parent();
+            parent.id = 3 * i + 10;
+            Child oldChild = new Child();
+            oldChild.id = 3 * i + 11;
+            parent.setChild(oldChild);
+            session.getIdentityMapAccessorInstance().putInIdentityMap(oldChild, oldChild.id);
+            session.getIdentityMapAccessorInstance().putInIdentityMap(parent, parent.id);
+            CacheKey parentKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(parent);
+            CacheKey childKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(oldChild);
+            CacheKey outerKey = new CacheKey(3 * i + 12);
+            CountDownLatch childIsOwned = new CountDownLatch(1);
+
+            FutureTask<Boolean> clone = new FutureTask<>(() -> {
+                childIsOwned.await(30, TimeUnit.SECONDS);
+                outerKey.acquire();
+                try {
+                    Map<?, ?> locked = new WriteLockManager().acquireLocksForClone(parent, parentDescriptor, parentKey, session);
+                    locked.values().forEach(key -> ((CacheKey) key).releaseReadLock());
+                    return locked.containsKey(parent) && !locked.containsKey(oldChild);
+                } finally {
+                    outerKey.release();
+                }
+            });
+            Thread cloner = daemon(clone);
+            FutureTask<Boolean> read = new FutureTask<>(() -> {
+                childKey.acquire();
+                childIsOwned.countDown();
+                awaitCondition(() -> isWaitingToRead(cloner, childKey));
+                parentKey.acquire();
+                try {
+                    parent.setChild(null);
+                } finally {
+                    parentKey.release();
+                }
+                childKey.release();
+                // Take the child back at once, without waiting for the cloner to wake up.
+                childKey.acquire();
+                try {
+                    // The cloner owns the outer key until it is done, so this read only ends once the clone is done,
+                    // while this thread still owns the child.
+                    outerKey.acquireReadLock();
+                    outerKey.releaseReadLock();
+                    return true;
+                } catch (ConcurrencyException deadlock) {
+                    return false;
+                } finally {
+                    childKey.release();
+                }
+            });
+            // The detector lets the thread with the higher id fail, so the reader must be created last.
+            Thread reader = daemon(read);
+            cloner.start();
+            reader.start();
+
+            if (!read.get(30, TimeUnit.SECONDS)) {
+                falseDeadlocks++;
+            }
+            assertTrue(clone.get(30, TimeUnit.SECONDS), "The clone must lock the parent and not the removed child");
+            assertReleased(parentKey);
+            assertReleased(childKey);
+            assertReleased(outerKey);
+        }
+        assertEquals(0, falseDeadlocks, "The reader must not be aborted");
     }
 
     /**
@@ -520,6 +584,26 @@ public class ReadWaitCycleTest {
         public void setChild(Child child) {
             this.child = child;
         }
+    }
+
+    /** A parent with an eager one-to-one child, so the clone of a parent also locks its child. */
+    private static DatabaseSessionImpl parentAndChildSession() {
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        session.dontLogMessages();
+        ClassDescriptor parentDescriptor = descriptor(Parent.class, "PARENT");
+        OneToOneMapping child = new OneToOneMapping();
+        child.setAttributeName("child");
+        child.setGetMethodName("getChild");
+        child.setSetMethodName("setChild");
+        child.setReferenceClass(Child.class);
+        child.addForeignKeyFieldName("PARENT.CHILD_ID", "CHILD.ID");
+        child.dontUseIndirection();
+        parentDescriptor.addMapping(child);
+        session.addDescriptor(descriptor(Child.class, "CHILD"));
+        session.addDescriptor(parentDescriptor);
+        session.initializeDescriptors();
+        assertTrue(parentDescriptor.shouldAcquireCascadedLocks());
+        return session;
     }
 
     private static ClassDescriptor descriptor(Class<?> type, String table) {
