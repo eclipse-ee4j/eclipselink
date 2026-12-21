@@ -30,6 +30,8 @@
     <name>EclipseLink SDO Test Server</name>
 
     <properties>
+        <!--Tests run on a server and need no database of the module, see test.db.per-module in the root pom-->
+        <test.db.unused>true</test.db.unused>
         <comp.xlint>-Xlint:all</comp.xlint>
         <comp.xdoclint>-Xdoclint:all,-missing</comp.xdoclint>
         <comp.test.xlint>-Xlint:all</comp.test.xlint>

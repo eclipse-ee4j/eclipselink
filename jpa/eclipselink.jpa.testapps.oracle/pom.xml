@@ -39,6 +39,8 @@
     </modules>
 
     <properties>
+        <!--Tests run on Oracle only, no MySQL or PostgreSQL database of the module, see test.db.per-module in the root pom-->
+        <test.db.unused>true</test.db.unused>
         <!-- Like default-test below, the server tests only run with the oracle profile: they need an Oracle
              database (with -Pglassfish, the GlassFish data sources must then point to one too). Skips the
              deployment as well. -->

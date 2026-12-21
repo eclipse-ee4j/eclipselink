@@ -164,7 +164,7 @@ jobs:
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
           # (container started by the test job), H2 embedded file database target/h2/ecltests-6.
-          # Both are required.
+          # Both are required. PostgreSQL covers test.db.per-module=true, MySQL the shared database.
           databases = [('PostgreSQL', 'pgsql', False), ('H2', 'h2', False)]
           for label, profile, optional in databases:
               for name, pl in [('Core LRG', ':org.eclipse.persistence.core.test'),
@@ -172,7 +172,8 @@ jobs:
                                ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
                   include.append({'leg': f"{name} ({label}{', allowed to fail' if optional else ''})", 'mysql': False,
                                   'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': optional,
-                                  'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'})
+                                  'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'
+                                         + (' -Dtest.db.per-module=true' if profile == 'pgsql' else '')})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('matrix=' + json.dumps({'include': include}) + '\n')
       - name: Package the installed EclipseLink artifacts

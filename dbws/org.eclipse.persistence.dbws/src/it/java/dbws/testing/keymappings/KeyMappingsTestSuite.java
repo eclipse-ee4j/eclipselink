@@ -18,6 +18,7 @@ package dbws.testing.keymappings;
 import java.io.ByteArrayInputStream;
 import java.io.Reader;
 import java.io.StringReader;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Vector;
 import org.w3c.dom.Document;
@@ -66,17 +67,11 @@ import static dbws.testing.DBWSTestHelper.DATABASE_DRIVER_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_PASSWORD_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_URL_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_USERNAME_KEY;
-import static dbws.testing.DBWSTestHelper.DATABASE_DDL_CREATE_KEY;
-import static dbws.testing.DBWSTestHelper.DATABASE_DDL_DROP_KEY;
-import static dbws.testing.DBWSTestHelper.DATABASE_DDL_DEBUG_KEY;
-import static dbws.testing.DBWSTestHelper.DEFAULT_DATABASE_DDL_CREATE;
-import static dbws.testing.DBWSTestHelper.DEFAULT_DATABASE_DDL_DROP;
-import static dbws.testing.DBWSTestHelper.DEFAULT_DATABASE_DDL_DEBUG;
 
 public class KeyMappingsTestSuite {
 
     static final String CREATE_DDL =
-        "CREATE TABLE IF NOT EXISTS XR_KEYMAP_ADDRESS (" +
+        "CREATE TABLE XR_KEYMAP_ADDRESS (" +
         "    ADDRESS_ID NUMERIC(15) NOT NULL," +
         "    STREET VARCHAR(80)," +
         "    CITY VARCHAR(80)," +
@@ -85,7 +80,7 @@ public class KeyMappingsTestSuite {
         ")|" +
         "INSERT INTO XR_KEYMAP_ADDRESS (ADDRESS_ID, STREET, CITY, PROVINCE) VALUES (1, '20 Pinetrail Cres.', 'Nepean', 'Ont')|" +
         "INSERT INTO XR_KEYMAP_ADDRESS (ADDRESS_ID, STREET, CITY, PROVINCE) VALUES (2, 'Davis Side Rd.', 'Carleton Place', 'Ont')|" +
-        "CREATE TABLE IF NOT EXISTS XR_KEYMAP_EMPLOYEE (" +
+        "CREATE TABLE XR_KEYMAP_EMPLOYEE (" +
         "    EMP_ID NUMERIC(15) NOT NULL," +
         "    F_NAME VARCHAR(40)," +
         "    L_NAME VARCHAR(40)," +
@@ -95,7 +90,7 @@ public class KeyMappingsTestSuite {
         ")|" +
         "INSERT INTO XR_KEYMAP_EMPLOYEE (EMP_ID, F_NAME, L_NAME, ADDR_ID) VALUES (1, 'Mike', 'Norman', 1)|" +
         "INSERT INTO XR_KEYMAP_EMPLOYEE (EMP_ID, F_NAME, L_NAME, ADDR_ID) VALUES (2, 'Rick', 'Barkhouse', 2)|" +
-        "CREATE TABLE IF NOT EXISTS XR_KEYMAP_PHONE (" +
+        "CREATE TABLE XR_KEYMAP_PHONE (" +
         "    PHONE_ID NUMERIC(15) NOT NULL," +
         "    OWNER_ID NUMERIC(15) NOT NULL," +
         "    AREA_CODE VARCHAR(3)," +
@@ -599,25 +594,9 @@ public class KeyMappingsTestSuite {
     public static XMLPlatform xmlPlatform = XMLPlatformFactory.getInstance().getXMLPlatform();
     public static XMLParser xmlParser = xmlPlatform.newXMLParser();
     public static XRServiceAdapter xrService = null;
-    static boolean ddlCreate = false;
-    static boolean ddlDrop = false;
-    static boolean ddlDebug = false;
 
     @BeforeClass
-    public static void setUp() {
-        final String ddlCreateProp = System.getProperty(DATABASE_DDL_CREATE_KEY, DEFAULT_DATABASE_DDL_CREATE);
-        if ("true".equalsIgnoreCase(ddlCreateProp)) {
-            ddlCreate = true;
-        }
-        final String ddlDropProp = System.getProperty(DATABASE_DDL_DROP_KEY, DEFAULT_DATABASE_DDL_DROP);
-        if ("true".equalsIgnoreCase(ddlDropProp)) {
-            ddlDrop = true;
-        }
-        final String ddlDebugProp = System.getProperty(DATABASE_DDL_DEBUG_KEY, DEFAULT_DATABASE_DDL_DEBUG);
-        if ("true".equalsIgnoreCase(ddlDebugProp)) {
-            ddlDebug = true;
-        }
-
+    public static void setUp() throws Exception {
         final String username = System.getProperty(DATABASE_USERNAME_KEY);
         if (username == null) {
             fail("error retrieving database username");
@@ -687,20 +666,17 @@ public class KeyMappingsTestSuite {
         DBWSModel model = (DBWSModel)unmarshaller.unmarshal(new StringReader(KEYMAPPINGS_DBWS));
         xrService = factory.buildService(model);
 
-        if (ddlCreate) {
-            AllTests.createTables(CREATE_DDL, DROP_DDL, ddlDebug);
+        try {
+            AllTests.runDdl(DROP_DDL);
+        } catch (SQLException e) {
+            // there are no tables, unless the previous run was interrupted
         }
+        AllTests.runDdl(CREATE_DDL);
     }
 
     @AfterClass
-    public static void tearDown() {
-        if (ddlDrop) {
-            try {
-                AllTests.runDdl(DROP_DDL, ddlDebug);
-            } catch (Exception e) {
-                // e.printStackTrace();
-            }
-        }
+    public static void tearDown() throws Exception {
+        AllTests.runDdl(DROP_DDL);
     }
 
     @SuppressWarnings("unchecked")
