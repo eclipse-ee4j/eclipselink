@@ -37,6 +37,9 @@ Signing: the "sign" profile in site/pom.xml
     <packaging>pom</packaging>
 
     <!--tycho.version is set in .mvn/maven.config, because .mvn/extensions.xml needs it too-->
+    <!--.mvn/maven.config also makes Maven keep the strongest checksum file Maven Central has for each jar
+        (smart checksums only take SHA-1 from the response headers). Tycho takes the p2 checksums of Maven
+        bundles from these files and warns about missing or SHA-1-only ones-->
     <properties>
         <!--CycloneDX can't resolve p2 bundles as Maven projects-->
         <cyclonedx.skip>true</cyclonedx.skip>

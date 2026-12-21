@@ -36,10 +36,6 @@
     </url>
 
     <includes
-            id="org.eclipse.persistence.sdk.asm"
-            version="0.0.0"/>
-
-    <includes
             id="org.eclipse.persistence.sdk.jpa.jpql"
             version="0.0.0"/>
 
@@ -84,6 +80,28 @@
     <plugin
             id="org.eclipse.persistence.pgsql"
             fragment="true"
+            download-size="0"
+            install-size="0"
+            version="0.0.0"
+            unpack="false"/>
+
+    <!--ASM from Maven Central, used for weaving. EclipseLink imports it as optional, so p2 would not install it on its own-->
+    <plugin
+            id="org.objectweb.asm"
+            download-size="0"
+            install-size="0"
+            version="0.0.0"
+            unpack="false"/>
+
+    <plugin
+            id="org.objectweb.asm.commons"
+            download-size="0"
+            install-size="0"
+            version="0.0.0"
+            unpack="false"/>
+
+    <plugin
+            id="org.objectweb.asm.tree"
             download-size="0"
             install-size="0"
             version="0.0.0"

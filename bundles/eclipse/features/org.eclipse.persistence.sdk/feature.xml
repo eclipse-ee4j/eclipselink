@@ -68,10 +68,6 @@
             version="0.0.0"/>
 
     <includes
-            id="org.eclipse.persistence.sdk.asm"
-            version="0.0.0"/>
-
-    <includes
             id="org.eclipse.persistence.sdk.oracleddlparser"
             version="0.0.0"/>
 

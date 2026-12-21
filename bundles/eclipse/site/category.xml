@@ -31,9 +31,6 @@
    <feature id="org.eclipse.persistence.sdk.native">
       <category name="sdk"/>
    </feature>
-   <feature id="org.eclipse.persistence.sdk.asm">
-      <category name="sdk"/>
-   </feature>
    <feature id="org.eclipse.persistence.sdk.oracleddlparser">
       <category name="sdk"/>
    </feature>
