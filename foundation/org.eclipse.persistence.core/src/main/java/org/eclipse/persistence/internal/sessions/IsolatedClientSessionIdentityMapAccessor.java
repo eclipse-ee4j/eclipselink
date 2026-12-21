@@ -710,9 +710,15 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
      */
     @Override
     public void invalidateObjects(Expression selectionCriteria, Class<?> theClass, DataRecord translationRow, boolean shouldInvalidateOnException) {
-        if (!session.getDescriptor(theClass).getCachePolicy().isSharedIsolation()) {
+        ClassDescriptor descriptor = session.getDescriptor(theClass);
+        // Protected entities keep a server-session cache entry and a client copy.
+        // A bulk update runs against the client session. Invalidating only that
+        // copy leaves the server entry valid, so the next factory read returns
+        // the value from before the committed update.
+        if (!descriptor.getCachePolicy().isSharedIsolation()) {
             getIdentityMapManager().invalidateObjects(selectionCriteria, theClass, translationRow, shouldInvalidateOnException);
-        } else {
+        }
+        if (!descriptor.isIsolated()) {
             ((IsolatedClientSession)session).getParent().getIdentityMapAccessorInstance().invalidateObjects(selectionCriteria, theClass, translationRow, shouldInvalidateOnException);
         }
     }
