@@ -30,6 +30,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -49,7 +50,12 @@ public class TestProtectedRecordMerge {
     }
 
     @Embeddable
-    public record Tag(String code) {
+    public static class Note {
+        public String text;
+    }
+
+    @Embeddable
+    public record Tag(String code, @Embedded Note note) {
     }
 
     @Embeddable
@@ -82,32 +88,55 @@ public class TestProtectedRecordMerge {
         public Payload payload;
     }
 
-    @Emf(createTables = DDLGen.DROP_CREATE, classes = {Owner.class, Child.class, Payload.class, Details.class, Tag.class})
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = {Owner.class, Child.class, Payload.class, Details.class, Tag.class,
+            Note.class})
     private EntityManagerFactory emf;
+
+    // A bulk delete invalidates the protected cache at commit. Finish cleanup
+    // before persisting the owners whose cached copies these tests exercise.
+    @Before
+    public void clearTables() {
+        emf.runInTransaction(em -> {
+            em.createQuery("DELETE FROM RecordMergeOwner").executeUpdate();
+            em.createQuery("DELETE FROM RecordMergeChild").executeUpdate();
+        });
+    }
 
     @Test
     public void persistingOwnerKeepsNestedRecord() {
-        clearRows();
-        emf.runInTransaction(em -> em.persist(ownerWithTag(11)));
+        emf.runInTransaction(em -> em.persist(ownerWithTag(1)));
         try (EntityManager em = emf.createEntityManager()) {
-            Assert.assertEquals("initial", em.createNativeQuery("SELECT NOTE FROM RECORD_MERGE_OWNER WHERE ID = 11", String.class).getSingleResult());
-            Assert.assertEquals("alpha", em.createNativeQuery("SELECT CODE FROM RECORD_MERGE_OWNER WHERE ID = 11", String.class).getSingleResult());
+            Tag tag = em.find(Owner.class, 1).payload.details().tag;
+            Assert.assertEquals("alpha", tag.code());
+            Assert.assertEquals("one", tag.note().text);
+        }
+    }
+
+    @Test
+    public void nestedRecordNoteIsNotSharedAcrossEntityManagers() {
+        emf.runInTransaction(em -> em.persist(ownerWithTag(1)));
+        try (EntityManager first = emf.createEntityManager()) {
+            first.getTransaction().begin();
+            first.find(Owner.class, 1).payload.details().tag.note().text = "two";
+            try (EntityManager second = emf.createEntityManager()) {
+                Assert.assertEquals("one", second.find(Owner.class, 1).payload.details().tag.note().text);
+            }
+            first.getTransaction().rollback();
         }
     }
 
     @Test
     public void mergingOwnerWithNestedRecordDoesNotInsertNewChild() {
-        clearRows();
-        emf.runInTransaction(em -> em.persist(ownerWithTag(13)));
+        emf.runInTransaction(em -> em.persist(ownerWithTag(1)));
         Owner owner;
         try (EntityManager em = emf.createEntityManager()) {
-            owner = em.find(Owner.class, 13);
+            owner = em.find(Owner.class, 1);
         }
         owner.payload.details().child = newChild("never persisted");
         emf.runInTransaction(em -> em.merge(owner));
         assertNoChildren();
         try (EntityManager em = emf.createEntityManager()) {
-            Assert.assertEquals("alpha", em.find(Owner.class, 13).payload.details().tag.code());
+            Assert.assertEquals("alpha", em.find(Owner.class, 1).payload.details().tag.code());
         }
     }
 
@@ -148,16 +177,7 @@ public class TestProtectedRecordMerge {
         }
     }
 
-    private void clearRows() {
-        emf.runInTransaction(em -> {
-            em.createQuery("DELETE FROM RecordMergeOwner").executeUpdate();
-            em.createQuery("DELETE FROM RecordMergeChild").executeUpdate();
-        });
-        emf.getCache().evictAll();
-    }
-
     private Owner detachedOwner(boolean withChild) {
-        clearRows();
         emf.runInTransaction(em -> {
             Details details = new Details();
             details.note = "initial";
@@ -176,9 +196,11 @@ public class TestProtectedRecordMerge {
     }
 
     private static Owner ownerWithTag(int id) {
+        Note note = new Note();
+        note.text = "one";
         Details details = new Details();
         details.note = "initial";
-        details.tag = new Tag("alpha");
+        details.tag = new Tag("alpha", note);
         Owner owner = new Owner();
         owner.id = id;
         owner.payload = new Payload(details, null);
