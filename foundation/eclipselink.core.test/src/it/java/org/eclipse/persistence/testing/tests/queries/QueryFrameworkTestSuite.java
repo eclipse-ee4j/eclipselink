@@ -66,6 +66,7 @@ public class QueryFrameworkTestSuite extends TestSuite {
         //Add new tests here, if any.
         addTests(UpdateAllOuterJoinDerbyTest.buildTests());
         addTests(ModifyAllTempTableDerbyTest.buildTests());
+        addTests(ModifyAllDelimitedNameTest.buildTests());
         addTest(new ServerSessionTestAdapter(new PessimisticLockNoLockJoinedTest()));
         addTest(new ReadAllNoDistinctTest());
         addTest(new ObjectLevelReadQueryTest.CustomQueryRaceConditionsInReadAllQueryTest());

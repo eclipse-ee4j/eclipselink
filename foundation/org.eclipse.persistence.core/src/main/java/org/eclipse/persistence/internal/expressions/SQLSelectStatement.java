@@ -122,6 +122,9 @@ public class SQLSelectStatement extends SQLStatement {
     /** Physical SQL positions of projected subquery sort keys, recomputed when fields print. */
     private transient Map<Expression, Integer> orderBySelectPositions;
 
+    /** Marks the WHERE clause of this statement while its SQL is built, see {@link #buildCallForModifyAll}. */
+    private static final String WHERE_MARKER = "\0WHERE\0";
+
     /** Group by clause for report queries. */
     protected List<Expression> groupByExpressions;
 
@@ -913,6 +916,33 @@ public class SQLSelectStatement extends SQLStatement {
      * Build the call, setting the query first, this is required in some cases when the query info is required to print the SQL.
      */
     public DatabaseCall buildCall(AbstractSession session, DatabaseQuery query) {
+        return buildCall(session, query, "");
+    }
+
+    /**
+     * INTERNAL:
+     * Build the call for use in a DELETE or UPDATE statement, which needs to know where the WHERE clause is.
+     * The position is found with a marker that is printed with the clause and removed afterwards. So it is right for
+     * platforms that print the statement into another writer first, or that print something before it.
+     *
+     * @throws IllegalStateException if the platform didn't print the WHERE clause exactly once
+     */
+    public SQLSelectCallForModifyAll buildCallForModifyAll(AbstractSession session) {
+        SQLCall call = buildCall(session, null, WHERE_MARKER);
+        if (getWhereClause() == null) {
+            return new SQLSelectCallForModifyAll(call, SQLSelectCallForModifyAll.NO_WHERE_CLAUSE);
+        }
+        String sql = call.getSQLString();
+        int whereIndex = sql.indexOf(WHERE_MARKER);
+        if (whereIndex < 0 || whereIndex != sql.lastIndexOf(WHERE_MARKER)) {
+            throw new IllegalStateException("The position of the WHERE clause is not known, the query could modify all rows: "
+                    + sql.replace(WHERE_MARKER, ""));
+        }
+        call.setSQLString(sql.substring(0, whereIndex) + sql.substring(whereIndex + WHERE_MARKER.length()));
+        return new SQLSelectCallForModifyAll(call, whereIndex);
+    }
+
+    private SQLCall buildCall(AbstractSession session, DatabaseQuery query, String whereMarker) {
         SQLCall call = new SQLCall();
         call.setQuery(query);
         call.returnManyRows();
@@ -921,6 +951,7 @@ public class SQLSelectStatement extends SQLStatement {
 
         ExpressionSQLPrinter printer = new ExpressionSQLPrinter(session, getTranslationRow(), call, requiresAliases(), getBuilder());
         printer.setWriter(writer);
+        printer.setWhereMarker(this, whereMarker);
 
         session.getPlatform().printSQLSelectStatement(call, printer, this);
         call.setSQLString(writer.toString());
@@ -1918,7 +1949,8 @@ public class SQLSelectStatement extends SQLStatement {
 
     public void printSQLWhereKeyWord(ExpressionSQLPrinter printer) throws IOException {
         if (!(getWhereClause() == null)) {
-            printer.printString(" WHERE ");
+            printer.printString(printer.getWhereMarker(this));
+            printer.printString(SQLSelectCallForModifyAll.WHERE);
         }
     }
 

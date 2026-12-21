@@ -51,6 +51,7 @@ import org.eclipse.persistence.internal.expressions.SQLDeleteStatement;
 import org.eclipse.persistence.internal.expressions.SQLInsertStatement;
 import org.eclipse.persistence.internal.expressions.SQLModifyAllStatementForTempTable;
 import org.eclipse.persistence.internal.expressions.SQLModifyStatement;
+import org.eclipse.persistence.internal.expressions.SQLSelectCallForModifyAll;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.expressions.SQLStatement;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatement;
@@ -382,8 +383,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      * @return SQLDeleteStatement
      */
     protected SQLDeleteStatement buildDeleteAllStatement(DatabaseTable table, Expression inheritanceExpression,
-                SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist,
-                SQLCall selectCallForNotExist, SQLSelectStatement selectStatementForNotExist,
+                SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist,
+                SQLSelectCallForModifyAll selectCallForNotExist, SQLSelectStatement selectStatementForNotExist,
                 Collection primaryKeyFields) {
         if(selectCallForExist == null && selectCallForNotExist == null) {
             return buildDeleteStatementForDeleteAllQuery(table, inheritanceExpression);
@@ -517,7 +518,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      *
      * @return {@code Vector<SQLDeleteAllStatement>}
      */
-    protected SQLDeleteStatement buildDeleteAllStatementForMapping(SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+    protected SQLDeleteStatement buildDeleteAllStatementForMapping(SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
         DatabaseTable targetTable = targetFields.get(0).getTable();
         if(selectCallForExist == null) {
             return buildDeleteStatementForDeleteAllQuery(targetTable);
@@ -530,9 +531,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
         deleteAllStatement.setSelectCallForExist(selectCallForExist);
         DatabaseTable sourceTable = sourceFields.get(0).getTable();
-        if(selectStatementForExist != null) {
-            deleteAllStatement.setTableAliasInSelectCallForExist(getAliasTableName(selectStatementForExist, sourceTable, getExecutionSession().getPlatform()));
-        }
+        deleteAllStatement.setTableAliasInSelectCallForExist(getAliasTableName(selectStatementForExist, sourceTable, getExecutionSession().getPlatform()));
 
         deleteAllStatement.setAliasedFieldsForJoin(sourceFields);
         deleteAllStatement.setOriginalFieldsForJoin(targetFields);
@@ -1089,7 +1088,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
     protected SQLUpdateAllStatement buildUpdateAllStatement(DatabaseTable table,
                 Map<DatabaseField, Expression> databaseFieldsToValues,
-                SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist,
+                SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist,
                 Collection<DatabaseField> primaryKeyFields)
     {
         SQLUpdateAllStatement updateAllStatement = new SQLUpdateAllStatement();
@@ -1107,8 +1106,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             Expression value = entry.getValue();
             if(value.shouldCreateSQLSelectStatement()) {
                 SQLSelectStatement selStatement = createSQLSelectStatementForAssignedExpressionForUpdateAll(value);
-                SQLCall selCall = (SQLCall)selStatement.buildCall(getSession());
-                databaseFieldsToValuesCopy.put(field, selCall);
+                databaseFieldsToValuesCopy.put(field, selStatement.buildCallForModifyAll(getSession()));
                 if(databaseFieldsToTableAliases == null) {
                     databaseFieldsToTableAliases = new HashMap<>();
                     updateAllStatement.setPrimaryKeyFieldsForAutoJoin(primaryKeyFields);
@@ -1556,7 +1554,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
 
-            SQLCall selectCallForExist = null;
+            SQLSelectCallForModifyAll selectCallForExist = null;
 
             // Most databases support delete cascade constraints by specifying a ON DELETE CASCADE option when defining foreign key constraints.
             // However some databases which don't support foreign key constraints cannot use delete cascade constraints.
@@ -1567,7 +1565,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     && (tablesInInsertOrder.size() > 1) && (!supportCascadeOnDelete);
 
             SQLSelectStatement selectStatementForNotExist = null;
-            SQLCall selectCallForNotExist = null;
+            SQLSelectCallForModifyAll selectCallForNotExist = null;
 
             // inheritanceExpression is always null in a nested method call.
             Expression inheritanceExpression = null;
@@ -1603,7 +1601,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
                     if (isSelectCallForNotExistRequired) {
                         selectStatementForNotExist = createSQLSelectStatementForModifyAll(null, null, descriptor, true, false);
-                        selectCallForNotExist = (SQLCall)selectStatementForNotExist.buildCall(getSession());
+                        selectCallForNotExist = selectStatementForNotExist.buildCallForModifyAll(getSession());
                     }
                 } else {
                     //whereClause = null
@@ -1638,7 +1636,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             // Don't use selectCallForExist in case there is no whereClause -
             // a simpler sql will be created if possible.
             if (isWhereClauseRequired) {
-                selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+                selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
             }
 
             if (isMainCase) {
@@ -1736,7 +1734,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                                         //   Query with reference class VeryLargeProject calls this for LPROJECT table.
                                         // Note that both EXISTS and NOT EXISTS clauses created.
                                         SQLSelectStatement inheritanceSelectStatementForExist = createSQLSelectStatementForModifyAll(null, inheritanceExpression, desc, true, true);
-                                        SQLCall inheritanceSelectCallForExist = (SQLCall)inheritanceSelectStatementForExist.buildCall(getSession());
+                                        SQLSelectCallForModifyAll inheritanceSelectCallForExist = inheritanceSelectStatementForExist.buildCallForModifyAll(getSession());
                                         deleteStatement = buildDeleteAllStatement(table, null, inheritanceSelectCallForExist, inheritanceSelectStatementForExist, selectCallForNotExist, selectStatementForNotExist, primaryKeyFields);
                                     }
                                 }
@@ -1777,7 +1775,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     //   as opposed to query with reference class SmallProject:
                     //     DELETE FROM EMP_PROJ WHERE EXISTS(SELECT PROJ_ID FROM PROJECT WHERE (PROJ_TYPE = ?) AND PROJ_ID = EMP_PROJ.PROJ_ID).
                     //
-                    selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+                    selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
                 }
             }
 
@@ -1892,7 +1890,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      *
      * @return {@code List<SQLDeleteStatement>}
      */
-    protected List<SQLDeleteStatement> buildDeleteAllStatementsForMappings(SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist, boolean dontCheckDescriptor) {
+    protected List<SQLDeleteStatement> buildDeleteAllStatementsForMappings(SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist, boolean dontCheckDescriptor) {
         List<SQLDeleteStatement> deleteStatements = new ArrayList<>();
         ClassDescriptor descriptor = getDescriptor();
         for (DatabaseMapping mapping : descriptor.getMappings()) {
@@ -2425,7 +2423,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
 
-        SQLCall selectCallForExist = null;
+        SQLSelectCallForModifyAll selectCallForExist = null;
         SQLSelectStatement selectStatementForExist = createSQLSelectStatementForModifyAll(getSelectionCriteria());
 
         // Main Case: Descriptor is mapped to more than one table and/or the query references other tables
@@ -2439,7 +2437,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
             shouldUseTempTablesForKeys = shouldUseTempStorageForOuterJoinedSharedTable(selectStatementForExist);
         }
-        selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+        selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
 
         // ExpressionIterator to search for valueExpressions that require select statements.
         // Those are expressions that
@@ -2948,10 +2946,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         super.prepareUpdateAll();
     }
 
-    private SQLCall selectFromTempTable(DatabaseTable table, DatabaseField field) {
+    private SQLSelectCallForModifyAll selectFromTempTable(DatabaseTable table, DatabaseField field) {
         DatabasePlatform platform = getExecutionSession().getPlatform();
-        return new SQLCall("SELECT " + field.getNameDelimited(platform)
+        SQLCall call = new SQLCall("SELECT " + field.getNameDelimited(platform)
                 + " FROM " + platform.getTempTableForTable(table).getQualifiedNameDelimited(platform));
+        return new SQLSelectCallForModifyAll(call, SQLSelectCallForModifyAll.NO_WHERE_CLAUSE);
     }
 
     /**

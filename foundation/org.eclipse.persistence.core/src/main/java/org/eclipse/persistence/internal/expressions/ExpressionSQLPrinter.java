@@ -88,6 +88,10 @@ public class ExpressionSQLPrinter {
     /** Whether statements print their own locking clause, see {@link #shouldPrintNestedLockingClauses()}. */
     protected boolean shouldPrintNestedLockingClauses = true;
 
+    /** Printed before the WHERE clause of the marked statement, see {@link #setWhereMarker}. */
+    private String whereMarker;
+    private SQLSelectStatement statementWithWhereMarker;
+
     public ExpressionSQLPrinter(AbstractSession session, AbstractRecord translationRow, SQLCall call, boolean printQualifiedNames, ExpressionBuilder builder) {
         this.session = session;
         this.translationRow = translationRow;
@@ -119,6 +123,23 @@ public class ExpressionSQLPrinter {
      */
     public void setShouldPrintNestedLockingClauses(boolean shouldPrintNestedLockingClauses) {
         this.shouldPrintNestedLockingClauses = shouldPrintNestedLockingClauses;
+    }
+
+    /**
+     * INTERNAL:
+     * Print the marker before the WHERE clause of the statement, but not of its sub-selects.
+     */
+    void setWhereMarker(SQLSelectStatement statement, String whereMarker) {
+        this.statementWithWhereMarker = statement;
+        this.whereMarker = whereMarker;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the marker to print before the WHERE clause of the statement, or an empty string.
+     */
+    String getWhereMarker(SQLSelectStatement statement) {
+        return statement == this.statementWithWhereMarker ? this.whereMarker : "";
     }
 
     /**
