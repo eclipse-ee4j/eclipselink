@@ -2092,9 +2092,10 @@ public final class PersistenceUnitProperties {
      * invoke a method on the result.
      * <p>
      * This is a system property, read before a persistence unit is selected.
-     * The default is {@code false}. When a deployer sets it to {@code true}, the
-     * resource still accepts only {@code java} and {@code ejb} names, and the
-     * application must authenticate that resource itself.
+     * The default is {@code false}. Setting it to {@code true} enables calls
+     * JVM-wide. The resource accepts unqualified JNDI names as well as names
+     * with the {@code java} or {@code ejb} scheme. The application must
+     * authenticate and authorize access to this resource.
      * <p>
      * <b>Allowed Values:</b>
      * <ul>

@@ -83,7 +83,6 @@ public abstract class AbstractPersistenceResource extends AbstractResource {
         }
     }
 
-    @SuppressWarnings("rawtypes")
     /**
      * Return whether the version-root POST may look up a JNDI name and invoke a method.
      * The default is off.
@@ -92,6 +91,7 @@ public abstract class AbstractPersistenceResource extends AbstractResource {
         return PrivilegedAccessHelper.getSystemPropertyBoolean(PersistenceUnitProperties.JPARS_SESSION_BEAN_CALL, false);
     }
 
+    @SuppressWarnings("rawtypes")
     protected Response callSessionBeanInternal(String version, HttpHeaders headers, UriInfo uriInfo, InputStream is) {
         if (!sessionBeanCallsEnabled()) {
             JPARSLogger.DEFAULT_LOGGER.error(null, "jpars_session_bean_call_disabled", new Object[] {});
