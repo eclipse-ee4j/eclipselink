@@ -1113,6 +1113,16 @@ public class DerbyPlatform extends DB2Platform {
     }
 
     /**
+     * INTERNAL:
+     * Derby turns a NOT EXISTS sub-select into a join with the table being deleted from only if the sub-select
+     * reads a single table. Otherwise it runs the sub-select for each row, and may scan a whole table each time.
+     */
+    @Override
+    public boolean shouldCompareKeysOfAllTablesForDeleteAll() {
+        return true;
+    }
+
+    /**
      * INTERNAL: Derby supports sequence objects as of 10.6.1.
      */
     @Override

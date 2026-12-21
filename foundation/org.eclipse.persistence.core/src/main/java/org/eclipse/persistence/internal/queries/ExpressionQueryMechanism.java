@@ -409,7 +409,92 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
         deleteAllStatement.setPrimaryKeyFieldsForAutoJoin(primaryKeyFields);
 
+        if (primaryKeyFields != null && getExecutionSession().getPlatform().shouldCompareKeysOfAllTablesForDeleteAll()) {
+            List<List<DatabaseField>> keyFieldsOfOtherTables = getKeyFieldsOfOtherTables(table);
+            if (!keyFieldsOfOtherTables.isEmpty()) {
+                if (selectCallForNotExist != null) {
+                    deleteAllStatement.setKeyFieldsForNotExist(keyFieldsOfOtherTables);
+                }
+                // An intermediate inheritance delete can use an ancestor's SELECT. An alias for
+                // a leaf table there may denote a relationship rather than the row being deleted.
+                if (selectCallForExist != null && selectStatementForExist.getQuery().getDescriptor() == getDescriptor()
+                        && !deleteAllStatement.shouldExtractWhereClauseFromSelectCallForExist()) {
+                    deleteAllStatement.setAdditionalAliasedFieldsForExist(aliasKeyFields(keyFieldsOfOtherTables, selectStatementForExist));
+                }
+            }
+        }
+
         return deleteAllStatement;
+    }
+
+    /**
+     * Return the key fields of each table of the descriptor except the passed one,
+     * in the order of the primary key fields of the descriptor.
+     * The result is empty if the tables are joined by anything but the primary key.
+     */
+    private List<List<DatabaseField>> getKeyFieldsOfOtherTables(DatabaseTable table) {
+        ClassDescriptor descriptor = getDescriptor();
+        for (ClassDescriptor current = descriptor; current != null;
+                current = current.isChildDescriptor() ? current.getInheritancePolicy().getParentDescriptor() : null) {
+            if (current.getQueryManager().hasCustomMultipleTableJoinExpression()) {
+                return List.of();
+            }
+        }
+        List<DatabaseTable> tables = descriptor.getTables();
+        List<List<DatabaseField>> keyFieldsOfOtherTables = new ArrayList<>(tables.size());
+        for (int i = 0; i < tables.size(); i++) {
+            DatabaseTable otherTable = tables.get(i);
+            if (i > 0) {
+                Map<DatabaseField, DatabaseField> keyMapping = descriptor.getAdditionalTablePrimaryKeyFields().get(otherTable);
+                if (keyMapping == null || keyMapping.size() != descriptor.getPrimaryKeyFields().size()
+                        || !keyMapping.keySet().containsAll(descriptor.getPrimaryKeyFields())) {
+                    return List.of();
+                }
+            }
+            if (!otherTable.equals(table)) {
+                // An explicitly mapped key may predate application of the descriptor's qualifier.
+                // Render the actual descriptor table without changing the mapping's fields.
+                List<DatabaseField> fields = new ArrayList<>();
+                for (DatabaseField key : getPrimaryKeyFieldsForTable(otherTable)) {
+                    DatabaseField field = key.clone();
+                    field.setTable(otherTable);
+                    fields.add(field);
+                }
+                keyFieldsOfOtherTables.add(fields);
+            }
+        }
+        return keyFieldsOfOtherTables;
+    }
+
+    /**
+     * Return the passed key fields with their tables replaced by the aliases used in the statement.
+     * Tables that don't have exactly one alias there are skipped.
+     */
+    private static List<List<DatabaseField>> aliasKeyFields(List<List<DatabaseField>> keyFieldsOfTables, SQLSelectStatement selectStatement) {
+        List<List<DatabaseField>> aliasedKeyFieldsOfTables = new ArrayList<>(keyFieldsOfTables.size());
+        if (!selectStatement.requiresAliases()) {
+            return aliasedKeyFieldsOfTables;
+        }
+        for (List<DatabaseField> keyFields : keyFieldsOfTables) {
+            DatabaseTable alias = null;
+            int count = 0;
+            for (Map.Entry<DatabaseTable, DatabaseTable> entry : selectStatement.getTableAliases().entrySet()) {
+                if (entry.getValue().equals(keyFields.get(0).getTable())) {
+                    alias = entry.getKey();
+                    count++;
+                }
+            }
+            if (count == 1) {
+                List<DatabaseField> aliasedKeyFields = new ArrayList<>(keyFields.size());
+                for (DatabaseField keyField : keyFields) {
+                    DatabaseField aliasedKeyField = keyField.clone();
+                    aliasedKeyField.setTable(alias);
+                    aliasedKeyFields.add(aliasedKeyField);
+                }
+                aliasedKeyFieldsOfTables.add(aliasedKeyFields);
+            }
+        }
+        return aliasedKeyFieldsOfTables;
     }
 
     /**
