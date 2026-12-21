@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.models.employee.domain;
 
 import org.eclipse.persistence.tools.schemaframework.PopulationManager;
@@ -1003,7 +1006,9 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        // Keep this date after 1900-01-01 (H2 returns that day and earlier ones a day off in many time zones) and before
+        // 1900-02-01 (employmentPeriodExample10() also uses it, and ExpressionInMemoryTestSuite compares it).
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;
@@ -1033,7 +1038,7 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;
@@ -1043,7 +1048,7 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;

@@ -12,6 +12,9 @@
 
 // Contributors:
 //     James Sutherland - initial impl
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
  package org.eclipse.persistence.testing.models.jpa.performance;
 
 import jakarta.ejb.Remote;
@@ -151,7 +154,7 @@ public class EmployeeServiceBean implements EmployeeService {
             empInsert.setSalary(100000);
             EmploymentPeriod employmentPeriod = new EmploymentPeriod();
             java.sql.Date startDate = Helper.dateFromString("1901-12-31");
-            java.sql.Date endDate = Helper.dateFromString("1895-01-01");
+            java.sql.Date endDate = Helper.dateFromString("1900-01-15");
             employmentPeriod.setEndDate(startDate);
             employmentPeriod.setStartDate(endDate);
             empInsert.setPeriod(employmentPeriod);
