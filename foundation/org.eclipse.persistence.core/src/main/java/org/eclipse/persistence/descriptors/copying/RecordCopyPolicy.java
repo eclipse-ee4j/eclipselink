@@ -180,6 +180,10 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
         if (clone == null || clone == value) {
             return value;
         }
+        // A record's canonical constructor already set its final components.
+        if (clone instanceof Record) {
+            return clone;
+        }
         for (DatabaseMapping attribute : descriptor.getMappings()) {
             Object attributeValue = attribute.getAttributeValueFromObject(value);
             attribute.setAttributeValueInObject(clone, cloneMappedValue(attributeValue, attribute, session));

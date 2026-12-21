@@ -49,8 +49,20 @@ public class TestProtectedRecordMerge {
     }
 
     @Embeddable
+    public static class Note {
+        public String text;
+    }
+
+    @Embeddable
+    public record Tag(String code, @Embedded Note note) {
+    }
+
+    @Embeddable
     public static class Details {
         public String note;
+
+        @Embedded
+        public Tag tag;
 
         @ManyToOne
         @JoinColumn(name = "CHILD_ID")
@@ -75,8 +87,57 @@ public class TestProtectedRecordMerge {
         public Payload payload;
     }
 
-    @Emf(createTables = DDLGen.DROP_CREATE, classes = {Owner.class, Child.class, Payload.class, Details.class})
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = {Owner.class, Child.class, Payload.class, Details.class, Tag.class,
+            Note.class})
     private EntityManagerFactory emf;
+
+    @Test
+    public void persistingOwnerKeepsNestedRecord() {
+        emf.runInTransaction(em -> {
+            em.createQuery("DELETE FROM RecordMergeOwner").executeUpdate();
+            em.persist(ownerWithTag(1));
+        });
+        try (EntityManager em = emf.createEntityManager()) {
+            Tag tag = em.find(Owner.class, 1).payload.details().tag;
+            Assert.assertEquals("alpha", tag.code());
+            Assert.assertEquals("one", tag.note().text);
+        }
+    }
+
+    @Test
+    public void nestedRecordNoteIsNotSharedAcrossEntityManagers() {
+        emf.runInTransaction(em -> {
+            em.createQuery("DELETE FROM RecordMergeOwner").executeUpdate();
+            em.persist(ownerWithTag(1));
+        });
+        try (EntityManager first = emf.createEntityManager()) {
+            first.getTransaction().begin();
+            first.find(Owner.class, 1).payload.details().tag.note().text = "two";
+            try (EntityManager second = emf.createEntityManager()) {
+                Assert.assertEquals("one", second.find(Owner.class, 1).payload.details().tag.note().text);
+            }
+            first.getTransaction().rollback();
+        }
+    }
+
+    @Test
+    public void mergingOwnerWithNestedRecordDoesNotInsertNewChild() {
+        emf.runInTransaction(em -> {
+            em.createQuery("DELETE FROM RecordMergeOwner").executeUpdate();
+            em.createQuery("DELETE FROM RecordMergeChild").executeUpdate();
+            em.persist(ownerWithTag(1));
+        });
+        Owner owner;
+        try (EntityManager em = emf.createEntityManager()) {
+            owner = em.find(Owner.class, 1);
+        }
+        owner.payload.details().child = newChild("never persisted");
+        emf.runInTransaction(em -> em.merge(owner));
+        assertNoChildren();
+        try (EntityManager em = emf.createEntityManager()) {
+            Assert.assertEquals("alpha", em.find(Owner.class, 1).payload.details().tag.code());
+        }
+    }
 
     @Test
     public void mergingOwnerDoesNotInsertNewManyToOneTarget() {
@@ -133,6 +194,18 @@ public class TestProtectedRecordMerge {
         try (EntityManager em = emf.createEntityManager()) {
             return em.find(Owner.class, 1);
         }
+    }
+
+    private static Owner ownerWithTag(int id) {
+        Note note = new Note();
+        note.text = "one";
+        Details details = new Details();
+        details.note = "initial";
+        details.tag = new Tag("alpha", note);
+        Owner owner = new Owner();
+        owner.id = id;
+        owner.payload = new Payload(details, null);
+        return owner;
     }
 
     private static Child newChild(String label) {
