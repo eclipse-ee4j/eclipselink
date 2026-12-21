@@ -199,7 +199,7 @@ public class SQLUpdateAllStatement extends SQLModifyStatement {
         String str = selectCall.getSQLString();
         writer.write(str);
 
-        boolean hasWhereClause = str.toUpperCase().contains(" WHERE ");
+        boolean hasWhereClause = SQLWhereClauseFinder.indexOfWhere(str) >= 0;
 
         // Auto join
         // Example: AND t0.EMP_ID = EMP_ID
@@ -232,7 +232,7 @@ public class SQLUpdateAllStatement extends SQLModifyStatement {
     protected boolean writeWhere(Writer writer, SQLCall selectCall, SQLCall call) throws IOException {
         String selectStr = selectCallForExist.getSQLString();
 
-        int index = selectStr.toUpperCase().indexOf(" WHERE ");
+        int index = SQLWhereClauseFinder.indexOfWhere(selectStr);
         if(index < 0) {
             // no where clause - nothing to do
             return false;

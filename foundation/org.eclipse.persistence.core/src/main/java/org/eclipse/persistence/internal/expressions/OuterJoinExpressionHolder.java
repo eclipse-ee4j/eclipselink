@@ -24,6 +24,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.platform.database.DB2MainframePlatform;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Serializable;
 import java.io.Writer;
 import java.util.ArrayList;
@@ -37,6 +38,10 @@ import java.util.Map;
  */
 public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpressionHolder>, Serializable
 {
+    /** The value computed for this class before it declared one, so that already serialized statements can be read. */
+    @Serial
+    private static final long serialVersionUID = -3677952007222288914L;
+
     final ObjectExpression joinExpression;
     DatabaseTable targetTable;
     DatabaseTable sourceTable;
@@ -258,20 +263,23 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
     }
 
     /**
-     * Return true if the expression has a field of an additional table with another alias than the passed one, or a sub-select.
+     * Return true if the expression has a field of an additional table with another alias than the passed one,
+     * or a node whose tables aren't known here, such as a sub-select or a literal.
      */
     private boolean refersToAdditionalTableExcept(DatabaseTable alias, Expression expression) {
         boolean[] refers = {false};
         ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
             @Override
             public void iterate(Expression each) {
-                if (each.isSubSelectExpression()) {
-                    refers[0] = true;
-                } else if (each.isFieldExpression() || (each.isQueryKeyExpression() && ((QueryKeyExpression) each).isAttribute())) {
+                if (each.isFieldExpression() || each.isClassTypeExpression()
+                        || (each.isQueryKeyExpression() && ((QueryKeyExpression) each).isAttribute())) {
                     DatabaseField field = ((DataExpression) each).getAliasedField();
                     if (field != null && !field.getTable().equals(alias) && additionalTargetAliases.contains(field.getTable())) {
                         refers[0] = true;
                     }
+                } else if (!each.isObjectExpression() && !each.isCompoundExpression() && !each.isFunctionExpression()
+                        && !each.isConstantExpression() && !each.isParameterExpression() && !(each instanceof CollectionExpression)) {
+                    refers[0] = true;
                 }
             }
         };

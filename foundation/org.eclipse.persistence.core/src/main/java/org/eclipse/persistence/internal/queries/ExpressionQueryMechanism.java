@@ -89,6 +89,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.UpdateAllQuery;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -112,7 +113,14 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class ExpressionQueryMechanism extends StatementQueryMechanism {
+    /** The value computed for this class before it declared one, so that already serialized queries can be read. */
+    @Serial
+    private static final long serialVersionUID = -5567657753086799892L;
+
     protected Expression selectionCriteria;
+
+    /** Set on a copy that must not use temporary tables where the platform only prefers them. */
+    private transient boolean shouldAvoidTempTables;
 
     public ExpressionQueryMechanism() {
     }
@@ -572,6 +580,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     }
                 }
                 if (sourceFields != null) {
+                    // The temporary table has only the key of the root table.
+                    List<DatabaseField> keyFields = toKeyFieldsOfTable(descriptor, rootTable, sourceFields);
+                    if (keyFields != null) {
+                        sourceFields = keyFields;
+                    }
                     DatabaseTable targetTable = targetFields.get(0).getTable();
                     SQLDeleteAllStatementForTempTable deleteStatement
                         =  buildDeleteAllStatementForTempTable(rootTable, sourceFields, targetTable, targetFields);
@@ -580,6 +593,40 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
         return deleteStatements;
+    }
+
+    /**
+     * Return the key fields of the passed table that have the same values as the passed fields,
+     * or null if these aren't key fields of a table of the descriptor.
+     */
+    private List<DatabaseField> toKeyFieldsOfTable(ClassDescriptor descriptor, DatabaseTable table, List<DatabaseField> fields) {
+        List<DatabaseField> keyFields = getPrimaryKeyFieldsForTable(table);
+        List<DatabaseField> result = new ArrayList<>(fields.size());
+        for (DatabaseField field : fields) {
+            int index = -1;
+            if (descriptor.getTables().contains(field.getTable())
+                    && (field.getTable().equals(descriptor.getTables().get(0))
+                            || descriptor.getAdditionalTablePrimaryKeyFields().get(field.getTable()) != null)) {
+                index = getPrimaryKeyFieldsForTable(descriptor, field.getTable()).indexOf(field);
+            }
+            if (index < 0 || index >= keyFields.size()) {
+                return null;
+            }
+            result.add(keyFields.get(index));
+        }
+        return result;
+    }
+
+    /**
+     * Return true if the key of the root table is enough to delete the rows of all tables:
+     * a collection table may refer to another field of the deleted objects, which the temporary table doesn't have.
+     */
+    private boolean canDeleteAllUsingKeysInTempTable() {
+        DatabaseTable rootTable = getDescriptor().getMultipleTableInsertOrder().get(0);
+        List<DatabaseField> rootTablePrimaryKeyFields = getPrimaryKeyFieldsForTable(rootTable);
+        return buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null).stream()
+                .allMatch(statement -> rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
+                        && !statement.getTargetPrimaryKeyFields().contains(null));
     }
 
     protected boolean shouldBuildDeleteStatementForMapping(ForeignReferenceMapping frMapping, boolean dontCheckDescriptor, ClassDescriptor descriptor) {
@@ -606,7 +653,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      */
     private boolean shouldUseTempStorageForOuterJoinedSharedTable(SQLSelectStatement selectStatement) {
         DatabasePlatform platform = getExecutionSession().getPlatform();
-        if (!platform.supportsTempTables()
+        if (this.shouldAvoidTempTables || !platform.supportsTempTables()
                 || !selectStatement.hasOuterJoinExpressions() || !selectStatement.requiresAliases()
                 || hasSubSelectWithOuterJoins(selectStatement.getWhereClause())) {
             return false;
@@ -623,6 +670,29 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
         return false;
+    }
+
+    /**
+     * Prepare a copy of the query without temporary tables, and execute it.
+     */
+    @Override
+    Integer modifyAllWithoutTempTables() {
+        ModifyAllQuery query = (ModifyAllQuery) getQuery().clone();
+        ExpressionQueryMechanism mechanism = (ExpressionQueryMechanism) query.getQueryMechanism();
+        mechanism.shouldAvoidTempTables = true;
+        mechanism.setCall(null);
+        mechanism.setCalls(null);
+        mechanism.clearStatement();
+        query.setIsPreparedUsingTempStorage(false);
+        if (query.isDeleteAllQuery()) {
+            mechanism.prepareDeleteAll();
+        } else {
+            mechanism.prepareUpdateAll();
+        }
+        if (query.isPreparedUsingTempStorage()) {
+            return null;
+        }
+        return query.isDeleteAllQuery() ? mechanism.deleteAll() : mechanism.updateAll();
     }
 
     /**
@@ -1518,7 +1588,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             boolean isMainCase = selectStatementForExist.requiresAliases();
             if (isMainCase) {
                 if (isWhereClauseRequired) {
-                    if (tablesToIgnore == null && shouldUseTempStorageForOuterJoinedSharedTable(selectStatementForExist)) {
+                    if (tablesToIgnore == null && shouldUseTempStorageForOuterJoinedSharedTable(selectStatementForExist)
+                            && canDeleteAllUsingKeysInTempTable()) {
                         prepareDeleteAllUsingTempStorage();
                         return;
                     }

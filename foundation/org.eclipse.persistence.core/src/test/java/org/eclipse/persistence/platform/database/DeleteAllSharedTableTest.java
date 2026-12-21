@@ -11,15 +11,18 @@
  */
 package org.eclipse.persistence.platform.database;
 
+import java.io.ObjectStreamClass;
 import java.math.BigDecimal;
 import java.util.List;
 
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.expressions.OuterJoinExpressionHolder;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.queries.DatasourceCallQueryMechanism;
+import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.queries.DatabaseQuery;
@@ -205,6 +208,14 @@ public class DeleteAllSharedTableTest {
         UpdateAllQuery query = new UpdateAllQuery(Root.class, criteria(true));
         query.addUpdate("kind", "x");
         assertRootAliasIsCompared(new DatabasePlatform(), query);
+    }
+
+    /** Objects serialized before these classes declared a serialVersionUID can still be read. */
+    @Test
+    public void testSerialVersionUIDs() {
+        assertEquals(-3677952007222288914L, ObjectStreamClass.lookup(OuterJoinExpressionHolder.class).getSerialVersionUID());
+        assertEquals(-6879043666594138628L, ObjectStreamClass.lookup(DatasourceCallQueryMechanism.class).getSerialVersionUID());
+        assertEquals(-5567657753086799892L, ObjectStreamClass.lookup(ExpressionQueryMechanism.class).getSerialVersionUID());
     }
 
     /** The alias of B joined with the key of A is the one of Root. */
