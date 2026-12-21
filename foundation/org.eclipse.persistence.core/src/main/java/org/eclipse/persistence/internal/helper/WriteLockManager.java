@@ -24,6 +24,10 @@
 //     11/27/2026-6.0 Doug Clarke
 //       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/20/2026-6.0 Doug Clarke
+//       - Register a thread as waiting only during its wait, and never as part of a cycle (reported by Robert
+//         Patrick), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI
+//         policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -157,7 +161,6 @@ public class WriteLockManager {
         IdentityHashMap lockedObjects = new IdentityHashMap();
         IdentityHashMap refreshedObjects = new IdentityHashMap();
 
-        CacheKey lastCacheKeyWeNeededToWaitToAcquire = null;
         Throwable failure = null;
 
         try {
@@ -173,27 +176,26 @@ public class WriteLockManager {
                     throw releaseFailure;
                 }
 
-                // of the concurrency manager that we use for creating the massive log dump
-                // to indicate that the current thread is now stuck trying to acquire some arbitrary
-                // cache key for writing
-                lastCacheKeyWeNeededToWaitToAcquire = toWaitOn;
-                lastCacheKeyWeNeededToWaitToAcquire.putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_LOCK_FOR_CLONE_METHOD_NAME);
-
-                // Since we know this one of those methods that can appear in the dead locks
-                // we threads frozen here forever inside of the wait that used to have no timeout
-                // we will now always check for how long the current thread is stuck in this while loop going nowhere
-                // using the exact same approach we have been adding to the concurrency manager
-                ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(toWaitOn, whileStartTimeMillis, lockManager, readLockManager, ALLOW_INTERRUPTED_EXCEPTION_TO_BE_FIRED_UP_TRUE);
-
                 toWaitOn.getInstanceLock().lock();
                 try {
+                    // Record in the metadata of the concurrency manager that the current thread waits for this cache key,
+                    // for the massive log dump. After the wait the object graph is traversed again, and the key may no
+                    // longer be needed, so the wait is never taken for part of a cycle of waiting threads.
+                    toWaitOn.putThreadAsWaitingToRetryToAcquireLockForReading(currentThread, ACQUIRE_LOCK_FOR_CLONE_METHOD_NAME);
+                    // Since we know this one of those methods that can appear in the dead locks
+                    // we threads frozen here forever inside of the wait that used to have no timeout
+                    // we will now always check for how long the current thread is stuck in this while loop going nowhere
+                    // using the exact same approach we have been adding to the concurrency manager
+                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(toWaitOn, whileStartTimeMillis, lockManager, readLockManager, ALLOW_INTERRUPTED_EXCEPTION_TO_BE_FIRED_UP_TRUE);
                     if (toWaitOn.isAcquired()) {//last minute check to insure it is still locked.
-                        toWaitOn.getInstanceLockCondition().await(MAX_WAIT, TimeUnit.MILLISECONDS);// wait for lock on object to be released
+                        try {
+                            toWaitOn.getInstanceLockCondition().await(MAX_WAIT, TimeUnit.MILLISECONDS);// wait for lock on object to be released
+                        } catch (InterruptedException ex) {
+                            // Ignore exception thread should continue.
+                        }
                     }
-                } catch (InterruptedException ex) {
-                    // Ignore exception thread should continue.
-                }
-                finally {
+                } finally {
+                    toWaitOn.removeThreadNoLongerWaitingToRetryToAcquireLockForReading(currentThread);
                     toWaitOn.getInstanceLock().unlock();
                 }
                 Object waitObject = toWaitOn.getObject();
@@ -217,9 +219,6 @@ public class WriteLockManager {
             failure = exception;
             throw exception;
         } finally {
-            if (lastCacheKeyWeNeededToWaitToAcquire != null) {
-                lastCacheKeyWeNeededToWaitToAcquire.removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
-            }
             if (!successful) {//did not acquire locks but we are exiting
                 RuntimeException releaseFailure = ReadLockReleaser.releaseAll(lockedObjects.values());
                 if (releaseFailure != null) {

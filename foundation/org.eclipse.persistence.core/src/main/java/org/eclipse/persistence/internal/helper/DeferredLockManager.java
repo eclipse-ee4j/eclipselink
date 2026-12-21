@@ -15,10 +15,14 @@
 //     12/12/2026-6.0 Doug Clarke
 //       - Record the thread on which a consumed interrupt was restored (follow-up to issue 2861), developed with
 //         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/20/2026-6.0 Doug Clarke
+//       - Record that a thread waits for the builds of other threads, developed with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import java.util.Iterator;
 import java.util.Vector;
+import java.util.function.BooleanSupplier;
 
 /**
  * INTERNAL:
@@ -38,6 +42,8 @@ public class DeferredLockManager {
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
     protected boolean isThreadComplete;
+    /** Whether the thread has finished its builds and waits for those of other threads. Guarded by this manager. */
+    private boolean waitingForBuilds;
     /** The thread that restored an interrupt consumed by a cache-key wait in this scope, or null. */
     private Thread interruptRestoredOn;
 
@@ -122,6 +128,22 @@ public class DeferredLockManager {
      */
     public boolean isThreadComplete() {
         return isThreadComplete;
+    }
+
+    /**
+     * Return if the thread has finished its builds and waits for those of the threads it deferred on
+     */
+    synchronized boolean isWaitingForBuilds() {
+        return waitingForBuilds;
+    }
+
+    /**
+     * Check if the thread must still wait for the builds of other threads, and record the result. Both are one step
+     * for {@link #isWaitingForBuilds()}, so that no other thread sees a wait that has just been found to be over.
+     */
+    synchronized boolean updateWaitingForBuilds(BooleanSupplier mustWait) {
+        waitingForBuilds = mustWait.getAsBoolean();
+        return waitingForBuilds;
     }
 
     /**
