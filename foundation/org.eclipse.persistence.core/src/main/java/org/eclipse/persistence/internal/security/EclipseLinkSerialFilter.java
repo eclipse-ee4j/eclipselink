@@ -28,6 +28,8 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.ObjectInputFilter;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -56,6 +58,12 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * superclasses. Membership here does not authorize that class as the root.
      */
     private static final Set<Class<?>> streamCommandClasses = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Application values an operator has agreed to read inside a command.
+     * Membership here does not authorize that class as the root command.
+     */
+    private static final Set<Class<?>> dataClasses = ConcurrentHashMap.newKeySet();
 
     private final Session session;
     private final boolean commandRoot;
@@ -102,6 +110,17 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
                 current = current.getSuperclass();
             }
         }
+    }
+
+    /**
+     * Trust one application value class, the classes it serializes, and its
+     * superclasses. A subclass is not trusted. The class is not executable.
+     */
+    public static void registerDataClass(Class<?> type) {
+        if (type == null) {
+            throw new IllegalArgumentException("Expected a class");
+        }
+        addDataType(type, new HashSet<>());
     }
 
     /**
@@ -182,7 +201,32 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     private boolean isTrusted(Class<?> type) {
-        return sessionClasses().contains(type);
+        return dataClasses.contains(type) || sessionClasses().contains(type);
+    }
+
+    private static void addDataType(Class<?> type, Set<Class<?>> visiting) {
+        Class<?> current = type;
+        while (current != null && current != Object.class) {
+            if (current.isPrimitive() || isPlatformType(current)) {
+                return;
+            }
+            if (!visiting.add(current)) {
+                return;
+            }
+            dataClasses.add(current);
+            if (current.isArray()) {
+                addDataType(current.getComponentType(), visiting);
+                return;
+            }
+            for (Field field : current.getDeclaredFields()) {
+                int modifiers = field.getModifiers();
+                if (Modifier.isStatic(modifiers) || Modifier.isTransient(modifiers)) {
+                    continue;
+                }
+                addDataType(field.getType(), visiting);
+            }
+            current = current.getSuperclass();
+        }
     }
 
     private Set<Class<?>> sessionClasses() {

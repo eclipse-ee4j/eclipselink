@@ -76,6 +76,15 @@ public class JavaSerializer extends AbstractSerializer {
         EclipseLinkSerialFilter.registerCommandClass(commandClass);
     }
 
+    /**
+     * Trust an application value for remote reads on this JVM.
+     * The class and the values it serializes may appear inside a command.
+     * This does not make the class an executable command.
+     */
+    public static void registerRemoteDataClass(Class<?> dataClass) {
+        EclipseLinkSerialFilter.registerDataClass(dataClass);
+    }
+
     @Override
     public Object serialize(Object object, Session session) {
         ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
