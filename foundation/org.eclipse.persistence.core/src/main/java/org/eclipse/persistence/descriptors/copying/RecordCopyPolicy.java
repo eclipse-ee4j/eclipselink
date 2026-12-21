@@ -17,6 +17,7 @@ package org.eclipse.persistence.descriptors.copying;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.indirection.IndirectContainer;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -50,6 +51,10 @@ import java.util.ArrayList;
  * through the mapping as well. A by-reference copy would share one {@code Date} across persistence
  * contexts and the shared cache, so an in-place edit would be visible everywhere, survive rollback,
  * and be invisible to change detection.
+ * A unit-of-work copy also copies {@code byte[]} and {@code char[]} values, and clones a class
+ * embeddable nested in the record. A partial fetch leaves those components out of the row, so the
+ * record is rebuilt from the shared cache. Sharing the array or the embeddable lets one persistence
+ * context see the other's uncommitted edit.
  */
 public class RecordCopyPolicy extends AbstractCopyPolicy {
 
@@ -140,8 +145,53 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             }
             return value;
         }
+        if (value != null && mapping.isAggregateObjectMapping() && session instanceof AbstractSession abstractSession) {
+            return cloneClassEmbeddable(value, mapping, abstractSession);
+        }
         if (mapping instanceof AbstractDirectMapping directMapping && session instanceof AbstractSession abstractSession) {
-            return directMapping.buildElementClone(value, null, null, null, abstractSession, false, false);
+            Object cloned = directMapping.buildElementClone(value, null, null, null, abstractSession, false, false);
+            if (cloned == value && session instanceof UnitOfWorkImpl) {
+                Object copied = copyArray(value);
+                if (copied != value) {
+                    return copied;
+                }
+            }
+            return cloned;
+        }
+        return value;
+    }
+
+    /**
+     * A class embeddable stored in a record is not itself a record, so the canonical
+     * constructor would otherwise keep the shared-cache instance.
+     */
+    private Object cloneClassEmbeddable(Object value, DatabaseMapping mapping, AbstractSession session) {
+        ClassDescriptor descriptor = mapping.getReferenceDescriptor();
+        if (descriptor == null) {
+            descriptor = session.getDescriptor(value);
+        }
+        if (descriptor == null || descriptor.getObjectBuilder() == null) {
+            return value;
+        }
+        ObjectBuilder builder = descriptor.getObjectBuilder();
+        Object clone = builder.instantiateWorkingCopyClone(value, session);
+        if (clone == null || clone == value) {
+            return value;
+        }
+        builder.populateAttributesForClone(value, null, clone, null, session);
+        return clone;
+    }
+
+    /**
+     * {@code byte[]} is not mutable unless the mapping says so. A partial read still
+     * has to hand each unit of work its own array.
+     */
+    private static Object copyArray(Object value) {
+        if (value instanceof byte[] bytes) {
+            return java.util.Arrays.copyOf(bytes, bytes.length);
+        }
+        if (value instanceof char[] chars) {
+            return java.util.Arrays.copyOf(chars, chars.length);
         }
         return value;
     }
