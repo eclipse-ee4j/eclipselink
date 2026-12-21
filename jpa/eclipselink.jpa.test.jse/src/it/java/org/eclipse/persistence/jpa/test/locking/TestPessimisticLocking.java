@@ -24,6 +24,9 @@
 //     12/18/2026 - Doug Clarke
 //       - Run on H2: skip FOR UPDATE on an aggregate, wait longer than the lock check,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/21/2026 - Doug Clarke
+//       - 3226: Lock the same row in both transactions and check that the second one waits,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.util.ArrayList;
@@ -33,6 +36,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -154,18 +159,22 @@ public class TestPessimisticLocking {
         try {
             em.getTransaction().begin();
             em2.getTransaction().begin();
+            if (platform.isH2()) {
+                // By default, H2 stops waiting for a lock after 2 seconds.
+                em2.createNativeQuery("SET LOCK_TIMEOUT 30000").executeUpdate();
+            }
             em.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(4).getResultList();
-            // This worker should block as he is trying to lock already locked
-            // rows
+            // This worker should block as it is trying to lock the same row. It has to be the same row:
+            // some databases, such as H2, lock only the returned rows and not the skipped ones.
             Future<Boolean> result = executor.submit(new Callable<>() {
                 @Override
                 public Boolean call() throws Exception {
-                    em2.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(5).getResultList();
+                    em2.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(4).getResultList();
                     return true;
                 }
             });
-            // Make sure the worker isn't done
-            Assert.assertFalse(result.isDone());
+            // Make sure the worker is blocked
+            Assert.assertThrows(TimeoutException.class, () -> result.get(1, TimeUnit.SECONDS));
             em.getTransaction().rollback();
             // Make sure that the worker obtained the locks and completed
             Assert.assertTrue(result.get());
