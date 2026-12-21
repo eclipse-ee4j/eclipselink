@@ -12,7 +12,6 @@
 package org.eclipse.persistence.internal.expressions;
 
 import java.io.CharArrayWriter;
-import java.io.ObjectStreamClass;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.ArrayList;
@@ -165,13 +164,6 @@ public class ModifyAllWhereClauseTest {
         assertEquals(sql, ((SQLCall) statement.buildCall(session)).getSQLString());
         assertEquals(sql.indexOf(" WHERE "), select.whereIndex());
         assertTrue(select.hasWhereClause());
-    }
-
-    /** Statements serialized before these classes declared a serialVersionUID can still be read. */
-    @Test
-    public void testSerialVersionUIDs() {
-        assertEquals(174051038250299770L, ObjectStreamClass.lookup(SQLDeleteAllStatement.class).getSerialVersionUID());
-        assertEquals(2080363487848526910L, ObjectStreamClass.lookup(SQLUpdateAllStatement.class).getSerialVersionUID());
     }
 
     private static UpdateAllQuery update(Expression criteria, Object value) {

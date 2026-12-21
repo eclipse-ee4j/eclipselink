@@ -26,7 +26,6 @@ import org.eclipse.persistence.queries.SQLCall;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
-import java.io.Serial;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -42,10 +41,6 @@ import java.util.Locale;
  * @since TOPLink 10.1.3
  */
 public class SQLDeleteAllStatement extends SQLDeleteStatement {
-
-    /** The value computed for this class before it declared one, so that already serialized statements can be read. */
-    @Serial
-    private static final long serialVersionUID = 174051038250299770L;
 
     protected Expression inheritanceExpression;
 

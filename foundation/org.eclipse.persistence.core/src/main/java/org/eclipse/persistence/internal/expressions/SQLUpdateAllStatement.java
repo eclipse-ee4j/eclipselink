@@ -24,7 +24,6 @@ import org.eclipse.persistence.queries.SQLCall;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
-import java.io.Serial;
 import java.io.Writer;
 import java.util.Collection;
 import java.util.Iterator;
@@ -35,10 +34,6 @@ import java.util.Map;
  * @since TOPLink/Java 1.0
  */
 public class SQLUpdateAllStatement extends SQLModifyStatement {
-    /** The value computed for this class before it declared one, so that already serialized statements can be read. */
-    @Serial
-    private static final long serialVersionUID = 2080363487848526910L;
-
     protected Map<DatabaseField, Object> m_updateClauses;
     protected Map<DatabaseField, String> databaseFieldsToTableAliases;
 
