@@ -163,7 +163,7 @@ jobs:
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
-          # (container started by the test job), H2 embedded file database ~/h2/ecltests-6.
+          # (container started by the test job), H2 embedded file database target/h2/ecltests-6.
           # Both are required.
           databases = [('PostgreSQL', 'pgsql', False), ('H2', 'h2', False)]
           for label, profile, optional in databases:

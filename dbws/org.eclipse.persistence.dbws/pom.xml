@@ -33,6 +33,7 @@
         <!-- disable warnings for exports for now -->
         <comp.xlint>-Xlint:all</comp.xlint>
         <test-skip-dbws>${skipTests}</test-skip-dbws>
+        <test-skip-dbws-sql>${test-skip-dbws}</test-skip-dbws-sql>
     </properties>
 
     <dependencies>
@@ -188,7 +189,7 @@
                 <artifactId>sql-maven-plugin</artifactId>
                 <configuration>
                     <!--all executions are ignored if -Dmaven.test.skip=true-->
-                    <skip>${test-skip-dbws}</skip>
+                    <skip>${test-skip-dbws-sql}</skip>
                 </configuration>
                 <executions>
                     <!-- create db tables after test -->
@@ -231,6 +232,20 @@
     </build>
 
     <profiles>
+        <!--The database is private to the test JVM (Derby) or its working directory (H2),
+            so the tests create the tables there (db.ddl.create=true)-->
+        <profile>
+            <id>derby-inmemory</id>
+            <properties>
+                <test-skip-dbws-sql>true</test-skip-dbws-sql>
+            </properties>
+        </profile>
+        <profile>
+            <id>h2</id>
+            <properties>
+                <test-skip-dbws-sql>true</test-skip-dbws-sql>
+            </properties>
+        </profile>
         <profile>
             <id>oracle</id>
             <build>

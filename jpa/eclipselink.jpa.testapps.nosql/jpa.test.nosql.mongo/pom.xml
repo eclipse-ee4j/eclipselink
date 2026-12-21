@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022, 2024 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -98,6 +99,8 @@
                             <argLine>-javaagent:${org.eclipse.persistence:org.eclipse.persistence.jpa:jar} @{argLine}</argLine>
                             <systemPropertyVariables>
                                 <test.properties>${project.build.directory}/test-default-properties/${test.mongodb.properties.file}</test.properties>
+                                <!--The mysql and pgsql profiles set db.url for all tests, keep MongoDB's one here-->
+                                <db.url>mongodb://localhost/ecl_test</db.url>
                             </systemPropertyVariables>
                         </configuration>
                     </execution>

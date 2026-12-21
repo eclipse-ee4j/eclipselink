@@ -688,11 +688,7 @@ public class KeyMappingsTestSuite {
         xrService = factory.buildService(model);
 
         if (ddlCreate) {
-            try {
-                AllTests.runDdl(CREATE_DDL, ddlDebug);
-            } catch (Exception e) {
-                // e.printStackTrace();
-            }
+            AllTests.createTables(CREATE_DDL, DROP_DDL, ddlDebug);
         }
     }
 

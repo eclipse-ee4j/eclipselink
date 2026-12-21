@@ -137,6 +137,7 @@ mvn clean install -Ptest1 \
         <test.oracle.properties.file>el-test.oracle.properties</test.oracle.properties.file>
         <test.mongodb.properties.file>el-test.mongodb.properties</test.mongodb.properties.file>
         <test.derby.properties.file>el-test.derby.properties</test.derby.properties.file>
+        <test.derby-inmemory.properties.file>el-test.derby-inmemory.properties</test.derby-inmemory.properties.file>
         <test.db2.properties.file>el-test.db2.properties</test.db2.properties.file>
         <test.mssql.properties.file>el-test.mssql.properties</test.mssql.properties.file>
         <test.pgsql.properties.file>el-test.pgsql.properties</test.pgsql.properties.file>
@@ -536,6 +537,51 @@ mvn clean install -Ptest1 \
                             <locale>en_US</locale>
                             <name>release.date</name>
                             <pattern>MMMM dd, YYYY</pattern>
+                        </configuration>
+                    </execution>
+                    <!--test.db.module: database name suffix unique to the module, used by profiles of DB servers
+                        shared by all modules. At most 63 characters with the ecltests_ prefix
+                        (MySQL allows 64, PostgreSQL 63), the distinctive tail is kept.-->
+                    <execution>
+                        <id>test-db-name-strip-prefix</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>regex-property</goal>
+                        </goals>
+                        <configuration>
+                            <name>test.db.module</name>
+                            <value>${project.artifactId}</value>
+                            <regex>^org\.eclipse\.persistence\.</regex>
+                            <replacement></replacement>
+                            <failIfNoMatch>false</failIfNoMatch>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>test-db-name-sanitize</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>regex-property</goal>
+                        </goals>
+                        <configuration>
+                            <name>test.db.module</name>
+                            <value>${test.db.module}</value>
+                            <regex>[^A-Za-z0-9_]</regex>
+                            <replacement>_</replacement>
+                            <failIfNoMatch>false</failIfNoMatch>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>test-db-name-truncate</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>regex-property</goal>
+                        </goals>
+                        <configuration>
+                            <name>test.db.module</name>
+                            <value>${test.db.module}</value>
+                            <regex>^.+(.{54})$</regex>
+                            <replacement>$1</replacement>
+                            <failIfNoMatch>false</failIfNoMatch>
                         </configuration>
                     </execution>
                     <execution>
@@ -1017,6 +1063,48 @@ mvn clean install -Ptest1 \
             </properties>
         </profile>
 
+        <!--Embedded in-memory Derby: no server, each test JVM gets its own database,
+            so test modules don't share a port or a schema and can run in parallel (mvn -T).
+            The default derby profile shares one network server, don't combine it with -T.-->
+        <profile>
+            <id>derby-inmemory</id>
+            <properties>
+                <test.properties.file>${user.home}/${test.derby-inmemory.properties.file}</test.properties.file>
+                <test.properties.fileName>${test.derby-inmemory.properties.file}</test.properties.fileName>
+                <test.database>derby</test.database>
+                <!--Used by sql-maven-plugin-->
+                <db.driver.groupId>org.apache.derby</db.driver.groupId>
+                <db.driver.artifactId>derby</db.driver.artifactId>
+                <db.driver.version>${derby.version}</db.driver.version>
+                <test.skip.in-memory.db>true</test.skip.in-memory.db>
+            </properties>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <!--Embedded Derby writes its log to the working directory by default, keep it out of the source tree-->
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-surefire-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <derby.stream.error.file>${project.build.directory}/derby.log</derby.stream.error.file>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-failsafe-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <derby.stream.error.file>${project.build.directory}/derby.log</derby.stream.error.file>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+            </build>
+        </profile>
+
         <profile>
             <id>db2</id>
             <properties>
@@ -1238,6 +1326,60 @@ mvn clean install -Ptest1 \
                 <db.driver.version>${mysql.version}</db.driver.version>
                 <test.skip.in-memory.db>true</test.skip.in-memory.db>
             </properties>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <!--Tests read db.url as a system property before the test properties file,
+                            so the per-module database set below wins over the file value-->
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-surefire-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <db.url>${db.url}</db.url>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-failsafe-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <db.url>${db.url}</db.url>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+                <plugins>
+                    <!--generate-sources: one database per module, so modules can run in parallel (mvn -T).
+                        db.url is read from the test properties file in initialize; build-helper is declared
+                        before the properties plugin, so these run in the next phase.
+                        //host:port/ecltests?... becomes //address=(...)/ecltests_<module>?..., created on first
+                        connect. createDatabaseIfNotExist is a host property here, because an ampersand in db.url
+                        would break the XML files it is filtered into. Other URL forms are used as written.-->
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>mysql-db-url-per-module</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>regex-property</goal>
+                                </goals>
+                                <configuration>
+                                    <name>db.url</name>
+                                    <value>${db.url}</value>
+                                    <regex>^jdbc:mysql://([^:/()]+):(\d+)/ecltests(?=\?|$)</regex>
+                                    <replacement>jdbc:mysql://address=(host=$1)(port=$2)(createDatabaseIfNotExist=true)/ecltests_${test.db.module}</replacement>
+                                    <failIfNoMatch>false</failIfNoMatch>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
         <profile>
             <id>mysql-start</id>
@@ -1266,9 +1408,18 @@ mvn clean install -Ptest1 \
                                             <port>3306:3306</port>
                                         </ports>
 
+                                        <!--Test data is thrown away, keep it in memory and skip durability work-->
+                                        <tmpfs>
+                                            <mount>/var/lib/mysql:rw,size=4g</mount>
+                                        </tmpfs>
+
                                         <cmd>
                                             <exec>
                                                 <arg>--log-bin-trust-function-creators=1</arg>
+                                                <arg>--skip-log-bin</arg>
+                                                <arg>--innodb-flush-log-at-trx-commit=0</arg>
+                                                <arg>--innodb-doublewrite=OFF</arg>
+                                                <arg>--max-connections=1000</arg>
                                             </exec>
                                         </cmd>
 
@@ -1289,6 +1440,19 @@ mvn clean install -Ptest1 \
                                 <goals>
                                     <goal>start</goal>
                                 </goals>
+                            </execution>
+                            <execution>
+                                <!--The root module is built first: only registers the removal of the container,
+                                    which happens when Maven exits. Otherwise the next build fails on its name.
+                                    Keep the container by -Ddocker.keepRunning=true-->
+                                <id>stop-mysql</id>
+                                <phase>post-integration-test</phase>
+                                <goals>
+                                    <goal>stop</goal>
+                                </goals>
+                                <configuration>
+                                    <executeStopOnVMShutdown>true</executeStopOnVMShutdown>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>
@@ -1333,10 +1497,100 @@ mvn clean install -Ptest1 \
                 <db.driver.version>${pgsql.version}</db.driver.version>
                 <test.skip.in-memory.db>true</test.skip.in-memory.db>
             </properties>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <!--Tests read db.url as a system property before the test properties file,
+                            so the per-module database set below wins over the file value-->
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-surefire-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <db.url>${db.url}</db.url>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-failsafe-plugin</artifactId>
+                            <configuration>
+                                <systemPropertyVariables>
+                                    <db.url>${db.url}</db.url>
+                                </systemPropertyVariables>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+                <plugins>
+                    <!--generate-sources: one database per module, so modules can run in parallel (mvn -T).
+                        See the mysql profile. PostgreSQL JDBC driver can't create the database on connect,
+                        so it is created from the maintenance database before the tests.-->
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>pgsql-admin-url</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>regex-property</goal>
+                                </goals>
+                                <configuration>
+                                    <name>test.db.admin.url</name>
+                                    <value>${db.url}</value>
+                                    <regex>/ecltests(?=\?|$)</regex>
+                                    <replacement>/postgres</replacement>
+                                    <failIfNoMatch>false</failIfNoMatch>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>pgsql-db-url-per-module</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>regex-property</goal>
+                                </goals>
+                                <configuration>
+                                    <name>db.url</name>
+                                    <value>${db.url}</value>
+                                    <regex>/ecltests(?=\?|$)</regex>
+                                    <replacement>/ecltests_${test.db.module}</replacement>
+                                    <failIfNoMatch>false</failIfNoMatch>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>sql-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>pgsql-create-module-db</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>execute</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${skipTests}</skip>
+                                    <url>${test.db.admin.url}</url>
+                                    <autocommit>true</autocommit>
+                                    <!--the database may be there from the previous build-->
+                                    <onError>continue</onError>
+                                    <sqlCommand>CREATE DATABASE "ecltests_${test.db.module}"</sqlCommand>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
 
         <profile>
             <id>pgsql-start</id>
+            <properties>
+                <!--Host port, has to match db.url in the test properties file-->
+                <pgsql.port>5432</pgsql.port>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -1360,21 +1614,35 @@ mvn clean install -Ptest1 \
                                         </env>
 
                                         <ports>
-                                            <port>5432:5432</port>
+                                            <port>${pgsql.port}:5432</port>
                                         </ports>
+
+                                        <!--Test data is thrown away, keep it in memory and skip durability work-->
+                                        <tmpfs>
+                                            <mount>/var/lib/postgresql/data:rw,size=4g</mount>
+                                        </tmpfs>
+
+                                        <cmd>
+                                            <exec>
+                                                <arg>postgres</arg>
+                                                <arg>-c</arg>
+                                                <arg>fsync=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>synchronous_commit=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>full_page_writes=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>max_connections=1000</arg>
+                                            </exec>
+                                        </cmd>
 
                                         <!-- Wait until PostgreSQL is really up.
                                              The image logs "ready to accept connections" once while
                                              initdb is still running and the server listens on the
-                                             unix socket only, so the port check is what proves it
-                                             can be reached over TCP. -->
+                                             unix socket only, so wait for the one that follows
+                                             listening on TCP. -->
                                         <wait>
-                                            <log><![CDATA[database system is ready to accept connections]]></log>
-                                            <tcp>
-                                                <ports>
-                                                    <port>5432</port>
-                                                </ports>
-                                            </tcp>
+                                            <log><![CDATA[(?s)listening on IPv4 address.*ready to accept connections]]></log>
                                             <time>600000</time>
                                         </wait>
                                     </run>
@@ -1385,10 +1653,24 @@ mvn clean install -Ptest1 \
                         <executions>
                             <execution>
                                 <id>start-postgres</id>
-                                <phase>pre-integration-test</phase>
+                                <!--before process-test-classes, where each module creates its database-->
+                                <phase>test-compile</phase>
                                 <goals>
                                     <goal>start</goal>
                                 </goals>
+                            </execution>
+                            <execution>
+                                <!--The root module is built first: only registers the removal of the container,
+                                    which happens when Maven exits. Otherwise the next build fails on its name.
+                                    Keep the container by -Ddocker.keepRunning=true-->
+                                <id>stop-postgres</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>stop</goal>
+                                </goals>
+                                <configuration>
+                                    <executeStopOnVMShutdown>true</executeStopOnVMShutdown>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>
