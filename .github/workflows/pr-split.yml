@@ -10,6 +10,8 @@
 # Contributors:
 #     Doug Clarke - initial version (issue 3181), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#     Doug Clarke - JDK 25 jobs (issue 3181), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
@@ -30,7 +32,9 @@
 #   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts (default branch)
 #     and sbom.eclipse.org (released versions); maven.yml still runs OWASP;
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
-#   - extra: the Core and JPA tests also run on PostgreSQL and on H2.
+#   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
+#   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
+#     JPA JSE on Derby), allowed to fail for now, so a JDK 25 problem shows up without blocking the PR.
 
 name: PR check
 run-name: PR check - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
@@ -149,6 +153,14 @@ jobs:
                           'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
           include.append({'leg': 'JPA JSE (Derby)', 'mysql': False,
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
+          # JDK 25, allowed to fail for now: the tested module is compiled and run on JDK 25, against the
+          # JDK 21 build of the rest. The "Build (JDK 25)" job compiles the whole reactor on JDK 25.
+          include.append({'leg': 'Core LRG (MySQL, JDK 25, allowed to fail)', 'mysql': True, 'jdk': 25,
+                          'allow_failure': True,
+                          'cmd': 'verify -pl :org.eclipse.persistence.core.test -Pstaging,test-lrg,mysql'})
+          include.append({'leg': 'JPA JSE (Derby, JDK 25, allowed to fail)', 'mysql': False, 'jdk': 25,
+                          'allow_failure': True,
+                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
           # (container started by the test job), H2 embedded file database ~/h2/ecltests-6.
@@ -176,7 +188,6 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    continue-on-error: ${{ matrix.allow_failure == true }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -206,7 +217,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
-          java-version: 21
+          java-version: ${{ matrix.jdk || 21 }}
       # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
       # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
       - uses: actions/cache/restore@v6
@@ -230,12 +241,18 @@ jobs:
           mkdir -p ~/.m2/repository
           tar -C ~/.m2/repository -xzf el-m2.tgz
       - name: Test
+        id: test
         # -nsu: never replace the EclipseLink snapshots built above with published ones.
+        # Jobs that are allowed to fail stay green, with a warning, so the last job's check counts only required ones.
+        continue-on-error: ${{ matrix.allow_failure == true }}
         run: mvn $MAVEN_ARGS -nsu ${{ matrix.cmd }}
+      - name: Report a failure that is allowed
+        if: steps.test.outcome == 'failure'
+        run: echo "::warning title=${{ matrix.leg }}::Tests failed in a job that is allowed to fail. See the Test step and the test counts in the Result job."
       - name: Collect test reports
         if: always()
         env:
-          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}
+          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}${{ matrix.jdk && format(' JDK {0}', matrix.jdk) || '' }}
         run: |
           mkdir -p reports
           find . -path ./reports -prune -o \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print \
@@ -246,6 +263,39 @@ jobs:
           name: reports-${{ strategy.job-index }}
           path: reports
           retention-days: 7
+
+  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job. Allowed to fail
+  # for now, and not counted by the last job. Reads the caches but never saves them.
+  build-jdk25:
+    name: Build (JDK 25, allowed to fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 25
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: pr-split-m2-
+      - name: Build and install the whole reactor on JDK 25 (no tests)
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests
 
   summary:
     name: Result
