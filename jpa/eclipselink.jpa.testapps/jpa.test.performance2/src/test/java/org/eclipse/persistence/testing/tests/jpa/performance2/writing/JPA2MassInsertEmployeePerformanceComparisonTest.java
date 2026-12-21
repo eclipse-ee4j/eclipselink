@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
  package org.eclipse.persistence.testing.tests.jpa.performance2.writing;
 
 import jakarta.persistence.EntityManager;
@@ -62,7 +65,7 @@ public class JPA2MassInsertEmployeePerformanceComparisonTest extends Performance
             empInsert.setLastName("Doe");
             empInsert.setSalary(100000);
             EmploymentPeriod employmentPeriod = new EmploymentPeriod();
-            employmentPeriod.setEndDate(1895, 1, 1);
+            employmentPeriod.setEndDate(1900, 1, 15);
             employmentPeriod.setStartDate(1901, 12, 31);
             empInsert.setPeriod(employmentPeriod);
             empInsert.setAddress(new Address());

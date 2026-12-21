@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.nls.japanese;
 
 import org.eclipse.persistence.internal.helper.Helper;
@@ -997,7 +1000,7 @@ public class NLSEmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         employmentPeriod.setEndDate(Helper.dateFromYearMonthDate(1901, 11, 31));
-        employmentPeriod.setStartDate(Helper.dateFromYearMonthDate(1895, 0, 1));
+        employmentPeriod.setStartDate(Helper.dateFromYearMonthDate(1900, 0, 15));
         return employmentPeriod;
     }
 
@@ -1005,7 +1008,7 @@ public class NLSEmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         employmentPeriod.setEndDate(Helper.dateFromYearMonthDate(1901, 11, 31));
-        employmentPeriod.setStartDate(Helper.dateFromYearMonthDate(1895, 0, 1));
+        employmentPeriod.setStartDate(Helper.dateFromYearMonthDate(1900, 0, 15));
         return employmentPeriod;
     }
 
