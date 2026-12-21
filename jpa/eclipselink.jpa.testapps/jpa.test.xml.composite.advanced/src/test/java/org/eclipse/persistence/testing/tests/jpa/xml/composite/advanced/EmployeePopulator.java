@@ -18,6 +18,9 @@
 //       - 302316: clear the object cache when testing stored procedure returns on SQLServer
 //         to avoid false positives visible only when debugging in DatabaseCall.buildOutputRow()
 //       - 260263: SQLServer 2005/2008 requires stored procedure creation select clause variable and column name matching
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //
 package org.eclipse.persistence.testing.tests.jpa.xml.composite.advanced;
 
@@ -1147,7 +1150,7 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;
@@ -1177,7 +1180,7 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;
@@ -1187,7 +1190,7 @@ public class EmployeePopulator {
         EmploymentPeriod employmentPeriod = new EmploymentPeriod();
 
         startCalendar.set(1901, 11, 31, 0, 0, 0);
-        endCalendar.set(1895, 0, 1, 0, 0, 0);
+        endCalendar.set(1900, 0, 15, 0, 0, 0);
         employmentPeriod.setEndDate(new java.sql.Date(endCalendar.getTime().getTime()));
         employmentPeriod.setStartDate(new java.sql.Date(startCalendar.getTime().getTime()));
         return employmentPeriod;

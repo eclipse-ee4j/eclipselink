@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -73,7 +73,11 @@ public abstract class AbstractExceptionMapper {
 
     protected Response buildResponse(JPARSException exception) {
         String path = null;
-        exception.setHttpStatusCode(getHttpStatusCode(exception.getCause()));
+        // The disabled session-bean call sets 403 and has no cause. A cause mapping would replace that 403.
+        if (exception.getErrorCode() != JPARSErrorCodes.SESSION_BEAN_CALL_DISABLED
+                || exception.getHttpStatusCode() == null) {
+            exception.setHttpStatusCode(getHttpStatusCode(exception.getCause()));
+        }
 
         if (uriInfo != null) {
             URI requestURI = uriInfo.getRequestUri();

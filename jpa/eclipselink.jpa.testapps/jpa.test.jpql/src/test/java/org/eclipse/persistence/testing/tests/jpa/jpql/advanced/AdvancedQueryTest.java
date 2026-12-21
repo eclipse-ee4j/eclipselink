@@ -2716,6 +2716,10 @@ public class AdvancedQueryTest extends JUnitTestCase {
 
     // Based on reproduction scenario from issue #2301 (https://github.com/eclipse-ee4j/eclipselink/issues/2301)
     public void testFloatSortWithPessimisticLock() {
+        if (getPlatform().isDerby()) {
+            warning("Derby does not allow FOR UPDATE together with ORDER BY.");
+            return;
+        }
         EntityManager em = createEntityManager();
         beginTransaction(em);
         List<EntityFloat> entities;
@@ -2738,6 +2742,10 @@ public class AdvancedQueryTest extends JUnitTestCase {
 
     // Based on reproduction scenario from issue #2339
     public void testFloatQualifiedIdProjectionWithPessimisticLock() {
+        if (getPlatform().isDerby()) {
+            warning("Derby does not allow FOR UPDATE together with ORDER BY.");
+            return;
+        }
         EntityManager em = createEntityManager();
         beginTransaction(em);
         List<Integer> results;
@@ -2757,6 +2765,10 @@ public class AdvancedQueryTest extends JUnitTestCase {
 
     // Based on reproduction scenario from issue #2339
     public void testFloatSimpleIdProjectionWithPessimisticLock() {
+        if (getPlatform().isDerby()) {
+            warning("Derby does not allow FOR UPDATE together with ORDER BY.");
+            return;
+        }
         EntityManager em = createEntityManager();
         beginTransaction(em);
         List<Integer> results;

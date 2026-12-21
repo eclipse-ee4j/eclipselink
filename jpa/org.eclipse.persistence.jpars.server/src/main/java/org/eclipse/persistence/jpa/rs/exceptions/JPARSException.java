@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -356,6 +356,20 @@ public class JPARSException extends EclipseLinkException {
         String msg = ExceptionMessageGenerator.buildMessage(JPARSException.class, JPARSErrorCodes.JNDI_NAME_IS_INVALID, args);
         JPARSException exception = new JPARSException(msg);
         exception.setErrorCode(JPARSErrorCodes.JNDI_NAME_IS_INVALID);
+        exception.setHttpStatusCode(Status.FORBIDDEN);
+
+        return exception;
+    }
+
+    /**
+     * Session bean calls are off unless the deployer enables them.
+     *
+     * @return the JPARS exception
+     */
+    public static JPARSException sessionBeanCallDisabled() {
+        String msg = ExceptionMessageGenerator.buildMessage(JPARSException.class, JPARSErrorCodes.SESSION_BEAN_CALL_DISABLED, new Object[] {});
+        JPARSException exception = new JPARSException(msg);
+        exception.setErrorCode(JPARSErrorCodes.SESSION_BEAN_CALL_DISABLED);
         exception.setHttpStatusCode(Status.FORBIDDEN);
 
         return exception;

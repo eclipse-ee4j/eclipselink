@@ -3877,6 +3877,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             this.parent.getEventManager().postMergeUnitOfWorkChangeSet(uowChangeSet);
             endOperationProfile(SessionProfiler.Merge);
         }
+        // A flush writes the SQL and leaves these queries here so this merge can still
+        // invalidate the cache. After that, a resumed unit of work must not apply them again.
+        this.modifyAllQueries = null;
+        this.deferredModifyAllQueries = null;
     }
 
     /**

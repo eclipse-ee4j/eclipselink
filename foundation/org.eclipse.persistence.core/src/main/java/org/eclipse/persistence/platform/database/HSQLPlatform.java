@@ -280,6 +280,16 @@ public class HSQLPlatform extends DatabasePlatform {
         return new ValueReadQuery(new StringBuilder(20 + seqName.length()).append("CALL NEXT VALUE FOR ").append(seqName).toString());
     }
 
+    /**
+     * INTERNAL:
+     * HSQL runs an EXISTS sub-select for each row, and scans the whole first table each time
+     * unless the key of that table is compared as well.
+     */
+    @Override
+    public boolean shouldCompareKeysOfAllTablesForDeleteAll() {
+        return true;
+    }
+
     @Override
     public boolean supportsGlobalTempTables() {
         return true;

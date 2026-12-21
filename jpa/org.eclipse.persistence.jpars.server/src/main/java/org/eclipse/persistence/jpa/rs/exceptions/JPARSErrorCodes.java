@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -37,6 +37,7 @@ public final class JPARSErrorCodes {
     public static final int FIELDS_FILTERING_BOTH_PARAMETERS_PRESENT = 61017;
     public static final int INVALID_PARAMETER = 61018;
     public static final int JNDI_NAME_IS_INVALID = 61019;
+    public static final int SESSION_BEAN_CALL_DISABLED = 61020;
 
     //
     public static final int AN_EXCEPTION_OCCURRED = 61999;
