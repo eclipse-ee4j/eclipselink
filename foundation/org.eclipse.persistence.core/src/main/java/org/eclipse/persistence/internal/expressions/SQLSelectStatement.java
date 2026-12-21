@@ -403,6 +403,19 @@ public class SQLSelectStatement extends SQLStatement {
                             } else {
                                 writer.write(" JOIN ");
                             }
+                            Expression sourceToTargetJoin = holder.outerJoinedMappingCriteria;
+                            if (additionalOnExpression != null) {
+                                if (sourceToTargetJoin == null) {
+                                    sourceToTargetJoin = additionalOnExpression;
+                                } else {
+                                    sourceToTargetJoin = sourceToTargetJoin.and(additionalOnExpression);
+                                }
+                            }
+                            boolean flatten = isOuterJoin && hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()
+                                    && platform.shouldFlattenOuterJoinsToMultipleTables() && holder.canFlattenAdditionalJoins(sourceToTargetJoin);
+                            if (flatten) {
+                                hasAdditionalJoinExpressions = false;
+                            }
                             if (hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()) {
                                 writer.write("(");
                             }
@@ -419,15 +432,18 @@ public class SQLSelectStatement extends SQLStatement {
                                 holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
                                 writer.write(")");
                             }
-                            Expression sourceToTargetJoin = holder.outerJoinedMappingCriteria;
-                            if (additionalOnExpression != null) {
-                                if (sourceToTargetJoin == null) {
-                                    sourceToTargetJoin = additionalOnExpression;
-                                } else {
-                                    sourceToTargetJoin = sourceToTargetJoin.and(additionalOnExpression);
-                                }
+                            if (flatten) {
+                                // The nested form "LEFT OUTER JOIN (B t0 JOIN D t1 ON ...) ON ..." makes some databases
+                                // (Derby) rebuild the inner join for every outer row. Print flat outer joins instead,
+                                // and keep the rule that the target exists only if all of its own tables have a row.
+                                writer.write(" ON (");
+                                sourceToTargetJoin.printSQL(printer);
+                                holder.printAdditionalTablesExist(printer);
+                                writer.write(")");
+                                holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables, true);
+                            } else {
+                                printOnClause(sourceToTargetJoin, printer, platform);
                             }
-                            printOnClause(sourceToTargetJoin, printer, platform);
                             if (hasAdditionalJoinExpressions && !platform.supportsNestingOuterJoins()) {
                                 holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
                             }

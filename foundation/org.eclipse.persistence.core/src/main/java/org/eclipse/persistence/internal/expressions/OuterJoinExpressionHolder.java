@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.history.DecoratedDatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -231,14 +232,85 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
         return nCompare;
     }
 
+    /**
+     * Return true if the additional tables of an outer joined target can be printed as flat outer joins:
+     * the target's own tables are joined with the default primary key join, so each of them refers only
+     * to the target's main table, and the join to the target refers to none of the additional tables,
+     * such as a foreign key in a secondary table of the target.
+     * A secondary table may also be joined to another one, see addForeignKeyFieldNameForMultipleTable.
+     */
+    boolean canFlattenAdditionalJoins(Expression sourceToTargetJoin) {
+        if (sourceToTargetJoin == null || this.additionalTargetTables == null || this.descriptor == null
+                || this.descriptor.getQueryManager().hasCustomMultipleTableJoinExpression()
+                || (this.targetAlias != null && this.targetAlias.isDecorated())) {
+            return false;
+        }
+        if (refersToAdditionalTableExcept(null, sourceToTargetJoin)) {
+            return false;
+        }
+        for (int i = 0; i < this.additionalTargetAliases.size(); i++) {
+            if (this.additionalTargetIsDescriptorTable.get(i)
+                    && refersToAdditionalTableExcept(this.additionalTargetAliases.get(i), this.additionalJoinOnExpression.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Return true if the expression has a field of an additional table with another alias than the passed one, or a sub-select.
+     */
+    private boolean refersToAdditionalTableExcept(DatabaseTable alias, Expression expression) {
+        boolean[] refers = {false};
+        ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    refers[0] = true;
+                } else if (each.isFieldExpression() || (each.isQueryKeyExpression() && ((QueryKeyExpression) each).isAttribute())) {
+                    DatabaseField field = ((DataExpression) each).getAliasedField();
+                    if (field != null && !field.getTable().equals(alias) && additionalTargetAliases.contains(field.getTable())) {
+                        refers[0] = true;
+                    }
+                }
+            }
+        };
+        iterator.iterateOn(expression);
+        return refers[0];
+    }
+
+    /**
+     * Print " AND EXISTS (SELECT 1 FROM table alias WHERE on)" for each of the target's own additional tables.
+     * The subquery reuses the alias: the outer alias of that table is not in scope in this ON clause yet.
+     */
+    void printAdditionalTablesExist(ExpressionSQLPrinter printer) throws IOException {
+        Writer writer = printer.getWriter();
+        int size = this.additionalTargetAliases.size();
+        for (int i = 0; i < size; i++) {
+            if (this.additionalTargetIsDescriptorTable.get(i)) {
+                writer.write(" AND EXISTS (SELECT 1 FROM ");
+                this.additionalTargetTables.get(i).printSQL(printer);
+                writer.write(" ");
+                this.additionalTargetAliases.get(i).printSQL(printer);
+                writer.write(" WHERE ");
+                this.additionalJoinOnExpression.get(i).printSQL(printer);
+                writer.write(")");
+            }
+        }
+    }
+
     void printAdditionalJoins(ExpressionSQLPrinter printer, List<DatabaseTable> outerJoinedAliases, Collection<DatabaseTable> aliasesOfTablesToBeLocked, boolean shouldPrintUpdateClauseForAllTables)  throws IOException {
+        printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables, false);
+    }
+
+    void printAdditionalJoins(ExpressionSQLPrinter printer, List<DatabaseTable> outerJoinedAliases, Collection<DatabaseTable> aliasesOfTablesToBeLocked, boolean shouldPrintUpdateClauseForAllTables, boolean outerJoinAll)  throws IOException {
         Writer writer = printer.getWriter();
         AbstractSession session = printer.getSession();
 
         int size = this.additionalTargetAliases.size();
         for(int i=0; i < size; i++) {
             DatabaseTable table = this.additionalTargetTables.get(i);
-            if(this.additionalTargetIsDescriptorTable.get(i)) {
+            if(this.additionalTargetIsDescriptorTable.get(i) && !outerJoinAll) {
                 // it's descriptor's own table
                 if (!session.getPlatform().supportsANSIInnerJoinSyntax()) {
                     // if the DB does not support 'JOIN', do a:

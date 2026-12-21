@@ -154,7 +154,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
     @Override
     public Integer deleteAll() throws DatabaseException {
         if(((DeleteAllQuery)this.query).isPreparedUsingTempStorage()) {
-            return deleteAllUsingTempTables();
+            return executeInTransaction(this::deleteAllUsingTempTables);
         } else {
             if (hasMultipleCalls()) {
                 Integer returnedRowCount = null;
@@ -170,6 +170,30 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
                 return (Integer)executeCall();
             }
         }
+    }
+
+    /**
+     * Run the statements in a transaction if the session is not in one already.
+     * Some databases empty temporary tables on commit, which happens after each statement without a transaction.
+     */
+    private Integer executeInTransaction(java.util.function.Supplier<Integer> statements) {
+        AbstractSession session = this.query.getSession();
+        if (session.isInTransaction()) {
+            return statements.get();
+        }
+        session.beginTransaction();
+        Integer result;
+        try {
+            // The query may have cached the execution session from before the transaction, for instance
+            // the parent of a client session. Its connection doesn't take part in the transaction.
+            this.query.setSession(session);
+            result = statements.get();
+        } catch (RuntimeException exception) {
+            session.rollbackTransaction();
+            throw exception;
+        }
+        session.commitTransaction();
+        return result;
     }
 
     /**
@@ -945,7 +969,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
     @Override
     public Integer updateAll() throws DatabaseException {
         if(((UpdateAllQuery)this.query).isPreparedUsingTempStorage() && getExecutionSession().getPlatform().supportsTempTables()) {
-            return updateAllUsingTempTables();
+            return executeInTransaction(this::updateAllUsingTempTables);
         } else {
             Integer rowCount = executeNoSelectCall();
             if(((UpdateAllQuery)this.query).isPreparedUsingTempStorage()) {
