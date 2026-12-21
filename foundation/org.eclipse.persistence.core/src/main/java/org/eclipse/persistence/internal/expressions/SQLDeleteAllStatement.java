@@ -30,6 +30,7 @@ import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * <p><b>Purpose</b>: Print DELETE statement with non trivial WHERE clause
@@ -277,7 +278,8 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
         if (isSeveralTables) {
             writer.write("(");
         }
-        DatabaseTable alias = new DatabaseTable(table.getName().equalsIgnoreCase("t0") ? "t1" : "t0");
+        // The alias must not hide the table being deleted from either. Its name may include delimiters, such as "\"T0\"".
+        DatabaseTable alias = new DatabaseTable(table.getName().toLowerCase(Locale.ROOT).contains("t0") ? "t1" : "t0");
         for (int i = 0; i < keyFieldsForNotExist.size(); i++) {
             List<DatabaseField> fields = new ArrayList<>(originalFields.size());
             for (DatabaseField field : keyFieldsForNotExist.get(i)) {

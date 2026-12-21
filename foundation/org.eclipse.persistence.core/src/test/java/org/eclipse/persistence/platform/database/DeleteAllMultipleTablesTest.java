@@ -141,8 +141,13 @@ public class DeleteAllMultipleTablesTest {
 
     @Test
     public void innerAliasCannotShadowTheDeleteTarget() {
-        assertEquals("DELETE FROM T0 WHERE NOT EXISTS(SELECT t1.ID FROM B t1 WHERE t1.ID = T0.ID)",
-                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), "T0", "B"), true).get(1));
+        for (String table : List.of("t0", "T0", "\"t0\"", "\"T0\"")) {
+            assertEquals("DELETE FROM " + table + " WHERE NOT EXISTS(SELECT t1.ID FROM B t1 WHERE t1.ID = " + table + ".ID)",
+                    deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), table, "B"), true).get(1));
+        }
+        // The alias differs from "t1" too.
+        assertEquals("DELETE FROM \"T1\" WHERE NOT EXISTS(SELECT t0.ID FROM B t0 WHERE t0.ID = \"T1\".ID)",
+                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), "\"T1\"", "B"), true).get(1));
     }
 
     @Test

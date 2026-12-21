@@ -56,10 +56,14 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         SAME_TABLE_NAME_BOTH_QUOTED("\"DAMT_A\"", "\"DAMT_A\""),
         /** The names are equal only after conversion to upper case. */
         SAME_TABLE_NAME_IN_UPPER_CASE("damt_stra\u00dfe", "DAMT_STRASSE"),
+        /** The first table has the name of a table alias, and the second has a column named as the key of the first. */
+        TABLE_NAMED_AS_ALIAS("\"T0\"", "DAMT_B"),
+        /** Same as above, but no object matches the criteria, so all the rows are kept. */
+        TABLE_NAMED_AS_ALIAS_WITHOUT_MATCH("\"T0\"", "DAMT_B"),
         /** Joined inheritance, where the middle class references another class mapped to the table of the leaf class. */
         INHERITANCE;
 
-        /** Names of the tables in the default and in the other schema, if the database sees them as equal. */
+        /** Names of the first table in the default schema, and of the second in the other schema. */
         private final String defaultSchemaTable;
         private final String otherSchemaTable;
 
@@ -72,8 +76,12 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
             this.otherSchemaTable = otherSchemaTable;
         }
 
-        private boolean isSameTableName() {
+        private boolean isInTwoSchemas() {
             return defaultSchemaTable != null;
+        }
+
+        private boolean isTableNamedAsAlias() {
+            return this == TABLE_NAMED_AS_ALIAS || this == TABLE_NAMED_AS_ALIAS_WITHOUT_MATCH;
         }
     }
 
@@ -130,7 +138,8 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         if (testCase == Case.INHERITANCE) {
             session.executeQuery(new DeleteAllQuery(Leaf.class, new ExpressionBuilder().get("label").equal("remove")));
         } else {
-            session.executeQuery(new DeleteAllQuery(Item.class, new ExpressionBuilder().get("name").equal("remove")));
+            String name = testCase == Case.TABLE_NAMED_AS_ALIAS_WITHOUT_MATCH ? "absent" : "remove";
+            session.executeQuery(new DeleteAllQuery(Item.class, new ExpressionBuilder().get("name").equal(name)));
         }
     }
 
@@ -141,8 +150,9 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
                 assertKeys(List.of(2), table, "ID");
             }
         } else {
-            assertKeys(List.of(2, 4, 6), secondaryTable(), secondaryKey());
-            assertKeys(List.of(2, 4, 6), primaryTable(), "ID");
+            List<Integer> expected = testCase == Case.TABLE_NAMED_AS_ALIAS_WITHOUT_MATCH ? List.of(1, 2, 3, 4, 5, 6) : List.of(2, 4, 6);
+            assertKeys(expected, secondaryTable(), secondaryKey());
+            assertKeys(expected, primaryTable(), "ID");
         }
     }
 
@@ -162,19 +172,19 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
     }
 
     private String primaryTable() {
-        return testCase.isSameTableName() ? testCase.defaultSchemaTable : SCHEMA + ".DAMT_A";
+        return testCase.isInTwoSchemas() ? testCase.defaultSchemaTable : SCHEMA + ".DAMT_A";
     }
 
     private String secondaryTable() {
-        return SCHEMA + "." + (testCase.isSameTableName() ? testCase.otherSchemaTable : "DAMT_B");
+        return SCHEMA + "." + (testCase.isInTwoSchemas() ? testCase.otherSchemaTable : "DAMT_B");
     }
 
     private String secondaryKey() {
-        return testCase.isSameTableName() ? "ID" : "A_ID";
+        return testCase.isInTwoSchemas() && !testCase.isTableNamedAsAlias() ? "ID" : "A_ID";
     }
 
     private RelationalDescriptor buildItemDescriptor() {
-        boolean qualifiedNames = testCase == Case.SCHEMA_IN_TABLE_NAMES || testCase.isSameTableName();
+        boolean qualifiedNames = testCase == Case.SCHEMA_IN_TABLE_NAMES || testCase.isInTwoSchemas();
         String a = qualifiedNames ? primaryTable() : "DAMT_A";
         String b = qualifiedNames ? secondaryTable() : "DAMT_B";
         RelationalDescriptor descriptor = new RelationalDescriptor();
@@ -183,7 +193,7 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         descriptor.addPrimaryKeyFieldName(a + ".ID");
         descriptor.addDirectMapping("id", a + ".ID");
         descriptor.addDirectMapping("name", a + ".NAME");
-        if (!testCase.isSameTableName()) {
+        if (secondaryKey().equals("A_ID")) {
             descriptor.addForeignKeyFieldNameForMultipleTable(b + ".A_ID", a + ".ID");
         }
         if (!qualifiedNames && testCase != Case.SCHEMA_ON_PLATFORM) {
@@ -198,6 +208,10 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         if (testCase == Case.SCHEMA_ON_DESCRIPTOR || testCase == Case.SCHEMA_ON_PLATFORM || testCase == Case.SCHEMA_IN_TABLE_NAMES) {
             // An empty table that a statement missing the schema would read instead.
             createTable("DAMT_B", "A_ID INTEGER NOT NULL, PRIMARY KEY (A_ID)");
+        }
+        if (testCase.isTableNamedAsAlias()) {
+            // Without this column, a wrong reference to the key of the first table fails instead of deleting rows.
+            session.executeNonSelectingSQL("ALTER TABLE " + secondaryTable() + " ADD COLUMN ID INTEGER DEFAULT 0");
         }
         for (int i = 1; i <= 6; i++) {
             session.executeNonSelectingSQL("INSERT INTO " + primaryTable() + " (ID, NAME) VALUES (" + i + ", '" + (i % 2 == 1 ? "remove" : "keep") + "')");
