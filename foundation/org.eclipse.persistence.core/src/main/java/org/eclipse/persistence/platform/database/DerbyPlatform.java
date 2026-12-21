@@ -1108,6 +1108,10 @@ public class DerbyPlatform extends DB2Platform {
             }
         }
 
+        // Derby only accepts the locking clause after the pagination. As without row limits, it is printed even if
+        // Derby rejects it (ERROR 42Y90, e.g. with ORDER BY or a join): an error is better than a silently lost lock.
+        statement.appendForUpdateClause(printer);
+
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
     }

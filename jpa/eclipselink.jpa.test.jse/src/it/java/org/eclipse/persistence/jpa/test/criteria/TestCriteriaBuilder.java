@@ -22,6 +22,7 @@ import java.util.List;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.PessimisticLockException;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CompoundSelection;
@@ -49,6 +50,7 @@ import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 
 @RunWith(EmfRunner.class)
 public class TestCriteriaBuilder {
@@ -228,6 +230,12 @@ public class TestCriteriaBuilder {
             query.setFirstResult(1);
             query.setMaxResults(10);
             query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
+            if (getPlatform(emf).isDerby()) {
+                // Derby does not allow FOR UPDATE together with ORDER BY (ERROR 42Y90), with or without row limits.
+                // The query must fail instead of returning rows which are not locked.
+                assertThrows(PessimisticLockException.class, query::getResultList);
+                return;
+            }
             final List<L1> results = query.getResultList();
             assertNotNull(results);
             assertEquals(1, results.size());
