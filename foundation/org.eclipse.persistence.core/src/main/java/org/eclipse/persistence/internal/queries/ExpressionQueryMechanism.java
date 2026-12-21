@@ -452,10 +452,6 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
             if (!otherTable.equals(table)) {
-                // A nested table with the same SQL name may shadow the outer DELETE target.
-                if (otherTable.getName().equalsIgnoreCase(table.getName())) {
-                    return List.of();
-                }
                 // An explicitly mapped key may predate application of the descriptor's qualifier.
                 // Render the actual descriptor table without changing the mapping's fields.
                 List<DatabaseField> fields = new ArrayList<>();

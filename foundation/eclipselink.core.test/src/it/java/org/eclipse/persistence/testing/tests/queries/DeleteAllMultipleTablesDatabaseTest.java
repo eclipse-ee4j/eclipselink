@@ -47,9 +47,34 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         /** The schema is part of the table names in the mapping. */
         SCHEMA_IN_TABLE_NAMES,
         /** Both tables have the same name, in different schemas. */
-        SAME_TABLE_NAME,
+        SAME_TABLE_NAME("damt_a", "DAMT_A"),
+        /** Same as above, but the name of the second table is quoted. */
+        SAME_TABLE_NAME_SECOND_QUOTED("damt_a", "\"DAMT_A\""),
+        /** Same as above, but the name of the first table is quoted. */
+        SAME_TABLE_NAME_FIRST_QUOTED("\"DAMT_A\"", "damt_a"),
+        /** Same as above, but both names are quoted, so EclipseLink sees the tables as equal too. */
+        SAME_TABLE_NAME_BOTH_QUOTED("\"DAMT_A\"", "\"DAMT_A\""),
+        /** The names are equal only after conversion to upper case. */
+        SAME_TABLE_NAME_IN_UPPER_CASE("damt_stra\u00dfe", "DAMT_STRASSE"),
         /** Joined inheritance, where the middle class references another class mapped to the table of the leaf class. */
-        INHERITANCE
+        INHERITANCE;
+
+        /** Names of the tables in the default and in the other schema, if the database sees them as equal. */
+        private final String defaultSchemaTable;
+        private final String otherSchemaTable;
+
+        Case() {
+            this(null, null);
+        }
+
+        Case(String defaultSchemaTable, String otherSchemaTable) {
+            this.defaultSchemaTable = defaultSchemaTable;
+            this.otherSchemaTable = otherSchemaTable;
+        }
+
+        private boolean isSameTableName() {
+            return defaultSchemaTable != null;
+        }
     }
 
     private static final String SCHEMA = "DAMT_S";
@@ -137,19 +162,19 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
     }
 
     private String primaryTable() {
-        return testCase == Case.SAME_TABLE_NAME ? "damt_a" : SCHEMA + ".DAMT_A";
+        return testCase.isSameTableName() ? testCase.defaultSchemaTable : SCHEMA + ".DAMT_A";
     }
 
     private String secondaryTable() {
-        return testCase == Case.SAME_TABLE_NAME ? SCHEMA + ".DAMT_A" : SCHEMA + ".DAMT_B";
+        return SCHEMA + "." + (testCase.isSameTableName() ? testCase.otherSchemaTable : "DAMT_B");
     }
 
     private String secondaryKey() {
-        return testCase == Case.SAME_TABLE_NAME ? "ID" : "A_ID";
+        return testCase.isSameTableName() ? "ID" : "A_ID";
     }
 
     private RelationalDescriptor buildItemDescriptor() {
-        boolean qualifiedNames = testCase == Case.SCHEMA_IN_TABLE_NAMES || testCase == Case.SAME_TABLE_NAME;
+        boolean qualifiedNames = testCase == Case.SCHEMA_IN_TABLE_NAMES || testCase.isSameTableName();
         String a = qualifiedNames ? primaryTable() : "DAMT_A";
         String b = qualifiedNames ? secondaryTable() : "DAMT_B";
         RelationalDescriptor descriptor = new RelationalDescriptor();
@@ -158,7 +183,7 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
         descriptor.addPrimaryKeyFieldName(a + ".ID");
         descriptor.addDirectMapping("id", a + ".ID");
         descriptor.addDirectMapping("name", a + ".NAME");
-        if (testCase != Case.SAME_TABLE_NAME) {
+        if (!testCase.isSameTableName()) {
             descriptor.addForeignKeyFieldNameForMultipleTable(b + ".A_ID", a + ".ID");
         }
         if (!qualifiedNames && testCase != Case.SCHEMA_ON_PLATFORM) {
@@ -258,11 +283,9 @@ public class DeleteAllMultipleTablesDatabaseTest extends TestCase {
     }
 
     private void dropSchema() {
-        for (String table : List.of("DAMT_A", "DAMT_B")) {
-            dropTable(SCHEMA + "." + table);
-        }
+        dropTable(primaryTable());
+        dropTable(secondaryTable());
         dropTable("DAMT_B");
-        dropTable("damt_a");
         executeIgnoringErrors(session.getPlatform().isHSQL() ? "DROP SCHEMA " + SCHEMA + " CASCADE" : "DROP SCHEMA " + SCHEMA + " RESTRICT");
     }
 

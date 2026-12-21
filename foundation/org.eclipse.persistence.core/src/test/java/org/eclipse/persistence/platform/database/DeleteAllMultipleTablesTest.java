@@ -39,7 +39,7 @@ public class DeleteAllMultipleTablesTest {
         assertEquals(List.of(
                 "DELETE FROM B WHERE EXISTS(SELECT t0.ID FROM A t0, B t1 WHERE ((t0.NAME = ?) AND (t1.ID = t0.ID))"
                         + " AND t1.ID = B.ID AND t0.ID = B.ID)",
-                "DELETE FROM A WHERE NOT EXISTS(SELECT B.ID FROM B WHERE B.ID = A.ID)"),
+                "DELETE FROM A WHERE NOT EXISTS(SELECT t0.ID FROM B t0 WHERE t0.ID = A.ID)"),
                 deleteAll(new DerbyPlatform(), descriptor(List.of("ID"), "A", "B"), true));
     }
 
@@ -62,10 +62,10 @@ public class DeleteAllMultipleTablesTest {
         assertEquals(List.of(
                 "DELETE FROM C WHERE EXISTS(SELECT t0.ID FROM A t0, C t2, B t1 WHERE ((t0.NAME = ?)"
                         + " AND ((t2.ID = t0.ID) AND (t1.ID = t0.ID))) AND t2.ID = C.ID AND t0.ID = C.ID AND t1.ID = C.ID)",
-                "DELETE FROM B WHERE (NOT EXISTS(SELECT A.ID FROM A WHERE A.ID = B.ID)"
-                        + " OR NOT EXISTS(SELECT C.ID FROM C WHERE C.ID = B.ID))",
-                "DELETE FROM A WHERE (NOT EXISTS(SELECT B.ID FROM B WHERE B.ID = A.ID)"
-                        + " OR NOT EXISTS(SELECT C.ID FROM C WHERE C.ID = A.ID))"),
+                "DELETE FROM B WHERE (NOT EXISTS(SELECT t0.ID FROM A t0 WHERE t0.ID = B.ID)"
+                        + " OR NOT EXISTS(SELECT t0.ID FROM C t0 WHERE t0.ID = B.ID))",
+                "DELETE FROM A WHERE (NOT EXISTS(SELECT t0.ID FROM B t0 WHERE t0.ID = A.ID)"
+                        + " OR NOT EXISTS(SELECT t0.ID FROM C t0 WHERE t0.ID = A.ID))"),
                 deleteAll(new DerbyPlatform(), descriptor(List.of("ID"), "A", "B", "C"), true));
     }
 
@@ -74,7 +74,7 @@ public class DeleteAllMultipleTablesTest {
         RelationalDescriptor descriptor = descriptor(List.of("ID", "REGION"), "A", "B");
         descriptor.addForeignKeyFieldNameForMultipleTable("B.A_ID", "A.ID");
         descriptor.addForeignKeyFieldNameForMultipleTable("B.A_REGION", "A.REGION");
-        assertEquals("DELETE FROM A WHERE NOT EXISTS(SELECT B.A_ID FROM B WHERE B.A_ID = A.ID AND B.A_REGION = A.REGION)",
+        assertEquals("DELETE FROM A WHERE NOT EXISTS(SELECT t0.A_ID FROM B t0 WHERE t0.A_ID = A.ID AND t0.A_REGION = A.REGION)",
                 deleteAll(new DerbyPlatform(), descriptor, true).get(1));
     }
 
@@ -106,7 +106,7 @@ public class DeleteAllMultipleTablesTest {
         RelationalDescriptor descriptor = descriptor(List.of("ID"), "A", "B");
         descriptor.addForeignKeyFieldNameForMultipleTable("B.A_ID", "A.ID");
         descriptor.setTableQualifier("S");
-        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT S.B.A_ID FROM S.B WHERE S.B.A_ID = S.A.ID)",
+        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT t0.A_ID FROM S.B t0 WHERE t0.A_ID = S.A.ID)",
                 deleteAll(new DerbyPlatform(), descriptor, true).get(1));
     }
 
@@ -116,14 +116,33 @@ public class DeleteAllMultipleTablesTest {
         platform.setTableQualifier("S");
         RelationalDescriptor descriptor = descriptor(List.of("ID"), "A", "B");
         descriptor.addForeignKeyFieldNameForMultipleTable("B.A_ID", "A.ID");
-        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT S.B.A_ID FROM S.B WHERE S.B.A_ID = S.A.ID)",
+        assertEquals("DELETE FROM S.A WHERE NOT EXISTS(SELECT t0.A_ID FROM S.B t0 WHERE t0.A_ID = S.A.ID)",
                 deleteAll(platform, descriptor, true).get(1));
     }
 
+    /** The database may see the names of both tables as equal, even if they differ in quoting or case. */
     @Test
     public void innerTableCannotShadowTheDeleteTarget() {
-        assertEquals(deleteAll(new DatabasePlatform(), descriptor(List.of("ID"), "a", "S.A"), true),
-                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), "a", "S.A"), true));
+        for (String[] tables : new String[][] {{"a", "S.A"}, {"a", "S.\"A\""}, {"\"A\"", "S.A"}, {"\"A\"", "S.a"},
+                {"stra\u00dfe", "S.STRASSE"}}) {
+            assertEquals("DELETE FROM " + tables[0] + " WHERE NOT EXISTS(SELECT t0.ID FROM " + tables[1]
+                            + " t0 WHERE t0.ID = " + tables[0] + ".ID)",
+                    deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), tables), true).get(1));
+        }
+    }
+
+    /** An unqualified table equals the table of the same name in any schema, so the SQL is the same as on other platforms. */
+    @Test
+    public void equalTablesAreUnchanged() {
+        String[] tables = {"\"A\"", "S.\"A\""};
+        assertEquals(deleteAll(new DatabasePlatform(), descriptor(List.of("ID"), tables), true),
+                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), tables), true));
+    }
+
+    @Test
+    public void innerAliasCannotShadowTheDeleteTarget() {
+        assertEquals("DELETE FROM T0 WHERE NOT EXISTS(SELECT t1.ID FROM B t1 WHERE t1.ID = T0.ID)",
+                deleteAll(new HSQLPlatform(), descriptor(List.of("ID"), "T0", "B"), true).get(1));
     }
 
     @Test

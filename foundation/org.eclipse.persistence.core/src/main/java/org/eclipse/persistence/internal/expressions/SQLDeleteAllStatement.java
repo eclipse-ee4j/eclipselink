@@ -20,6 +20,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.SQLCall;
 
@@ -205,7 +206,7 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                 writer.write(whereWasPrinted ? " AND " : " WHERE ");
                 writeNotExistsForEachTable(writer, session.getPlatform());
                 // The result is (target table is EMPLOYEE):
-                // "WHERE NOT EXISTS(SELECT SALARY.EMP_ID FROM SALARY WHERE SALARY.EMP_ID = EMPLOYEE.EMP_ID)"
+                // "WHERE NOT EXISTS(SELECT t0.EMP_ID FROM SALARY t0 WHERE t0.EMP_ID = EMPLOYEE.EMP_ID)"
             } else if(selectCallForNotExist != null) {
                 if(whereWasPrinted) {
                     writer.write(" AND");
@@ -268,21 +269,31 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
     /**
      * Print the condition that at least one of the other tables has no row with the key of the row being deleted.
      * It is equivalent to NOT EXISTS of the join of all the tables by key.
+     * The other tables are aliased, because a table of the same name in another schema
+     * would otherwise hide the table being deleted from.
      */
     private void writeNotExistsForEachTable(Writer writer, DatasourcePlatform platform) throws IOException {
         boolean isSeveralTables = keyFieldsForNotExist.size() > 1;
         if (isSeveralTables) {
             writer.write("(");
         }
+        DatabaseTable alias = new DatabaseTable(table.getName().equalsIgnoreCase("t0") ? "t1" : "t0");
         for (int i = 0; i < keyFieldsForNotExist.size(); i++) {
-            List<DatabaseField> fields = keyFieldsForNotExist.get(i);
+            List<DatabaseField> fields = new ArrayList<>(originalFields.size());
+            for (DatabaseField field : keyFieldsForNotExist.get(i)) {
+                DatabaseField aliasedField = field.clone();
+                aliasedField.setTable(alias);
+                fields.add(aliasedField);
+            }
             if (i > 0) {
                 writer.write(" OR ");
             }
             writer.write("NOT EXISTS(SELECT ");
             writeQualifiedField(writer, fields.get(0), platform);
             writer.write(" FROM ");
-            writer.write(fields.get(0).getTable().getQualifiedNameDelimited(platform));
+            writer.write(keyFieldsForNotExist.get(i).get(0).getTable().getQualifiedNameDelimited(platform));
+            writer.write(' ');
+            writer.write(alias.getQualifiedNameDelimited(platform));
             writer.write(" WHERE ");
             writeKeyComparison(writer, fields, platform);
             writer.write(")");
