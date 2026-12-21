@@ -47,6 +47,8 @@ public class DescriptorQueryManagerMultithreadedTest extends MultithreadTestCase
     private static final int ROUNDS = 10000;
     /** But they stop racing after this time, so that a slow machine does not take minutes. */
     private static final long MAX_MILLIS = 2000;
+    /** How long a thread waits for the other ones before the test fails. */
+    private static final long BARRIER_SECONDS = 5;
     /** All threads get the query before any of them adds it. */
     protected volatile CyclicBarrier queriesRead;
     /** All threads have added the query: check the result and start the next round. */
@@ -56,6 +58,8 @@ public class DescriptorQueryManagerMultithreadedTest extends MultithreadTestCase
     /** Set by the last thread of the last round, before the other threads go on. */
     protected volatile boolean finished;
     protected volatile boolean failed;
+    /** Why the threads stopped before the last round, if they did. */
+    protected volatile Exception aborted;
 
     /**
      * Inner class to test DescriptorQueryManager
@@ -72,30 +76,26 @@ public class DescriptorQueryManagerMultithreadedTest extends MultithreadTestCase
         @Override
         public void test() {
             queryManager = getSession().getDescriptor(Employee.class).getQueryManager();
-            while (!finished) {
-                addQuery();
-                try {
-                    queriesAdded.await(3, TimeUnit.SECONDS);
-                } catch (InterruptedException exc) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (BrokenBarrierException | TimeoutException exc) {
-                    return;
+            try {
+                while (!finished) {
+                    addQuery();
+                    queriesAdded.await(BARRIER_SECONDS, TimeUnit.SECONDS);
                 }
+            } catch (InterruptedException exc) {
+                aborted = exc;
+                Thread.currentThread().interrupt();
+            } catch (TimeoutException exc) {
+                aborted = exc;
+            } catch (BrokenBarrierException exc) {
+                // another thread stopped, verify() fails because the race is not finished
             }
         }
 
-        private void addQuery() {
+        private void addQuery() throws InterruptedException, BrokenBarrierException, TimeoutException {
             // get the query to see if it exists and then wait for the other threads to get past this
             // line of code - all threads should find the query as null
             ReadObjectQuery query = (ReadObjectQuery)queryManager.getQuery(QUERY_STRING);
-            try {
-                queriesRead.await(3, TimeUnit.SECONDS);
-            } catch (InterruptedException exc) {
-                Thread.currentThread().interrupt();
-            } catch (BrokenBarrierException | TimeoutException exc) {
-                // go on like the other threads
-            }
+            queriesRead.await(BARRIER_SECONDS, TimeUnit.SECONDS);
             if (query == null) {
                 ExpressionBuilder bld = new org.eclipse.persistence.expressions.ExpressionBuilder();
                 Expression exp = bld.get("firstName").equal(bld.getParameter("myFirstName"));
@@ -110,6 +110,10 @@ public class DescriptorQueryManagerMultithreadedTest extends MultithreadTestCase
 
         @Override
         public void verify() {
+            // without all threads in every round nothing is known about addQuery()
+            if (!finished) {
+                throw new TestErrorException("The threads did not complete the race, they stopped in round " + round + ".", aborted);
+            }
             // getQuery() will return null if either there is no query in the list, or if there
             // are multiple queries in the list since we are not providing a list of arguments.
             if (failed || queryManager.getQuery(QUERY_STRING) == null) {
@@ -136,6 +140,7 @@ public class DescriptorQueryManagerMultithreadedTest extends MultithreadTestCase
         round = 0;
         failed = false;
         finished = false;
+        aborted = null;
         deadline = System.currentTimeMillis() + MAX_MILLIS;
         queriesAdded = new CyclicBarrier(NUMBER_OF_THREADS, () -> {
             DescriptorQueryManager queryManager = getSession().getDescriptor(Employee.class).getQueryManager();
