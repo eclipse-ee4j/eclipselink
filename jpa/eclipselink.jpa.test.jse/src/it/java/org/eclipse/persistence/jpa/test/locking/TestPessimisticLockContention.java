@@ -163,8 +163,10 @@ public class TestPessimisticLockContention {
 
     /** A paginated top-level query for the target row, locked or not. */
     private List<LockingDog> runPaginated(EntityManager em, boolean lock) {
-        TypedQuery<LockingDog> query = em.createQuery(
-                "SELECT d FROM LockingDog d WHERE d.id >= :id ORDER BY d.id", LockingDog.class)
+        // Derby does not allow FOR UPDATE together with ORDER BY.
+        TypedQuery<LockingDog> query = em.createQuery(getPlatform().isDerby()
+                ? "SELECT d FROM LockingDog d WHERE d.id = :id"
+                : "SELECT d FROM LockingDog d WHERE d.id >= :id ORDER BY d.id", LockingDog.class)
                 .setParameter("id", targetId).setFirstResult(0).setMaxResults(1);
         if (lock) {
             query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
@@ -338,9 +340,7 @@ public class TestPessimisticLockContention {
     public void testPaginatedLockingQueryHoldsLock() throws Exception {
         Platform platform = getPlatform();
         // Pessimistic locking with query row limits is not supported on Oracle, see TestPessimisticLocking.
-        // Known gap: on Derby a paginated FOR UPDATE WITH RS query does not hold the row.
-        Assume.assumeFalse("Platform " + platform + " is not supported for this test",
-                platform.isOracle() || platform.isDerby());
+        Assume.assumeFalse("Platform " + platform + " is not supported for this test", platform.isOracle());
         Assert.assertTrue("a paginated PESSIMISTIC_WRITE query must lock the row it returns",
                 isTargetRowLockedBy(em -> runPaginated(em, true)));
     }

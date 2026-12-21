@@ -28,15 +28,20 @@ import org.eclipse.persistence.internal.expressions.ClassTypeExpression;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.FieldExpression;
+import org.eclipse.persistence.internal.expressions.ForUpdateClause;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.expressions.TreatAsExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.mappings.converters.Converter;
+import org.eclipse.persistence.queries.ObjectBuildingQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
@@ -321,6 +326,58 @@ public class DerbyPlatformTest {
         assertEquals(1, fixture.mapping.conversions);
         assertSame(value, literal.getValue());
         assertNull(literal.getLocalBase());
+    }
+
+    /**
+     * The locking clause follows the pagination, and is printed with row limits whenever it is printed without them,
+     * also with an ORDER BY, which Derby rejects in both cases.
+     */
+    @Test
+    public void testLockingClauseIsPrintedAfterRowLimits() {
+        for (boolean parameters : List.of(true, false)) {
+            for (boolean ordered : List.of(false, true)) {
+                String from = " FROM DOG" + (ordered ? " ORDER BY ID" : "");
+                String paged = "SELECT ID AS a1" + from;
+                for (boolean lock : List.of(false, true)) {
+                    String locking = lock ? " FOR UPDATE WITH RS" : "";
+                    assertEquals("SELECT ID" + from + locking, printSelect(parameters, ordered, lock, 0, 0));
+                    assertEquals(paged + (parameters ? " OFFSET ? ROWS " : " OFFSET 4 ROWS ") + locking,
+                            printSelect(parameters, ordered, lock, 4, 0));
+                    assertEquals(paged + (parameters ? " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY "
+                                    : " OFFSET 4 ROWS FETCH NEXT 1 ROWS ONLY ") + locking,
+                            printSelect(parameters, ordered, lock, 4, 1));
+                }
+            }
+        }
+    }
+
+    private static String printSelect(boolean offsetFetchParameters, boolean ordered, boolean lock, int first, int max) {
+        DerbyPlatform platform = new DerbyPlatform();
+        platform.isOffsetFetchParameterSupported = offsetFetchParameters;
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin(platform));
+        ExpressionBuilder builder = new ExpressionBuilder();
+        builder.setSession(session);
+        ReadAllQuery query = new ReadAllQuery();
+        query.setFirstResult(first);
+        query.setMaxRows(max);
+        SQLSelectStatement statement = new SQLSelectStatement();
+        statement.setQuery(query);
+        statement.setBuilder(builder);
+        statement.addField(new DatabaseField("ID"));
+        statement.addTable(new DatabaseTable("DOG"));
+        statement.computeTablesFromTables();
+        if (ordered) {
+            statement.setOrderByExpressions(new ArrayList<>(List.of(builder.getField("ID"))));
+        }
+        if (lock) {
+            statement.setLockingClause(ForUpdateClause.newInstance(ObjectBuildingQuery.LOCK));
+        }
+        StringWriter sql = new StringWriter();
+        SQLCall call = new SQLCall();
+        ExpressionSQLPrinter printer = new ExpressionSQLPrinter(session, null, call, false, builder);
+        printer.setWriter(sql);
+        platform.printSQLSelectStatement(call, printer, statement);
+        return sql.toString();
     }
 
     private static final class Fixture {
