@@ -82,7 +82,7 @@ jobs:
           java-version: 21
       # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
       # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
@@ -91,7 +91,7 @@ jobs:
       # EclipseLink's own artifacts are excluded, so a PR under test can't leak into later runs.
       - name: Drop any EclipseLink artifacts that came with the restored cache
         run: rm -rf ~/.m2/repository/org/eclipse/persistence
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.m2/repository
@@ -209,19 +209,19 @@ jobs:
           java-version: 21
       # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
       # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.m2/repository
             !~/.m2/repository/org/eclipse/persistence
           key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: pr-split-m2-
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: el-m2
       - name: Restore the installed EclipseLink artifacts
@@ -253,7 +253,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: reports-*
           path: reports
