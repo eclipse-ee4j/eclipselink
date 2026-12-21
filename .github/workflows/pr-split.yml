@@ -188,6 +188,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    continue-on-error: ${{ matrix.allow_failure == true }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
