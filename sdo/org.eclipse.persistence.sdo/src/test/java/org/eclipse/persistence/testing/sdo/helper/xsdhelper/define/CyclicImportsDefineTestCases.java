@@ -62,15 +62,15 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
     }
 
     /**
-     * Success case - invalid base location but absolute schema location
+     * Absolute schema locations outside the configured base are skipped.
      */
-    public void testPassWithInvalidBaseSchemaLocation() {
+    public void testAbsoluteSchemaLocationOutsideBaseIsSkipped() {
         Source xsdSource = new StreamSource(getSchemaToDefine());
         DefaultSchemaResolver schemaResolver = new DefaultSchemaResolver();
         schemaResolver.setBaseSchemaLocation("file:./org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/");
 
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, getSchemaLocation() + "Cyclic2.xsd");
-        assertTrue("The schema should have been resolved as the base location is invalid but the schema location is absolute", result != null);
+        assertNull("An absolute schema location outside the base must be skipped", result);
     }
 
     /**

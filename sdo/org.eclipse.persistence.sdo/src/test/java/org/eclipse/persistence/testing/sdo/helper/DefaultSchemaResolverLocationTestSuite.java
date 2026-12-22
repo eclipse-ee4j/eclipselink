@@ -1,0 +1,163 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+// Contributors:
+//     Sebastien Tardif - schemaLocation confinement for DefaultSchemaResolver
+package org.eclipse.persistence.testing.sdo.helper;
+
+import java.net.URI;
+
+import javax.xml.transform.Source;
+import javax.xml.transform.stream.StreamSource;
+
+import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+/**
+ * schemaLocation values must stay under the configured base, or under the source
+ * schema system id when that base is unset. Assertions use the returned system id,
+ * or null. They do not open the URL.
+ */
+public class DefaultSchemaResolverLocationTestSuite {
+    private static final String BASE = "http://example.com/schemas/app/main.xsd";
+    private static final String JAR_BASE = "jar:file:/C:/libs/schemas.jar!/types/main.xsd";
+
+    @Test
+    public void relativeSiblingUnderBaseIsAccepted() throws Exception {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        Source result = resolver.resolveSchema(source(BASE), "urn:test", "sibling.xsd");
+        assertEquals(externalForm(new URI(BASE).resolve("sibling.xsd")), systemId(result));
+    }
+
+    @Test
+    public void parentSegmentEscapeIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "../escape.xsd"));
+    }
+
+    @Test
+    public void absoluteLocationsWithoutMatchingBaseAreRejected() {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        Source source = source(BASE);
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://127.0.0.1/"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "https://127.0.0.1/"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "file:///"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "jar:file:/C:/other.jar!/evil.xsd"));
+
+        resolver.setBaseSchemaLocation(BASE);
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://127.0.0.1/"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "https://127.0.0.1/x.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "file:///"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "file:///C:/Windows/win.ini"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "jar:file:/C:/other.jar!/evil.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "//127.0.0.1/evil.xsd"));
+    }
+
+    @Test
+    public void absoluteUrlUnderBaseIsAccepted() throws Exception {
+        String location = "http://example.com/schemas/app/other.xsd";
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        Source result = resolver.resolveSchema(source(BASE), "urn:test", location);
+        assertEquals(externalForm(new URI(location)), systemId(result));
+    }
+
+    @Test
+    public void absoluteFileUrlUnderFileBaseIsAccepted() throws Exception {
+        String base = "file:///C:/schemas/app/main.xsd";
+        String location = "file:///C:/schemas/app/other.xsd";
+        DefaultSchemaResolver resolver = resolverWithBase(base);
+        Source result = resolver.resolveSchema(source(base), "urn:test", location);
+        assertEquals(externalForm(new URI(location)), systemId(result));
+    }
+
+    @Test
+    public void relativeResolvesAgainstSourceSystemIdWhenBaseUnset() throws Exception {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        Source result = resolver.resolveSchema(source(BASE), "urn:test", "nested/other.xsd");
+        assertEquals(externalForm(new URI(BASE).resolve("nested/other.xsd")), systemId(result));
+    }
+
+    @Test
+    public void parentEscapeAgainstSourceSystemIdIsRejected() {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "../escape.xsd"));
+    }
+
+    @Test
+    public void jarRelativeSiblingStaysInSameJar() throws Exception {
+        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
+        Source result = resolver.resolveSchema(source(JAR_BASE), "urn:test", "sibling.xsd");
+        String expected = "jar:file:/C:/libs/schemas.jar!/types/sibling.xsd";
+        assertEquals(externalForm(new URI(expected)), systemId(result));
+    }
+
+    @Test
+    public void differentJarIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
+        assertNull(resolver.resolveSchema(source(JAR_BASE), "urn:test", "jar:file:/C:/libs/other.jar!/types/sibling.xsd"));
+    }
+
+    @Test
+    public void jarParentEscapeIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
+        assertNull(resolver.resolveSchema(source(JAR_BASE), "urn:test", "../escape.xsd"));
+    }
+
+    @Test
+    public void encodedParentSegmentIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "%2e%2e/escape.xsd"));
+    }
+
+    @Test
+    public void absolutePathIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "/etc/passwd"));
+    }
+
+    @Test
+    public void resolveEntityReturnsNull() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        assertNull(resolver.resolveEntity("public", "http://127.0.0.1/"));
+        assertNull(resolver.resolveEntity(null, null));
+    }
+
+    private static DefaultSchemaResolver resolverWithBase(String base) {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        resolver.setBaseSchemaLocation(base);
+        return resolver;
+    }
+
+    private static Source source(String systemId) {
+        return new StreamSource(systemId);
+    }
+
+    private static String systemId(Source result) {
+        if (result == null) {
+            return null;
+        }
+        if (!(result instanceof StreamSource stream)) {
+            throw new AssertionError("expected StreamSource, got " + result.getClass().getName());
+        }
+        if (stream.getInputStream() != null || stream.getReader() != null) {
+            throw new AssertionError("resolver must not open the schema URL");
+        }
+        return stream.getSystemId();
+    }
+
+    private static String externalForm(URI uri) throws Exception {
+        return uri.toURL().toExternalForm();
+    }
+}

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,8 +15,11 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.sdo.helper;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
-import java.net.URL;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 
 import javax.xml.transform.Source;
 import javax.xml.transform.stream.StreamSource;
@@ -27,13 +31,16 @@ import org.xml.sax.InputSource;
  * <p><b>Purpose</b>: Default implementation of the org.eclipse.persistence.sdo.helper.SchemaResolver interface
  * <p><b>Responsibilities</b>:<ul>
  * <li> Given the source schema and namespace and schemaLocation values from an import or include return the referenced Schema
- * <li> If a baseSchemaLocation is set it will be prepended to all schemaLocations passed into the resovleSchema methods
- * <li> This implementation will try to open an Inputstream to a URL created from the schemaLocation and return a StreamSource based on that inputstream
+ * <li> A relative schemaLocation is resolved against baseSchemaLocation, or against the source schema system id when that base is unset
+ * <li> The resolved URI is returned only when it stays under that base: same scheme, same authority, and a path that does not leave the base directory. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
+ * <li> This implementation does not open the URL. It returns a StreamSource whose system id is the accepted location, or null when the referenced schema should be skipped
  * </ul>
  *
  * @see org.eclipse.persistence.sdo.helper.SchemaResolver
  */
 public class DefaultSchemaResolver implements SchemaResolver {
+    private static final int MAX_PERCENT_DECODES = 3;
+
     private String baseSchemaLocation;
 
     public DefaultSchemaResolver() {
@@ -51,40 +58,31 @@ public class DefaultSchemaResolver implements SchemaResolver {
      */
     @Override
     public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+        if (schemaLocation == null) {
+            return null;
+        }
         try {
-            URL schemaUrl = null;
-            String baseLoc = getBaseSchemaLocation();
-            if (baseLoc == null) {
-                // No base location, use schema location
-
-                URI schemaUri = new URI(schemaLocation);
-                if(!(schemaUri.isAbsolute()) && sourceXSD.getSystemId() != null) {
-                    baseLoc = sourceXSD.getSystemId();
-                    schemaUrl = new URI(baseLoc).resolve(schemaUri).toURL();
-                } else {
-                    // No base location, use schema location
-                    schemaUrl = new URI(schemaLocation).toURL();
+            URI location = new URI(schemaLocation);
+            String configuredBase = getBaseSchemaLocation();
+            // Callers parse the system id, so a location outside the base is skipped.
+            if (location.isAbsolute()) {
+                if (configuredBase == null || !staysUnderBase(configuredBase, location)) {
+                    return null;
                 }
-            } else {
-                // May need to resolve against the base location
-                URI schemaUri = new URI(schemaLocation);
-                // If the schema location is absolute, ignore base location
-                if (schemaUri.isAbsolute()) {
-                    schemaUrl = schemaUri.toURL();
-                } else {
-                    // Attempt to resolve the schema location against the base location
-                    URI baseUri = new URI(baseLoc);
-                    // Handle 'jar:' case - we will need to try and create the schema URL manually
-                    if (baseUri.isOpaque() && baseUri.getScheme().equals("jar")) {
-                        // Example - jar:file:/C:/schema.jar!/my.xsd
-                        // Strip off anything after the last '/' character (base location could represent a file)
-                        schemaUrl = new URI(baseLoc.substring(0, baseLoc.lastIndexOf('/') + 1) + schemaLocation).toURL();
-                    } else {
-                        schemaUrl = new URI(baseLoc).resolve(schemaUri).toURL();
-                    }
-                }
+                return new StreamSource(location.normalize().toURL().toExternalForm());
             }
-            return new StreamSource(schemaUrl.toExternalForm());
+            String baseLoc = configuredBase;
+            if (baseLoc == null) {
+                if (sourceXSD == null || sourceXSD.getSystemId() == null) {
+                    return null;
+                }
+                baseLoc = sourceXSD.getSystemId();
+            }
+            URI resolved = resolveRelative(baseLoc, schemaLocation);
+            if (resolved == null || !staysUnderBase(baseLoc, resolved)) {
+                return null;
+            }
+            return new StreamSource(resolved.toURL().toExternalForm());
         } catch (Exception e) {
             AbstractSessionLog.getLog().log(AbstractSessionLog.WARNING, "sdo_error_processing_referenced_schema", new Object[] { e.getClass().getName(), namespace, schemaLocation });
             AbstractSessionLog.getLog().logThrowable(AbstractSessionLog.FINEST, e);
@@ -118,5 +116,256 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     public String getBaseSchemaLocation() {
         return baseSchemaLocation;
+    }
+
+    private static URI resolveRelative(String baseLoc, String schemaLocation) throws URISyntaxException {
+        URI base = new URI(baseLoc);
+        if (isJar(base)) {
+            return resolveJarRelative(baseLoc, schemaLocation);
+        }
+        if (base.isOpaque()) {
+            return null;
+        }
+        URI resolved = base.resolve(new URI(schemaLocation));
+        if (!resolved.isAbsolute()) {
+            return null;
+        }
+        return resolved;
+    }
+
+    private static URI resolveJarRelative(String baseLoc, String schemaLocation) throws URISyntaxException {
+        int bang = jarSeparator(baseLoc);
+        if (bang < 0) {
+            return null;
+        }
+        String prefix = baseLoc.substring(0, bang + 2);
+        String baseEntry = normalizeSegments(baseLoc.substring(bang + 2), false);
+        if (baseEntry == null) {
+            return null;
+        }
+        String entry;
+        if (schemaLocation.startsWith("/")) {
+            entry = normalizeSegments(schemaLocation, false);
+        } else {
+            entry = normalizeSegments(directoryPrefix(baseEntry) + schemaLocation, false);
+        }
+        if (entry == null) {
+            return null;
+        }
+        return new URI(prefix + entry);
+    }
+
+    private static boolean staysUnderBase(String baseLoc, URI resolved) throws URISyntaxException {
+        URI base = new URI(baseLoc);
+        if (isJar(base) || isJar(resolved)) {
+            return isJar(base) && isJar(resolved) && jarStaysUnder(baseLoc, resolved.toString());
+        }
+        if (!sameScheme(base, resolved) || !sameAuthority(base, resolved)) {
+            return false;
+        }
+        String basePath = normalizeSegments(base.getRawPath(), true);
+        String resolvedPath = normalizeSegments(resolved.getRawPath(), true);
+        if (basePath == null || resolvedPath == null) {
+            return false;
+        }
+        String baseDir = directoryPrefix(basePath);
+        if (baseDir.isEmpty()) {
+            return resolvedPath.equals(basePath);
+        }
+        return resolvedPath.startsWith(baseDir);
+    }
+
+    private static boolean jarStaysUnder(String baseLoc, String resolvedLoc) {
+        JarRef base = JarRef.parse(baseLoc);
+        JarRef resolved = JarRef.parse(resolvedLoc);
+        if (base == null || resolved == null || !base.identity.equals(resolved.identity)) {
+            return false;
+        }
+        if (base.directory.isEmpty()) {
+            return true;
+        }
+        return resolved.entry.startsWith(base.directory);
+    }
+
+    private static boolean sameScheme(URI base, URI resolved) {
+        return base.getScheme() != null && resolved.getScheme() != null
+                && base.getScheme().equalsIgnoreCase(resolved.getScheme());
+    }
+
+    private static boolean sameAuthority(URI base, URI resolved) {
+        String left = base.getAuthority();
+        String right = resolved.getAuthority();
+        if (left == null || left.isEmpty()) {
+            return right == null || right.isEmpty();
+        }
+        return right != null && left.equalsIgnoreCase(right);
+    }
+
+    private static boolean isJar(URI uri) {
+        return uri.getScheme() != null && "jar".equalsIgnoreCase(uri.getScheme());
+    }
+
+    private static int jarSeparator(String value) {
+        if (value == null) {
+            return -1;
+        }
+        int scheme = value.indexOf(':');
+        if (scheme <= 0 || !value.regionMatches(true, 0, "jar", 0, scheme)) {
+            return -1;
+        }
+        int bang = value.indexOf("!/", scheme + 1);
+        if (bang < 0 || value.indexOf("!/", bang + 2) >= 0) {
+            return -1;
+        }
+        return bang;
+    }
+
+    private static String directoryPrefix(String path) {
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        if (path.endsWith("/")) {
+            return path;
+        }
+        int slash = path.lastIndexOf('/');
+        if (slash < 0) {
+            return "";
+        }
+        return path.substring(0, slash + 1);
+    }
+
+    /**
+     * Decode percent-escapes and remove dot segments. {@code collapseAboveRoot} matches
+     * hierarchical URL normalization. Jar entries reject a path that climbs out of the jar.
+     */
+    private static String normalizeSegments(String value, boolean collapseAboveRoot) {
+        if (value == null) {
+            return null;
+        }
+        String decoded = fullyDecode(value);
+        if (decoded == null) {
+            return null;
+        }
+        decoded = decoded.replace('\\', '/');
+        if (decoded.indexOf('\0') >= 0) {
+            return null;
+        }
+        if (!collapseAboveRoot && decoded.indexOf('!') >= 0) {
+            return null;
+        }
+        boolean absolute = decoded.startsWith("/");
+        String[] parts = decoded.split("/", -1);
+        ArrayDeque<String> stack = new ArrayDeque<>();
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                if (stack.isEmpty()) {
+                    if (!collapseAboveRoot) {
+                        return null;
+                    }
+                    continue;
+                }
+                stack.removeLast();
+                continue;
+            }
+            stack.addLast(part);
+        }
+        StringBuilder path = new StringBuilder();
+        if (collapseAboveRoot) {
+            path.append('/');
+        }
+        boolean first = true;
+        for (String part : stack) {
+            if (!first) {
+                path.append('/');
+            }
+            first = false;
+            path.append(part);
+        }
+        if (decoded.endsWith("/") && (path.length() == 0 || path.charAt(path.length() - 1) != '/')) {
+            path.append('/');
+        }
+        if (path.length() == 0) {
+            return absolute || collapseAboveRoot ? "/" : "";
+        }
+        return path.toString();
+    }
+
+    private static String fullyDecode(String value) {
+        String current = value;
+        for (int pass = 0; pass < MAX_PERCENT_DECODES; pass++) {
+            String decoded = decodePercentOnce(current);
+            if (decoded == null) {
+                return null;
+            }
+            if (decoded.equals(current)) {
+                return current;
+            }
+            current = decoded;
+        }
+        return current.indexOf('%') >= 0 ? null : current;
+    }
+
+    private static String decodePercentOnce(String value) {
+        ByteArrayOutputStream decoded = new ByteArrayOutputStream(value.length());
+        for (int i = 0; i < value.length(); ) {
+            char current = value.charAt(i);
+            if (current == '%') {
+                if (i + 2 >= value.length()) {
+                    return null;
+                }
+                int high = Character.digit(value.charAt(i + 1), 16);
+                int low = Character.digit(value.charAt(i + 2), 16);
+                if (high < 0 || low < 0) {
+                    return null;
+                }
+                decoded.write((high << 4) + low);
+                i += 3;
+                continue;
+            }
+            if (current == '\0') {
+                return null;
+            }
+            if (current > 127) {
+                byte[] utf8 = String.valueOf(current).getBytes(StandardCharsets.UTF_8);
+                decoded.write(utf8, 0, utf8.length);
+            } else {
+                decoded.write(current);
+            }
+            i++;
+        }
+        return decoded.toString(StandardCharsets.UTF_8);
+    }
+
+    private static final class JarRef {
+        private final String identity;
+        private final String entry;
+        private final String directory;
+
+        private JarRef(String identity, String entry, String directory) {
+            this.identity = identity;
+            this.entry = entry;
+            this.directory = directory;
+        }
+
+        private static JarRef parse(String value) {
+            int bang = jarSeparator(value);
+            if (bang < 0) {
+                return null;
+            }
+            try {
+                URI inner = new URI(value.substring(value.indexOf(':') + 1, bang)).normalize();
+                String entry = normalizeSegments(value.substring(bang + 2), false);
+                if (entry == null) {
+                    return null;
+                }
+                String identity = "jar:" + inner.toString() + "!/";
+                return new JarRef(identity, entry, directoryPrefix(entry));
+            } catch (URISyntaxException e) {
+                return null;
+            }
+        }
     }
 }

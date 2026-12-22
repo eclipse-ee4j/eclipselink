@@ -245,6 +245,7 @@
                             <includes>
                                 <!--<include>org.eclipse.persistence.testing.sdo.helper.xmlhelper.loadandsave.nodenullpolicy.IsSetLoadAndSaveTestSuite</include>-->
                                 <include>**.*TestSuite</include>
+                                <include>org.eclipse.persistence.testing.sdo.helper.DefaultSchemaResolverLocationTestSuite</include>
                             </includes>
                             <excludes>
                                 <exclude>org.eclipse.persistence.testing.sdo.SDOTestSuite</exclude>
