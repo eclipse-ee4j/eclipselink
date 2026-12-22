@@ -43,7 +43,9 @@ package org.eclipse.persistence.jpa.jpqlcast;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Query;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -245,6 +247,68 @@ public class TestJPQLCastTypes {
             }));
         }
         assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /**
+     * NULL stays NULL, and signs and the largest values are kept, from a field, a parameter and a literal. The parameter is
+     * NULL first, because the next execution uses the prepared query with the column type of the first result.
+     */
+    @Test
+    public void testNullAndEdgeValues() {
+        emf.runInTransaction(em -> {
+            em.persist(new Fraction(4, null, 4, null, null));
+            em.persist(new Fraction(5, -6, 4, "-6", -6.5));
+            em.persist(new Fraction(6, Integer.MIN_VALUE, 4, Long.toString(Long.MAX_VALUE), 0.0));
+        });
+        List<String> failures = new ArrayList<>();
+        for (String target : List.of("STRING", "INTEGER", "LONG", "FLOAT", "DOUBLE")) {
+            for (String path : List.of("f.numerator", "f.label", "f.amount")) {
+                checkCast(failures, "CAST(" + path + " AS " + target + ")", 4, null, null);
+            }
+            checkCast(failures, "CAST(:value AS " + target + ")", 1, null, "null");
+            checkCast(failures, "CAST(NULLIF(f.label, '-6') AS " + target + ")", 5, null, null);
+            checkCast(failures, "CAST(f.numerator AS " + target + ")", 5, "-6", null);
+            checkCast(failures, "CAST(f.label AS " + target + ")", 5, "-6", null);
+            checkCast(failures, "CAST(-6 AS " + target + ")", 1, "-6", null);
+            checkCast(failures, "CAST('-6' AS " + target + ")", 1, "-6", null);
+            checkCast(failures, "CAST(:value AS " + target + ")", 1, "-6", -6);
+            checkCast(failures, "CAST(:value AS " + target + ")", 1, "-6", "-6");
+        }
+        for (String target : List.of("STRING", "INTEGER", "LONG")) {
+            checkCast(failures, "CAST(f.numerator AS " + target + ")", 6, "-2147483648", null);
+        }
+        for (String target : List.of("STRING", "LONG")) {
+            checkCast(failures, "CAST(f.label AS " + target + ")", 6, "9223372036854775807", null);
+            checkCast(failures, "CAST(:value AS " + target + ")", 1, "9223372036854775807", Long.MAX_VALUE);
+        }
+        checkCast(failures, "CAST(:value AS STRING)", 1, "O'Brien ?1 :x", "O'Brien ?1 :x");
+        checkCast(failures, "CAST('O''Brien' AS STRING)", 1, "O'Brien", null);
+        assertTrue(failures.size() + " failures\n" + String.join("\n", failures), failures.isEmpty());
+    }
+
+    /** The value "null" stands for a parameter that is NULL, and null for an expression without a parameter. */
+    private void checkCast(List<String> failures, String cast, int id, String expected, Object value) {
+        String test = cast + " with " + value + " of " + id;
+        try (EntityManager em = emf.createEntityManager()) {
+            Query query = em.createQuery("SELECT " + cast + " FROM CastFraction f WHERE f.id = " + id);
+            if (value != null) {
+                query.setParameter("value", "null".equals(value) ? null : value);
+            }
+            Object actual = query.getSingleResult();
+            boolean equal = expected == null || actual == null ? expected == actual
+                    : actual instanceof Number number
+                            ? new BigDecimal(expected).compareTo(new BigDecimal(number.toString())) == 0
+                            : expected.equals(actual);
+            if (!equal) {
+                failures.add(test + ": expected " + expected + " but was " + actual);
+            }
+        } catch (RuntimeException e) {
+            Throwable cause = e;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            failures.add(test + ": " + cause.toString().replace('\n', ' '));
+        }
     }
 
     /** CAST to STRING keeps a value longer than 4000 characters whole. */

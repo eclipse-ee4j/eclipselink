@@ -1027,12 +1027,14 @@ public class MySQLPlatform extends DatabasePlatform {
      * value.</li>
      * </ul>
      * Binary values are still cast to {@code CHAR}, as {@code CONCAT} would return a binary string.
+     * A parameter is printed as {@code CONCAT(?, '')}: MariaDB returns a binary string from {@code CONCAT(?)}
+     * if the parameter is NULL, and the prepared query would keep that type for its next values.
      */
     @Override
     public Expression buildJPQLCast(Expression value, String type, Class<?> valueType, boolean lobComparison) {
         if ("STRING".equalsIgnoreCase(type) && valueType != byte[].class && valueType != Byte[].class
                 && (valueType == null || !java.sql.Blob.class.isAssignableFrom(valueType))) {
-            return value.getFunction("CONCAT");
+            return value.isParameterExpression() ? value.getFunction("CONCAT", "") : value.getFunction("CONCAT");
         }
         return super.buildJPQLCast(value, type, valueType, lobComparison);
     }

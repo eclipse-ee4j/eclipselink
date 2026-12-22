@@ -471,6 +471,8 @@ public class JPQLCastTypeTest {
         expected.put("CAST(i.created AS STRING)", "CONCAT(CREATED)");
         expected.put("CAST(i.data AS STRING)", "CAST(DATA AS CHAR)");
         expected.put("CAST(CAST(i.code AS INTEGER) AS STRING)", "CONCAT(CAST(CODE AS SIGNED))");
+        // MariaDB returns a binary string from CONCAT(?) if the parameter is NULL
+        expected.put("CAST(:value AS STRING)", "CONCAT(?, '')");
         assertSql(MySQLPlatform::new, expected);
         assertSql(MariaDBPlatform::new, expected);
     }
