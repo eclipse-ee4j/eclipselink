@@ -426,11 +426,14 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
             } else {
                 // first call to get will initialize the securable object
                  // Bug 4117441 - Secure programming practices, store password in char[]
-                String storedPassword = password;
                 if (JCEEncryptor.externalAesKeyIsSet()) {
-                    storedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
+                    String encryptedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
+                    setProperty("password", encryptedPassword.toCharArray());
+                } else {
+                    // A String is left as clear text. A char[] is only used for an encrypted value,
+                    // and prepareProperties decrypts that form before the connector reads it.
+                    setProperty("password", password);
                 }
-                setProperty("password", storedPassword.toCharArray());
             }
         } else {
             // is null so remove the property
