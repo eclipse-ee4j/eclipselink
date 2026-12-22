@@ -15,6 +15,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.sdo.helper;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -91,16 +92,38 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Satisfy EntityResolver interface implementation.
-     * Allow resolution of external entities.
+     * A null return tells the parser to open systemId itself. System ids outside the
+     * base are answered with an empty stream so that open does not happen. A system id
+     * that stays under the base still returns null.
      *
      * @param publicId
      * @param systemId
-     * @return null
+     * @return an empty source, or null when the parser may read an allowed location
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
+        if (systemId != null && !entityStaysUnderBase(systemId)) {
+            // No system id on the source: the parser must use the empty stream.
+            return new InputSource(new ByteArrayInputStream(new byte[0]));
+        }
         return null;
+    }
+
+    private boolean entityStaysUnderBase(String systemId) {
+        String baseLoc = getBaseSchemaLocation();
+        if (baseLoc == null) {
+            return false;
+        }
+        try {
+            URI location = new URI(systemId);
+            if (location.isAbsolute()) {
+                return staysUnderBase(baseLoc, location);
+            }
+            URI resolved = resolveRelative(baseLoc, systemId);
+            return resolved != null && staysUnderBase(baseLoc, resolved);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**

@@ -21,8 +21,10 @@ import javax.xml.transform.stream.StreamSource;
 
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
 import org.junit.Test;
+import org.xml.sax.InputSource;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 /**
@@ -184,10 +186,28 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     @Test
-    public void resolveEntityReturnsNull() {
+    public void resolveEntityDoesNotDeferOutsideLocations() {
         DefaultSchemaResolver resolver = resolverWithBase(BASE);
-        assertNull(resolver.resolveEntity("public", "http://127.0.0.1/"));
+        assertBlocked(resolver.resolveEntity("public", "http://127.0.0.1/"));
+        assertBlocked(resolver.resolveEntity(null, "file:///"));
+        assertBlocked(resolver.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
+        assertBlocked(resolver.resolveEntity(null, "../escape.xsd"));
+        assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
         assertNull(resolver.resolveEntity(null, null));
+        assertNull(resolver.resolveEntity(null, "sibling.xsd"));
+        assertNull(resolver.resolveEntity(null, "http://example.com/schemas/app/other.xsd"));
+
+        DefaultSchemaResolver noBase = new DefaultSchemaResolver();
+        assertBlocked(noBase.resolveEntity(null, "http://127.0.0.1/"));
+        assertBlocked(noBase.resolveEntity(null, "file:///"));
+        assertBlocked(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
+        assertBlocked(noBase.resolveEntity(null, "../escape.xsd"));
+    }
+
+    private static void assertBlocked(InputSource source) {
+        assertNotNull(source);
+        assertNotNull("parser must read the empty stream instead of systemId", source.getByteStream());
+        assertNull(source.getSystemId());
     }
 
     private static DefaultSchemaResolver resolverWithBase(String base) {
