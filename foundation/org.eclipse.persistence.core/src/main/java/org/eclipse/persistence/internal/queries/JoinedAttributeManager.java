@@ -13,6 +13,8 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
 package org.eclipse.persistence.internal.queries;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -21,7 +23,10 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.BaseExpression;
+import org.eclipse.persistence.internal.expressions.DataExpression;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
+import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -34,6 +39,7 @@ import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.Serial;
@@ -1079,7 +1085,10 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         }
         // If pagination is used, the first and last rows may be missing their 1-m joined rows, so reject them from the results.
         // This will cause them to build normally by executing a query.
-        if (this.isToManyJoin) {
+        if (this.isToManyJoin && isPaginated(this.baseQuery) && !isOrderedByOwner(this.baseQuery)) {
+            // The rows of one object may be apart, so any object may be missing some of its 1-m joined rows.
+            this.dataResultsByPrimaryKey.clear();
+        } else if (this.isToManyJoin) {
             if ((lastKey != null) && (this.baseQuery.getMaxRows() > 0)) {
                 this.dataResultsByPrimaryKey.remove(lastKey);
             }
@@ -1087,6 +1096,88 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
                 this.dataResultsByPrimaryKey.remove(firstKey);
             }
         }
+    }
+
+    private static boolean isPaginated(ObjectBuildingQuery query) {
+        return query.getMaxRows() > 0 || query.getFirstResult() > 0;
+    }
+
+    /**
+     * Return whether a paginated query with a 1-m join keeps the joined rows of one object together. A hierarchical query
+     * and a set operation query get no primary key ordering, see {@link ReadAllQuery}. The ordering of a hierarchical
+     * query itself may include the primary key.
+     */
+    private static boolean isOrderedByOwner(ObjectBuildingQuery query) {
+        if (!(query instanceof ReadAllQuery readAllQuery)) {
+            return true;
+        }
+        return !readAllQuery.hasUnionExpressions()
+                && (!readAllQuery.hasHierarchicalExpressions() || isOrderedByPrimaryKey(readAllQuery));
+    }
+
+    /**
+     * Return whether the orderings of the query include its primary key, preceded only by orderings which have the same
+     * value in all of the joined rows of one object.
+     */
+    private static boolean isOrderedByPrimaryKey(ReadAllQuery query) {
+        if (!query.hasOrderByExpressions()) {
+            return false;
+        }
+        List<DatabaseField> primaryKeyFields = new ArrayList<>(query.getDescriptor().getPrimaryKeyFields());
+        for (Expression orderBy : query.getOrderByExpressions()) {
+            Expression ordering = orderBy;
+            while (ordering instanceof FunctionExpression function && function.getOperator().isOrderOperator()) {
+                ordering = function.getBaseExpression();
+            }
+            if (ordering.isExpressionBuilder()) {
+                // An ordering by the object itself is an ordering by its primary key.
+                return ordering == query.getExpressionBuilder();
+            }
+            if (!isSingleValued(ordering, query.getExpressionBuilder())) {
+                return false;
+            }
+            if (isOwnField(ordering)) {
+                if (isEmbeddable(ordering)) {
+                    primaryKeyFields.removeAll(((QueryKeyExpression) ordering).getMapping().getFields());
+                } else {
+                    primaryKeyFields.remove(((DataExpression) ordering).getField());
+                }
+                if (primaryKeyFields.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the expression is a path of attributes from the given builder which does not cross a collection.
+     */
+    private static boolean isSingleValued(Expression expression, ExpressionBuilder builder) {
+        Expression path = expression;
+        if (path instanceof FieldExpression field) {
+            path = field.getBaseExpression();
+        }
+        while (path instanceof QueryKeyExpression queryKey && !queryKey.shouldQueryToManyRelationship()) {
+            path = queryKey.getBaseExpression();
+        }
+        return path == builder;
+    }
+
+    /**
+     * Return whether the path is a field of the object itself, or of its embeddables, and not of a referenced object.
+     */
+    private static boolean isOwnField(Expression path) {
+        Expression base = ((DataExpression) path).getBaseExpression();
+        while (isEmbeddable(base)) {
+            base = ((QueryKeyExpression) base).getBaseExpression();
+        }
+        return base.isExpressionBuilder();
+    }
+
+    private static boolean isEmbeddable(Expression path) {
+        return path instanceof QueryKeyExpression queryKey && queryKey.getMapping() != null
+                && queryKey.getMapping().isAggregateObjectMapping();
     }
 
     /**

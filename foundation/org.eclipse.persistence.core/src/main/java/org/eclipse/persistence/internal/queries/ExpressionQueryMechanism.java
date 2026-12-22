@@ -20,6 +20,8 @@
 //       - Github#93: Bug with bulk update processing involving version field update parameter
 //     10/01/2018: Will Dazey
 //       - #253: Add support for embedded constructor results with CriteriaBuilder
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
 package org.eclipse.persistence.internal.queries;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -272,6 +274,14 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         }
         if (getQuery().isReadAllQuery() && ((ReadAllQuery)getQuery()).hasHierarchicalExpressions()) {
             ReadAllQuery readAllquery = (ReadAllQuery)query;
+            boolean isPaginated = query.getMaxRows() > 0 || query.getFirstResult() > 0;
+            if (isPaginated && !query.isReportQuery() && !query.isDistinctComputed() && !query.hasOrderByExpressions()
+                    && query.hasJoining() && query.getJoinedAttributeManager().isToManyJoin()
+                    && !readAllquery.getContainerPolicy().isCursorPolicy()) {
+                // The distinct of a to-many join would lose the order of the hierarchy, and so the rows of the page.
+                // A cursor keeps it: it builds an object from adjacent rows, and the repeated rows would split more objects.
+                selectStatement.dontUseDistinct();
+            }
             Expression startsWith = readAllquery.getStartWithExpression();
             if (startsWith != null) {
                 startsWith.copiedVersionFrom(clonedExpressions);
