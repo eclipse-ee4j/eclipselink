@@ -14,6 +14,9 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
+//     12/12/2026 - Doug Clarke
+//       - Issue 3127: add H2 expected SQL,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -91,7 +94,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -100,7 +103,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 ASC");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -119,7 +122,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -134,7 +137,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -162,7 +165,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -171,7 +174,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 ASC");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -190,7 +193,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -205,7 +208,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -233,7 +236,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -242,7 +245,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 ASC");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -261,7 +264,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -276,7 +279,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -305,7 +308,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql.remove(0));
@@ -316,7 +319,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1, s.intVal2 FROM QuerySyntaxEntity s WHERE s.intVal1 = 36 ORDER BY 1 ASC");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql.remove(0));
@@ -328,7 +331,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql.remove(0));
@@ -352,7 +355,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -370,7 +373,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -390,7 +393,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam4, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -423,6 +426,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
             }
@@ -432,6 +437,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
             }
@@ -442,6 +449,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
             }
@@ -464,6 +473,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -480,6 +491,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -498,6 +511,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -527,6 +542,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
             }
@@ -536,6 +553,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
             }
@@ -546,6 +565,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 ASC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
             }
@@ -568,6 +589,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -584,6 +607,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -602,6 +627,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -628,7 +655,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -637,7 +664,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 DESC");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -656,7 +683,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -671,7 +698,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -699,7 +726,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -708,7 +735,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 DESC");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -727,7 +754,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -742,7 +769,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -770,7 +797,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -779,7 +806,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1 FROM QuerySyntaxEntity s ORDER BY 1 DESC");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -798,7 +825,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -813,7 +840,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -842,7 +869,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -853,7 +880,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery("SELECT s.intVal1, s.intVal2 FROM QuerySyntaxEntity s WHERE s.intVal1 = 36 ORDER BY 1 DESC");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -865,7 +892,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -889,7 +916,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -907,7 +934,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -927,7 +954,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam4, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql.remove(0));
@@ -960,6 +987,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -969,6 +998,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -979,6 +1010,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -1001,6 +1034,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -1017,6 +1052,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -1035,6 +1072,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
             }
@@ -1064,6 +1103,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1073,6 +1114,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1083,6 +1126,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1105,6 +1150,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1121,6 +1168,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1139,6 +1188,8 @@ public class TestQuerySyntaxOrderingTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY 1 DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 36) ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?) ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
             }
@@ -1193,7 +1244,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -1208,7 +1259,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql.remove(0));
@@ -1264,7 +1315,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -1279,7 +1330,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql2.remove(0));
@@ -1335,7 +1386,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -1350,7 +1401,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC", _sql3.remove(0));
@@ -1419,7 +1470,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam2, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -1434,7 +1485,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -1451,7 +1502,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam3, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql.remove(0));
@@ -1520,7 +1571,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam2, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -1535,7 +1586,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -1552,7 +1603,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam3, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql2.remove(0));
@@ -1621,7 +1672,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam2, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -1636,7 +1687,7 @@ public class TestQuerySyntaxOrderingTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
@@ -1653,7 +1704,7 @@ public class TestQuerySyntaxOrderingTests {
             query.setParameter(intParam3, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY 1 DESC, 2 ASC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, INTVAL2 FROM QUERYSYNTAXENTITY ORDER BY " + boundOrderByValue(platform) + " DESC, " + boundOrderByValue(platform) + " ASC", _sql3.remove(0));
