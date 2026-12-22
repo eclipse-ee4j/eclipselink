@@ -817,15 +817,11 @@ public class TestDateTimeFunctions {
 
 
     /**
-     * H2 regression: EXTRACT(DATE FROM datetimeValue) in WHERE clause with LocalDate parameter.
-     * Verifies that H2Platform correctly emits CAST(col AS DATE) and binds the LocalDate
-     * parameter via setDate(), returning only rows whose datetime date-part matches.
+     * EXTRACT(DATE FROM datetimeValue) in WHERE clause with LocalDate parameter
+     * returns only rows whose datetime date-part matches.
      */
     @Test
-    public void testH2ExtractDateFromDateTimeInWhereClause() {
-        DatabasePlatform platform = emf.unwrap(Session.class).getPlatform();
-        Assume.assumeTrue("H2-specific regression test", platform.isH2());
-
+    public void testExtractDateFromDateTimeInWhereClause() {
         final EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
@@ -853,15 +849,37 @@ public class TestDateTimeFunctions {
     }
 
     /**
-     * H2 regression: EXTRACT(TIME FROM datetimeValue) in WHERE clause with LocalTime parameter.
-     * Verifies that H2Platform correctly emits CAST(col AS TIME(9)) and binds the LocalTime
-     * parameter as a JDBC TIME value, returning only rows whose datetime time-part matches.
+     * Comparisons of EXTRACT(TIME FROM datetimeValue) that depend on the equal value: the stored fraction is zero,
+     * and the column can have more fraction digits than the parameter.
      */
     @Test
-    public void testH2ExtractTimeFromDateTimeInWhereClause() {
-        DatabasePlatform platform = emf.unwrap(Session.class).getPlatform();
-        Assume.assumeTrue("H2-specific regression test", platform.isH2());
+    public void testExtractTimeFromDateTimeComparisons() {
+        final EntityManager em = emf.createEntityManager();
+        try {
+            for (String condition : new String[] {"= :t", "<= :t", ">= :t", "BETWEEN :t AND :t"}) {
+                assertEquals(condition, 1, countExtractTime(em, condition));
+            }
+            for (String condition : new String[] {"<> :t", "< :t", "> :t"}) {
+                assertEquals(condition, 0, countExtractTime(em, condition));
+            }
+        } finally {
+            em.close();
+        }
+    }
 
+    private int countExtractTime(EntityManager em, String condition) {
+        return em.createQuery("SELECT e.id FROM DateTimeQueryEntity e WHERE e.id = 1 AND EXTRACT(TIME FROM e.datetimeValue) "
+                        + condition, Integer.class)
+                .setParameter("t", TS[0].toLocalTime())
+                .getResultList().size();
+    }
+
+    /**
+     * EXTRACT(TIME FROM datetimeValue) in WHERE clause with LocalTime parameter
+     * returns only rows whose datetime time-part matches.
+     */
+    @Test
+    public void testExtractTimeFromDateTimeInWhereClause() {
         final EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
@@ -889,10 +907,7 @@ public class TestDateTimeFunctions {
     }
 
     @Test
-    public void testH2ExtractTimePreservesFractionInWhereClause() {
-        DatabasePlatform platform = emf.unwrap(Session.class).getPlatform();
-        Assume.assumeTrue("H2-specific regression test", platform.isH2());
-
+    public void testExtractTimePreservesFractionInWhereClause() {
         final EntityManager em = emf.createEntityManager();
         try {
             LocalDateTime stored = em.createQuery(
