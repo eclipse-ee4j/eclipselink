@@ -66,8 +66,16 @@ class XDKParserSecureProcessingTest {
         assertEquals(Boolean.TRUE, factory.features.get(XMLConstants.FEATURE_SECURE_PROCESSING));
         assertEquals("", factory.attributes.get(XMLConstants.ACCESS_EXTERNAL_DTD));
         assertEquals("", factory.attributes.get(XMLConstants.ACCESS_EXTERNAL_SCHEMA));
-        assertEquals(Integer.valueOf(XDKParser.MAX_ENTITY_EXPANSIONS),
-                factory.attributes.get(XDKParser.ENTITY_EXPANSION_LIMIT));
+        assertFalse(factory.attributes.containsKey(
+                "http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit"));
+    }
+
+    @Test
+    void twoInternalEntitiesStillParse() throws Exception {
+        XDKParser parser = newParser();
+        Document document = parser.parse(new InputSource(new StringReader(
+                "<!DOCTYPE a [<!ENTITY x 'one'><!ENTITY y 'two'>]><a>&x;&y;</a>")));
+        assertEquals("onetwo", document.getDocumentElement().getTextContent());
     }
 
     @Test

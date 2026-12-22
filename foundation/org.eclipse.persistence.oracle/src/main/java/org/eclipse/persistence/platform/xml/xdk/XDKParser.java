@@ -48,12 +48,6 @@ public class XDKParser implements XMLParser {
     private static final String SCHEMA_LANGUAGE = "http://java.sun.com/xml/jaxp/properties/schemaLanguage";
     private static final String XML_SCHEMA = "http://www.w3.org/2001/XMLSchema";
     private static final String JAXP_SCHEMA_SOURCE = "http://java.sun.com/xml/jaxp/properties/schemaSource";
-    /**
-     * JAXP entity-expansion limit. Zero means unlimited on the JDK parser, so the
-     * value has to be a positive bound.
-     */
-    static final String ENTITY_EXPANSION_LIMIT = "http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit";
-    static final int MAX_ENTITY_EXPANSIONS = 1;
     private static final String EXTERNAL_ENTITY_DENIED = "external entity is not allowed: ";
 
     private DocumentBuilderFactory documentBuilderFactory;
@@ -73,9 +67,10 @@ public class XDKParser implements XMLParser {
     }
 
     /**
-     * Secure processing, no external DTD or schema protocols, and a bounded
-     * entity-expansion limit. Each control is set on its own. If one cannot be
-     * set, construction fails instead of returning a parser that is still open.
+     * Secure processing and no external DTD or schema protocols. Each control
+     * is set on its own. If one cannot be set, construction fails instead of
+     * returning a parser that is still open. The entity-expansion limit is left
+     * at the value secure processing already installs.
      */
     static void configureSecureProcessing(DocumentBuilderFactory factory) {
         try {
@@ -85,7 +80,6 @@ public class XDKParser implements XMLParser {
         }
         denyAttribute(factory, XMLConstants.ACCESS_EXTERNAL_DTD, "");
         denyAttribute(factory, XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-        denyAttribute(factory, ENTITY_EXPANSION_LIMIT, Integer.valueOf(MAX_ENTITY_EXPANSIONS));
     }
 
     private static void denyAttribute(DocumentBuilderFactory factory, String name, Object value) {
