@@ -111,6 +111,10 @@
                 <directory>${integration.test.directory}/resources-utf16</directory>
                 <filtering>false</filtering>
             </testResource>
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>false</filtering>
+            </testResource>
         </testResources>
 
         <plugins>
