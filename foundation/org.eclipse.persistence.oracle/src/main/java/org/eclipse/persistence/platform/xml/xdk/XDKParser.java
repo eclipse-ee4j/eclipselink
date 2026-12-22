@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.net.URL;
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -54,8 +55,53 @@ public class XDKParser implements XMLParser {
     public XDKParser() {
         super();
         documentBuilderFactory = new JXDocumentBuilderFactory();
+        configureSecureProcessing(documentBuilderFactory);
         setNamespaceAware(true);
         setWhitespacePreserving(false);
+    }
+
+    /**
+     * Secure processing, and no external DTD or schema protocols, as on the
+     * JAXP factory from XMLHelper. XDK rejects the JAXP accessExternal
+     * properties. Secure processing on that factory already refuses external
+     * entities and external DTDs, so those properties are not required there.
+     * Any other factory that rejects a flag is not left open.
+     */
+    static void configureSecureProcessing(DocumentBuilderFactory factory) {
+        try {
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        } catch (ParserConfigurationException e) {
+            throw new IllegalStateException(e);
+        } catch (IllegalArgumentException e) {
+            if (!xdkBlocksExternalDtd(factory)) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private static boolean xdkBlocksExternalDtd(DocumentBuilderFactory factory) {
+        if (!(factory instanceof JXDocumentBuilderFactory)) {
+            return false;
+        }
+        try {
+            return factory.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING);
+        } catch (ParserConfigurationException e) {
+            return false;
+        }
+    }
+
+    private void requireExternalSchemaDenied() {
+        final Object value;
+        try {
+            value = documentBuilderFactory.getAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(e);
+        }
+        if (value == null || !value.toString().isEmpty()) {
+            throw new IllegalStateException("external schema access is not denied");
+        }
     }
 
     @Override
@@ -101,10 +147,19 @@ public class XDKParser implements XMLParser {
         case XMLParser.SCHEMA_VALIDATION: {
             try {
                 documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
-                documentBuilderFactory.setValidating(true);
             } catch (IllegalArgumentException e) {
                 // This parser does not support XML Schema validation so leave it as
                 // a non-validating parser.
+                return;
+            }
+            documentBuilderFactory.setValidating(true);
+            try {
+                // Schema validation fetches schemaLocation. Without an empty
+                // accessExternalSchema property, turn validation back off.
+                requireExternalSchemaDenied();
+            } catch (IllegalStateException e) {
+                documentBuilderFactory.setValidating(false);
+                throw e;
             }
             return;
         }
@@ -136,6 +191,7 @@ public class XDKParser implements XMLParser {
         if (null == url) {
             return;
         }
+        requireExternalSchemaDenied();
         try {
             documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
             documentBuilderFactory.setAttribute(JAXP_SCHEMA_SOURCE, url.toString());
@@ -151,6 +207,7 @@ public class XDKParser implements XMLParser {
         if ((null == schemas) || (schemas.length == 0)) {
             return;
         }
+        requireExternalSchemaDenied();
         try {
             documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
             documentBuilderFactory.setAttribute(JAXP_SCHEMA_SOURCE, schemas);
@@ -238,7 +295,11 @@ public class XDKParser implements XMLParser {
     private DocumentBuilder getDocumentBuilder() {
         try {
             DocumentBuilder documentBuilder = documentBuilderFactory.newDocumentBuilder();
-            documentBuilder.setEntityResolver(entityResolver);
+            // A null resolver clears XDK's default, so secure processing never
+            // refuses the external entity and the parse fails with NPE.
+            if (entityResolver != null) {
+                documentBuilder.setEntityResolver(entityResolver);
+            }
             documentBuilder.setErrorHandler(errorHandler);
             return documentBuilder;
         } catch (ParserConfigurationException e) {
