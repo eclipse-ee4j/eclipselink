@@ -12,7 +12,7 @@
 
 @REM Usage is `passwordUpdate.sh|.cmd -ip <password>`
 @REM Re-encrypt a password the current encryptor can read.
-@REM Pass the key with env eclipselink.security.encryptor.aes.key=...
+@REM Set eclipselink.security.encryptor.aes.key=...,
 @REM or put -Declipselink.security.encryptor.aes.key=... in JVM_ARGS.
 @REM The value is not printed.
 

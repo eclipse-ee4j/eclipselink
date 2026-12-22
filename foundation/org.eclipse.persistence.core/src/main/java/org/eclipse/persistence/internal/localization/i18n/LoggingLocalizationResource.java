@@ -501,7 +501,7 @@ Current thread (id: {3} name: {4}) stack trace:
         { "error_queryTimeoutParse", "Cannot parse the {0} jakarta.persistence.query.timeout property value: {1}"},
 
         { "encryptor_script_usage", "Usage is `passwordUpdate.sh|.cmd -ip <password>`"},
-        { "encryptor_script_description", "Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key to a hex-encoded AES key first."},
+        { "encryptor_script_description", "Re-encrypt a password the current encryptor can read. Pass the key with env eclipselink.security.encryptor.aes.key=..., or put -Declipselink.security.encryptor.aes.key=... in JVM_ARGS."},
         { "encryptor_script_output", "The reencrypted password is: {0}"},
         { "cache_key_null_read_lock_manager", "CacheKey instance: {0}, locked by the cache read lock manager, has a null primary key." },
         { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },
