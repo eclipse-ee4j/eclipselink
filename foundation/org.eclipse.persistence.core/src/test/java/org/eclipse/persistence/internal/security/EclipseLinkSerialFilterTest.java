@@ -57,6 +57,7 @@ import java.net.URLClassLoader;
 import java.sql.BatchUpdateException;
 import java.sql.SQLException;
 import java.sql.SQLSyntaxErrorException;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.HashMap;
@@ -68,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -631,6 +633,16 @@ class EclipseLinkSerialFilterTest {
     void remoteTransporterGraphReadsPlatformTypes() {
         assertPlatform(Transporter.readRemote(iiopBytes(transporter("ok", platformDescriptors(), platformQuery()))));
         assertPlatform(Transporter.readRemoteValues(sunBytes("ok", platformDescriptors(), platformQuery())));
+    }
+
+    @Test
+    void sunTransporterReadKeepsSharedHandle() {
+        ArrayList<String> shared = new ArrayList<>();
+        shared.add("one");
+        byte[] bytes = JavaSerializer.serializeRemote(
+                JavaSerializer.instance, null, shared, platformDescriptors(), queryHolding(shared));
+        Transporter read = Transporter.readRemoteValues(bytes);
+        assertSame(read.getObject(), read.getQuery().getArgumentValues().get(0));
     }
 
     @Test
