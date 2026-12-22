@@ -384,6 +384,7 @@ class EclipseLinkSerialFilterTest {
     void columnReadInsideRemoteRead() {
         SerializedObjectConverter column = new SerializedObjectConverter();
         DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
         Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
         assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, session));
         session.setSerializer(new JavaSerializer() {
@@ -403,6 +404,7 @@ class EclipseLinkSerialFilterTest {
     void columnWriteInsideRemoteWrite() {
         SerializedObjectConverter column = new SerializedObjectConverter();
         DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.VendorError.class);
         Object[] stored = new Object[1];
         session.setSerializer(new JavaSerializer() {
             @Override
@@ -420,6 +422,7 @@ class EclipseLinkSerialFilterTest {
     void columnConversionOnSameSerializerStaysUnfiltered() {
         SerializedObjectConverter column = new SerializedObjectConverter();
         DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class, FilterTypes.VendorError.class);
         Object columnBytes = new SerializedObjectConverter().convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
         Object[] stored = new Object[1];
         JavaSerializer serializer = new JavaSerializer() {
@@ -484,6 +487,7 @@ class EclipseLinkSerialFilterTest {
         DatabaseSessionImpl session = newSession();
         Command command = new FilterTypes.UnregisteredCommand();
         rejectedCommand(session, command);
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
         SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
             @Override
             public Object deserialize(Object data, Session context) {
@@ -500,6 +504,7 @@ class EclipseLinkSerialFilterTest {
     void columnCallbackDoesNotSkipANestedCommandWrite() {
         DatabaseSessionImpl session = newSession();
         session.setSerializer(JavaSerializer.instance);
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
         Command command = new FilterTypes.UnregisteredCommand();
         SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
             @Override
@@ -690,16 +695,172 @@ class EclipseLinkSerialFilterTest {
         FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
         command.nested = new FilterTypes.MarkedValue();
         byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, session);
-        ObjectInputFilter denyMarked = info -> FilterTypes.MarkedValue.class.equals(info.serialClass())
-                ? ObjectInputFilter.Status.REJECTED
-                : ObjectInputFilter.Status.UNDECIDED;
-        ObjectInputFilter.Config.setSerialFilter(denyMarked);
+        installMarkedFilter();
         rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session));
+    }
+
+    @Test
+    void columnReadRejectsUnregisteredApplicationClass() {
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new Outside(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+    }
+
+    @Test
+    void columnReadRejectsApplicationClassOnAnEmptySession() {
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+    }
+
+    @Test
+    void columnReadRejectsApplicationSqlExceptionSubclass() {
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.VendorError(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+    }
+
+    @Test
+    void columnReadRejectsSubclassOfRegisteredDataClass() {
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.Coin(5), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+    }
+
+    @Test
+    void columnReadInsideCommandReadRejectsUnregisteredClass() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object columnBytes = column.convertObjectValueToDataValue(new Outside(), session);
+        byte[] commandBytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.ApplicationCommand(), session);
+        JavaSerializer serializer = new JavaSerializer() {
+            @Override
+            public Object deserialize(Object input, Session active) {
+                rejected(() -> column.convertDataValueToObjectValue(columnBytes, active));
+                return super.deserialize(input, active);
+            }
+        };
+        assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                JavaSerializer.deserializeRemoteCommand(serializer, commandBytes, session));
+    }
+
+    @Test
+    void columnReadAllowsMappedAttributeClass() {
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, session));
+        rejected(() -> column.convertDataValueToObjectValue(
+                column.convertObjectValueToDataValue(new Outside(), session), session));
+    }
+
+    @Test
+    void columnReadAllowsJdkTypes() {
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object textBytes = column.convertObjectValueToDataValue("kept", session);
+        assertEquals("kept", column.convertDataValueToObjectValue(textBytes, session));
+
+        GregorianCalendar when = new GregorianCalendar(TimeZone.getTimeZone("America/New_York"));
+        when.set(2026, Calendar.DECEMBER, 20, 8, 30, 0);
+        when.set(Calendar.MILLISECOND, 0);
+        Object whenBytes = column.convertObjectValueToDataValue(when, session);
+        GregorianCalendar read = assertInstanceOf(GregorianCalendar.class,
+                column.convertDataValueToObjectValue(whenBytes, session));
+        assertEquals("America/New_York", read.getTimeZone().getID());
+        assertEquals(when.getTimeInMillis(), read.getTimeInMillis());
+    }
+
+    @Test
+    void columnReadAllowsRegisteredDataClass() {
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Price.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        FilterTypes.Price price = new FilterTypes.Price(200, FilterTypes.Currency.EUR);
+        Object bytes = column.convertObjectValueToDataValue(price, session);
+        FilterTypes.Price read = assertInstanceOf(FilterTypes.Price.class,
+                column.convertDataValueToObjectValue(bytes, session));
+        assertEquals(200, read.cents);
+        assertEquals(FilterTypes.Currency.EUR, read.currency);
+    }
+
+    @Test
+    void columnReadDoesNotUseTheCommandRootFilter() {
+        FilterTypes.DataCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.DataCommand.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.DataCommand(), session);
+        assertInstanceOf(FilterTypes.DataCommand.class, column.convertDataValueToObjectValue(bytes, session));
+        assertFalse(FilterTypes.DataCommand.ran);
+        rejectedCommand(session, new FilterTypes.DataCommand());
+        assertFalse(FilterTypes.DataCommand.ran);
+    }
+
+    @Test
+    void columnReadInsideCommandReadDoesNotInheritCommandFilter() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object columnBytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        byte[] commandBytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.ApplicationCommand(), session);
+        JavaSerializer serializer = new JavaSerializer() {
+            @Override
+            public Object deserialize(Object input, Session active) {
+                assertInstanceOf(FilterTypes.ColumnValue.class,
+                        column.convertDataValueToObjectValue(columnBytes, active));
+                return super.deserialize(input, active);
+            }
+        };
+        assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                JavaSerializer.deserializeRemoteCommand(serializer, commandBytes, session));
+    }
+
+    @Test
+    void columnReadHonorsJvmSerialFilter() {
+        installMarkedFilter();
+        JavaSerializer.registerRemoteDataClass(FilterTypes.MarkedValue.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.MarkedValue(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
     }
 
     private static Object commandRoundTrip(Session session, Object value) {
         byte[] bytes = (byte[]) JavaSerializer.instance.serialize(value, session);
         return JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session);
+    }
+
+    private static void trustColumnClasses(DatabaseSessionImpl session, Class<?>... types) {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(FilterTypes.Owner.class);
+        int index = 0;
+        for (Class<?> type : types) {
+            DirectToFieldMapping mapping = new DirectToFieldMapping();
+            mapping.setAttributeName("col" + index++);
+            mapping.setAttributeClassification(type);
+            descriptor.addMapping(mapping);
+        }
+        session.getProject().addDescriptor(descriptor);
+    }
+
+    private static void installMarkedFilter() {
+        if (ObjectInputFilter.Config.getSerialFilter() != null) {
+            return;
+        }
+        ObjectInputFilter denyMarked = info -> FilterTypes.MarkedValue.class.equals(info.serialClass())
+                ? ObjectInputFilter.Status.REJECTED
+                : ObjectInputFilter.Status.UNDECIDED;
+        ObjectInputFilter.Config.setSerialFilter(denyMarked);
     }
 
     private static void addDescriptor(DatabaseSessionImpl session, Class<?> entity, Class<?> attribute) {

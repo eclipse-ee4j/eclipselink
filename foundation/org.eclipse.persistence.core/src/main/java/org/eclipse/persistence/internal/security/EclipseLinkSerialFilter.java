@@ -38,8 +38,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Limits classes read from a remote command or remote-session byte stream.
- * Column converters keep the unfiltered {@code JavaSerializer.deserialize}.
+ * Limits classes read from a remote command, a remote session, or a serialized column.
+ * A column uses {@link #create}, not the command-root filter.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 

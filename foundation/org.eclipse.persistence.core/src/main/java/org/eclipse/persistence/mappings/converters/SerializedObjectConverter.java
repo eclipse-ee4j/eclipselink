@@ -144,10 +144,21 @@ public class SerializedObjectConverter implements Converter, ClassNameConversion
         }
         Object serialData = data;
         try {
-            return JavaSerializer.callIgnoringRemoteState(() -> this.serializer.deserialize(serialData, session));
+            return JavaSerializer.callIgnoringRemoteState(() -> deserializeColumnValue(serialData, session));
         } catch (Exception exception) {
             throw DescriptorException.notDeserializable(getMapping(), exception);
         }
+    }
+
+    /**
+     * A Java column uses the data filter. Other serializers stay on their own read.
+     * Remote state is already cleared by the caller, so this does not inherit a command filter.
+     */
+    private Object deserializeColumnValue(Object serialData, Session session) {
+        if (this.serializer instanceof JavaSerializer javaSerializer) {
+            return JavaSerializer.deserializeColumn(javaSerializer, serialData, session);
+        }
+        return this.serializer.deserialize(serialData, session);
     }
 
     /**
