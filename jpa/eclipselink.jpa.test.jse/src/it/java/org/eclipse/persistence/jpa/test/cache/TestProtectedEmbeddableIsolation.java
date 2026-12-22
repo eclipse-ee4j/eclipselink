@@ -198,6 +198,38 @@ public class TestProtectedEmbeddableIsolation {
     }
 
     @Test
+    public void partialReadIsolatesByteArray() {
+        try (EntityManager writer = emf.createEntityManager(); EntityManager reader = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            try {
+                byte[] writerData = readPartialOwner(writer, "details.value").getRecordValue().data();
+                byte[] readerData = readPartialOwner(reader, "details.value").getRecordValue().data();
+                Assert.assertEquals(7, readerData[0]);
+                writerData[0] = 42;
+                Assert.assertEquals("A partial read must not share the omitted record array", 7, readerData[0]);
+            } finally {
+                writer.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
+    public void partialReadIsolatesNestedEmbeddable() {
+        try (EntityManager writer = emf.createEntityManager(); EntityManager reader = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            try {
+                ProtectedEmbedDetails writerDetails = readPartialOwner(writer, "details.value").getRecordValue().extra();
+                ProtectedEmbedDetails readerDetails = readPartialOwner(reader, "details.value").getRecordValue().extra();
+                Assert.assertEquals("nested", readerDetails.getValue());
+                writerDetails.setValue("changed");
+                Assert.assertEquals("A partial read must not share the omitted record embeddable", "nested", readerDetails.getValue());
+            } finally {
+                writer.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
     public void partialReadKeepsReadOnlyEmbeddablePrivate() {
         try (EntityManager first = emf.createEntityManager(); EntityManager second = emf.createEntityManager()) {
             first.unwrap(JpaEntityManager.class).getUnitOfWork().addReadOnlyClass(ProtectedEmbedDetails.class);
