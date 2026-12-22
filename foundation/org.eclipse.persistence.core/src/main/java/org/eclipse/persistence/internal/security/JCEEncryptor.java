@@ -32,6 +32,10 @@ import java.util.HexFormat;
 
 /**
  * EclipseLink reference implementation for password encryption.
+ * <p>
+ * Encryption and decryption require the hex-encoded AES key in
+ * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY}. Operators set that
+ * property and re-encrypt stored passwords.
  *
  * @author Guy Pelletier
  */
@@ -96,6 +100,10 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
 
         try {
             input = HexFormat.of().parseHex(encryptedPswd);
+            // Shorter than an IV, so this cannot be an AES-GCM payload.
+            if (input.length < IV_GCM_LENGTH) {
+                return encryptedPswd;
+            }
             SecretKey skGCM = Synergizer.getAESGCMMultitasker();
             byte[] ivGCM = new byte[IV_GCM_LENGTH];
             System.arraycopy(input, 0, ivGCM, 0, IV_GCM_LENGTH);
@@ -120,7 +128,20 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
     private static class Synergizer {
 
         private static SecretKey getAESGCMMultitasker() throws Exception {
-            return new SecretKeySpec(HexFormat.of().parseHex("64EF2D9B738ACA254A48F14754030FC2"), "AES");
+            String keyHex = PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            if (keyHex == null || keyHex.isBlank()) {
+                throw rejectExternalAesKey(new IllegalStateException("property is not set"));
+            }
+            try {
+                return new SecretKeySpec(HexFormat.of().parseHex(keyHex), "AES");
+            } catch (IllegalArgumentException badEncoding) {
+                throw rejectExternalAesKey(badEncoding);
+            }
+        }
+
+        // The property value is key material, so it stays out of the message.
+        private static ValidationException rejectExternalAesKey(Exception cause) {
+            return ValidationException.invalidValueForProperty(null, SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, cause);
         }
 
         private static byte[] getIvGCM() {

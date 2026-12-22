@@ -18,6 +18,7 @@ package org.eclipse.persistence.testing.tests.junit.security;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.HexFormat;
 
 import javax.crypto.Cipher;
@@ -27,6 +28,7 @@ import javax.crypto.spec.DESKeySpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.Securable;
@@ -61,13 +63,17 @@ public class SecurableBackwardsCompatibilityTest {
     @Test
     public void testStringDecryption_AES_GCM() throws Exception {
         String plainTextString = "welcome123_aes_gcm";
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String testString = securable.encryptPassword(plainTextString);
+            Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
-        String testString = securable.encryptPassword(plainTextString);
-        Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
-
-        String decryptedString = securable.decryptPassword(testString);
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+            String decryptedString = securable.decryptPassword(testString);
+            Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        } finally {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        }
     }
 
     /**
@@ -76,15 +82,19 @@ public class SecurableBackwardsCompatibilityTest {
     @Test
     public void testStringDecryption_AES_GCM_via_jceEncryptorCmd() throws Exception {
         String plainTextString = "welcome123_aes_gcm";
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String testString = securable.encryptPassword(plainTextString);
+            Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
-        String testString = securable.encryptPassword(plainTextString);
-        Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
+            JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
+            String decryptedString = jceEncryptorCmd.decryptPassword(testString);
 
-        JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
-        String decryptedString = jceEncryptorCmd.decryptPassword(testString);
-
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+            Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        } finally {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        }
     }
 
     /**
@@ -178,12 +188,23 @@ public class SecurableBackwardsCompatibilityTest {
         String testString = encryptString_AES_ECB(plainTextString);
         Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
         try {
-            String decryptedString = securable.decryptPassword(testString);
-        } catch (Exception e) {
-            Assert.assertTrue(e.getMessage().contains(expectedException.getMessage()));
+            Securable securable = new JCEEncryptor();
+            try {
+                securable.decryptPassword(testString);
+            } catch (Exception e) {
+                Assert.assertTrue(e.getMessage().contains(expectedException.getMessage()));
+            }
+        } finally {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
         }
+    }
+
+    private static String randomAesKey() {
+        byte[] key = new byte[16];
+        new SecureRandom().nextBytes(key);
+        return HexFormat.of().formatHex(key);
     }
 
     /*

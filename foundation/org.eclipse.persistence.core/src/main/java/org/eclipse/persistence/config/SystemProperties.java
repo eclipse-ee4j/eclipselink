@@ -288,6 +288,18 @@ public final class SystemProperties {
      */
     public static final String SECURITY_ENCRYPTOR_USE_STRONG_RANDOM_NUMBER_GENERATOR = "eclipselink.security.encryptor.use.strong.random.number.generator";
 
+    /**
+     * <p>
+     * Hex-encoded AES key used to encrypt and decrypt passwords.
+     * Required. There is no default key.
+     * </p>
+     * <p>
+     * <b>Allowed Values</b> (String)<b>:</b>
+     * a hex encoding of 16, 24, or 32 bytes.
+     * </p>
+     */
+    public static final String SECURITY_ENCRYPTOR_AES_KEY = "eclipselink.security.encryptor.aes.key";
+
     private SystemProperties() {
         // no instance please
     }

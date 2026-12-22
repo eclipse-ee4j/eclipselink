@@ -15,6 +15,10 @@
 //       - Bug 318187 - NegativeArraySizeException on JCEEncryptor.decryptPassword()
 package org.eclipse.persistence.testing.tests.simultaneous;
 
+import java.security.SecureRandom;
+import java.util.HexFormat;
+
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.testing.framework.AutoVerifyTestCase;
 import org.eclipse.persistence.testing.framework.TestErrorException;
@@ -45,8 +49,25 @@ public class ConcurrentDecryptionTest extends AutoVerifyTestCase {
 
     @Override
     protected void setup() throws Throwable {
-        encryptor = new JCEEncryptor();
-        encryptedPassword = encryptor.encryptPassword(password);
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
+        try {
+            encryptor = new JCEEncryptor();
+            encryptedPassword = encryptor.encryptPassword(password);
+        } catch (Throwable setupFailure) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            throw setupFailure;
+        }
+    }
+
+    @Override
+    public void reset() throws Throwable {
+        System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+    }
+
+    private static String randomAesKey() {
+        byte[] key = new byte[16];
+        new SecureRandom().nextBytes(key);
+        return HexFormat.of().formatHex(key);
     }
 
     @Override
