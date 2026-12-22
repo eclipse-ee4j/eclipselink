@@ -14,6 +14,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.internal.sessions.factories.model.transport.naming;
 
+import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
 import org.eclipse.persistence.internal.sessions.factories.model.property.PropertyConfig;
 
@@ -89,7 +90,11 @@ public class JNDINamingServiceConfig {
             // If the decrypted password is the same as the encrypted one then
             // it was not encrypted so make sure to store the encrypted password.
             if (encryptedPassword.equals(m_securableObjectHolder.getSecurableObject().decryptPassword(encryptedPassword))) {
-                m_encryptedPassword = m_securableObjectHolder.getSecurableObject().encryptPassword(encryptedPassword).toCharArray();
+                String storedPassword = encryptedPassword;
+                if (JCEEncryptor.externalAesKeyIsSet()) {
+                    storedPassword = m_securableObjectHolder.getSecurableObject().encryptPassword(encryptedPassword);
+                }
+                m_encryptedPassword = storedPassword.toCharArray();
             } else {
                 m_encryptedPassword = encryptedPassword.toCharArray();
             }

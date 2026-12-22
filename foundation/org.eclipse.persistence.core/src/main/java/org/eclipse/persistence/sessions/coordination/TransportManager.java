@@ -20,6 +20,7 @@ package org.eclipse.persistence.sessions.coordination;
 
 import org.eclipse.persistence.exceptions.CommunicationException;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
+import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.internal.sessions.coordination.RemoteConnection;
@@ -430,6 +431,9 @@ public abstract class TransportManager {
      * Security method.
      */
     protected String encrypt(String pwd) {
+        if (!JCEEncryptor.externalAesKeyIsSet()) {
+            return pwd;
+        }
         return securableObjectHolder.getSecurableObject().encryptPassword(pwd);
     }
 

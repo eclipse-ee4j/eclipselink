@@ -21,6 +21,7 @@ import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.Securable;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -94,6 +95,18 @@ public class JCEEncryptorExternalKeyTest {
             } catch (ValidationException differentKey) {
                 Assert.assertNotNull(differentKey);
             }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    @Test
+    public void loginKeepsAClearPasswordWhenNoKeyIsSet() {
+        String previous = replaceEncryptorKey(null);
+        try {
+            DatabaseLogin login = new DatabaseLogin();
+            login.setPassword("test");
+            Assert.assertEquals("test", login.getPassword());
         } finally {
             restoreEncryptorKey(previous);
         }

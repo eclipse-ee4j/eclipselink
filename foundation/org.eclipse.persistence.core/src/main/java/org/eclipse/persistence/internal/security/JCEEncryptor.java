@@ -66,6 +66,15 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
     }
 
     /**
+     * A clear password can be stored until the operator sets the external key.
+     * Encryption still requires that key. There is no key in this class.
+     */
+    public static boolean externalAesKeyIsSet() {
+        String keyHex = PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        return keyHex != null && !keyHex.isBlank();
+    }
+
+    /**
      * Encrypts a string. Will throw a validation exception.
      */
     @Override

@@ -23,6 +23,7 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.NonSynchronizedProperties;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
+import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedNewInstanceFromClass;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
@@ -425,8 +426,11 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
             } else {
                 // first call to get will initialize the securable object
                  // Bug 4117441 - Secure programming practices, store password in char[]
-                String encryptedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
-                setProperty("password", encryptedPassword.toCharArray());
+                String storedPassword = password;
+                if (JCEEncryptor.externalAesKeyIsSet()) {
+                    storedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
+                }
+                setProperty("password", storedPassword.toCharArray());
             }
         } else {
             // is null so remove the property
