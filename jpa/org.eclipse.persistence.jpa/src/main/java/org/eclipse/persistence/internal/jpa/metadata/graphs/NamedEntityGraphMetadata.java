@@ -145,7 +145,7 @@ public class NamedEntityGraphMetadata extends ORMetadata {
                 if (!fetch.isLazy()) {
                     graph.addAttribute(attribute);
                     mergeSubgraph(graph, attribute, child.clone(), fetch.getMapping().getReferenceClassName(), false,
-                            Collections.newSetFromMap(new IdentityHashMap<>()));
+                            Collections.newSetFromMap(new IdentityHashMap<AttributeGroup, Boolean>()));
                 }
             }
             if (fetch.isLazy()) {

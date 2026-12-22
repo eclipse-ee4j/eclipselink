@@ -332,7 +332,8 @@ public class JavaSerializer extends AbstractSerializer {
             objectIn.setObjectInputFilter(ObjectInputFilter.merge(required, objectIn.getObjectInputFilter()));
             Object[] values = new Object[count];
             for (int i = 0; i < count; i++) {
-                values[i] = objectIn.readObject(); // codeql[java/unsafe-deserialization]
+                // codeql[java/unsafe-deserialization]
+                values[i] = objectIn.readObject();
             }
             return values;
         } catch (IOException | ClassNotFoundException exception) {
