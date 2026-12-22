@@ -33,7 +33,10 @@ import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.identitymaps.FullIdentityMap;
+import org.eclipse.persistence.internal.identitymaps.HardCacheWeakIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.LinkedCacheKey;
+import org.eclipse.persistence.internal.identitymaps.SoftCacheWeakIdentityMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -243,6 +246,251 @@ public class CacheIdentityMapEvictionTest {
         assertListMatchesMap(map);
     }
 
+    /** A deferred lock that another thread holds while it builds the object is in use too. */
+    @Test
+    public void evictionSkipsAnEntryWithAnotherThreadsDeferredLock() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(2);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        map.put(id(2), "b", null, 0);
+        Reader builder = hold(a, Hold.DEFERRED);
+        assertSame(builder.thread(), a.getActiveThread(), "the deferred lock was acquired");
+
+        call(() -> map.put(id(3), "c", null, 0));
+        assertNotNull(builder.call(() -> map.getCacheKey(id(3), false)));
+
+        assertTrue(map.getCacheKeys().containsKey(id(1)));
+        assertFalse(map.getCacheKeys().containsKey(id(2)));
+        assertListMatchesMap(map);
+    }
+
+    /** A deferred lock held by the inserting thread is evicted as before, like its other locks. */
+    @Test
+    public void evictionRemovesAnEntryWithTheSameThreadsDeferredLock() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(1);
+        CacheKey a = map.put(id(1), "a", null, 0);
+
+        call(() -> {
+            a.acquireDeferredLock();
+            try {
+                return map.put(id(2), "b", null, 0);
+            } finally {
+                a.releaseDeferredLock();
+            }
+        });
+
+        assertFalse(map.getCacheKeys().containsKey(id(1)));
+        assertEquals(0, a.getDepth(), "the eviction released what it acquired");
+        assertNull(a.getActiveThread());
+        assertListMatchesMap(map);
+    }
+
+    /** A size of 0 means no limit: nothing is evicted and the insert does not loop. */
+    @Test
+    public void sizeZeroEvictsNothing() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(0);
+        call(() -> {
+            for (int i = 1; i <= 50; i++) {
+                map.put(id(i), "x", null, 0);
+            }
+            return null;
+        });
+        assertEquals(50, map.getSize());
+        assertListMatchesMap(map);
+
+        call(() -> {
+            map.updateMaxSize(0);
+            return null;
+        });
+        assertEquals(50, map.getSize());
+        call(() -> {
+            map.updateMaxSize(5);
+            return null;
+        });
+        assertEquals(5, map.getSize());
+        for (int i = 46; i <= 50; i++) {
+            assertTrue(map.getCacheKeys().containsKey(id(i)), "the most recent entries stay");
+        }
+        assertListMatchesMap(map);
+    }
+
+    /** With a size of 1 every insert evicts, and the cache always keeps the new entry. */
+    @Test
+    public void sizeOneKeepsTheNewEntry() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(1);
+        for (int i = 1; i <= 20; i++) {
+            CacheKey key = map.put(id(i), "x", null, 0);
+            assertEquals(1, map.getSize());
+            assertSame(key, map.getCacheKeys().get(id(i)));
+            assertListMatchesMap(map);
+        }
+    }
+
+    /**
+     * The cache keys of an isolated map (a client session's own cache) have no real locks: an entry
+     * counts as free, so the map stays at its size.
+     */
+    @Test
+    public void isolatedMapStaysAtItsSize() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(3, true);
+        call(() -> {
+            for (int i = 1; i <= 10; i++) {
+                map.put(id(i), "x", null, 0);
+            }
+            return null;
+        });
+        assertEquals(3, map.getSize());
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * A removal waits for the entry that another thread locks, outside the list monitor; meanwhile
+     * an insert evicts other entries, and the removal completes once the lock is released.
+     */
+    @Test
+    public void removeAndEvictionOfAnEntryInUse() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(3);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        map.put(id(2), "b", null, 0);
+        map.put(id(3), "c", null, 0);
+        Reader owner = lock(a);
+
+        Thread[] remover = new Thread[1];
+        Future<Object> removal = executor.submit(() -> {
+            remover[0] = Thread.currentThread();
+            return map.remove(a);
+        });
+        awaitWaitingInAcquire(remover, removal);
+
+        call(() -> map.put(id(4), "d", null, 0));
+        assertTrue(map.getCacheKeys().containsKey(id(1)), "the eviction skipped the locked entry");
+        assertFalse(map.getCacheKeys().containsKey(id(2)), "and evicted the oldest free one");
+        assertListMatchesMap(map);
+
+        owner.close();
+        assertEquals("a", removal.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
+        assertFalse(map.getCacheKeys().containsKey(id(1)));
+        assertEquals(2, map.getSize());
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * An entry removed and then cached again under the same id: a late removal or eviction of the
+     * old entry must not remove the new one.
+     */
+    @Test
+    public void evictionOfAStaleEntryKeepsItsReplacement() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(2);
+        CacheKey old = map.put(id(1), "old", null, 0);
+        map.put(id(2), "b", null, 0);
+        // Leave the old entry in the list only, as a removal does between its two steps.
+        map.getCacheKeys().remove(id(1));
+        CacheKey replacement = map.put(id(1), "new", null, 0);
+        assertNotSame(old, replacement);
+
+        // Two entries are in the map, so this insert evicts one; the stale one is the oldest.
+        call(() -> map.put(id(3), "c", null, 0));
+        assertSame(replacement, map.getCacheKeys().get(id(1)), "the replacement stays");
+        assertNull(old.getOwningMap());
+        assertEquals(CacheKey.CACHE_KEY_INVALID, old.getInvalidationState());
+        assertListMatchesMap(map);
+    }
+
+    /** Removing an entry that was already evicted leaves the entry cached since for the same id. */
+    @Test
+    public void removeOfAnEvictedEntryKeepsItsReplacement() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(1);
+        CacheKey old = map.put(id(1), "old", null, 0);
+        map.put(id(2), "b", null, 0);
+        assertFalse(map.getCacheKeys().containsKey(id(1)), "the old entry was evicted");
+        CacheKey replacement = map.put(id(1), "new", null, 0);
+
+        assertEquals("old", call(() -> map.remove(old)));
+        assertSame(replacement, map.getCacheKeys().get(id(1)), "the replacement stays");
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * Caching an object again under an id whose entry another thread reads waits for that reader,
+     * as before, but not under the list monitor: other threads keep using the map.
+     */
+    @Test
+    public void putOfAnEntryInUseDoesNotBlockTheMap() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(10);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        map.put(id(2), "b", null, 0);
+        Reader reader = read(a);
+
+        Thread[] writer = new Thread[1];
+        Future<CacheKey> put = executor.submit(() -> {
+            writer[0] = Thread.currentThread();
+            return map.put(id(1), "a2", null, 0);
+        });
+        awaitWaitingInAcquire(writer, put);
+
+        assertNotNull(reader.call(() -> map.getCacheKey(id(2), false)));
+        call(() -> map.put(id(3), "c", null, 0));
+
+        reader.close();
+        assertSame(a, put.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
+        assertEquals("a2", a.getObject());
+        assertListMatchesMap(map);
+    }
+
+    /** Two threads removing the same entry both finish, and the entry is gone from both structures. */
+    @Test
+    public void concurrentRemovalsOfTheSameEntry() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(10);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        map.put(id(2), "b", null, 0);
+        Reader owner = lock(a);
+
+        Thread[] first = new Thread[1];
+        Thread[] second = new Thread[1];
+        Future<Object> one = executor.submit(() -> {
+            first[0] = Thread.currentThread();
+            return map.remove(a);
+        });
+        Future<Object> two = executor.submit(() -> {
+            second[0] = Thread.currentThread();
+            return map.remove(a);
+        });
+        awaitWaitingInAcquire(first, one);
+        awaitWaitingInAcquire(second, two);
+        owner.close();
+
+        one.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+        two.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+        assertFalse(map.getCacheKeys().containsKey(id(1)));
+        assertEquals(1, map.getSize());
+        assertListMatchesMap(map);
+    }
+
+    @Test
+    public void removeOfNullReturnsNull() {
+        assertNull(new TestCacheIdentityMap(2).remove(null));
+    }
+
+    /**
+     * The weak caches with a hard or soft sub-cache drop the oldest sub-cache reference without
+     * taking the entry's lock, so they never had this hang; this keeps it that way.
+     */
+    @Test
+    public void weakCachesWithASubCacheDoNotWaitForAnEntryInUse() throws Exception {
+        for (FullIdentityMap map : List.of(new HardCacheWeakIdentityMap(2, null, null, false),
+                new SoftCacheWeakIdentityMap(2, null, null, false))) {
+            CacheKey a = map.put(id(1), new Object(), null, 0);
+            Reader reader = read(a);
+            call(() -> {
+                for (int i = 2; i <= 10; i++) {
+                    map.put(id(i), new Object(), null, 0);
+                }
+                return null;
+            });
+            assertNotNull(reader.call(() -> map.getCacheKey(id(5), false)), map.getClass().getSimpleName());
+            reader.close();
+        }
+    }
+
     /** Many threads reading, inserting and removing leave the list and the map in step. */
     @Test
     public void concurrentUseKeepsTheListAndTheMapInStep() throws Exception {
@@ -304,16 +552,39 @@ public class CacheIdentityMapEvictionTest {
 
     /** Takes a read lock on the key in a thread of its own and keeps it until closed. */
     private Reader read(CacheKey key) throws Exception {
-        Reader reader = new Reader(key, true);
-        readers.add(reader);
-        return reader;
+        return hold(key, Hold.READ);
     }
 
     /** Takes the lock on the key in a thread of its own and keeps it until closed. */
     private Reader lock(CacheKey key) throws Exception {
-        Reader reader = new Reader(key, false);
+        return hold(key, Hold.LOCK);
+    }
+
+    private Reader hold(CacheKey key, Hold hold) throws Exception {
+        Reader reader = new Reader(key, hold);
         readers.add(reader);
         return reader;
+    }
+
+    /** How a {@link Reader} holds its key. */
+    enum Hold {
+        READ, LOCK, DEFERRED;
+
+        void acquire(CacheKey key) {
+            switch (this) {
+                case READ -> key.acquireReadLock();
+                case LOCK -> key.acquire();
+                case DEFERRED -> key.acquireDeferredLock();
+            }
+        }
+
+        void release(CacheKey key) {
+            switch (this) {
+                case READ -> key.releaseReadLock();
+                case LOCK -> key.release();
+                case DEFERRED -> key.releaseDeferredLock();
+            }
+        }
     }
 
     /** Waits until the thread is inside {@link ConcurrencyManager#acquire(boolean)}, waiting for the lock. */
@@ -351,7 +622,7 @@ public class CacheIdentityMapEvictionTest {
         assertEquals(map.getCacheKeys().size(), linked.size(), "the map holds entries that are not in the list");
     }
 
-    /** Holds a read lock or the lock on a key in its own thread; runs calls in that thread. */
+    /** Holds a read lock, the lock or a deferred lock on a key in its own thread; runs calls in that thread. */
     private final class Reader implements AutoCloseable {
         private final ExecutorService thread = Executors.newSingleThreadExecutor(runnable -> {
             Thread t = new Thread(runnable, "CacheIdentityMapEvictionTest-reader");
@@ -359,20 +630,20 @@ public class CacheIdentityMapEvictionTest {
             return t;
         });
         private final CacheKey key;
-        private final boolean shared;
+        private final Hold hold;
         private boolean closed;
 
-        Reader(CacheKey key, boolean shared) throws Exception {
+        Reader(CacheKey key, Hold hold) throws Exception {
             this.key = key;
-            this.shared = shared;
+            this.hold = hold;
             call(() -> {
-                if (shared) {
-                    key.acquireReadLock();
-                } else {
-                    key.acquire();
-                }
+                hold.acquire(key);
                 return null;
             });
+        }
+
+        Thread thread() throws Exception {
+            return call(Thread::currentThread);
         }
 
         <T> T call(Callable<T> task) throws Exception {
@@ -389,11 +660,7 @@ public class CacheIdentityMapEvictionTest {
                 closed = true;
                 try {
                     call(() -> {
-                        if (shared) {
-                            key.releaseReadLock();
-                        } else {
-                            key.release();
-                        }
+                        hold.release(key);
                         return null;
                     });
                 } finally {
@@ -409,7 +676,11 @@ public class CacheIdentityMapEvictionTest {
         private Runnable hook;
 
         TestCacheIdentityMap(int size) {
-            super(size, null, null, false);
+            this(size, false);
+        }
+
+        TestCacheIdentityMap(int size, boolean isolated) {
+            super(size, null, null, isolated);
             Map<Object, CacheKey> keys = new ConcurrentHashMap<>() {
                 @Override
                 public CacheKey get(Object key) {

@@ -102,8 +102,12 @@ public class CacheIdentityMap extends FullIdentityMap {
             return false;
         }
         try {
-            // Only this entry: another one may have replaced it for the same id.
-            this.cacheKeys.remove(key.getKey(), key);
+            // Only this entry: another one may have replaced it for the same id. CacheKey.equals compares
+            // the ids, so compare the instances here. Only a removal can change the entry between the two
+            // calls, because putting an entry needs the monitor this thread holds.
+            if (this.cacheKeys.get(key.getKey()) == key) {
+                this.cacheKeys.remove(key.getKey(), key);
+            }
             key.setOwningMap(null);
             key.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
         } finally {
@@ -170,7 +174,8 @@ public class CacheIdentityMap extends FullIdentityMap {
     /**
      * Remove the LinkedCacheKey from the cache as well as from the linked list.
      * The removal waits for the entry's lock, so it does so before taking the monitor of the list,
-     * which every lookup in this map needs (issue 3166).
+     * which every lookup in this map needs (issue 3166). Only this entry is removed from the map,
+     * not another one cached for the same id after this one was evicted.
      * @return the object of the removed LinkedCacheKey.
      */
     @Override
@@ -179,7 +184,18 @@ public class CacheIdentityMap extends FullIdentityMap {
         if (key == null) {
             return null;
         }
-        super.remove(key);
+        // Cache key needs to be locked when removing from the map.
+        key.acquire();
+        try {
+            // Only this entry: if it was already evicted and another entry was cached for the same id,
+            // that one stays. CacheKey.equals compares the ids, so compare the instances.
+            this.cacheKeys.computeIfPresent(key.getKey(), (id, current) -> current == key ? null : current);
+            key.setOwningMap(null);
+            key.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+        } finally {
+            // Cache key needs to be released after removing from the map.
+            key.release();
+        }
         synchronized (this.first) {
             return removeLink((LinkedCacheKey)key).getObject();
         }
