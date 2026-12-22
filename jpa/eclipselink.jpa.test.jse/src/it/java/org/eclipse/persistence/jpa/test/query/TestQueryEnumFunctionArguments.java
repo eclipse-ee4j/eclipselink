@@ -57,8 +57,10 @@ import org.junit.runner.RunWith;
  * An enum literal or parameter that is an argument of CASE, COALESCE or NULLIF must be converted
  * through the enum mapping of the attribute it is compared with or assigned to (issue #2848).
  * A number argument of these functions must keep the numeric promotion of the database, so a
- * constant or parameter of a different number type is not converted through the attribute mapping,
- * element by element for a collection. A conversion belongs to one use of an expression, and a
+ * constant of a different number type is not converted through the attribute mapping, element by
+ * element for a collection. A parameter keeps the inferred conversion until it is bound, when its
+ * class is known, so a converted number attribute still converts it and a decimal is not truncated.
+ * A conversion belongs to one use of an expression, and a
  * conversion the caller supplied, or that would modify the value of the application, is preserved.
  * <p>
  * Rows before each test: 1 PENDING, 2 PENDING, 3 DONE; tests named Nested also add 4 with a null
@@ -87,7 +89,7 @@ public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
 
     @Emf(createTables = DDLGen.DROP_CREATE, classes = { EnumFunctionEntity.class,
             EnumFunctionEntity.PrefixedStringConverter.class, EnumFunctionEntity.NormalizingDateConverter.class,
-            EnumFunctionEntity.AddHundredConverter.class })
+            EnumFunctionEntity.AddHundredConverter.class, EnumFunctionEntity.CentsConverter.class })
     private EntityManagerFactory emf;
 
     @Override
@@ -689,6 +691,65 @@ public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
         }
     }
 
+    // --- review of PR #2850 of Dec 22: a numeric parameter of COALESCE ---
+
+    @Test
+    public void testSelectCoalesceConvertedIntegerParameter() {
+        // The parameter must convert through the price mapping (dollars to cents): bound
+        // unchanged it matches the row stored for one hundredth of its value.
+        List<Integer> ids = inTransactionWithPrices(em -> {
+            TypedQuery<EnumFunctionEntity> query = em.createQuery(
+                    "SELECT e FROM EnumFunctionEntity e WHERE COALESCE(:price, 0) = e.price",
+                    EnumFunctionEntity.class);
+            query.setParameter("price", 100);
+            return ids(query.getResultList());
+        });
+        Assert.assertEquals(Collections.singletonList(2), ids);
+    }
+
+    @Test
+    public void testUpdateWhereCoalesceConvertedIntegerParameter() {
+        // The bulk update must target the same row as the select: the affected-row count is
+        // one either way, only the row that changes shows the conversion.
+        inTransactionWithPrices(em -> {
+            Query query = em.createQuery(
+                    "UPDATE EnumFunctionEntity e SET e.status = NULL WHERE COALESCE(:price, 0) = e.price");
+            query.setParameter("price", 100);
+            Assert.assertEquals(1, query.executeUpdate());
+            return null;
+        });
+        assertStatusColumn("PENDING", null, "DONE");
+    }
+
+    @Test
+    public void testCriteriaCoalesceConvertedIntegerParameter() {
+        List<Integer> ids = inTransactionWithPrices(em -> {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<EnumFunctionEntity> cq = cb.createQuery(EnumFunctionEntity.class);
+            Root<EnumFunctionEntity> root = cq.from(EnumFunctionEntity.class);
+            ParameterExpression<Integer> price = cb.parameter(Integer.class, "price");
+            cq.where(cb.equal(cb.coalesce(price, 0), root.get("price")));
+            TypedQuery<EnumFunctionEntity> query = em.createQuery(cq);
+            query.setParameter(price, 100);
+            return ids(query.getResultList());
+        });
+        Assert.assertEquals(Collections.singletonList(2), ids);
+    }
+
+    @Test
+    public void testSelectCoalesceNullIntegerParameter() {
+        // Binding null must keep the numeric JDBC type of the attribute: with the type lost
+        // the database rejects the null, and the fallback returns every row.
+        List<Integer> ids = inTransaction(em -> {
+            TypedQuery<EnumFunctionEntity> query = em.createQuery(
+                    "SELECT e FROM EnumFunctionEntity e WHERE COALESCE(:id, e.id) = e.id ORDER BY e.id",
+                    EnumFunctionEntity.class);
+            query.setParameter("id", (Integer) null);
+            return ids(query.getResultList());
+        });
+        Assert.assertEquals(Arrays.asList(1, 2, 3), ids);
+    }
+
     /**
      * SELECT e.id FROM EnumFunctionEntity e WHERE NULLIF(e.dateVal, :at) IS NULL as an internal
      * query: ReportQuery so it can be serialized and executed again, the round trip of the review
@@ -800,6 +861,11 @@ public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
         return runInTransaction(work);
     }
 
+    private <T> T inTransactionWithPrices(Function<EntityManager, T> work) {
+        populatePrices();
+        return runInTransaction(work);
+    }
+
     private <T> T runInTransaction(Function<EntityManager, T> work) {
         EntityManager em = emf.createEntityManager();
         try {
@@ -889,6 +955,34 @@ public class TestQueryEnumFunctionArguments implements PUPropertiesProvider {
             EnumFunctionEntity entity = new EnumFunctionEntity(1, EnumFunctionStatus.PENDING);
             entity.setDateVal(new Date(SECONDS_IN_2025));
             em.persist(entity);
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        emf.getCache().evictAll();
+    }
+
+    /**
+     * Rows 1 and 3 priced at 1 and row 2 at 100, stored as 100 and 10000 cents: a price
+     * parameter bound without its conversion matches row 1 instead of row 2.
+     */
+    private void populatePrices() {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            em.createQuery("DELETE FROM EnumFunctionEntity e").executeUpdate();
+            EnumFunctionEntity first = new EnumFunctionEntity(1, EnumFunctionStatus.PENDING);
+            first.setPrice(1);
+            em.persist(first);
+            EnumFunctionEntity second = new EnumFunctionEntity(2, EnumFunctionStatus.PENDING);
+            second.setPrice(100);
+            em.persist(second);
+            EnumFunctionEntity third = new EnumFunctionEntity(3, EnumFunctionStatus.DONE);
+            third.setPrice(1);
+            em.persist(third);
             em.getTransaction().commit();
         } finally {
             if (em.getTransaction().isActive()) {

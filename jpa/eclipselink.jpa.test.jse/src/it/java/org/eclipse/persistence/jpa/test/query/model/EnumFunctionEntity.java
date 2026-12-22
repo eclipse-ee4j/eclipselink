@@ -69,6 +69,13 @@ public class EnumFunctionEntity {
     @Column(name = "MAPPED_NUM")
     private Number mappedNum;
 
+    // An Integer attribute with a converter of its own: a parameter of a CASE, COALESCE or
+    // NULLIF compared with it must be converted through the mapping, decided when the value
+    // is bound (review of PR #2850).
+    @Convert(converter = CentsConverter.class)
+    @Column(name = "PRICE")
+    private Integer price;
+
     public EnumFunctionEntity() {
     }
 
@@ -148,6 +155,14 @@ public class EnumFunctionEntity {
         this.mappedNum = mappedNum;
     }
 
+    public Integer getPrice() {
+        return price;
+    }
+
+    public void setPrice(Integer price) {
+        this.price = price;
+    }
+
     /**
      * Prefixes the stored value: a comparison bound without this conversion, or with the
      * conversion applied twice, does not match the row.
@@ -195,6 +210,25 @@ public class EnumFunctionEntity {
      * plain integer mapping of another attribute a function argument is wired to by inference
      * (review of PR #2850).
      */
+    /**
+     * Maps dollars to cents: a parameter bound unchanged matches the row stored for a
+     * hundredth of its value, so the conversion of a function argument is visible in
+     * which row is returned (review of PR #2850).
+     */
+    @Converter
+    public static class CentsConverter implements AttributeConverter<Integer, Integer> {
+
+        @Override
+        public Integer convertToDatabaseColumn(Integer value) {
+            return value == null ? null : value * 100;
+        }
+
+        @Override
+        public Integer convertToEntityAttribute(Integer value) {
+            return value == null ? null : value / 100;
+        }
+    }
+
     @Converter
     public static class AddHundredConverter implements AttributeConverter<Number, Integer> {
 

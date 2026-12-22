@@ -745,7 +745,11 @@ public class FunctionExpression extends BaseExpression {
             return;
         }
         Expression copy = copyForConversion(argument);
-        copy.setLocalBase(conversionBase);
+        if (copy instanceof ParameterExpression parameter) {
+            parameter.setInferredFunctionBase(conversionBase);
+        } else {
+            copy.setLocalBase(conversionBase);
+        }
         this.children.set(index, copy);
         if (this.conversionWired == null) {
             this.conversionWired = new HashSet<>(2);
@@ -938,13 +942,10 @@ public class FunctionExpression extends BaseExpression {
      * NULLIF is compared with or assigned to without changing the result. The database promotes
      * numbers, so 1.5 is never equal to 1, while converting through the mapping of a number
      * attribute truncates the value: WHERE COALESCE(e.id, 0) = 1.5 must not bind 1.
-     * A parameter must not reach a number mapping either: its class is only known when it is
-     * bound, so NULLIF(e.id, 1.5) would bind 1 and match row 1.
+     * Keep the mapping for a parameter, including its JDBC null type. Check numeric
+     * promotion in ParameterExpression when the actual value is available.
      */
     static boolean convertsFaithfully(Expression conversionBase, Expression value) {
-        if (value.isParameterExpression() && isNumber(attributeClass(conversionBase))) {
-            return false;
-        }
         if (value instanceof ConstantExpression constant) {
             return convertsFaithfully(conversionBase, constant.getValue());
         }
