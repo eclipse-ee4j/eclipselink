@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2021, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -44,6 +45,7 @@ module org.eclipse.persistence.moxy {
     exports org.eclipse.persistence.jaxb.rs;
     exports org.eclipse.persistence.jaxb.xmlmodel;
     opens org.eclipse.persistence.jaxb.xmlmodel to jakarta.xml.bind;
+    opens org.eclipse.persistence.jaxb.i18n to org.eclipse.persistence.core; //exception messages are loaded in core
     opens org.eclipse.persistence.jaxb.rs; //required for MOXyJSON provider injection
 
     //exported through MOXy PUBLIC API
