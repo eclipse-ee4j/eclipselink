@@ -80,10 +80,10 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
                 }
             case 14:
                 if (method.equals("processCommand")) {
-                    Transporter arg0 = (Transporter)in.read_value(Transporter.class);
+                    Transporter arg0 = readTransporter(in);
                     Transporter result = target.processCommand(arg0);
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)reply.createReply();
-                    out.write_value(result, Transporter.class);
+                    writeTransporter(result, out);
                     return out;
                 }
             case 16:
@@ -356,6 +356,9 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
+        if (length < 0) {
+            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        }
 
         byte[] bytes = new byte[length];
         stream.read_octet_array(bytes, 0, length);

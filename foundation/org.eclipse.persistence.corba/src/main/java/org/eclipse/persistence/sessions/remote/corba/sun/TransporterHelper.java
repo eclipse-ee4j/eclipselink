@@ -69,6 +69,9 @@ abstract public class TransporterHelper {
 
     public static org.eclipse.persistence.internal.sessions.remote.Transporter read(org.omg.CORBA.portable.InputStream istream) {
         int length = istream.read_long();
+        if (length < 0) {
+            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        }
 
         byte[] bytes = new byte[length];
         istream.read_octet_array(bytes, 0, length);

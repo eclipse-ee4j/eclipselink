@@ -25,6 +25,12 @@ import java.util.Map;
  */
 public class Transporter implements Serializable {
 
+    /**
+     * Default UID of this class before {@link #readRemote} and {@link #readRemoteValues}.
+     * Those methods must not stop an older transporter from being read.
+     */
+    private static final long serialVersionUID = 4566077026610656584L;
+
     /** Object(s) read from the server */
     public Object object;
 

@@ -191,7 +191,8 @@ public class JavaSerializer extends AbstractSerializer {
      * Objects written in order to one remote stream.
      * Sun CORBA writes the payload, the descriptor map, and the query
      * with one ObjectOutputStream, so one filtered read has to take all three.
-     * This is the data filter, not the command filter.
+     * The data filter and remote owner stay installed for a nested deserialize.
+     * This is not the command filter.
      */
     public static Object[] deserializeRemote(Serializer serializer, Object bytes, Session session, int count) {
         if (count < 1) {
@@ -203,7 +204,21 @@ public class JavaSerializer extends AbstractSerializer {
         if (!(serializer instanceof JavaSerializer javaSerializer)) {
             throw new IllegalArgumentException("Expected JavaSerializer");
         }
-        return javaSerializer.readFiltered(bytes, session, EclipseLinkSerialFilter.create(session), count);
+        JavaSerializer previousOwner = remoteOwner.get();
+        ObjectInputFilter previous = remoteFilter.get();
+        ObjectInputFilter filter = EclipseLinkSerialFilter.create(session);
+        remoteOwner.set(javaSerializer);
+        remoteFilter.set(filter);
+        try {
+            return javaSerializer.readFiltered(bytes, session, filter, count);
+        } finally {
+            restoreOwner(previousOwner);
+            if (previous == null) {
+                remoteFilter.remove();
+            } else {
+                remoteFilter.set(previous);
+            }
+        }
     }
 
     /**

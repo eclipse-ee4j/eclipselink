@@ -52,9 +52,9 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
                 org.omg.CORBA_2_3.portable.InputStream in = null;
                 try {
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)_request("processCommand", true);
-                    out.write_value(remoteTransporter, Transporter.class);
+                    writeTransporter(remoteTransporter, out);
                     in = (org.omg.CORBA_2_3.portable.InputStream)_invoke(out);
-                    return (Transporter)in.read_value(Transporter.class);
+                    return readTransporter(in);
                 } catch (ApplicationException ex) {
                     in = (org.omg.CORBA_2_3.portable.InputStream)ex.getInputStream();
                     String id = in.read_string();
@@ -769,6 +769,9 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
+        if (length < 0) {
+            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        }
 
         byte[] bytes = new byte[length];
         stream.read_octet_array(bytes, 0, length);

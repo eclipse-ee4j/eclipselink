@@ -47,8 +47,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
+import java.io.Serializable;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -96,6 +98,11 @@ class EclipseLinkSerialFilterTest {
     @Test
     void serializerKeepsHistoricalUid() {
         assertEquals(-8692275974328669779L, ObjectStreamClass.lookup(JavaSerializer.class).getSerialVersionUID());
+    }
+
+    @Test
+    void transporterKeepsHistoricalUid() {
+        assertEquals(4566077026610656584L, ObjectStreamClass.lookup(Transporter.class).getSerialVersionUID());
     }
 
     @Test
@@ -626,6 +633,19 @@ class EclipseLinkSerialFilterTest {
         assertPlatform(Transporter.readRemoteValues(sunBytes("ok", platformDescriptors(), platformQuery())));
     }
 
+    @Test
+    void sunTransporterReadFiltersNestedDeserialize() {
+        NestedRemoteDeserialize.entered = false;
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> Transporter.readRemoteValues(sunBytes(new NestedRemoteDeserialize(), platformDescriptors(), platformQuery())));
+        assertTrue(NestedRemoteDeserialize.entered);
+        Throwable cause = ex;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        assertInstanceOf(InvalidClassException.class, cause);
+    }
+
     private static void assertPlatform(Transporter transporter) {
         assertEquals("ok", transporter.getObject());
         assertEquals("row", transporter.getObjectDescriptors().get("key").getObject());
@@ -878,6 +898,22 @@ class EclipseLinkSerialFilterTest {
         @Override
         public Object handleException(RuntimeException exception) {
             throw exception;
+        }
+    }
+
+    /**
+     * Allowed by the EclipseLink package prefix so its readObject runs.
+     * The nested value is not, and must still be rejected.
+     */
+    private static final class NestedRemoteDeserialize implements Serializable {
+        private static final long serialVersionUID = 1L;
+        private static boolean entered;
+
+        private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+            entered = true;
+            in.defaultReadObject();
+            byte[] nested = (byte[]) JavaSerializer.instance.serialize(new Outside(), null);
+            JavaSerializer.instance.deserialize(nested, null);
         }
     }
 

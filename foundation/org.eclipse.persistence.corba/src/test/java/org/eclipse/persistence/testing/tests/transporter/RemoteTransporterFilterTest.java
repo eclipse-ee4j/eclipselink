@@ -1,0 +1,339 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+package org.eclipse.persistence.testing.tests.transporter;
+
+import example.remote.RemotePayload;
+import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
+import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.sessions.remote.corba.sun.TransporterHelper;
+import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionControllerDispatcher_Tie;
+import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionController_Stub;
+import org.junit.Test;
+import org.omg.CORBA.MARSHAL;
+import org.omg.CORBA.portable.InputStream;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InvalidClassException;
+import java.io.ObjectOutputStream;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/**
+ * Drives the CORBA readers. Core tests cannot depend on this module.
+ * processCommand calls these readers. Invoking it needs an ORB.
+ */
+public class RemoteTransporterFilterTest {
+
+    @Test
+    public void stubRejectsUnregisteredClass() {
+        assertRejected(() -> _RMIRemoteSessionController_Stub.readTransporter(stream(iiopBytes(new RemotePayload()), true)));
+    }
+
+    @Test
+    public void tieRejectsUnregisteredClass() {
+        assertRejected(() -> _RMIRemoteSessionControllerDispatcher_Tie.readTransporter(stream(iiopBytes(new RemotePayload()), true)));
+    }
+
+    @Test
+    public void helperRejectsUnregisteredObjectDescriptorAndQuery() {
+        assertRejected(() -> TransporterHelper.read(stream(sunBytes(new RemotePayload(), descriptors("row"), query(null)), true)));
+        assertRejected(() -> TransporterHelper.read(stream(sunBytes("ok", descriptors(new RemotePayload()), query(null)), true)));
+        assertRejected(() -> TransporterHelper.read(stream(sunBytes("ok", descriptors("row"), query(new RemotePayload())), true)));
+    }
+
+    @Test
+    public void readersKeepPlatformPayload() {
+        Transporter stub = _RMIRemoteSessionController_Stub.readTransporter(stream(iiopBytes("ok"), true));
+        assertEquals("ok", stub.getObject());
+        Transporter tie = _RMIRemoteSessionControllerDispatcher_Tie.readTransporter(stream(iiopBytes("ok"), true));
+        assertEquals("ok", tie.getObject());
+
+        Transporter helper = TransporterHelper.read(stream(sunBytes("ok", descriptors("row"), query(null)), false));
+        assertEquals("ok", helper.getObject());
+        assertEquals("row", helper.getObjectDescriptors().get("key").getObject());
+        assertTrue(helper.getQuery() instanceof DataReadQuery);
+        assertFalse(helper.wasOperationSuccessful);
+    }
+
+    @Test
+    public void negativeLengthDoesNotReadOctets() {
+        ByteLengthStream stubIn = stream(new byte[0], true);
+        stubIn.length = -1;
+        try {
+            _RMIRemoteSessionController_Stub.readTransporter(stubIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(stubIn.octetsRead);
+        }
+
+        ByteLengthStream tieIn = stream(new byte[0], true);
+        tieIn.length = -1;
+        try {
+            _RMIRemoteSessionControllerDispatcher_Tie.readTransporter(tieIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(tieIn.octetsRead);
+        }
+
+        ByteLengthStream helperIn = stream(new byte[0], true);
+        helperIn.length = -1;
+        try {
+            TransporterHelper.read(helperIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(helperIn.octetsRead);
+        }
+    }
+
+    @Test
+    public void emptyBytesReturnNull() {
+        assertNull(_RMIRemoteSessionController_Stub.readTransporter(stream(new byte[0], true)));
+        assertNull(TransporterHelper.read(stream(new byte[0], true)));
+    }
+
+    private static void assertRejected(Reader reader) {
+        try {
+            Object value = reader.read();
+            fail("returned " + value);
+        } catch (RuntimeException exception) {
+            Throwable cause = exception;
+            while (cause.getCause() != null && cause.getCause() != cause) {
+                cause = cause.getCause();
+            }
+            assertTrue(cause instanceof InvalidClassException);
+            assertTrue(String.valueOf(cause.getMessage()).contains("REJECTED"));
+        }
+    }
+
+    private static byte[] iiopBytes(Object payload) {
+        Transporter transporter = new Transporter(payload);
+        transporter.setObjectDescriptors(descriptors("row"));
+        transporter.setQuery(query(null));
+        return write(transporter);
+    }
+
+    private static byte[] sunBytes(Object payload, Map<Object, ObjectDescriptor> descriptors, DataReadQuery query) {
+        return write(payload, descriptors, query);
+    }
+
+    private static Map<Object, ObjectDescriptor> descriptors(Object value) {
+        ObjectDescriptor descriptor = new ObjectDescriptor();
+        descriptor.setObject(value);
+        Map<Object, ObjectDescriptor> descriptors = new HashMap<Object, ObjectDescriptor>();
+        descriptors.put("key", descriptor);
+        return descriptors;
+    }
+
+    private static DataReadQuery query(Object argument) {
+        DataReadQuery query = new DataReadQuery();
+        if (argument != null) {
+            query.addArgumentValue(argument);
+        }
+        return query;
+    }
+
+    private static byte[] write(Object... values) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            ObjectOutputStream out = new ObjectOutputStream(bytes);
+            for (Object value : values) {
+                out.writeObject(value);
+            }
+            out.flush();
+        } catch (IOException exception) {
+            throw new IllegalStateException(exception);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static ByteLengthStream stream(byte[] payload, boolean success) {
+        return new ByteLengthStream(payload, success);
+    }
+
+    private interface Reader {
+        Object read();
+    }
+
+    /**
+     * Only the length, octets, and trailing boolean are used by the readers.
+     */
+    private static final class ByteLengthStream extends InputStream {
+        private final byte[] payload;
+        private final boolean success;
+        private int length;
+        private boolean octetsRead;
+
+        private ByteLengthStream(byte[] payload, boolean success) {
+            this.payload = payload;
+            this.success = success;
+            this.length = payload.length;
+        }
+
+        @Override
+        public int read_long() {
+            return length;
+        }
+
+        @Override
+        public int read_ulong() {
+            return length;
+        }
+
+        @Override
+        public void read_octet_array(byte[] value, int offset, int count) {
+            octetsRead = true;
+            System.arraycopy(payload, 0, value, offset, count);
+        }
+
+        @Override
+        public boolean read_boolean() {
+            return success;
+        }
+
+        @Override
+        public char read_char() {
+            throw unused();
+        }
+
+        @Override
+        public char read_wchar() {
+            throw unused();
+        }
+
+        @Override
+        public byte read_octet() {
+            throw unused();
+        }
+
+        @Override
+        public short read_short() {
+            throw unused();
+        }
+
+        @Override
+        public short read_ushort() {
+            throw unused();
+        }
+
+        @Override
+        public long read_longlong() {
+            throw unused();
+        }
+
+        @Override
+        public long read_ulonglong() {
+            throw unused();
+        }
+
+        @Override
+        public float read_float() {
+            throw unused();
+        }
+
+        @Override
+        public double read_double() {
+            throw unused();
+        }
+
+        @Override
+        public String read_string() {
+            throw unused();
+        }
+
+        @Override
+        public String read_wstring() {
+            throw unused();
+        }
+
+        @Override
+        public void read_boolean_array(boolean[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_char_array(char[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_wchar_array(char[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_short_array(short[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_ushort_array(short[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_long_array(int[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_ulong_array(int[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_longlong_array(long[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_ulonglong_array(long[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_float_array(float[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void read_double_array(double[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public org.omg.CORBA.Object read_Object() {
+            throw unused();
+        }
+
+        @Override
+        public org.omg.CORBA.TypeCode read_TypeCode() {
+            throw unused();
+        }
+
+        @Override
+        public org.omg.CORBA.Any read_any() {
+            throw unused();
+        }
+
+        private static UnsupportedOperationException unused() {
+            return new UnsupportedOperationException();
+        }
+    }
+}
