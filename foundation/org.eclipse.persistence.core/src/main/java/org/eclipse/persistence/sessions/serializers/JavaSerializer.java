@@ -166,6 +166,45 @@ public class JavaSerializer extends AbstractSerializer {
         return serializer.serialize(object, session);
     }
 
+    /**
+     * Payload, descriptor map, and query in one remote stream.
+     * Sun CORBA writes those three together so handles are shared.
+     * A separate call per object would not, and a raw stream would keep a driver SQLException.
+     */
+    public static byte[] serializeRemote(Serializer serializer, Session session, Object payload, Object descriptors, Object query) {
+        if (!(serializer instanceof JavaSerializer javaSerializer)) {
+            throw new IllegalArgumentException("Expected JavaSerializer");
+        }
+        JavaSerializer previousOwner = remoteOwner.get();
+        Boolean previous = remoteWrite.get();
+        remoteOwner.set(javaSerializer);
+        remoteWrite.set(Boolean.TRUE);
+        try {
+            return javaSerializer.serializeObjects(session, payload, descriptors, query);
+        } finally {
+            restoreOwner(previousOwner);
+            if (previous == null) {
+                remoteWrite.remove();
+            } else {
+                remoteWrite.set(previous);
+            }
+        }
+    }
+
+    private byte[] serializeObjects(Session session, Object payload, Object descriptors, Object query) {
+        ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+        try {
+            ObjectOutputStream objectOut = new RemoteExceptionOutputStream(byteOut, session);
+            objectOut.writeObject(payload);
+            objectOut.writeObject(descriptors);
+            objectOut.writeObject(query);
+            objectOut.flush();
+        } catch (IOException exception) {
+            throw new RuntimeException(exception);
+        }
+        return byteOut.toByteArray();
+    }
+
     @Override
     public Class<?> getType() {
         return byte[].class;

@@ -1429,14 +1429,9 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
      * @param transporter org.eclipse.persistence.internal.sessions.remote.Transporter
      */
     public static void writeTransporter(org.eclipse.persistence.internal.sessions.remote.Transporter transporter, org.omg.CORBA.portable.OutputStream stream) {
-        java.io.ByteArrayOutputStream byteOut = new java.io.ByteArrayOutputStream();
-        try {
-            java.io.ObjectOutputStream objectOut = new java.io.ObjectOutputStream(byteOut);
-            objectOut.writeObject(transporter);
-            objectOut.flush();
-            stream.write_ulong(byteOut.size());
-            stream.write_octet_array(byteOut.toByteArray(), 0, byteOut.size());
-        } catch (java.io.IOException exception) {
-        }
+        byte[] bytes = (byte[]) org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, transporter, null);
+        stream.write_ulong(bytes.length);
+        stream.write_octet_array(bytes, 0, bytes.length);
     }
 }

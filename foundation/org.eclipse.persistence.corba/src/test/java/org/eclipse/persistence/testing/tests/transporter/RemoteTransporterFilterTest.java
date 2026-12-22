@@ -12,6 +12,7 @@
 package org.eclipse.persistence.testing.tests.transporter;
 
 import example.remote.RemotePayload;
+import example.remote.VendorSql;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.queries.DataReadQuery;
@@ -21,11 +22,13 @@ import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionControl
 import org.junit.Test;
 import org.omg.CORBA.MARSHAL;
 import org.omg.CORBA.portable.InputStream;
+import org.omg.CORBA.portable.OutputStream;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectOutputStream;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -106,6 +109,38 @@ public class RemoteTransporterFilterTest {
     public void emptyBytesReturnNull() {
         assertNull(_RMIRemoteSessionController_Stub.readTransporter(stream(new byte[0], true)));
         assertNull(TransporterHelper.read(stream(new byte[0], true)));
+    }
+
+    @Test
+    public void writersRewriteVendorSqlException() {
+        Transporter iiop = new Transporter(new VendorSql());
+        ByteCapture stubOut = new ByteCapture();
+        _RMIRemoteSessionController_Stub.writeTransporter(iiop, stubOut);
+        assertVendorRewritten(_RMIRemoteSessionController_Stub.readTransporter(stubOut.create_input_stream()).getObject());
+
+        ByteCapture tieOut = new ByteCapture();
+        _RMIRemoteSessionControllerDispatcher_Tie.writeTransporter(iiop, tieOut);
+        assertVendorRewritten(_RMIRemoteSessionControllerDispatcher_Tie.readTransporter(tieOut.create_input_stream()).getObject());
+
+        Transporter sun = new Transporter(new VendorSql());
+        sun.setObjectDescriptors(descriptors("row"));
+        sun.setQuery(query(null));
+        sun.wasOperationSuccessful = false;
+        ByteCapture sunOut = new ByteCapture();
+        TransporterHelper.write(sunOut, sun);
+        Transporter sunRead = TransporterHelper.read(sunOut.create_input_stream());
+        assertVendorRewritten(sunRead.getObject());
+        assertEquals("row", sunRead.getObjectDescriptors().get("key").getObject());
+        assertFalse(sunRead.wasOperationSuccessful);
+    }
+
+    private static void assertVendorRewritten(Object value) {
+        assertTrue(value instanceof SQLException);
+        assertEquals(SQLException.class, value.getClass());
+        SQLException sql = (SQLException) value;
+        assertEquals("vendor", sql.getMessage());
+        assertEquals("42000", sql.getSQLState());
+        assertEquals(9, sql.getErrorCode());
     }
 
     private static void assertRejected(Reader reader) {
@@ -329,6 +364,167 @@ public class RemoteTransporterFilterTest {
 
         @Override
         public org.omg.CORBA.Any read_any() {
+            throw unused();
+        }
+
+        private static UnsupportedOperationException unused() {
+            return new UnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Records the length, octets, and boolean the writers emit.
+     */
+    private static final class ByteCapture extends OutputStream {
+        private byte[] payload = new byte[0];
+        private boolean success = true;
+
+        @Override
+        public InputStream create_input_stream() {
+            return new ByteLengthStream(payload, success);
+        }
+
+        @Override
+        public void write_long(int value) {
+        }
+
+        @Override
+        public void write_ulong(int value) {
+        }
+
+        @Override
+        public void write_octet_array(byte[] value, int offset, int count) {
+            payload = new byte[count];
+            System.arraycopy(value, offset, payload, 0, count);
+        }
+
+        @Override
+        public void write_boolean(boolean value) {
+            success = value;
+        }
+
+        @Override
+        public void write_char(char value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_wchar(char value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_octet(byte value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_short(short value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_ushort(short value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_longlong(long value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_ulonglong(long value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_float(float value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_double(double value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_string(String value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_wstring(String value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_boolean_array(boolean[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_char_array(char[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_wchar_array(char[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_short_array(short[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_ushort_array(short[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_long_array(int[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_ulong_array(int[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_longlong_array(long[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_ulonglong_array(long[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_float_array(float[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_double_array(double[] value, int offset, int count) {
+            throw unused();
+        }
+
+        @Override
+        public void write_Object(org.omg.CORBA.Object value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_TypeCode(org.omg.CORBA.TypeCode value) {
+            throw unused();
+        }
+
+        @Override
+        public void write_any(org.omg.CORBA.Any value) {
             throw unused();
         }
 

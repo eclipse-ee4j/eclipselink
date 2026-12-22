@@ -79,38 +79,18 @@ abstract public class TransporterHelper {
         if (bytes.length == 0) {
             return null;
         }
-        org.eclipse.persistence.internal.sessions.remote.Transporter value;
-        try {
-            value = org.eclipse.persistence.internal.sessions.remote.Transporter.readRemoteValues(bytes);
-        } catch (Exception exception) {
-            // Filter rejection is a RuntimeException. The historical dump must not drop it.
-            if (exception instanceof RuntimeException) {
-                throw (RuntimeException) exception;
-            }
-            exception.printStackTrace();
-            return null;
-        }
+        org.eclipse.persistence.internal.sessions.remote.Transporter value =
+                org.eclipse.persistence.internal.sessions.remote.Transporter.readRemoteValues(bytes);
         value.wasOperationSuccessful = istream.read_boolean();
         return value;
     }
 
     public static void write(org.omg.CORBA.portable.OutputStream ostream, org.eclipse.persistence.internal.sessions.remote.Transporter value) {
-        java.io.ByteArrayOutputStream byteOut = new java.io.ByteArrayOutputStream();
-        try {
-            java.io.ObjectOutputStream objectOut = new java.io.ObjectOutputStream(byteOut);
-
-            objectOut.writeObject(value.getObject());
-            objectOut.writeObject(value.getObjectDescriptors());
-            objectOut.writeObject(value.getQuery());
-
-            objectOut.flush();
-            ostream.write_long(byteOut.size());
-
-            ostream.write_octet_array(byteOut.toByteArray(), 0, byteOut.size());
-
-            ostream.write_boolean(value.wasOperationSuccessful);
-
-        } catch (java.io.IOException exception) {
-        }
+        byte[] bytes = org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, null,
+                value.getObject(), value.getObjectDescriptors(), value.getQuery());
+        ostream.write_long(bytes.length);
+        ostream.write_octet_array(bytes, 0, bytes.length);
+        ostream.write_boolean(value.wasOperationSuccessful);
     }
 }
