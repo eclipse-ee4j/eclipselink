@@ -68,9 +68,9 @@ public class FloatListTestCases extends TestCase {
     public static class ObjectFactory {
         @XmlElementDecl(name = "floats")
         @XmlList
-        @SuppressWarnings({"unchecked", "rawtypes"})
+        @SuppressWarnings("unchecked")
         public JAXBElement<List<Float>> createFloats(List<Float> value) {
-            return new JAXBElement<>(new QName("floats"), (Class) List.class, value);
+            return new JAXBElement<>(new QName("floats"), (Class<List<Float>>) (Class<?>) List.class, value);
         }
     }
 }

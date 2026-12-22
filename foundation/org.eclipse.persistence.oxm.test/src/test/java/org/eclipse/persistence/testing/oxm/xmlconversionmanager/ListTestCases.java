@@ -15,14 +15,21 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.oxm.xmlconversionmanager;
 
+import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.internal.oxm.XMLConversionManager;
 import org.eclipse.persistence.oxm.XMLConstants;
 import org.eclipse.persistence.testing.oxm.OXTestCase;
 
+import static org.junit.Assert.assertThrows;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.List;
+
+import javax.xml.datatype.DatatypeFactory;
+import javax.xml.namespace.QName;
 
 public class ListTestCases extends OXTestCase {
     private static final String CONTROL_ITEM_1 = "apple";
@@ -78,7 +85,7 @@ public class ListTestCases extends OXTestCase {
     }
 
     public void testNumberListToString() {
-        List<Object> list = List.of(Float.NEGATIVE_INFINITY, 1.5f, Float.POSITIVE_INFINITY, Float.NaN,
+        List<Number> list = List.of(Float.NEGATIVE_INFINITY, 1.5f, Float.POSITIVE_INFINITY, Float.NaN,
                 Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, new BigDecimal("1E+3"));
         String control = "-INF 1.5 INF NaN -INF INF 1000";
         assertEquals(control, xcm.convertObject(list, String.class));
@@ -101,5 +108,47 @@ public class ListTestCases extends OXTestCase {
         List<byte[]> list = List.of(new byte[] {1, 2, 3}, new byte[] {4, 5, 6});
         assertEquals("AQID BAUG", xcm.convertObject(list, String.class, XMLConstants.BASE_64_BINARY_QNAME));
         assertEquals("010203 040506", xcm.convertObject(list, String.class, XMLConstants.HEX_BINARY_QNAME));
+    }
+
+    // these types do not say how to write a date
+    private static final List<QName> OTHER_TYPES = List.of(new QName("urn:test", "list"),
+            XMLConstants.STRING_QNAME, XMLConstants.ANY_SIMPLE_TYPE_QNAME, XMLConstants.ANY_TYPE_QNAME);
+
+    public void testDatesToString_otherTypes() throws Exception {
+        DatatypeFactory factory = DatatypeFactory.newInstance();
+        for (QName type : OTHER_TYPES) {
+            for (String value : List.of("2026-12-22", "2026-12-22T10:00:00.123456Z", "10:00:00", "--12", "2026")) {
+                assertDateToString(value, factory.newXMLGregorianCalendar(value), type);
+            }
+            assertDateToString("2026-12-22", java.sql.Date.valueOf("2026-12-22"), type);
+            assertDateToString("2026-12-22T00:00:00", xcm.convertObject("2026-12-22", Calendar.class, XMLConstants.DATE_QNAME), type);
+        }
+    }
+
+    private void assertDateToString(String control, Object date, QName type) {
+        assertEquals(type.toString(), control, xcm.convertObject(date, String.class, type));
+        assertEquals(type.toString(), control + " " + control, xcm.convertObject(List.of(date, date), String.class, type));
+        assertEquals(type.toString(), control + " " + control, xcm.convertObject(new Object[] {date, date}, String.class, type));
+    }
+
+    public void testByteObjectArrayListToString() {
+        List<Byte[]> list = List.of(new Byte[] {1, 2, 3}, new Byte[] {4, 5, 6});
+        assertEquals("AQID BAUG", xcm.convertObject(list, String.class, XMLConstants.BASE_64_BINARY_QNAME));
+        assertEquals("010203 040506", xcm.convertObject(list, String.class));
+        for (QName type : OTHER_TYPES) {
+            assertEquals("010203 040506", xcm.convertObject(list, String.class, type));
+        }
+    }
+
+    public void testUnsupportedItemsToString() {
+        for (Object item : List.of(new int[] {1, 2}, new Integer[] {1, 2}, new char[] {'a', 'b'})) {
+            assertThrows(ConversionException.class, () -> xcm.convertObject(List.of(item), String.class));
+            assertThrows(ConversionException.class, () -> xcm.convertObject(List.of(item), String.class, XMLConstants.INT_QNAME));
+        }
+    }
+
+    public void testNullItemToString() {
+        assertThrows(NullPointerException.class, () -> xcm.convertObject(Arrays.asList("apple", null), String.class));
+        assertThrows(NullPointerException.class, () -> xcm.convertObject(new String[] {"apple", null}, String.class));
     }
 }

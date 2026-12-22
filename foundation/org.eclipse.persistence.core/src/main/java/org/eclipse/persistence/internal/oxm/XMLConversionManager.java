@@ -27,6 +27,7 @@ import org.eclipse.persistence.internal.oxm.conversion.Base64;
 import org.eclipse.persistence.internal.oxm.record.AbstractUnmarshalRecord;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import javax.xml.XMLConstants;
 import javax.xml.datatype.DatatypeConfigurationException;
 import javax.xml.datatype.DatatypeConstants;
 import javax.xml.datatype.DatatypeFactory;
@@ -41,6 +42,7 @@ import java.math.BigInteger;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Date;
@@ -487,8 +489,12 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
     }
 
     protected String convertObjectToString(Object sourceObject, QName schemaTypeQName) throws ConversionException {
+        // dateTime unless the type says otherwise, as XML Binding requires for Calendar
         if (sourceObject instanceof Calendar) {
             return stringFromCalendar((Calendar) sourceObject, schemaTypeQName);
+        }
+        if (!definesFormat(schemaTypeQName)) {
+            return convertObjectToString(sourceObject);
         }
         if (sourceObject instanceof Character){
 
@@ -1713,20 +1719,20 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
     }
 
     public String convertArrayToString(Object[] sourceObject, QName schemaType) throws ConversionException {
-        StringBuilder returnStringBuilder = new StringBuilder();
-        for (int i = 0, listSize = sourceObject.length; i < listSize; i++) {
-            Object next = sourceObject[i];
-            if (i > 0) {
-                returnStringBuilder.append(' ');
-            }
-            returnStringBuilder.append(convertListItemToString(next, schemaType));
-        }
-        return returnStringBuilder.toString();
+        return convertListToString(Arrays.asList(sourceObject), schemaType);
     }
 
     // every item needs the XML form of its type, e.g. INF and not Infinity
     private String convertListItemToString(Object item, QName schemaType) throws ConversionException {
         Objects.requireNonNull(item, "An XML list cannot contain null");
+        if (item.getClass().isArray()) {
+            if (!(item instanceof byte[] || item instanceof Byte[])) {
+                throw ConversionException.couldNotBeConverted(item, CoreClassConstants.STRING);
+            }
+            if (schemaType == null) {
+                return convertObject(item, CoreClassConstants.STRING, Constants.HEX_BINARY_QNAME);
+            }
+        }
         return convertObject(item, CoreClassConstants.STRING, schemaType);
     }
 
@@ -2015,6 +2021,15 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
             return character == 0x20;
         }
         return false;
+    }
+
+    // string, the any types and types outside XML Schema, e.g. a named list type, do not say how to write a value
+    private static boolean definesFormat(QName schemaType) {
+        return schemaType != null
+                && XMLConstants.W3C_XML_SCHEMA_NS_URI.equals(schemaType.getNamespaceURI())
+                && !Constants.STRING_QNAME.equals(schemaType)
+                && !Constants.ANY_SIMPLE_TYPE_QNAME.equals(schemaType)
+                && !Constants.ANY_TYPE_QNAME.equals(schemaType);
     }
 
     private boolean isNumericQName(QName schemaTypeQName){
