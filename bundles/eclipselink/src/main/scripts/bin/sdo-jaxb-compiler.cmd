@@ -1,4 +1,5 @@
 @REM
+@REM Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
 @REM Copyright (c) 2018, 2021 Oracle and/or its affiliates. All rights reserved.
 @REM
 @REM This program and the accompanying materials are made available under the
@@ -28,11 +29,14 @@ set THIS=%_FIXPATH:~1%
 set MODULEPATH=%THIS%..\jlib\moxy
 set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\eclipselink.jar
 set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\jpa\jakarta.persistence-api.jar
+set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm.jar
+set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm-commons.jar
+set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm-tree.jar
 set MAIN_CLASS=org.eclipse.persistence.sdo.helper.jaxb.JAXBClassGenerator
 set JAVA_ARGS=%*
 
 call "%~dp0jaxb-compiler.cmd" %JAVA_ARGS%
-%JAVA_HOME%\bin\java.exe %JVM_ARGS% -p %MODULEPATH% -m eclipselink/%MAIN_CLASS% %JAVA_ARGS%
+%JAVA_HOME%\bin\java.exe %JVM_ARGS% --add-modules org.objectweb.asm,org.objectweb.asm.commons -p %MODULEPATH% -m eclipselink/%MAIN_CLASS% %JAVA_ARGS%
 
 @endlocal
 goto :EOF
