@@ -44,10 +44,10 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
 
     protected Expression inheritanceExpression;
 
-    protected SQLCall selectCallForExist;
+    protected SQLSelectCallForModifyAll selectCallForExist;
     protected String tableAliasInSelectCallForExist;
 
-    protected SQLCall selectCallForNotExist;
+    protected SQLSelectCallForModifyAll selectCallForNotExist;
     protected String tableAliasInSelectCallForNotExist;
 
     // A pair of Vectors for join expression
@@ -67,16 +67,16 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
     public SQLDeleteAllStatement() {
     }
 
-    public void setSelectCallForExist(SQLCall selectCallForExist) {
+    public void setSelectCallForExist(SQLSelectCallForModifyAll selectCallForExist) {
         this.selectCallForExist = selectCallForExist;
     }
-    public SQLCall getSelectCallForExist() {
+    public SQLSelectCallForModifyAll getSelectCallForExist() {
         return selectCallForExist;
     }
-    public void setSelectCallForNotExist(SQLCall selectCallForNotExist) {
+    public void setSelectCallForNotExist(SQLSelectCallForModifyAll selectCallForNotExist) {
         this.selectCallForNotExist = selectCallForNotExist;
     }
-    public SQLCall getSelectCallForNotExist() {
+    public SQLSelectCallForModifyAll getSelectCallForNotExist() {
         return selectCallForNotExist;
     }
     public void setTableAliasInSelectCallForExist(String tableAliasInSelectCallForExist) {
@@ -166,14 +166,14 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                     // just extract its where clause.
                     // Example: selectCallForExist.sqlString:
                     // "SELECT PROJ_ID FROM PROJECT WHERE (LEADER_ID IS NULL)
-                    whereWasPrinted = writeWhere(writer, selectCallForExist, call);
+                    whereWasPrinted = selectCallForExist.writeWhere(writer, call);
                     // The result is:
                     // "WHERE (LEADER_ID IS NULL)"
                 } else {
                     writer.write(" WHERE EXISTS(");
                     // EXIST Example: selectCallForExist.sqlString:
                     // "SELECT t0.EMP_ID FROM EMPLOYEE t0, SALARY t1 WHERE (((t0.F_NAME LIKE 'a') AND (t1.SALARY = 0)) AND (t1.EMP_ID = t0.EMP_ID))"
-                    writeSelect(writer, selectCallForExist, tableAliasInSelectCallForExist, call, session.getPlatform());
+                    selectCallForExist.writeSelect(writer, tableAliasInSelectCallForExist, aliasedFields, table, originalFields, call, session.getPlatform());
                     if (additionalAliasedFieldsForExist != null) {
                         // Example: " AND t0.EMP_ID = SALARY.EMP_ID"
                         for (List<DatabaseField> fields : additionalAliasedFieldsForExist) {
@@ -188,7 +188,7 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                 }
                 // Bug 301888 - DB2: UpdateAll/DeleteAll using WHERE EXIST fail.
                 // If selectCallForExist has been explicitly set to not use binding then call should be set the same way.
-                if(selectCallForExist.isUsesBindingSet() && !selectCallForExist.usesBinding(session)) {
+                if(selectCallForExist.call().isUsesBindingSet() && !selectCallForExist.call().usesBinding(session)) {
                     call.setUsesBinding(false);
                 }
             } else if (inheritanceExpression != null) {
@@ -217,7 +217,7 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
                 writer.write(" NOT EXISTS(");
                 // NOT EXIST Example: selectCall.sqlString:
                 // "SELECT t0.EMP_ID FROM EMPLOYEE t0, SALARY t1 WHERE (t1.EMP_ID = t0.EMP_ID)"
-                writeSelect(writer, selectCallForNotExist, tableAliasInSelectCallForNotExist, call, session.getPlatform());
+                selectCallForNotExist.writeSelect(writer, tableAliasInSelectCallForNotExist, aliasedFields, table, originalFields, call, session.getPlatform());
                 // closing bracket for EXISTS
                 writer.write(")");
                 // The result is (target table is EMPLOYEE):
@@ -231,40 +231,6 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
         }
 
         return call;
-    }
-
-    protected void writeSelect(Writer writer, SQLCall selectCall, String tableAliasInSelectCall, SQLCall call, DatasourcePlatform platform) throws IOException {
-        String str = selectCall.getSQLString();
-        writer.write(str);
-
-        boolean hasWhereClause = str.toUpperCase().contains(" WHERE ");
-
-        // join aliased fields to original fields
-        // Examples:
-        //   table aliase provided: AND t0.EMP_ID = EMPLOYEE.EMP_ID
-        //   table aliase not provided: AND EMP_ID = EMPLOYEE.EMP_ID
-        for(int i=0; i < originalFields.size(); i++) {
-            if(i==0 && !hasWhereClause) {
-            // there is no where clause - should print WHERE
-                writer.write(" WHERE ");
-            } else {
-                writer.write(" AND ");
-            }
-            if(tableAliasInSelectCall != null) {
-                writer.write(tableAliasInSelectCall);
-                writer.write('.');
-            }
-            writer.write(aliasedFields.get(i).getNameDelimited(platform));
-            writer.write(" = ");
-            writer.write(table.getQualifiedNameDelimited(platform));
-            writer.write('.');
-            writer.write(originalFields.get(i).getNameDelimited(platform));
-        }
-
-        // add parameters
-        call.getParameters().addAll(selectCall.getParameters());
-        call.getParameterTypes().addAll(selectCall.getParameterTypes());
-        call.getParameterBindings().addAll(selectCall.getParameterBindings());
     }
 
     /**
@@ -325,26 +291,5 @@ public class SQLDeleteAllStatement extends SQLDeleteStatement {
         writer.write(field.getTable().getQualifiedNameDelimited(platform));
         writer.write('.');
         writer.write(field.getNameDelimited(platform));
-    }
-
-    protected boolean writeWhere(Writer writer, SQLCall selectCall, SQLCall call) throws IOException {
-        String selectStr = selectCallForExist.getSQLString();
-
-        int index = selectStr.toUpperCase().indexOf(" WHERE ");
-        if(index < 0) {
-            // no where clause - nothing to do
-            return false;
-        }
-
-        // print the where clause
-        String str = selectStr.substring(index);
-        writer.write(str);
-
-        // add parameters
-        call.getParameters().addAll(selectCall.getParameters());
-        call.getParameterTypes().addAll(selectCall.getParameterTypes());
-        call.getParameterBindings().addAll(selectCall.getParameterBindings());
-
-        return true;
     }
 }

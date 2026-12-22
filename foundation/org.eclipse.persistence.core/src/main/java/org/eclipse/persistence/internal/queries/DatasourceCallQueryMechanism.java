@@ -45,6 +45,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.UpdateAllQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -62,6 +63,10 @@ import java.util.Vector;
  * @since OracleAS TopLink 10<i>g</i> (10.0.3)
  */
 public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
+    /** The value computed for this class before it declared one, so that already serialized queries can be read. */
+    @Serial
+    private static final long serialVersionUID = -6879043666594138628L;
+
     protected DatasourceCall call;
 
     /** Normally only a single call is used, however multiple table may require multiple calls on write. */
@@ -154,7 +159,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
     @Override
     public Integer deleteAll() throws DatabaseException {
         if(((DeleteAllQuery)this.query).isPreparedUsingTempStorage()) {
-            return deleteAllUsingTempTables();
+            return executeInTransaction(this::deleteAllUsingTempTables);
         } else {
             if (hasMultipleCalls()) {
                 Integer returnedRowCount = null;
@@ -170,6 +175,66 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
                 return (Integer)executeCall();
             }
         }
+    }
+
+    /**
+     * Run the statements in a transaction if the session is not in one already.
+     * Some databases empty temporary tables on commit, which happens after each statement without a transaction.
+     */
+    private Integer executeInTransaction(java.util.function.Supplier<Integer> statements) {
+        AbstractSession session = this.query.getSession();
+        if (session.isInTransaction()) {
+            return statements.get();
+        }
+        try {
+            session.beginTransaction();
+            // The query may have cached the execution session from before the transaction, for instance
+            // the parent of a client session. Its connection doesn't take part in the transaction.
+            this.query.setSession(session);
+            Integer result = statements.get();
+            session.commitTransaction();
+            return result;
+        } catch (RuntimeException | Error exception) {
+            // The transaction may be open even if its begin or commit failed, for instance in an event listener.
+            // It isn't if the begin failed before it, or the commit after it.
+            if (isInTransactionOfCurrentThread(session)) {
+                try {
+                    session.rollbackTransaction();
+                } catch (RuntimeException | Error rollbackException) {
+                    if (rollbackException != exception) {
+                        exception.addSuppressed(rollbackException);
+                    }
+                }
+            }
+            throw exception;
+        }
+    }
+
+    private static boolean isInTransactionOfCurrentThread(AbstractSession session) {
+        AbstractSession owner = session;
+        while (owner.isUnitOfWork()) {
+            // A unit of work begins the transaction in its parent.
+            owner = owner.getParent();
+        }
+        return owner.isInTransaction() && owner.getTransactionMutex().getActiveThread() == Thread.currentThread();
+    }
+
+    /**
+     * Return true if a temporary table that can't be created must not be used.
+     * Derby declares the table for each query, so an existing one with that name belongs to the application:
+     * its rows would select other objects, and it must not be dropped.
+     * On the other platforms the table may be left from an earlier query.
+     */
+    private boolean isExistingTempTableForeign() {
+        return getExecutionSession().getPlatform().isDerby();
+    }
+
+    /**
+     * Execute the query with statements that don't use temporary tables.
+     * @return the row count, or null if the query can't be executed without them.
+     */
+    Integer modifyAllWithoutTempTables() {
+        return null;
     }
 
     /**
@@ -189,7 +254,14 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
             DatasourceCall databseCall = getCalls().get(getCalls().size() - 1);
             executeCall(databseCall);
         } catch (DatabaseException databaseEx) {
-            // ignore
+            if (isExistingTempTableForeign()) {
+                returnedRowCount = modifyAllWithoutTempTables();
+                if (returnedRowCount == null) {
+                    throw databaseEx;
+                }
+                return returnedRowCount;
+            }
+            // otherwise ignore
         }
 
         // second call - populate temp table.
@@ -945,7 +1017,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
     @Override
     public Integer updateAll() throws DatabaseException {
         if(((UpdateAllQuery)this.query).isPreparedUsingTempStorage() && getExecutionSession().getPlatform().supportsTempTables()) {
-            return updateAllUsingTempTables();
+            return executeInTransaction(this::updateAllUsingTempTables);
         } else {
             Integer rowCount = executeNoSelectCall();
             if(((UpdateAllQuery)this.query).isPreparedUsingTempStorage()) {
@@ -974,7 +1046,15 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
                 DatasourceCall databseCall = getCalls().get(index);
                 executeCall(databseCall);
             } catch (DatabaseException databaseEx) {
-                // ignore
+                if (isExistingTempTableForeign()) {
+                    dropTempTables(nTables, index);
+                    returnedRowCount = modifyAllWithoutTempTables();
+                    if (returnedRowCount == null) {
+                        throw databaseEx;
+                    }
+                    return returnedRowCount;
+                }
+                // otherwise ignore
             }
         }
 
@@ -1005,20 +1085,27 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
 
         // last quarter - cleanup temp tables calls.
         // ignore exceptions here.
-        for (int index = nTables*3; index < nTables*4; index++) {
-            try {
-                DatasourceCall databseCall = getCalls().get(index);
-                executeCall(databseCall);
-                } catch (DatabaseException databaseEx) {
-                    // ignore
-                }
-        }
+        dropTempTables(nTables, nTables);
 
         if(ex != null) {
             throw ex;
         }
 
         return returnedRowCount;
+    }
+
+    /**
+     * Execute the first cleanup calls of updateAllUsingTempTables, ignoring exceptions.
+     */
+    private void dropTempTables(int nTables, int count) {
+        for (int index = nTables*3; index < nTables*3 + count; index++) {
+            try {
+                DatasourceCall databseCall = getCalls().get(index);
+                executeCall(databseCall);
+            } catch (DatabaseException databaseEx) {
+                // ignore
+            }
+        }
     }
 
     /**

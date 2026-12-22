@@ -41,6 +41,7 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
@@ -57,21 +58,29 @@ import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
+import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.Call;
+import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.queries.ScrollableCursor;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
 import java.io.Serial;
 import java.io.Writer;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -80,6 +89,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * <p><b>Purpose</b>: Provides Derby DBMS specific behavior.
@@ -87,6 +98,12 @@ import java.util.Vector;
  * @since TOPLink Essentials 1.0
  */
 public class DerbyPlatform extends DB2Platform {
+
+    private static final String MAX_VARCHAR = "VARCHAR(32672)";
+
+    /** Column types whose values a temporary table column can hold. */
+    private static final Pattern EXACT_TYPE = Pattern.compile("(?<char>(VAR)?CHAR\\b)|(?<integer>(INT|INTEGER|BIGINT|SMALLINT)\\b)"
+            + "|(DECIMAL|DEC|NUMERIC) *\\( *\\d+ *(, *\\d+ *)?\\)");
 
     /**
      * The value computed for this class before it declared one (issue 2776), so that a
@@ -194,6 +211,121 @@ public class DerbyPlatform extends DB2Platform {
     @Override
     protected String getCreateTempTableSqlSuffix() {
         return " ON COMMIT DELETE ROWS NOT LOGGED";
+    }
+
+    /**
+     * INTERNAL:
+     * Derby runs an outer join in a correlated sub-select again for each row,
+     * so the rows to modify are selected once into a temporary table.
+     */
+    @Override
+    public boolean shouldUseTempStorageForModifyAllWithOuterJoinedSharedTable(Collection<DatabaseField> fields) {
+        return fields.stream().allMatch(field -> getExactTempTableType(field) != null);
+    }
+
+    /**
+     * INTERNAL:
+     * A table declared with DECLARE GLOBAL TEMPORARY TABLE is visible only to its connection and can be dropped,
+     * so each query declares it with just the columns it needs. Other columns may have types
+     * that Derby doesn't allow there, such as BLOB and CLOB.
+     */
+    @Override
+    public boolean supportsLocalTempTables() {
+        return true;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    @Override
+    protected FieldDefinition buildTempTableFieldDefinition(DatabaseField field) {
+        String typeName = getExactTempTableType(field);
+        return typeName == null ? super.buildTempTableFieldDefinition(field)
+                : new FieldDefinition(field.getNameDelimited(this), typeName);
+    }
+
+    /**
+     * INTERNAL:
+     * The type of the attribute doesn't tell the type of the column: a String may be mapped to an INTEGER column.
+     * Unlike other statements, an insert into a temporary table can't convert the values, so the type is read from the database.
+     */
+    @Override
+    public DatabaseField getTempTableField(DatabaseField field, AbstractSession session) {
+        if ((field.getColumnDefinition() != null && !field.getColumnDefinition().isEmpty()) || !session.isConnected()) {
+            return field;
+        }
+        String columnType = readColumnType(field, session);
+        if (columnType == null) {
+            return field;
+        }
+        DatabaseField typedField = field.clone();
+        typedField.setColumnDefinition(columnType);
+        return typedField;
+    }
+
+    /**
+     * Return the type of the column, for instance "DECIMAL(9,2)", or null if it can't be read.
+     * It comes from the metadata of an empty result: the types in the system catalog are Java objects,
+     * which an application that has only the Derby client can't read.
+     */
+    private String readColumnType(DatabaseField field, AbstractSession session) {
+        DataReadQuery query = new DataReadQuery("SELECT " + field.getNameDelimited(this)
+                + " FROM " + field.getTable().getQualifiedNameDelimited(this) + " WHERE 1 = 0");
+        query.useScrollableCursor(1);
+        ScrollableCursor cursor = null;
+        try {
+            cursor = (ScrollableCursor) session.executeQuery(query);
+            ResultSetMetaData metaData = cursor.getResultSet().getMetaData();
+            String typeName = metaData.getColumnTypeName(1);
+            return metaData.getColumnType(1) == Types.DECIMAL || metaData.getColumnType(1) == Types.NUMERIC
+                    ? typeName + "(" + metaData.getPrecision(1) + "," + metaData.getScale(1) + ")" : typeName;
+        } catch (DatabaseException | SQLException exception) {
+            session.log(SessionLog.FINE, SessionLog.QUERY, exception.getMessage(), null, null, false);
+            return null;
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+    }
+
+    /**
+     * Return a type of a temporary table column that holds any value of the field without a loss, or null if it isn't known.
+     * The column definition decides, the type of the attribute is used only without one.
+     */
+    private static String getExactTempTableType(DatabaseField field) {
+        Class<?> type = ConversionManager.getObjectClass(field.getType());
+        String definition = field.getColumnDefinition() == null ? "" : field.getColumnDefinition().trim().toUpperCase(Locale.ROOT);
+        if (!definition.isEmpty()) {
+            Matcher matcher = EXACT_TYPE.matcher(definition);
+            if (!matcher.lookingAt() || definition.contains("BIT DATA")) {
+                return null;
+            }
+            if (matcher.group("char") != null) {
+                return MAX_VARCHAR;
+            }
+            return matcher.group("integer") != null && type == Long.class ? "BIGINT" : matcher.group();
+        }
+        if (type == String.class) {
+            return MAX_VARCHAR;
+        }
+        if (type == Integer.class) {
+            return "INTEGER";
+        }
+        if (type == Long.class) {
+            return "BIGINT";
+        }
+        if (type == Short.class) {
+            return "SMALLINT";
+        }
+        if (type == BigInteger.class) {
+            return "DECIMAL(31)";
+        }
+        // Without a precision or scale the column may have more decimal places than the default type.
+        if (type == BigDecimal.class && (field.getPrecision() > 0 || field.getScale() > 0)) {
+            return "DECIMAL(31," + field.getScale() + ")";
+        }
+        return null;
     }
 
     /**
@@ -1397,5 +1529,14 @@ public class DerbyPlatform extends DB2Platform {
             comparison = comparison == null ? item : not ? comparison.and(item) : comparison.or(item);
         }
         return comparison;
+    }
+
+    /**
+     * INTERNAL:
+     * Derby evaluates a nested outer join by rebuilding the inner join for every outer row.
+     */
+    @Override
+    public boolean shouldFlattenOuterJoinsToMultipleTables() {
+        return true;
     }
 }

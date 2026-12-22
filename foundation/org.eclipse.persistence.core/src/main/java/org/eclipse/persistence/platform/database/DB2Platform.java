@@ -1758,7 +1758,8 @@ public class DB2Platform extends DatabasePlatform {
     @Override
     public DatabaseTable getTempTableForTable(DatabaseTable table) {
         DatabaseTable tempTable = super.getTempTableForTable(table);
-        tempTable.setTableQualifier("session");
+        // A delimited name delimits the qualifier too, and the schema of temporary tables is SESSION.
+        tempTable.setTableQualifier(tempTable.shouldUseDelimiters() ? "SESSION" : "session");
         return tempTable;
     }
 

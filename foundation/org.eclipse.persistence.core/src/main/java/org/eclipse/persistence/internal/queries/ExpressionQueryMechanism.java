@@ -34,6 +34,7 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
@@ -50,12 +51,14 @@ import org.eclipse.persistence.internal.expressions.SQLDeleteStatement;
 import org.eclipse.persistence.internal.expressions.SQLInsertStatement;
 import org.eclipse.persistence.internal.expressions.SQLModifyAllStatementForTempTable;
 import org.eclipse.persistence.internal.expressions.SQLModifyStatement;
+import org.eclipse.persistence.internal.expressions.SQLSelectCallForModifyAll;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.expressions.SQLStatement;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatement;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatementForOracleAnonymousBlock;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatementForTempTable;
 import org.eclipse.persistence.internal.expressions.SQLUpdateStatement;
+import org.eclipse.persistence.internal.expressions.SubSelectExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
@@ -87,6 +90,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.UpdateAllQuery;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -110,7 +114,14 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class ExpressionQueryMechanism extends StatementQueryMechanism {
+    /** The value computed for this class before it declared one, so that already serialized queries can be read. */
+    @Serial
+    private static final long serialVersionUID = -5567657753086799892L;
+
     protected Expression selectionCriteria;
+
+    /** Set on a copy that must not use temporary tables where the platform only prefers them. */
+    private transient boolean shouldAvoidTempTables;
 
     public ExpressionQueryMechanism() {
     }
@@ -372,8 +383,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      * @return SQLDeleteStatement
      */
     protected SQLDeleteStatement buildDeleteAllStatement(DatabaseTable table, Expression inheritanceExpression,
-                SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist,
-                SQLCall selectCallForNotExist, SQLSelectStatement selectStatementForNotExist,
+                SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist,
+                SQLSelectCallForModifyAll selectCallForNotExist, SQLSelectStatement selectStatementForNotExist,
                 Collection primaryKeyFields) {
         if(selectCallForExist == null && selectCallForNotExist == null) {
             return buildDeleteStatementForDeleteAllQuery(table, inheritanceExpression);
@@ -507,7 +518,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      *
      * @return {@code Vector<SQLDeleteAllStatement>}
      */
-    protected SQLDeleteStatement buildDeleteAllStatementForMapping(SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+    protected SQLDeleteStatement buildDeleteAllStatementForMapping(SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
         DatabaseTable targetTable = targetFields.get(0).getTable();
         if(selectCallForExist == null) {
             return buildDeleteStatementForDeleteAllQuery(targetTable);
@@ -520,9 +531,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
         deleteAllStatement.setSelectCallForExist(selectCallForExist);
         DatabaseTable sourceTable = sourceFields.get(0).getTable();
-        if(selectStatementForExist != null) {
-            deleteAllStatement.setTableAliasInSelectCallForExist(getAliasTableName(selectStatementForExist, sourceTable, getExecutionSession().getPlatform()));
-        }
+        deleteAllStatement.setTableAliasInSelectCallForExist(getAliasTableName(selectStatementForExist, sourceTable, getExecutionSession().getPlatform()));
 
         deleteAllStatement.setAliasedFieldsForJoin(sourceFields);
         deleteAllStatement.setOriginalFieldsForJoin(targetFields);
@@ -570,6 +579,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     }
                 }
                 if (sourceFields != null) {
+                    // The temporary table has only the key of the root table.
+                    List<DatabaseField> keyFields = toKeyFieldsOfTable(descriptor, rootTable, sourceFields);
+                    if (keyFields != null) {
+                        sourceFields = keyFields;
+                    }
                     DatabaseTable targetTable = targetFields.get(0).getTable();
                     SQLDeleteAllStatementForTempTable deleteStatement
                         =  buildDeleteAllStatementForTempTable(rootTable, sourceFields, targetTable, targetFields);
@@ -580,14 +594,146 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         return deleteStatements;
     }
 
+    /**
+     * Return the key fields of the passed table that have the same values as the passed fields,
+     * or null if these aren't key fields of a table of the descriptor.
+     */
+    private List<DatabaseField> toKeyFieldsOfTable(ClassDescriptor descriptor, DatabaseTable table, List<DatabaseField> fields) {
+        List<DatabaseField> keyFields = getPrimaryKeyFieldsForTable(table);
+        List<DatabaseField> result = new ArrayList<>(fields.size());
+        for (DatabaseField field : fields) {
+            int index = -1;
+            if (descriptor.getTables().contains(field.getTable())
+                    && (field.getTable().equals(descriptor.getTables().get(0))
+                            || descriptor.getAdditionalTablePrimaryKeyFields().get(field.getTable()) != null)) {
+                index = getPrimaryKeyFieldsForTable(descriptor, field.getTable()).indexOf(field);
+            }
+            if (index < 0 || index >= keyFields.size()) {
+                return null;
+            }
+            result.add(keyFields.get(index));
+        }
+        return result;
+    }
+
+    /**
+     * Return true if the key of the root table is enough to delete the rows of all tables:
+     * a collection table may refer to another field of the deleted objects, which the temporary table doesn't have.
+     */
+    private boolean canDeleteAllUsingKeysInTempTable() {
+        DatabaseTable rootTable = getDescriptor().getMultipleTableInsertOrder().get(0);
+        List<DatabaseField> rootTablePrimaryKeyFields = getPrimaryKeyFieldsForTable(rootTable);
+        return buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null).stream()
+                .allMatch(statement -> rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
+                        && !statement.getTargetPrimaryKeyFields().contains(null));
+    }
+
     protected boolean shouldBuildDeleteStatementForMapping(ForeignReferenceMapping frMapping, boolean dontCheckDescriptor, ClassDescriptor descriptor) {
         return (dontCheckDescriptor || frMapping.getDescriptor().equals(descriptor))
             && !(frMapping.isCascadeOnDeleteSetOnDatabase());
     }
 
+    /**
+     * Return the alias that the object selected by the statement uses for the passed table,
+     * or null if the table has no such alias.
+     * The table may have other aliases, for instance if it is also mapped to a referenced class.
+     */
+    private static DatabaseTable getAliasOfSelectedObject(SQLSelectStatement selectStatement, DatabaseTable table) {
+        if (!selectStatement.requiresAliases() || selectStatement.getBuilder() == null) {
+            return null;
+        }
+        DatabaseTable alias = selectStatement.getBuilder().aliasForTable(table);
+        return alias != null && table.equals(selectStatement.getTableAliases().get(alias)) ? alias : null;
+    }
+
+    /**
+     * Indicates whether the modify all query should use temporary tables because the criteria outer join a class
+     * mapped to a table of the modified class, and the platform runs such a correlated sub-select slowly.
+     */
+    private boolean shouldUseTempStorageForOuterJoinedSharedTable(SQLSelectStatement selectStatement) {
+        DatabasePlatform platform = getExecutionSession().getPlatform();
+        if (this.shouldAvoidTempTables || !platform.supportsTempTables()
+                || !selectStatement.hasOuterJoinExpressions() || !selectStatement.requiresAliases()
+                || hasSubSelectWithOuterJoins(selectStatement.getWhereClause())) {
+            return false;
+        }
+        for (DatabaseTable table : getDescriptor().getTables()) {
+            int count = 0;
+            for (DatabaseTable aliasedTable : selectStatement.getTableAliases().values()) {
+                if (table.equals(aliasedTable)) {
+                    count++;
+                }
+            }
+            if (count > 1) {
+                return platform.shouldUseTempStorageForModifyAllWithOuterJoinedSharedTable(typedKeyFields(getDescriptor().getPrimaryKeyFields()));
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Prepare a copy of the query without temporary tables, and execute it.
+     */
+    @Override
+    Integer modifyAllWithoutTempTables() {
+        ModifyAllQuery query = (ModifyAllQuery) getQuery().clone();
+        ExpressionQueryMechanism mechanism = (ExpressionQueryMechanism) query.getQueryMechanism();
+        mechanism.shouldAvoidTempTables = true;
+        mechanism.setCall(null);
+        mechanism.setCalls(null);
+        mechanism.clearStatement();
+        query.setIsPreparedUsingTempStorage(false);
+        if (query.isDeleteAllQuery()) {
+            mechanism.prepareDeleteAll();
+        } else {
+            mechanism.prepareUpdateAll();
+        }
+        if (query.isPreparedUsingTempStorage()) {
+            return null;
+        }
+        return query.isDeleteAllQuery() ? mechanism.deleteAll() : mechanism.updateAll();
+    }
+
+    /**
+     * Return true if the expression has a sub-select with outer joins.
+     * Derby fails with an internal NullPointerException on INSERT ... SELECT whose (NOT) EXISTS
+     * sub-select has an outer join and a condition on the outer joined table, so such criteria
+     * do not use a temporary table.
+     */
+    private static boolean hasSubSelectWithOuterJoins(Expression expression) {
+        if (expression == null) {
+            return false;
+        }
+        boolean[] found = new boolean[1];
+        ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    ReportQuery subQuery = ((SubSelectExpression) each).getSubQuery();
+                    if (!subQuery.isCallQuery() && subQuery.getQueryMechanism() instanceof StatementQueryMechanism mechanism
+                            && mechanism.getSQLStatement() instanceof SQLSelectStatement statement
+                            && statement.hasOuterJoinExpressions()) {
+                        found[0] = true;
+                    }
+                }
+            }
+
+            @Override
+            public boolean shouldIterateOverSubSelects() {
+                return true;
+            }
+        };
+        iterator.iterateOn(expression);
+        return found[0];
+    }
+
     protected static String getAliasTableName(SQLSelectStatement selectStatement, DatabaseTable table, DatasourcePlatform platform) {
         if(!selectStatement.requiresAliases()) {
             return null;
+        }
+        DatabaseTable aliasOfSelectedObject = getAliasOfSelectedObject(selectStatement, table);
+        if (aliasOfSelectedObject != null) {
+            return aliasOfSelectedObject.getQualifiedNameDelimited(platform);
         }
         Set<DatabaseTable> aliasTables = new HashSet<>();
         Iterator<Map.Entry<DatabaseTable, DatabaseTable>> itEntries = selectStatement.getTableAliases().entrySet().iterator();
@@ -942,7 +1088,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
     protected SQLUpdateAllStatement buildUpdateAllStatement(DatabaseTable table,
                 Map<DatabaseField, Expression> databaseFieldsToValues,
-                SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist,
+                SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist,
                 Collection<DatabaseField> primaryKeyFields)
     {
         SQLUpdateAllStatement updateAllStatement = new SQLUpdateAllStatement();
@@ -960,8 +1106,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             Expression value = entry.getValue();
             if(value.shouldCreateSQLSelectStatement()) {
                 SQLSelectStatement selStatement = createSQLSelectStatementForAssignedExpressionForUpdateAll(value);
-                SQLCall selCall = (SQLCall)selStatement.buildCall(getSession());
-                databaseFieldsToValuesCopy.put(field, selCall);
+                databaseFieldsToValuesCopy.put(field, selStatement.buildCallForModifyAll(getSession()));
                 if(databaseFieldsToTableAliases == null) {
                     databaseFieldsToTableAliases = new HashMap<>();
                     updateAllStatement.setPrimaryKeyFieldsForAutoJoin(primaryKeyFields);
@@ -1409,7 +1554,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
 
-            SQLCall selectCallForExist = null;
+            SQLSelectCallForModifyAll selectCallForExist = null;
 
             // Most databases support delete cascade constraints by specifying a ON DELETE CASCADE option when defining foreign key constraints.
             // However some databases which don't support foreign key constraints cannot use delete cascade constraints.
@@ -1420,7 +1565,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     && (tablesInInsertOrder.size() > 1) && (!supportCascadeOnDelete);
 
             SQLSelectStatement selectStatementForNotExist = null;
-            SQLCall selectCallForNotExist = null;
+            SQLSelectCallForModifyAll selectCallForNotExist = null;
 
             // inheritanceExpression is always null in a nested method call.
             Expression inheritanceExpression = null;
@@ -1441,6 +1586,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             boolean isMainCase = selectStatementForExist.requiresAliases();
             if (isMainCase) {
                 if (isWhereClauseRequired) {
+                    if (tablesToIgnore == null && shouldUseTempStorageForOuterJoinedSharedTable(selectStatementForExist)
+                            && canDeleteAllUsingKeysInTempTable()) {
+                        prepareDeleteAllUsingTempStorage();
+                        return;
+                    }
                     if (getExecutionSession().getPlatform().shouldAlwaysUseTempStorageForModifyAll() && tablesToIgnore == null) {
                         // currently DeleteAll using Oracle anonymous block is not implemented
                         if(!getExecutionSession().getPlatform().isOracle()) {
@@ -1451,7 +1601,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
                     if (isSelectCallForNotExistRequired) {
                         selectStatementForNotExist = createSQLSelectStatementForModifyAll(null, null, descriptor, true, false);
-                        selectCallForNotExist = (SQLCall)selectStatementForNotExist.buildCall(getSession());
+                        selectCallForNotExist = selectStatementForNotExist.buildCallForModifyAll(getSession());
                     }
                 } else {
                     //whereClause = null
@@ -1486,7 +1636,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             // Don't use selectCallForExist in case there is no whereClause -
             // a simpler sql will be created if possible.
             if (isWhereClauseRequired) {
-                selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+                selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
             }
 
             if (isMainCase) {
@@ -1584,7 +1734,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                                         //   Query with reference class VeryLargeProject calls this for LPROJECT table.
                                         // Note that both EXISTS and NOT EXISTS clauses created.
                                         SQLSelectStatement inheritanceSelectStatementForExist = createSQLSelectStatementForModifyAll(null, inheritanceExpression, desc, true, true);
-                                        SQLCall inheritanceSelectCallForExist = (SQLCall)inheritanceSelectStatementForExist.buildCall(getSession());
+                                        SQLSelectCallForModifyAll inheritanceSelectCallForExist = inheritanceSelectStatementForExist.buildCallForModifyAll(getSession());
                                         deleteStatement = buildDeleteAllStatement(table, null, inheritanceSelectCallForExist, inheritanceSelectStatementForExist, selectCallForNotExist, selectStatementForNotExist, primaryKeyFields);
                                     }
                                 }
@@ -1625,7 +1775,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     //   as opposed to query with reference class SmallProject:
                     //     DELETE FROM EMP_PROJ WHERE EXISTS(SELECT PROJ_ID FROM PROJECT WHERE (PROJ_TYPE = ?) AND PROJ_ID = EMP_PROJ.PROJ_ID).
                     //
-                    selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+                    selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
                 }
             }
 
@@ -1740,7 +1890,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      *
      * @return {@code List<SQLDeleteStatement>}
      */
-    protected List<SQLDeleteStatement> buildDeleteAllStatementsForMappings(SQLCall selectCallForExist, SQLSelectStatement selectStatementForExist, boolean dontCheckDescriptor) {
+    protected List<SQLDeleteStatement> buildDeleteAllStatementsForMappings(SQLSelectCallForModifyAll selectCallForExist, SQLSelectStatement selectStatementForExist, boolean dontCheckDescriptor) {
         List<SQLDeleteStatement> deleteStatements = new ArrayList<>();
         ClassDescriptor descriptor = getDescriptor();
         for (DatabaseMapping mapping : descriptor.getMappings()) {
@@ -2273,18 +2423,21 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
 
-        SQLCall selectCallForExist = null;
+        SQLSelectCallForModifyAll selectCallForExist = null;
         SQLSelectStatement selectStatementForExist = createSQLSelectStatementForModifyAll(getSelectionCriteria());
 
         // Main Case: Descriptor is mapped to more than one table and/or the query references other tables
         boolean isMainCase = selectStatementForExist.requiresAliases();
+        // The keys of the objects to update are selected into temporary tables first, the values are not.
+        boolean shouldUseTempTablesForKeys = false;
         if(isMainCase) {
             if(getExecutionSession().getPlatform().shouldAlwaysUseTempStorageForModifyAll()) {
                 prepareUpdateAllUsingTempStorage(tables_databaseFieldsToValues, tablesToPrimaryKeyFields);
                 return;
             }
+            shouldUseTempTablesForKeys = shouldUseTempStorageForOuterJoinedSharedTable(selectStatementForExist);
         }
-        selectCallForExist = (SQLCall)selectStatementForExist.buildCall(getSession());
+        selectCallForExist = selectStatementForExist.buildCallForModifyAll(getSession());
 
         // ExpressionIterator to search for valueExpressions that require select statements.
         // Those are expressions that
@@ -2370,7 +2523,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         Map<DatabaseTable, Map<DatabaseField, Expression>> tables_databaseFieldsToValuesOriginal = tables_databaseFieldsToValues;
         tables_databaseFieldsToValues = tables_databaseFieldsToValuesCopy;
 
-        if (tables_databaseFieldsToValues.size() == 1) {
+        if (tables_databaseFieldsToValues.size() == 1 && shouldUseTempTablesForKeys) {
+            prepareUpdateAllUsingTempTablesForKeys(tables_databaseFieldsToValues.keySet(), tables_databaseFieldsToValues, tables_databaseFieldsToValuesOriginal, tablesToPrimaryKeyFields, selectStatementForExist);
+            return;
+        } else if (tables_databaseFieldsToValues.size() == 1) {
             Map.Entry<DatabaseTable,Map<DatabaseField, Expression>> entry = tables_databaseFieldsToValues.entrySet().iterator().next();
             DatabaseTable table = entry.getKey();
             Map<DatabaseField, Expression> databaseFieldsToValues = entry.getValue();
@@ -2421,7 +2577,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
             // This will hold collection of fields from selection criteria expression.
             HashSet<DatabaseField> selectCallForExistFields = new HashSet<>();
-            if(selectCallForExist != null) {
+            // Keys in temporary tables are selected before any of the updates, so they don't depend on the order.
+            if(selectCallForExist != null && !shouldUseTempTablesForKeys) {
                 expIterator.setResult(selectCallForExistFields);
                 expIterator.iterateOn(selectStatementForExist.getWhereClause());
             }
@@ -2564,6 +2721,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 if(!orderedTables.contains(table)) {
                     orderedTables.add(table);
                 }
+            }
+
+            if(shouldUseTempTablesForKeys) {
+                prepareUpdateAllUsingTempTablesForKeys(orderedTables, tables_databaseFieldsToValues, tables_databaseFieldsToValuesOriginal, tablesToPrimaryKeyFields, selectStatementForExist);
+                return;
             }
 
             // finally create statements
@@ -2730,6 +2892,113 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
     }
 
     /**
+     * Pre-build the SQL statements that select the keys of the objects to update into temporary tables,
+     * and then update the tables in the passed order, for instance:
+     * INSERT INTO TL_SALARY (EMP_ID) SELECT t0.EMP_ID FROM EMPLOYEE t0 ...
+     * UPDATE SALARY SET SALARY = ? WHERE EXISTS(SELECT EMP_ID FROM TL_SALARY WHERE EMP_ID = SALARY.EMP_ID)
+     * A new value that comes from another table is selected together with the keys if the temporary table can hold it exactly,
+     * all other new values are only in the update.
+     */
+    private void prepareUpdateAllUsingTempTablesForKeys(Collection<DatabaseTable> orderedTables,
+                                                        Map<DatabaseTable, Map<DatabaseField, Expression>> tables_databaseFieldsToValues,
+                                                        Map<DatabaseTable, Map<DatabaseField, Expression>> tables_databaseFieldsToValuesOriginal,
+                                                        Map<DatabaseTable, List<DatabaseField>> tablesToPrimaryKeyFields,
+                                                        SQLSelectStatement selectStatementForExist) {
+        DatabasePlatform platform = getExecutionSession().getPlatform();
+        List<SQLStatement> createTableStatements = new ArrayList<>();
+        List<SQLStatement> insertStatements = new ArrayList<>();
+        List<SQLStatement> updateStatements = new ArrayList<>();
+        List<SQLStatement> cleanupStatements = new ArrayList<>();
+        for (DatabaseTable table : orderedTables) {
+            List<DatabaseField> primaryKeyFields = tablesToPrimaryKeyFields.get(table);
+            Map<DatabaseField, Expression> valuesInUpdate = new HashMap<>();
+            Map<DatabaseField, Expression> valuesInTempTable = new HashMap<>();
+            tables_databaseFieldsToValues.get(table).forEach((field, value) -> {
+                DatabaseField tempTableField = value.shouldCreateSQLSelectStatement() && hasOnlyOuterJoins(value)
+                        ? platform.getTempTableField(field, getExecutionSession()) : null;
+                if (tempTableField != null && platform.shouldUseTempStorageForModifyAllWithOuterJoinedSharedTable(List.of(tempTableField))) {
+                    valuesInTempTable.put(tempTableField, tables_databaseFieldsToValuesOriginal.get(table).get(field));
+                } else {
+                    valuesInUpdate.put(field, value);
+                }
+            });
+            List<SQLUpdateAllStatementForTempTable> statementsForTable = buildStatementsForUpdateAllForTempTables(table, valuesInTempTable, typedKeyFields(primaryKeyFields));
+            createTableStatements.add(statementsForTable.get(0));
+            insertStatements.add(statementsForTable.get(1));
+            cleanupStatements.add(statementsForTable.get(3));
+
+            SQLUpdateAllStatement updateStatement = buildUpdateAllStatement(table, valuesInUpdate,
+                    selectFromTempTable(table, primaryKeyFields.get(0)), selectStatementForExist, primaryKeyFields);
+            updateStatement.setTableAliasInSelectCallForExist(null);
+            if (updateStatement.getDatabaseFieldsToTableAliases() == null) {
+                updateStatement.setDatabaseFieldsToTableAliases(new HashMap<>());
+            }
+            for (DatabaseField field : valuesInTempTable.keySet()) {
+                updateStatement.getUpdateClauses().put(field, selectFromTempTable(table, field));
+            }
+            updateStatements.add(updateStatement);
+        }
+        getSQLStatements().addAll(createTableStatements);
+        getSQLStatements().addAll(insertStatements);
+        getSQLStatements().addAll(updateStatements);
+        getSQLStatements().addAll(cleanupStatements);
+        ((UpdateAllQuery)getQuery()).setIsPreparedUsingTempStorage(true);
+        super.prepareUpdateAll();
+    }
+
+    private SQLSelectCallForModifyAll selectFromTempTable(DatabaseTable table, DatabaseField field) {
+        DatabasePlatform platform = getExecutionSession().getPlatform();
+        SQLCall call = new SQLCall("SELECT " + field.getNameDelimited(platform)
+                + " FROM " + platform.getTempTableForTable(table).getQualifiedNameDelimited(platform));
+        return new SQLSelectCallForModifyAll(call, SQLSelectCallForModifyAll.NO_WHERE_CLAUSE);
+    }
+
+    /**
+     * Return true if selecting the value together with the keys can't lose a key:
+     * an inner join would skip the objects without a referenced object, but they have to be updated to null.
+     */
+    private static boolean hasOnlyOuterJoins(Expression value) {
+        ExpressionIterator<Boolean> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    setResult(false);
+                } else if (each instanceof DataExpression dataExpression) {
+                    Expression base = dataExpression.getBaseExpression();
+                    if (base != null && !(base instanceof ExpressionBuilder)) {
+                        boolean isAggregate = base instanceof DataExpression baseDataExpression
+                                && baseDataExpression.getMapping() != null && baseDataExpression.getMapping().isAggregateObjectMapping();
+                        boolean isOuterJoin = base instanceof QueryKeyExpression queryKeyExpression && queryKeyExpression.shouldUseOuterJoin();
+                        if (!isAggregate && !isOuterJoin) {
+                            setResult(false);
+                        }
+                    }
+                }
+            }
+        };
+        iterator.setResult(true);
+        iterator.iterateOn(value);
+        return iterator.getResult();
+    }
+
+    /**
+     * Return the key fields of a table with the types of the primary key fields of the descriptor:
+     * the key of a secondary table isn't mapped, so its own type may be unknown.
+     */
+    private List<DatabaseField> typedKeyFields(List<DatabaseField> keyFields) {
+        List<DatabaseField> primaryKeyFields = getDescriptor().getPrimaryKeyFields();
+        List<DatabaseField> typedFields = new ArrayList<>(keyFields.size());
+        for (int i = 0; i < keyFields.size(); i++) {
+            DatabaseField field = getExecutionSession().getPlatform().getTempTableField(primaryKeyFields.get(i), getExecutionSession()).clone();
+            field.setName(keyFields.get(i).getName());
+            field.setUseDelimiters(keyFields.get(i).shouldUseDelimiters());
+            field.setTable(keyFields.get(i).getTable());
+            typedFields.add(field);
+        }
+        return typedFields;
+    }
+
+    /**
      * Build SQLStatements for delete all using temporary table.
      * @return {@code List<SQLStatement>}
      */
@@ -2780,7 +3049,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         createTempTableStatement.setMode(SQLModifyAllStatementForTempTable.CREATE_TEMP_TABLE);
         createTempTableStatement.setTable(rootTable);
         createTempTableStatement.setAllFields(allFields);
-        createTempTableStatement.setPrimaryKeyFields(rootTablePrimaryKeyFields);
+        createTempTableStatement.setPrimaryKeyFields(typedKeyFields(rootTablePrimaryKeyFields));
         statements.add(createTempTableStatement);
 
         return statements;

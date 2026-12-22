@@ -2578,7 +2578,18 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @return temporary table
      */
      public DatabaseTable getTempTableForTable(DatabaseTable table) {
-         return new DatabaseTable("TL_" + table.getName(), table.getTableQualifier(), table.shouldUseDelimiters(), getStartDelimiter(), getEndDelimiter());
+         String name = table.getName();
+         boolean useDelimiters = table.shouldUseDelimiters();
+         String startDelimiter = getStartDelimiter();
+         String endDelimiter = getEndDelimiter();
+         // A name given with its delimiters, such as "\"NAME\"", keeps them inside the name: move them outside "TL_".
+         if (startDelimiter != null && endDelimiter != null && !startDelimiter.isEmpty() && !endDelimiter.isEmpty()
+                 && name.length() > startDelimiter.length() + endDelimiter.length()
+                 && name.startsWith(startDelimiter) && name.endsWith(endDelimiter)) {
+             name = name.substring(startDelimiter.length(), name.length() - endDelimiter.length());
+             useDelimiters = true;
+         }
+         return new DatabaseTable("TL_" + name, table.getTableQualifier(), useDelimiters, startDelimiter, endDelimiter);
      }
 
     /**
@@ -2657,18 +2668,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
             Iterator<DatabaseField> itFields = fields.iterator();
             while (itFields.hasNext()) {
                 DatabaseField field = itFields.next();
-                FieldDefinition fieldDef;
-                //gfbug3307, should use columnDefinition if it was defined.
-                if ((field.getColumnDefinition()!= null) && (field.getColumnDefinition().isEmpty())) {
-                    Class<?> type = ConversionManager.getObjectClass(field.getType());
-                    // Default type to VARCHAR, if unknown.
-                    if (type == null) {
-                        type = ConversionManager.getObjectClass(CoreClassConstants.STRING);
-                    }
-                   fieldDef = new FieldDefinition(field.getNameDelimited(this), type);
-                } else {
-                   fieldDef = new FieldDefinition(field.getNameDelimited(this), field.getColumnDefinition());
-                }
+                FieldDefinition fieldDef = buildTempTableFieldDefinition(field);
                 if (pkFields.contains(field) && shouldTempTableSpecifyPrimaryKeys()) {
                     fieldDef.setIsPrimaryKey(true);
                 }
@@ -2684,6 +2684,33 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
             writer.write(body);
             writer.write(getCreateTempTableSqlSuffix());
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the field to use for a temporary table column that holds values of the passed field.
+     * The platform may return a copy with the column definition read from the database if the mapping has none.
+     */
+    public DatabaseField getTempTableField(DatabaseField field, AbstractSession session) {
+        return field;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the definition of the temporary table column that holds values of the passed field.
+     * Used by writeCreateTempTableSql method.
+     */
+    protected FieldDefinition buildTempTableFieldDefinition(DatabaseField field) {
+        //gfbug3307, should use columnDefinition if it was defined.
+        if ((field.getColumnDefinition()!= null) && (field.getColumnDefinition().isEmpty())) {
+            Class<?> type = ConversionManager.getObjectClass(field.getType());
+            // Default type to VARCHAR, if unknown.
+            if (type == null) {
+                type = ConversionManager.getObjectClass(CoreClassConstants.STRING);
+            }
+            return new FieldDefinition(field.getNameDelimited(this), type);
+        }
+        return new FieldDefinition(field.getNameDelimited(this), field.getColumnDefinition());
     }
 
     /**
@@ -2858,6 +2885,16 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * generated for modify all queries without using temporary storage.
      */
     public boolean shouldAlwaysUseTempStorageForModifyAll() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Indicates whether UpdateAllQuery and DeleteAllQuery should select the keys of the modified objects
+     * into temporary tables if a table of the modified class is also mapped to a class that the criteria outer join.
+     * @param fields fields the temporary tables would hold. Return false if a value of any of them could be changed there.
+     */
+    public boolean shouldUseTempStorageForModifyAllWithOuterJoinedSharedTable(Collection<DatabaseField> fields) {
         return false;
     }
 
@@ -3152,6 +3189,16 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      *     SELECT ADDRESS_ID, ... FROM ADDRESS T1 WHERE (T1.ADDRESS_ID = ?) FOR UPDATE OF T1
      */
     public boolean shouldPrintAliasForUpdate() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return true to print an outer join to a target mapped to several tables as flat outer joins,
+     * "LEFT OUTER JOIN B t0 ON (... AND EXISTS (SELECT 1 FROM D t1 WHERE ...)) LEFT OUTER JOIN D t1 ON (...)",
+     * instead of the nested "LEFT OUTER JOIN (B t0 JOIN D t1 ON (...)) ON (...)".
+     */
+    public boolean shouldFlattenOuterJoinsToMultipleTables() {
         return false;
     }
 
