@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -42,6 +42,7 @@ public class KryoSerializer extends AbstractSerializer {
     transient Constructor<?> inputConstructor;
     transient Method writeMethod;
     transient Method readMethod;
+    transient Method setRegistrationRequiredMethod;
     transient Method inputCloseMethod;
     transient Method outputCloseMethod;
 
@@ -58,6 +59,7 @@ public class KryoSerializer extends AbstractSerializer {
             this.outputConstructor = outputClass.getConstructor(OutputStream.class);
             this.writeMethod = kryoClass.getMethod("writeClassAndObject", outputClass, Object.class);
             this.readMethod = kryoClass.getMethod("readClassAndObject", inputClass);
+            this.setRegistrationRequiredMethod = kryoClass.getMethod("setRegistrationRequired", boolean.class);
             this.inputCloseMethod = inputClass.getMethod("close");
             this.outputCloseMethod = outputClass.getMethod("close");
             this.kryo = new ThreadLocal<>();
@@ -81,6 +83,8 @@ public class KryoSerializer extends AbstractSerializer {
         if (value == null) {
             try {
                 value = this.kryoConstructor.newInstance();
+                // readClassAndObject accepts any class name unless registration is required.
+                this.setRegistrationRequiredMethod.invoke(value, Boolean.TRUE);
                 this.kryo.set(value);
             } catch (Exception exception) {
                 throw ValidationException.reflectiveExceptionWhileCreatingClassInstance("com.esotericsoftware.kryo.Kryo", exception);
