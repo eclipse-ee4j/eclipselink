@@ -14,16 +14,21 @@
 //     EclipseLink contributors - initial API and implementation
 package org.eclipse.persistence.platform.xml.xdk;
 
+import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.transform.stream.StreamSource;
+import javax.xml.validation.Schema;
+import javax.xml.validation.SchemaFactory;
 
 import oracle.xml.jaxp.JXDocumentBuilderFactory;
 import org.eclipse.persistence.platform.xml.XMLParser;
@@ -39,6 +44,8 @@ import org.xml.sax.SAXParseException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,49 +53,21 @@ class XDKParserSecureProcessingTest {
 
     private static final String ENTITY_SECRET = "SECRET-VALUE";
     private static final String DTD_SECRET = "SECRET-DTD";
-    private static final String SCHEMA_SECRET = "SCHEMA-SECRET";
+    private static final String DENIED = "external entity is not allowed";
 
     @TempDir
     Path tempDir;
 
     @Test
-    void jdkFactoryRecordsSecureProcessingFlagsAndRejectsExternalAccess() throws Exception {
+    void jdkFactoryRecordsSecureProcessingFlags() {
         RecordingFactory factory = new RecordingFactory();
         XDKParser.configureSecureProcessing(factory);
-        factory.setNamespaceAware(true);
 
         assertEquals(Boolean.TRUE, factory.features.get(XMLConstants.FEATURE_SECURE_PROCESSING));
         assertEquals("", factory.attributes.get(XMLConstants.ACCESS_EXTERNAL_DTD));
         assertEquals("", factory.attributes.get(XMLConstants.ACCESS_EXTERNAL_SCHEMA));
-        assertTrue(factory.delegate.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING));
-        assertEquals("", factory.delegate.getAttribute(XMLConstants.ACCESS_EXTERNAL_DTD));
-        assertEquals("", factory.delegate.getAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA));
-
-        Path entity = Files.writeString(tempDir.resolve("entity.txt"), ENTITY_SECRET);
-        Path dtd = Files.writeString(tempDir.resolve("ext.dtd"),
-                "<!ELEMENT a (#PCDATA)>\n<!ENTITY ext \"" + DTD_SECRET + "\">\n");
-        Path schema = Files.writeString(tempDir.resolve("ext.xsd"),
-                "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'>"
-                        + "<xs:element name='a'>" + SCHEMA_SECRET + "</xs:element></xs:schema>");
-
-        Document namespaced = parse(factory, "<a xmlns:p='urn:p'><p:b>ok</p:b></a>");
-        Element child = (Element) namespaced.getDocumentElement().getFirstChild();
-        assertEquals("b", child.getLocalName());
-        assertEquals("urn:p", child.getNamespaceURI());
-        assertEquals("ok", namespaced.getDocumentElement().getTextContent());
-
-        String entityXml = "<!DOCTYPE a [<!ENTITY x SYSTEM \"" + entity.toUri() + "\">]><a>&x;</a>";
-        assertExternalRejected(factory, entityXml, ENTITY_SECRET);
-
-        String dtdXml = "<!DOCTYPE a SYSTEM \"" + dtd.toUri() + "\"><a>&ext;</a>";
-        assertExternalRejected(factory, dtdXml, DTD_SECRET);
-
-        factory.setValidating(true);
-        factory.setAttribute("http://java.sun.com/xml/jaxp/properties/schemaLanguage",
-                "http://www.w3.org/2001/XMLSchema");
-        String schemaXml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
-                + "xsi:noNamespaceSchemaLocation='" + schema.toUri() + "'/>";
-        assertExternalRejected(factory, schemaXml, SCHEMA_SECRET);
+        assertEquals(Integer.valueOf(XDKParser.MAX_ENTITY_EXPANSIONS),
+                factory.attributes.get(XDKParser.ENTITY_EXPANSION_LIMIT));
     }
 
     @Test
@@ -108,10 +87,12 @@ class XDKParserSecureProcessingTest {
     }
 
     @Test
-    void xdkFactoryStaysUsableWhenAccessPropertiesAreUnsupported() throws Exception {
+    void xdkParserIsNotUsableWhenAccessPropertiesAreUnsupported() {
         JXDocumentBuilderFactory factory = new JXDocumentBuilderFactory();
-        XDKParser.configureSecureProcessing(factory);
-        assertTrue(factory.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING));
+        IllegalStateException fromFactory = assertThrows(IllegalStateException.class,
+                () -> XDKParser.configureSecureProcessing(factory));
+        assertTrue(fromFactory.getCause() instanceof IllegalArgumentException);
+        assertThrows(IllegalStateException.class, XDKParser::new);
     }
 
     @Test
@@ -119,8 +100,7 @@ class XDKParserSecureProcessingTest {
         Path entity = Files.writeString(dir.resolve("entity.txt"), ENTITY_SECRET);
         Path dtd = Files.writeString(dir.resolve("ext.dtd"),
                 "<!ELEMENT a (#PCDATA)>\n<!ENTITY ext \"" + DTD_SECRET + "\">\n");
-        XDKParser parser = new XDKParser();
-        parser.setErrorHandler(rethrowingHandler());
+        XDKParser parser = newParser();
 
         Document namespaced = parser.parse(new InputSource(new StringReader(
                 "<a xmlns:p='urn:p'><p:b>ok</p:b></a>")));
@@ -130,38 +110,109 @@ class XDKParserSecureProcessingTest {
         assertEquals("ok", namespaced.getDocumentElement().getTextContent());
 
         String entityXml = "<!DOCTYPE a [<!ENTITY x SYSTEM \"" + entity.toUri() + "\">]><a>&x;</a>";
-        XMLPlatformException entityFailure = assertThrows(XMLPlatformException.class,
-                () -> parser.parse(new InputSource(new StringReader(entityXml))));
-        assertFalse(String.valueOf(entityFailure).contains(ENTITY_SECRET));
+        assertDenied(parser, new InputSource(new StringReader(entityXml)), ENTITY_SECRET);
 
         String dtdXml = "<!DOCTYPE a SYSTEM \"" + dtd.toUri() + "\"><a>&ext;</a>";
-        XMLPlatformException dtdFailure = assertThrows(XMLPlatformException.class,
-                () -> parser.parse(new InputSource(new StringReader(dtdXml))));
-        assertFalse(String.valueOf(dtdFailure).contains(DTD_SECRET));
+        assertDenied(parser, new InputSource(new StringReader(dtdXml)), DTD_SECRET);
     }
 
     @Test
-    void xdkSchemaValidationFailsClosedWithoutExternalSchemaRestriction() throws Exception {
-        XDKParser parser = new XDKParser();
+    void parseSourceUsesSecuredBuilder(@TempDir Path dir) throws Exception {
+        Path entity = Files.writeString(dir.resolve("entity.txt"), ENTITY_SECRET);
+        XDKParser parser = newParser();
+        Document namespaced = parser.parse(new StreamSource(new StringReader(
+                "<a xmlns:p='urn:p'><p:b>ok</p:b></a>")));
+        assertEquals("b", ((Element) namespaced.getDocumentElement().getFirstChild()).getLocalName());
+
+        String entityXml = "<!DOCTYPE a [<!ENTITY x SYSTEM \"" + entity.toUri() + "\">]><a>&x;</a>";
+        XMLPlatformException failure = assertThrows(XMLPlatformException.class,
+                () -> parser.parse(new StreamSource(new StringReader(entityXml))));
+        assertTrue(messages(failure).contains(DENIED));
+        assertFalse(messages(failure).contains(ENTITY_SECRET));
+    }
+
+    @Test
+    void nullResolverAndFileOpeningResolverDoNotFetch(@TempDir Path dir) throws Exception {
+        Path entity = Files.writeString(dir.resolve("entity.txt"), ENTITY_SECRET);
+        String entityXml = "<!DOCTYPE a [<!ENTITY x SYSTEM \"" + entity.toUri() + "\">]><a>&x;</a>";
+
+        XDKParser nullResolver = newParser();
+        nullResolver.setEntityResolver((publicId, systemId) -> null);
+        assertDenied(nullResolver, new InputSource(new StringReader(entityXml)), ENTITY_SECRET);
+
+        AtomicBoolean opened = new AtomicBoolean();
+        XDKParser openingResolver = newParser();
+        openingResolver.setEntityResolver((publicId, systemId) -> {
+            opened.set(true);
+            InputStream stream = Files.newInputStream(entity);
+            return new InputSource(stream);
+        });
+        assertDenied(openingResolver, new InputSource(new StringReader(entityXml)), ENTITY_SECRET);
+        assertTrue(opened.get());
+    }
+
+    @Test
+    void setXmlSchemaUsesExternalSchemaDenial() throws Exception {
+        Schema schema = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema();
+        XDKParser parser = newParser();
+        parser.setXMLSchema(schema);
+        assertSame(schema, parser.getXMLSchema());
+
+        RecordingFactory factory = new RecordingFactory();
+        XDKParser denied = new XDKParser(factory);
+        factory.hiddenAttribute = XMLConstants.ACCESS_EXTERNAL_SCHEMA;
+        assertThrows(IllegalStateException.class, () -> denied.setXMLSchema(schema));
+        assertNull(denied.getXMLSchema());
+        assertThrows(IllegalStateException.class,
+                () -> denied.setXMLSchema(tempDir.resolve("ext.xsd").toUri().toURL()));
+        assertThrows(IllegalStateException.class,
+                () -> denied.setXMLSchemas(new Object[] {tempDir.resolve("ext.xsd").toUri().toURL()}));
+    }
+
+    @Test
+    void schemaValidationFailureLeavesPreviousMode() {
+        RecordingFactory factory = new RecordingFactory();
+        XDKParser parser = new XDKParser(factory);
+        assertEquals(XMLParser.NONVALIDATING, parser.getValidationMode());
+        factory.hiddenAttribute = XMLConstants.ACCESS_EXTERNAL_SCHEMA;
         assertThrows(IllegalStateException.class,
                 () -> parser.setValidationMode(XMLParser.SCHEMA_VALIDATION));
         assertEquals(XMLParser.NONVALIDATING, parser.getValidationMode());
-
-        assertThrows(IllegalStateException.class,
-                () -> parser.setXMLSchema(tempDir.resolve("ext.xsd").toUri().toURL()));
-        assertThrows(IllegalStateException.class,
-                () -> parser.setXMLSchemas(new Object[] {tempDir.resolve("ext.xsd").toUri().toURL()}));
+        factory.hiddenAttribute = null;
+        parser.setValidationMode(XMLParser.DTD_VALIDATION);
+        assertEquals(XMLParser.DTD_VALIDATION, parser.getValidationMode());
     }
 
-    private static Document parse(RecordingFactory factory, String xml) throws Exception {
-        DocumentBuilder builder = factory.newDocumentBuilder();
-        builder.setErrorHandler(rethrowingHandler());
-        return builder.parse(new InputSource(new StringReader(xml)));
+    private static XDKParser newParser() {
+        return new XDKParser(jdkDocumentBuilderFactory());
     }
 
-    private static void assertExternalRejected(RecordingFactory factory, String xml, String secret) {
-        SAXException failure = assertThrows(SAXException.class, () -> parse(factory, xml));
-        assertFalse(String.valueOf(failure).contains(secret));
+    private static DocumentBuilderFactory jdkDocumentBuilderFactory() {
+        return DocumentBuilderFactory.newInstance(
+                "com.sun.org.apache.xerces.internal.jaxp.DocumentBuilderFactoryImpl",
+                ClassLoader.getPlatformClassLoader());
+    }
+
+    private static void assertDenied(XDKParser parser, InputSource source, String secret) {
+        parser.setErrorHandler(rethrowingHandler());
+        XMLPlatformException failure = assertThrows(XMLPlatformException.class, () -> parser.parse(source));
+        String text = messages(failure);
+        assertTrue(text.contains(DENIED), text);
+        assertFalse(text.contains(secret), text);
+    }
+
+    private static String messages(Throwable failure) {
+        StringBuilder text = new StringBuilder();
+        Throwable current = failure;
+        while (current != null) {
+            text.append(current).append('\n');
+            if (current instanceof XMLPlatformException) {
+                text.append(((XMLPlatformException) current).getInternalException()).append('\n');
+            }
+            Throwable cause = current.getCause();
+            current = cause == current ? null : cause;
+        }
+        return text.toString();
     }
 
     private static ErrorHandler rethrowingHandler() {
@@ -184,20 +235,27 @@ class XDKParserSecureProcessingTest {
     }
 
     /**
-     * JDK factory that records the secure-processing calls and delegates parsing
-     * to the platform factory. Attribute or feature rejection stands in for a
-     * parser that does not implement a flag.
+     * JDK factory that records secure-processing calls. xmlparserv2 is the JAXP
+     * default on this classpath, so the delegate is the JDK implementation.
      */
     private static final class RecordingFactory extends DocumentBuilderFactory {
-        // xmlparserv2 is the JAXP default on this classpath. Name the JDK
-        // factory so the accessExternal properties are the JDK ones.
-        private final DocumentBuilderFactory delegate = DocumentBuilderFactory.newInstance(
-                "com.sun.org.apache.xerces.internal.jaxp.DocumentBuilderFactoryImpl",
-                ClassLoader.getPlatformClassLoader());
+        private final DocumentBuilderFactory delegate = jdkDocumentBuilderFactory();
         private final Map<String, Boolean> features = new LinkedHashMap<>();
         private final Map<String, Object> attributes = new LinkedHashMap<>();
         private boolean rejectFeatures;
         private boolean rejectAttributes;
+        private String hiddenAttribute;
+        private Schema schema;
+
+        @Override
+        public void setSchema(Schema schema) {
+            this.schema = schema;
+        }
+
+        @Override
+        public Schema getSchema() {
+            return schema;
+        }
 
         @Override
         public DocumentBuilder newDocumentBuilder() throws ParserConfigurationException {
@@ -221,6 +279,9 @@ class XDKParserSecureProcessingTest {
 
         @Override
         public Object getAttribute(String name) {
+            if (name.equals(hiddenAttribute)) {
+                throw new IllegalArgumentException(name);
+            }
             return delegate.getAttribute(name);
         }
 

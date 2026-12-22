@@ -24,13 +24,13 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.Source;
-//import javax.xml.transform.Transformer;
-//import javax.xml.transform.TransformerException;
-//import javax.xml.transform.TransformerFactory;
-import javax.xml.transform.dom.DOMResult;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.sax.SAXSource;
+import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.Schema;
 
 import org.w3c.dom.Document;
+import org.w3c.dom.Node;
 import org.xml.sax.EntityResolver;
 import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
@@ -48,47 +48,51 @@ public class XDKParser implements XMLParser {
     private static final String SCHEMA_LANGUAGE = "http://java.sun.com/xml/jaxp/properties/schemaLanguage";
     private static final String XML_SCHEMA = "http://www.w3.org/2001/XMLSchema";
     private static final String JAXP_SCHEMA_SOURCE = "http://java.sun.com/xml/jaxp/properties/schemaSource";
+    /**
+     * JAXP entity-expansion limit. Zero means unlimited on the JDK parser, so the
+     * value has to be a positive bound.
+     */
+    static final String ENTITY_EXPANSION_LIMIT = "http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit";
+    static final int MAX_ENTITY_EXPANSIONS = 1;
+    private static final String EXTERNAL_ENTITY_DENIED = "external entity is not allowed: ";
+
     private DocumentBuilderFactory documentBuilderFactory;
     private EntityResolver entityResolver;
     private ErrorHandler errorHandler;
 
     public XDKParser() {
+        this(new JXDocumentBuilderFactory());
+    }
+
+    XDKParser(DocumentBuilderFactory factory) {
         super();
-        documentBuilderFactory = new JXDocumentBuilderFactory();
+        documentBuilderFactory = factory;
         configureSecureProcessing(documentBuilderFactory);
-        setNamespaceAware(true);
-        setWhitespacePreserving(false);
+        documentBuilderFactory.setNamespaceAware(true);
+        documentBuilderFactory.setIgnoringElementContentWhitespace(true);
     }
 
     /**
-     * Secure processing, and no external DTD or schema protocols, as on the
-     * JAXP factory from XMLHelper. XDK rejects the JAXP accessExternal
-     * properties. Secure processing on that factory already refuses external
-     * entities and external DTDs, so those properties are not required there.
-     * Any other factory that rejects a flag is not left open.
+     * Secure processing, no external DTD or schema protocols, and a bounded
+     * entity-expansion limit. Each control is set on its own. If one cannot be
+     * set, construction fails instead of returning a parser that is still open.
      */
     static void configureSecureProcessing(DocumentBuilderFactory factory) {
         try {
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
         } catch (ParserConfigurationException e) {
             throw new IllegalStateException(e);
-        } catch (IllegalArgumentException e) {
-            if (!xdkBlocksExternalDtd(factory)) {
-                throw new IllegalStateException(e);
-            }
         }
+        denyAttribute(factory, XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        denyAttribute(factory, XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        denyAttribute(factory, ENTITY_EXPANSION_LIMIT, Integer.valueOf(MAX_ENTITY_EXPANSIONS));
     }
 
-    private static boolean xdkBlocksExternalDtd(DocumentBuilderFactory factory) {
-        if (!(factory instanceof JXDocumentBuilderFactory)) {
-            return false;
-        }
+    private static void denyAttribute(DocumentBuilderFactory factory, String name, Object value) {
         try {
-            return factory.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING);
-        } catch (ParserConfigurationException e) {
-            return false;
+            factory.setAttribute(name, value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -145,6 +149,10 @@ public class XDKParser implements XMLParser {
             return;
         }
         case XMLParser.SCHEMA_VALIDATION: {
+            // Deny first so a failed check cannot leave SCHEMA_LANGUAGE set.
+            // A later DTD_VALIDATION would otherwise turn validation back on
+            // and still look like schema validation.
+            requireExternalSchemaDenied();
             try {
                 documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
             } catch (IllegalArgumentException e) {
@@ -153,14 +161,6 @@ public class XDKParser implements XMLParser {
                 return;
             }
             documentBuilderFactory.setValidating(true);
-            try {
-                // Schema validation fetches schemaLocation. Without an empty
-                // accessExternalSchema property, turn validation back off.
-                requireExternalSchemaDenied();
-            } catch (IllegalStateException e) {
-                documentBuilderFactory.setValidating(false);
-                throw e;
-            }
             return;
         }
         }
@@ -259,10 +259,29 @@ public class XDKParser implements XMLParser {
 
     @Override
     public Document parse(Source source) throws XMLPlatformException {
-        XDKTransformer xformer = new XDKTransformer();
-        DOMResult domResult = new DOMResult();
-        xformer.transform(source, domResult);
-        return (Document)domResult.getNode();
+        // The transformer does not use this factory's secure-processing flags.
+        if (source instanceof DOMSource) {
+            Node node = ((DOMSource) source).getNode();
+            if (node instanceof Document) {
+                return (Document) node;
+            }
+        } else if (source instanceof StreamSource) {
+            StreamSource stream = (StreamSource) source;
+            InputSource input = new InputSource();
+            input.setPublicId(stream.getPublicId());
+            input.setSystemId(stream.getSystemId());
+            input.setByteStream(stream.getInputStream());
+            input.setCharacterStream(stream.getReader());
+            if (input.getByteStream() != null || input.getCharacterStream() != null || input.getSystemId() != null) {
+                return parse(input);
+            }
+        } else if (source instanceof SAXSource) {
+            InputSource input = ((SAXSource) source).getInputSource();
+            if (input != null) {
+                return parse(input);
+            }
+        }
+        throw new IllegalStateException("XML source is not parsed by the secured document builder");
     }
 
     @Override
@@ -295,11 +314,10 @@ public class XDKParser implements XMLParser {
     private DocumentBuilder getDocumentBuilder() {
         try {
             DocumentBuilder documentBuilder = documentBuilderFactory.newDocumentBuilder();
-            // A null resolver clears XDK's default, so secure processing never
-            // refuses the external entity and the parse fails with NPE.
-            if (entityResolver != null) {
-                documentBuilder.setEntityResolver(entityResolver);
-            }
+            // Denial stays in front of an application resolver. A null return
+            // must not fall through to a fetch of the system id, and a resolver
+            // that opens that id must not supply the bytes either.
+            documentBuilder.setEntityResolver(this::rejectExternalEntity);
             documentBuilder.setErrorHandler(errorHandler);
             return documentBuilder;
         } catch (ParserConfigurationException e) {
@@ -307,8 +325,28 @@ public class XDKParser implements XMLParser {
         }
     }
 
+    private InputSource rejectExternalEntity(String publicId, String systemId) throws SAXException, IOException {
+        if (entityResolver != null) {
+            closeResolved(entityResolver.resolveEntity(publicId, systemId));
+        }
+        throw new SAXException(EXTERNAL_ENTITY_DENIED + systemId);
+    }
+
+    private static void closeResolved(InputSource resolved) throws IOException {
+        if (resolved == null) {
+            return;
+        }
+        if (resolved.getByteStream() != null) {
+            resolved.getByteStream().close();
+        }
+        if (resolved.getCharacterStream() != null) {
+            resolved.getCharacterStream().close();
+        }
+    }
+
     @Override
     public void setXMLSchema(Schema schema) {
+        requireExternalSchemaDenied();
         this.documentBuilderFactory.setSchema(schema);
     }
 
