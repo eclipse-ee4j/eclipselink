@@ -29,7 +29,7 @@ fi
 
 # A shell variable is not a Java system property. Pass one -D when the key
 # is set and the caller did not already pass that property.
-encryptor_key=`env | sed -n 's/^eclipselink.security.encryptor.aes.key=//p'`
+encryptor_key=`env | sed -n 's/^eclipselink\.security\.encryptor\.aes\.key=//p'`
 case "${JVM_ARGS}" in
     *-Declipselink.security.encryptor.aes.key=*)
         ;;
