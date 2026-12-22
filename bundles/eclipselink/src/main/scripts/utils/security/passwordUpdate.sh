@@ -11,8 +11,8 @@
 # SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 #
 
-#Usage is `passwordUpdate.sh|.cmd -ip <old encrypted password>`
-#This application internally decrypt old encrypted password used by some previous version EclipseLink and encrypt it by latest algorithm.
+#Usage is `passwordUpdate.sh|.cmd -ip <password>`
+#Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key first.
 
 . `dirname $0`/../../bin/setenv.sh
 

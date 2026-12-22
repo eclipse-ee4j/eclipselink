@@ -45,23 +45,33 @@ public class ConcurrentDecryptionTest extends AutoVerifyTestCase {
     //accessed directly from the threads
     private JCEEncryptor encryptor;
     private String encryptedPassword;
+    private String previousEncryptorKey;
 
 
     @Override
     protected void setup() throws Throwable {
+        previousEncryptorKey = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
         System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
         try {
             encryptor = new JCEEncryptor();
             encryptedPassword = encryptor.encryptPassword(password);
         } catch (Throwable setupFailure) {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            restoreEncryptorKey();
             throw setupFailure;
         }
     }
 
     @Override
     public void reset() throws Throwable {
-        System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        restoreEncryptorKey();
+    }
+
+    private void restoreEncryptorKey() {
+        if (previousEncryptorKey == null) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previousEncryptorKey);
+        }
     }
 
     private static String randomAesKey() {

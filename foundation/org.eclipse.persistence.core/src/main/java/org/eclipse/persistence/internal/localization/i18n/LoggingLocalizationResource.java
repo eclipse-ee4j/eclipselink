@@ -500,8 +500,8 @@ Current thread (id: {3} name: {4}) stack trace:
         { "unknown_property_type", "Unknown {0} type of {1} persistence property"},
         { "error_queryTimeoutParse", "Cannot parse the {0} jakarta.persistence.query.timeout property value: {1}"},
 
-        { "encryptor_script_usage", "Usage is `passwordUpdate.sh|.cmd -ip <old encrypted password>`"},
-        { "encryptor_script_description", "This application has an old encrypted password that was used by a previous version of EclipseLink. Reencrypt it with the latest algorithm."},
+        { "encryptor_script_usage", "Usage is `passwordUpdate.sh|.cmd -ip <password>`"},
+        { "encryptor_script_description", "Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key to a hex-encoded AES key first."},
         { "encryptor_script_output", "The reencrypted password is: {0}"},
         { "cache_key_null_read_lock_manager", "CacheKey instance: {0}, locked by the cache read lock manager, has a null primary key." },
         { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },

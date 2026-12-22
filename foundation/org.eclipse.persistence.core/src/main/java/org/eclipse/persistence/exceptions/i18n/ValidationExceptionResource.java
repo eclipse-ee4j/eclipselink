@@ -373,7 +373,7 @@ public final class ValidationExceptionResource extends ListResourceBundle {
                                            { "7357", "The \"[{0}]\" URL for the \"[{1}]\" resource does not belong to a valid persistence root, as defined by the Jakarta Persistence specification." },
                                            { "7358", "Incorrect ASM service name provided."},
                                            { "7359", "No any ASM service available."},
-                                           { "7360", "Database password was encrypted by deprecated algorithm. Reencrypt it by `passwordUpdate.sh` from eclipselink.zip bundle."},
+                                           { "7360", "Password could not be decrypted with the current encryptor. Set eclipselink.security.encryptor.aes.key to a hex-encoded AES key and re-encrypt stored passwords."},
                                            { "7364", "In the entity [{0}] in NamedNativeQuery [{1}], an implicit SqlResultSetMapping (\"entities\", \"classes\", or \"columns\" attribute) is used together with an external SqlResultSetMapping that is referred to by the \"resultSetMapping\" attribute. This combination is not allowed."},
  };
 

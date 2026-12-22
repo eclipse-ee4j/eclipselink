@@ -21,7 +21,6 @@ import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.Securable;
-import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -30,56 +29,52 @@ import org.junit.Test;
  */
 public class JCEEncryptorExternalKeyTest {
 
-    @After
-    public void clearEncryptorKey() {
-        System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
-    }
-
     @Test
     public void roundTripUsesTheExternalKey() throws Exception {
         String plain = "round-trip-password";
-        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
+        String previous = replaceEncryptorKey(randomAesKey());
         try {
             Securable encryptor = new JCEEncryptor();
             String encrypted = encryptor.encryptPassword(plain);
             Assert.assertNotEquals(plain, encrypted);
             Assert.assertEquals(plain, encryptor.decryptPassword(encrypted));
         } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            restoreEncryptorKey(previous);
         }
     }
 
     @Test
     public void encryptThrowsWhenKeyPropertyIsUnset() throws Exception {
-        System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        String previous = replaceEncryptorKey(null);
         try {
             Securable encryptor = new JCEEncryptor();
-            encryptor.encryptPassword("needs-a-key");
-            Assert.fail("encrypt must throw when the key property is unset");
-        } catch (ValidationException expected) {
-            Assert.assertNotNull(expected);
+            try {
+                encryptor.encryptPassword("needs-a-key");
+                Assert.fail("encrypt must throw when the key property is unset");
+            } catch (ValidationException expected) {
+                Assert.assertNotNull(expected);
+            }
         } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            restoreEncryptorKey(previous);
         }
     }
 
     @Test
     public void decryptThrowsWhenKeyPropertyIsUnset() throws Exception {
         String plain = "decrypt-needs-a-key";
-        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
+        String previous = replaceEncryptorKey(randomAesKey());
         String encrypted;
         try {
             encrypted = new JCEEncryptor().encryptPassword(plain);
+            replaceEncryptorKey(null);
+            try {
+                new JCEEncryptor().decryptPassword(encrypted);
+                Assert.fail("decrypt must throw when the key property is unset");
+            } catch (ValidationException expected) {
+                Assert.assertNotNull(expected);
+            }
         } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
-        }
-        try {
-            new JCEEncryptor().decryptPassword(encrypted);
-            Assert.fail("decrypt must throw when the key property is unset");
-        } catch (ValidationException expected) {
-            Assert.assertNotNull(expected);
-        } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            restoreEncryptorKey(previous);
         }
     }
 
@@ -88,15 +83,10 @@ public class JCEEncryptorExternalKeyTest {
         String plain = "not-the-other-key";
         String keyA = randomAesKey();
         String keyB = differentAesKey(keyA);
-        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, keyA);
-        String encrypted;
+        String previous = replaceEncryptorKey(keyA);
         try {
-            encrypted = new JCEEncryptor().encryptPassword(plain);
-        } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
-        }
-        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, keyB);
-        try {
+            String encrypted = new JCEEncryptor().encryptPassword(plain);
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, keyB);
             Securable encryptor = new JCEEncryptor();
             try {
                 String decrypted = encryptor.decryptPassword(encrypted);
@@ -105,7 +95,25 @@ public class JCEEncryptorExternalKeyTest {
                 Assert.assertNotNull(differentKey);
             }
         } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    private static String replaceEncryptorKey(String key) {
+        String previous = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        if (key == null) {
             System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, key);
+        }
+        return previous;
+    }
+
+    private static void restoreEncryptorKey(String previous) {
+        if (previous == null) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previous);
         }
     }
 

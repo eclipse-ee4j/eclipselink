@@ -10,8 +10,8 @@
 @REM SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 @REM
 
-@REM Usage is `passwordUpdate.sh|.cmd -ip <old encrypted password>`
-@REM This application internally decrypt old encrypted password used by some previous version EclipseLink and encrypt it by latest algorithm.
+@REM Usage is `passwordUpdate.sh|.cmd -ip <password>`
+@REM Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key first.
 
 @echo off
 setlocal

@@ -36,14 +36,23 @@ public class JCEEncryptionTest {
     @Test
     public void test() {
         String toEncrypt = "testString";
+        String previous = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
         System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, randomAesKey());
         try {
             Securable encryptor = convertToEncryptionObject("org.eclipse.persistence.internal.security.JCEEncryptor");
             Assert.assertNotNull("JCE object could not be created.", encryptor);
-            String decrypted = encryptor.decryptPassword(encryptor.encryptPassword(toEncrypt));
+            String encrypted = encryptor.encryptPassword(toEncrypt);
+            Assert.assertNotEquals(toEncrypt, encrypted);
+            String decrypted = encryptor.decryptPassword(encrypted);
             Assert.assertEquals("The JCE encryption --> decryption failed", toEncrypt, decrypted);
+            Assert.assertEquals("sqltester", encryptor.decryptPassword("sqltester"));
+            Assert.assertEquals("", encryptor.decryptPassword(""));
         } finally {
-            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            if (previous == null) {
+                System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            } else {
+                System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previous);
+            }
         }
     }
 
