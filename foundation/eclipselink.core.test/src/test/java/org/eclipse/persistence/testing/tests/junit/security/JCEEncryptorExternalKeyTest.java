@@ -20,6 +20,7 @@ import java.util.HexFormat;
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
+import org.eclipse.persistence.internal.sessions.factories.model.login.DatabaseLoginConfig;
 import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.junit.Assert;
@@ -112,6 +113,32 @@ public class JCEEncryptorExternalKeyTest {
             } catch (ValidationException expected) {
                 Assert.assertNotNull(expected.getMessage());
             }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    @Test
+    public void configModelKeepsAClearPasswordWhenNoKeyIsSet() {
+        String previous = replaceEncryptorKey(null);
+        try {
+            DatabaseLoginConfig config = new DatabaseLoginConfig();
+            config.setPassword("secret");
+            Assert.assertEquals("secret", config.getEncryptedPassword());
+            Assert.assertEquals("secret", config.getPassword());
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    @Test
+    public void configModelEncryptsWhenAKeyIsSet() {
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            DatabaseLoginConfig config = new DatabaseLoginConfig();
+            config.setPassword("secret");
+            Assert.assertNotEquals(config.getEncryptedPassword(), "secret");
+            Assert.assertEquals("secret", config.getPassword());
         } finally {
             restoreEncryptorKey(previous);
         }
