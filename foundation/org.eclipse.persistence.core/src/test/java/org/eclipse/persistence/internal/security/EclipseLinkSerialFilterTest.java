@@ -42,6 +42,7 @@ import org.junit.jupiter.api.function.Executable;
 
 import java.io.IOException;
 import java.io.InvalidClassException;
+import java.io.ObjectInputFilter;
 import java.io.ObjectStreamClass;
 import java.io.UncheckedIOException;
 import java.net.URL;
@@ -600,6 +601,88 @@ class EclipseLinkSerialFilterTest {
         session.getProject().addDescriptor(owner);
         assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
         rejected(() -> roundTrip(session, new FilterTypes.ColumnValue()));
+    }
+
+    @Test
+    void unregisteredSerializableValueIsRejected() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.UnregisteredPayload();
+        rejected(() -> commandRoundTrip(session, command));
+    }
+
+    @Test
+    void registeredDataClassIsReadInsideACommand() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Money(200);
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        assertEquals(200, ((FilterTypes.Money) read.nested).cents);
+    }
+
+    @Test
+    void registeredDataClassTrustsItsEnumFieldAndArray() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Price.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Price[] {new FilterTypes.Price(200, FilterTypes.Currency.EUR)};
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        FilterTypes.Price price = ((FilterTypes.Price[]) read.nested)[0];
+        assertEquals(200, price.cents);
+        assertEquals(FilterTypes.Currency.EUR, price.currency);
+    }
+
+    @Test
+    void registeredDataClassDoesNotTrustASubclass() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Coin(200);
+        rejected(() -> commandRoundTrip(session, command));
+    }
+
+    @Test
+    void registeredDataClassIsNotExecutable() {
+        FilterTypes.DataCommand.ran = false;
+        JavaSerializer.registerRemoteDataClass(FilterTypes.DataCommand.class);
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new FilterTypes.DataCommand());
+        assertFalse(FilterTypes.DataCommand.ran);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.DataCommand();
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        assertInstanceOf(FilterTypes.DataCommand.class, read.nested);
+        assertFalse(FilterTypes.DataCommand.ran);
+    }
+
+    @Test
+    void jvmFilterStillRejectsARegisteredDataClass() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.MarkedValue.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.MarkedValue();
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, session);
+        ObjectInputFilter denyMarked = info -> FilterTypes.MarkedValue.class.equals(info.serialClass())
+                ? ObjectInputFilter.Status.REJECTED
+                : ObjectInputFilter.Status.UNDECIDED;
+        ObjectInputFilter.Config.setSerialFilter(denyMarked);
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session));
+    }
+
+    private static Object commandRoundTrip(Session session, Object value) {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(value, session);
+        return JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session);
     }
 
     private static DatabaseSessionImpl newSession() {
