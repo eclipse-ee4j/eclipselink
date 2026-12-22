@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/22/2026-6.0 Doug Clarke
+//       - Never wait for an entry's lock while holding the monitor of the list (issue 3166), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -29,6 +32,9 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
  * @since TOPLink/Java 1.0
  */
 public class CacheIdentityMap extends FullIdentityMap {
+
+    /** The value computed for this class before issue 3166, kept so the serialized form does not change. */
+    private static final long serialVersionUID = -5078765305349064537L;
 
     /** Provide handles on the linked list */
     protected LinkedCacheKey first;
@@ -52,15 +58,59 @@ public class CacheIdentityMap extends FullIdentityMap {
     /**
      * Reduces the size of the receiver down to the maxSize removing objects from the
      * start of the linked list.
+     * @see #ensureFixedSize(CacheKey)
      */
     protected void ensureFixedSize() {
+        ensureFixedSize(null);
+    }
+
+    /**
+     * Reduces the size of the receiver down to the maxSize, evicting the least recently used
+     * entries first.
+     * <p>
+     * Every lookup in this map needs the monitor of the list, so eviction never waits for an
+     * entry's lock while it holds that monitor (issue 3166): an entry that another thread has
+     * locked or is reading is in use and is skipped, and the next older entry is evicted instead.
+     * If every entry is in use the map stays larger than maxSize until a later insert finds
+     * entries to evict. An entry locked by the current thread is evicted as before, because that
+     * never waits.
+     * @param newKey the entry just inserted, which is never evicted; may be null
+     */
+    protected void ensureFixedSize(CacheKey newKey) {
         // protect the case where someone attempts to break the cache by
         // setting max size to 0.
-        synchronized(this.first) {
-            while (getMaxSize() > 0 && getSize() > getMaxSize()) {
-                remove(last.getPrevious());
+        synchronized (this.first) {
+            LinkedCacheKey candidate = this.last.getPrevious();
+            while (getMaxSize() > 0 && getSize() > getMaxSize() && candidate != this.first) {
+                // Read the next candidate first, eviction unlinks this one.
+                LinkedCacheKey previous = candidate.getPrevious();
+                if (candidate != newKey) {
+                    evict(candidate);
+                }
+                candidate = previous;
             }
         }
+    }
+
+    /**
+     * Removes the entry from the map and the list if its lock can be acquired without waiting.
+     * Callers of this method must synchronize on the start of the list (this.first).
+     * @return true if the entry was evicted, false if it is in use by another thread
+     */
+    protected boolean evict(LinkedCacheKey key) {
+        if (!key.acquireNoWait()) {
+            return false;
+        }
+        try {
+            // Only this entry: another one may have replaced it for the same id.
+            this.cacheKeys.remove(key.getKey(), key);
+            key.setOwningMap(null);
+            key.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
+        } finally {
+            key.release();
+        }
+        removeLink(key);
+        return true;
     }
 
     /**
@@ -74,8 +124,12 @@ public class CacheIdentityMap extends FullIdentityMap {
         LinkedCacheKey cacheKey = (LinkedCacheKey)super.getCacheKey(primaryKeys, forMerge);
         if (cacheKey != null) {
             synchronized (this.first) {
-                removeLink(cacheKey);
-                insertLink(cacheKey);
+                // An entry that another thread removed after the lookup above is no longer in the list:
+                // linking it again would leave it in the list without being in the map.
+                if (cacheKey.getPrevious() != null) {
+                    removeLink(cacheKey);
+                    insertLink(cacheKey);
+                }
             }
         }
         return cacheKey;
@@ -107,7 +161,7 @@ public class CacheIdentityMap extends FullIdentityMap {
             CacheKey cacheKey = super.putCacheKeyIfAbsent(searchKey);
             if (cacheKey == null) {
                 insertLink((LinkedCacheKey)searchKey);
-                ensureFixedSize();
+                ensureFixedSize(searchKey);
             }
             return cacheKey;
         }
@@ -115,16 +169,18 @@ public class CacheIdentityMap extends FullIdentityMap {
 
     /**
      * Remove the LinkedCacheKey from the cache as well as from the linked list.
-     * @return the LinkedCacheKey to be removed.
+     * The removal waits for the entry's lock, so it does so before taking the monitor of the list,
+     * which every lookup in this map needs (issue 3166).
+     * @return the object of the removed LinkedCacheKey.
      */
     @Override
     public Object remove(CacheKey key) {
+        // The key may be null if was missing, just null should be returned in this case.
+        if (key == null) {
+            return null;
+        }
+        super.remove(key);
         synchronized (this.first) {
-            super.remove(key);
-            // The key may be null if was missing, just null should be returned in this case.
-            if (key == null) {
-                return null;
-            }
             return removeLink((LinkedCacheKey)key).getObject();
         }
     }
