@@ -239,4 +239,68 @@ public final class FilterTypes {
             ran = true;
         }
     }
+
+    /**
+     * A value hidden behind a {@code Serializable} field. The descriptor does not name it.
+     */
+    public static class Money implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public int cents;
+
+        public Money(int cents) {
+            this.cents = cents;
+        }
+    }
+
+    public static class Coin extends Money {
+        private static final long serialVersionUID = 1L;
+
+        public Coin(int cents) {
+            super(cents);
+        }
+    }
+
+    public enum Currency {
+        USD,
+        EUR
+    }
+
+    /**
+     * A mapped value whose serialized form names an application enum.
+     */
+    public static class Price implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public int cents;
+        public Currency currency;
+
+        public Price(int cents, Currency currency) {
+            this.cents = cents;
+            this.currency = currency;
+        }
+    }
+
+    public static class UnregisteredPayload implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /**
+     * Used only to prove a process serialization filter still rejects a registered value.
+     */
+    public static class MarkedValue implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public int n;
+    }
+
+    /**
+     * Registered as data only. That must not make it executable.
+     */
+    public static class DataCommand extends Command {
+        private static final long serialVersionUID = 1L;
+        public static boolean ran;
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+            ran = true;
+        }
+    }
 }
