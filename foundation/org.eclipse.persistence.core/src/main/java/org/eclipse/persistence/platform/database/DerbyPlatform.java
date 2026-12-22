@@ -665,19 +665,32 @@ public class DerbyPlatform extends DB2Platform {
         return operator;
     }
 
-    // Emulate POWER(:a,:b) as EXP((:b)*LN(:a))
+    /**
+     * Derby has no POWER function. POWER(a, b) is emulated as EXP(b * LN(a)), which only works for
+     * a positive base, so the other cases are handled first:
+     * <pre>
+     * CASE WHEN a &gt; 0 THEN EXP(b * LN(a))
+     *      WHEN a = 0 AND b &gt; 0 THEN 0
+     *      WHEN b = 0 THEN 1
+     *      WHEN FLOOR(b / 2) * 2 = b THEN EXP(b * LN(-a))      -- negative base, even exponent
+     *      WHEN FLOOR(b) = b THEN -EXP(b * LN(-a))             -- negative base, odd exponent
+     *      ELSE EXP(b * LN(a)) END                             -- undefined: Derby reports an error
+     * </pre>
+     * A zero base with a negative exponent and a negative base with a fractional exponent still fail,
+     * as they do on databases with a native POWER. Each use of an argument is combined with a typed
+     * DOUBLE literal, so a bound parameter never stands alone as a function or operator operand.
+     */
     private static ExpressionOperator derbyPowerOperator() {
         ExpressionOperator operator = ExpressionOperator.power();
-
-        List<String> v = new ArrayList<>(4);
-        v.add("EXP((");
-        v.add(")*LN(");
-        v.add("))");
+        final int a = 0;
+        final int b = 1;
+        List<String> v = List.of(
+                "(CASE WHEN ", " > 0 THEN EXP((", ")*LN(", ")) WHEN ", " = 0 AND ", " > 0 THEN 0E0 WHEN ",
+                " = 0 THEN 1E0 WHEN FLOOR((", ")/2E0)*2E0 = ", " THEN EXP((", ")*LN(0E0-(",
+                "))) WHEN FLOOR((", ")*1E0) = ", " THEN 0E0-EXP((", ")*LN(0E0-(",
+                "))) ELSE EXP((", ")*LN(", ")) END)");
         operator.printsAs(v);
-        int[] argumentIndices = new int[2];
-        argumentIndices[0] = 1;
-        argumentIndices[1] = 0;
-        operator.setArgumentIndices(argumentIndices);
+        operator.setArgumentIndices(new int[] {a, b, a, a, b, b, b, b, b, a, b, b, b, a, b, a});
         return operator;
     }
 
