@@ -44,8 +44,32 @@ public class KryoSerializerTest {
         try {
             Object result = serializer.deserialize(bytes, null);
             Assert.fail("unregistered class came back from deserialize: " + result);
-        } catch (RuntimeException expected) {
-            // Registration required: readClassAndObject rejects the class.
+        } catch (RuntimeException thrown) {
+            Assert.assertTrue(kryo.wasReadClassAndObjectCalled());
+            IllegalArgumentException rejected = illegalArgumentCause(thrown);
+            if (rejected == null) {
+                throw thrown;
+            }
+            Assert.assertNotNull(rejected.getMessage());
+            Assert.assertTrue(rejected.getMessage().contains("Class is not registered"));
         }
+    }
+
+    /**
+     * {@code deserialize} wraps reflective failures, so the Kryo rejection is nested.
+     */
+    private static IllegalArgumentException illegalArgumentCause(Throwable thrown) {
+        Throwable current = thrown;
+        while (current != null) {
+            if (current instanceof IllegalArgumentException illegalArgument) {
+                return illegalArgument;
+            }
+            Throwable next = current.getCause();
+            if (next == current) {
+                return null;
+            }
+            current = next;
+        }
+        return null;
     }
 }
