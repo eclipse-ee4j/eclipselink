@@ -844,15 +844,16 @@ class EclipseLinkSerialFilterTest {
         SerializedObjectConverter[] column = new SerializedObjectConverter[1];
         Object[] mappedBytes = new Object[1];
         Object[] rejectedBytes = new Object[1];
+        Object[] commandBytes = new Object[1];
         boolean[] sawColumn = new boolean[1];
         JavaSerializer serializer = new JavaSerializer() {
             @Override
             public Object deserialize(Object input, Session active) {
-                if (!sawColumn[0]) {
-                    sawColumn[0] = true;
+                if (input == commandBytes[0]) {
                     assertInstanceOf(FilterTypes.ColumnValue.class,
                             column[0].convertDataValueToObjectValue(mappedBytes[0], active));
                     rejected(() -> column[0].convertDataValueToObjectValue(rejectedBytes[0], active));
+                    sawColumn[0] = true;
                 }
                 return super.deserialize(input, active);
             }
@@ -863,9 +864,23 @@ class EclipseLinkSerialFilterTest {
 
         FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
         command.nested = new Outside();
-        byte[] commandBytes = (byte[]) serializer.serialize(command, session);
-        rejected(() -> JavaSerializer.deserializeRemoteCommand(serializer, commandBytes, session));
+        commandBytes[0] = serializer.serialize(command, session);
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(serializer, commandBytes[0], session));
         assertTrue(sawColumn[0]);
+    }
+
+    @Test
+    void columnReadRejectsUnregisteredFieldOfMappedClass() {
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.FailureHolder.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object emptyBytes = column.convertObjectValueToDataValue(new FilterTypes.FailureHolder(), session);
+        assertInstanceOf(FilterTypes.FailureHolder.class, column.convertDataValueToObjectValue(emptyBytes, session));
+
+        FilterTypes.FailureHolder held = new FilterTypes.FailureHolder();
+        held.failure = new FilterTypes.MappedFailure("hidden");
+        Object heldBytes = column.convertObjectValueToDataValue(held, session);
+        rejected(() -> column.convertDataValueToObjectValue(heldBytes, session));
     }
 
     @Test
