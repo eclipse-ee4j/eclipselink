@@ -462,6 +462,15 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
+     * INTERNAL:
+     * Append to an INSERT statement the clause that names the generated key to return, if the platform needs
+     * one for {@link java.sql.Statement#getGeneratedKeys()}. By default, nothing is appended.
+     */
+    public void writeGeneratedKeyClause(Writer writer, DatabaseField field) throws IOException {
+        // the driver finds the generated key by itself
+    }
+
+    /**
      * INTERNAL
      * Returns null unless the platform supports call with returning
      */

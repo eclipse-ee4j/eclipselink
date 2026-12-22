@@ -122,7 +122,10 @@ public class SequenceFieldRemovalForAcquireValueAfterInsertTest extends TestCase
         String fieldName = descriptor.getSequenceNumberField().getName();
         String qualifiedFieldName = descriptor.getSequenceNumberField().getQualifiedName();
 
-        if (sqlString.contains(qualifiedFieldName) || sqlString.contains(fieldName)) {
+        // the column may be named to read the generated value back, but not in the columns and values to insert
+        int returning = sqlString.indexOf(" RETURNING ");
+        String insert = returning < 0 ? sqlString : sqlString.substring(0, returning);
+        if (insert.contains(qualifiedFieldName) || insert.contains(fieldName)) {
             throw new TestErrorException("Invalid SQL String - sequence field " + fieldName + " was included in SQL: (" + sqlString + ")"
                 + "- incorrect for shouldAcquireValueAfterInsert = true");
         }

@@ -13,7 +13,10 @@
 package org.eclipse.persistence.platform.database;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.StringWriter;
 import java.sql.Types;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -64,5 +67,21 @@ class PostgreSQLPlatformTest {
 
         field.setType(Integer.class);
         assertEquals(Types.INTEGER, platform.getJDBCTypeForSetNull(field));
+    }
+
+    @ParameterizedTest
+    @MethodSource("platforms")
+    void generatedKeyClauseNamesTheColumnAsInTheInsert(PostgreSQLPlatform platform) throws IOException {
+        assertTrue(platform.supportsReturnGeneratedKeys());
+
+        StringWriter writer = new StringWriter();
+        platform.writeGeneratedKeyClause(writer, new DatabaseField("COFFEE.ID"));
+        assertEquals(" RETURNING ID", writer.toString());
+
+        DatabaseField delimited = new DatabaseField("Id");
+        delimited.setUseDelimiters(true);
+        writer = new StringWriter();
+        platform.writeGeneratedKeyClause(writer, delimited);
+        assertEquals(" RETURNING \"Id\"", writer.toString());
     }
 }

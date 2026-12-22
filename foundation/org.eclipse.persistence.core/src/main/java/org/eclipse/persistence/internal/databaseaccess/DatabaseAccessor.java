@@ -907,7 +907,9 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 session.startOperationProfile(SessionProfiler.StatementExecute, null, SessionProfiler.ALL);
             }
             if ((call != null) && call.isDynamicCall(session)) {
-                rowCount = statement.executeUpdate(call.getSQLString());
+                rowCount = call.shouldReturnGeneratedKeys()
+                        ? statement.executeUpdate(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
+                        : statement.executeUpdate(call.getSQLString());
             } else {
                 rowCount = ((PreparedStatement)statement).executeUpdate();
             }

@@ -107,6 +107,7 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         super();
         this.cursorCode = 1111; //jdbc.Types.OTHER - PostGreSQL expects this for refCursor types
         this.pingSQL = "SELECT 1";
+        this.supportsReturnGeneratedKeys = true;
     }
 
     /**
@@ -418,12 +419,27 @@ public class PostgreSQLPlatform extends DatabasePlatform {
      * connected, the returned query used until the sequence is disconnected. If
      * the platform supportsIdentity then (at least) one of
      * buildSelectQueryForIdentity methods should return non-null query.
+     * <p>
+     * The value normally comes from the INSERT itself, see {@link #writeGeneratedKeyClause}. This query is used
+     * when the INSERT can't return it: custom insert SQL, a ReturningPolicy, or {@code supportsReturnGeneratedKeys}
+     * set to false. {@code lastval()} is wrong if an insert trigger used another sequence.
      */
     @Override
     public ValueReadQuery buildSelectQueryForIdentity() {
         ValueReadQuery selectQuery = new ValueReadQuery();
         selectQuery.setSQLString("select lastval()");
         return selectQuery;
+    }
+
+    /**
+     * INTERNAL:
+     * Return only the IDENTITY column. Without an explicit clause the driver adds {@code RETURNING *}, which
+     * reads back the whole row and makes the first column of the table the generated key.
+     */
+    @Override
+    public void writeGeneratedKeyClause(Writer writer, DatabaseField field) throws IOException {
+        writer.write(" RETURNING ");
+        writer.write(field.getNameDelimited(this));
     }
 
     /**

@@ -14,6 +14,7 @@
 package org.eclipse.persistence.jpa.test.sequence;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,6 +28,7 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.jpa.test.sequence.model.Coffee;
+import org.eclipse.persistence.jpa.test.sequence.model.IdentityParts;
 import org.eclipse.persistence.jpa.test.sequence.model.StepExecutionEntity;
 import org.eclipse.persistence.jpa.test.sequence.model.Tea;
 import org.eclipse.persistence.jpa.test.sequence.model.TeaShop;
@@ -38,10 +40,21 @@ import org.junit.runner.RunWith;
 
 @RunWith(EmfRunner.class)
 public class TestIdentityGeneration {
-    @Emf(createTables = DDLGen.DROP_CREATE, classes = { Coffee.class, Tea.class, TeaShop.class, StepExecutionEntity.class }, 
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = { Coffee.class, Tea.class, TeaShop.class, StepExecutionEntity.class, IdentityParts.class }, 
             properties = { 
                     @Property(name="eclipselink.logging.level", value="FINE")})
     private EntityManagerFactory emf;
+
+    // The next two use the tables created for emf
+    @Emf(name = "identityUnbound", classes = { IdentityParts.class },
+            properties = {
+                    @Property(name="eclipselink.jdbc.bind-parameters", value="false")})
+    private EntityManagerFactory unboundEmf;
+
+    @Emf(name = "identityBatch", classes = { IdentityParts.class },
+            properties = {
+                    @Property(name="eclipselink.jdbc.batch-writing", value="JDBC")})
+    private EntityManagerFactory batchEmf;
 
     @Test
     public void testPersistWithSecondaryTables() {
@@ -175,6 +188,72 @@ public class TestIdentityGeneration {
         }
     }
 
+    /** Each generated id is assigned to its own entity and used for the row in the secondary table. */
+    @Test
+    public void testGeneratedIdWithSecondaryTable() {
+        persistAndFindParts(emf);
+    }
+
+    @Test
+    public void testGeneratedIdWithSecondaryTableUnbound() {
+        persistAndFindParts(unboundEmf);
+    }
+
+    @Test
+    public void testGeneratedIdWithSecondaryTableBatchWriting() {
+        persistAndFindParts(batchEmf);
+    }
+
+    /** PostgreSQL drivers return the whole row as generated keys, unless the INSERT names the column. */
+    @Test
+    public void testGeneratedIdIsNotFirstColumn() {
+        Assume.assumeTrue("Uses PostgreSQL DDL", getPlatform(emf).isPostgreSQL());
+
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            em.createNativeQuery("DROP TABLE IDENTITY_PARTS CASCADE").executeUpdate();
+            em.createNativeQuery("CREATE TABLE IDENTITY_PARTS (NAME VARCHAR(255), ID BIGSERIAL PRIMARY KEY)").executeUpdate();
+            em.createNativeQuery("DELETE FROM IDENTITY_PARTS_DETAIL").executeUpdate();
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        persistAndFindParts(emf);
+    }
+
+    private void persistAndFindParts(EntityManagerFactory factory) {
+        EntityManager em = factory.createEntityManager();
+        try {
+            List<IdentityParts> parts = new ArrayList<>();
+            em.getTransaction().begin();
+            for (int i = 0; i < 3; i++) {
+                IdentityParts part = new IdentityParts("name" + i, "detail" + i);
+                parts.add(part);
+                em.persist(part);
+            }
+            em.getTransaction().commit();
+            em.clear();
+            factory.getCache().evictAll();
+
+            for (IdentityParts part : parts) {
+                Assert.assertNotNull(part.getId());
+                IdentityParts found = em.find(IdentityParts.class, part.getId());
+                Assert.assertNotNull("No row with id " + part.getId(), found);
+                Assert.assertEquals(part.getName(), found.getName());
+                Assert.assertEquals(part.getDetail(), found.getDetail());
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
     private void createNonJPAObjects(EntityManagerFactory emf) {
         EntityManager em = emf.createEntityManager();
         DatabasePlatform platform = getPlatform(emf);
@@ -196,6 +275,8 @@ public class TestIdentityGeneration {
                 em.createNativeQuery("CREATE TABLE COFFEE_AUDIT (AUDIT_ID NUMERIC(19) IDENTITY NOT NULL, COFFEE_ID NUMERIC(19) NOT NULL, NAME VARCHAR(255) NULL, PRICE FLOAT(32) NULL, PRIMARY KEY (AUDIT_ID))").executeUpdate();
             } else if (platform.isDB2() || platform.isDerby()) {
                 em.createNativeQuery("CREATE TABLE COFFEE_AUDIT (AUDIT_ID BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL, COFFEE_ID BIGINT NOT NULL, NAME VARCHAR(255), PRICE FLOAT, PRIMARY KEY (AUDIT_ID))").executeUpdate();
+            } else if (platform.isPostgreSQL()) {
+                em.createNativeQuery("CREATE TABLE COFFEE_AUDIT (AUDIT_ID BIGSERIAL NOT NULL, COFFEE_ID BIGINT NOT NULL, NAME VARCHAR(255), PRICE FLOAT, PRIMARY KEY (AUDIT_ID))").executeUpdate();
             } else {
                 Assume.assumeTrue("The database [" + platform + "] supports ReturnGeneratedKeys [" + platform.supportsReturnGeneratedKeys() + "], but this test does not support this database. Add support.", false);
             }
@@ -204,7 +285,7 @@ public class TestIdentityGeneration {
             // Drop the audit table trigger if it exists
             try {
                 em.getTransaction().begin();
-                em.createNativeQuery("DROP TRIGGER coffeetrigger").executeUpdate();
+                em.createNativeQuery("DROP TRIGGER coffeetrigger" + (platform.isPostgreSQL() ? " ON COFFEE" : "")).executeUpdate();
                 em.getTransaction().commit();
             } catch (Exception e) {
                 em.getTransaction().rollback();
@@ -220,6 +301,9 @@ public class TestIdentityGeneration {
                 em.createNativeQuery("CREATE TRIGGER coffeetrigger AFTER INSERT ON COFFEE REFERENCING NEW_TABLE AS NEW_COFFEE FOR EACH STATEMENT MODE DB2SQL BEGIN ATOMIC INSERT INTO COFFEE_AUDIT( COFFEE_ID, NAME, PRICE ) SELECT i.ID, i.NAME, i.PRICE FROM NEW_COFFEE i; END").executeUpdate();
             } else if (platform.isDerby()) {
                 em.createNativeQuery("CREATE TRIGGER coffeetrigger AFTER INSERT ON COFFEE REFERENCING NEW_TABLE AS NEW_COFFEE FOR EACH STATEMENT MODE DB2SQL INSERT INTO COFFEE_AUDIT( COFFEE_ID, NAME, PRICE ) SELECT i.ID, i.NAME, i.PRICE FROM NEW_COFFEE i").executeUpdate();
+            } else if (platform.isPostgreSQL()) {
+                em.createNativeQuery("CREATE OR REPLACE FUNCTION coffee_audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO COFFEE_AUDIT( COFFEE_ID, NAME, PRICE ) VALUES (NEW.ID, NEW.NAME, NEW.PRICE); RETURN NEW; END'").executeUpdate();
+                em.createNativeQuery("CREATE TRIGGER coffeetrigger AFTER INSERT ON COFFEE FOR EACH ROW EXECUTE PROCEDURE coffee_audit()").executeUpdate();
             } else {
                 Assume.assumeTrue("The database [" + platform + "] supports ReturnGeneratedKeys [" + platform.supportsReturnGeneratedKeys() + "], but this test does not support this database. Add support.", false);
             }

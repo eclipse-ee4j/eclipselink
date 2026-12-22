@@ -22,6 +22,7 @@ import org.eclipse.persistence.queries.SQLCall;
 
 import java.io.CharArrayWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -36,7 +37,13 @@ import java.util.List;
  *    @since TOPLink/Java 1.0
  */
 public class SQLInsertStatement extends SQLModifyStatement {
+
+    /** The value computed for this class before it declared one. */
+    @Serial
+    private static final long serialVersionUID = -308080071070450310L;
+
     private boolean overrideIdentity;
+    private DatabaseField generatedKeyField;
 
     public SQLInsertStatement() {
     }
@@ -46,6 +53,13 @@ public class SQLInsertStatement extends SQLModifyStatement {
      */
     public void setOverrideIdentity(boolean overrideIdentity) {
         this.overrideIdentity = overrideIdentity;
+    }
+
+    /**
+     * INTERNAL: Set the IDENTITY field whose generated value is read back through the JDBC generated keys.
+     */
+    public void setGeneratedKeyField(DatabaseField generatedKeyField) {
+        this.generatedKeyField = generatedKeyField;
     }
 
     /**
@@ -106,6 +120,9 @@ public class SQLInsertStatement extends SQLModifyStatement {
                 }
             }
             writer.write(")");
+            if (generatedKeyField != null) {
+                session.getPlatform().writeGeneratedKeyClause(writer, generatedKeyField);
+            }
 
             call.setSQLString(writer.toString());
         } catch (IOException exception) {
