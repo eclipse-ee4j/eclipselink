@@ -24,6 +24,7 @@ import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.NonSynchronizedProperties;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
+import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedNewInstanceFromClass;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
@@ -424,15 +425,15 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
             if (password.isEmpty()) {
                 setProperty("password", "");
             } else {
-                // first call to get will initialize the securable object
-                 // Bug 4117441 - Secure programming practices, store password in char[]
-                if (JCEEncryptor.externalAesKeyIsSet()) {
-                    String encryptedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
-                    setProperty("password", encryptedPassword.toCharArray());
-                } else {
-                    // A String is left as clear text. A char[] is only used for an encrypted value,
-                    // and prepareProperties decrypts that form before the connector reads it.
+                // The first call initializes the securable object. A missing encryption class must still throw.
+                Securable securable = getSecurableObjectHolder().getSecurableObject();
+                if (securable instanceof JCEEncryptor && !JCEEncryptor.externalAesKeyIsSet()) {
+                    // A String stays clear text. A char[] is the encrypted form.
                     setProperty("password", password);
+                } else {
+                    // Bug 4117441 - Secure programming practices, store password in char[]
+                    String encryptedPassword = securable.encryptPassword(password);
+                    setProperty("password", encryptedPassword.toCharArray());
                 }
             }
         } else {

@@ -101,6 +101,23 @@ public class JCEEncryptorExternalKeyTest {
     }
 
     @Test
+    public void missingEncryptionClassStillThrows() {
+        String previous = replaceEncryptorKey(null);
+        try {
+            DatabaseLogin login = new DatabaseLogin();
+            login.setEncryptionClassName("class.does.not.exist");
+            try {
+                login.setPassword("password");
+                Assert.fail("a missing encryption class must throw");
+            } catch (ValidationException expected) {
+                Assert.assertNotNull(expected.getMessage());
+            }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    @Test
     public void loginKeepsAClearPasswordWhenNoKeyIsSet() {
         String previous = replaceEncryptorKey(null);
         try {
