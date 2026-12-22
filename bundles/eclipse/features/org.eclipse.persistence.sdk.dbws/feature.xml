@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2009, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -16,8 +17,10 @@
 <feature
         id="org.eclipse.persistence.sdk.dbws"
         label="%featureName"
-        version="5.0.0.qualifier"
-        provider-name="%providerName">
+        version="6.0.0.qualifier"
+        provider-name="%providerName"
+        license-feature="org.eclipse.persistence.license"
+        license-feature-version="0.0.0">
 
     <description>
         %description
@@ -27,18 +30,10 @@
         %copyright
     </copyright>
 
-    <license url="%licenseURL">
-        %license
-    </license>
-
     <url>
         <update label="%updateSiteName" url="%primaryUpdateURL"/>
         <discovery label="%secondaryUpdateSiteName" url="%secondaryUpdateURL"/>
     </url>
-
-    <includes
-            id="org.eclipse.persistence.sdk.asm"
-            version="0.0.0"/>
 
     <includes
             id="org.eclipse.persistence.sdk.native"

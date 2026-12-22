@@ -15,207 +15,38 @@
 -->
 
 <!--
-https://tycho.eclipseprojects.io/doc/4.0.13/StructuredBuild.html
+https://tycho.eclipseprojects.io/doc/5.0.4/StructuredBuild.html
 https://help.eclipse.org/latest/index.jsp?topic=%2Forg.eclipse.platform.doc.isv%2Fguide%2Fproduct_def_feature.htm&cp%3D2_0_21_1
 https://help.eclipse.org/latest/index.jsp?topic=%2Forg.eclipse.platform.doc.isv%2Freference%2Fmisc%2Ffeature_manifest.html
 
-TODO: sign jars using jarsigner
-https://eclipse.dev/cbi/cbi/Signing/
-https://eclipse-cbi.github.io/org.eclipse.cbi/eclipse-jarsigner-plugin/plugin-info.html
-https://stackoverflow.com/questions/22541301/jarsigner-doesnt-sign-plugin-dependencies
+Signing: the "sign" profile in site/pom.xml
 -->
 <project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"
          xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <modelVersion>4.0.0</modelVersion>
-    <groupId>org.eclipse.persistence</groupId>
+
+    <parent>
+        <groupId>org.eclipse.persistence</groupId>
+        <artifactId>org.eclipse.persistence.dependencies</artifactId>
+        <version>6.0.0-SNAPSHOT</version>
+        <relativePath>../../boms/dependencies/pom.xml</relativePath>
+    </parent>
+
     <artifactId>org.eclipse.persistence.features</artifactId>
-    <version>6.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
+    <!--tycho.version is set in .mvn/maven.config, because .mvn/extensions.xml needs it too-->
+    <!--.mvn/maven.config also makes Maven keep the strongest checksum file Maven Central has for each jar
+        (smart checksums only take SHA-1 from the response headers). Tycho takes the p2 checksums of Maven
+        bundles from these files and warns about missing or SHA-1-only ones-->
     <properties>
-        <eclipselink.version>${project.version}</eclipselink.version>
-        <oracle.ddlparser.version>3.0.2-SNAPSHOT</oracle.ddlparser.version>
-
-        <asm.version>9.8</asm.version>
-        <cdi.version>4.1.0</cdi.version>
-        <pgsql.version>42.7.11</pgsql.version>
-        <resource.version>2.1.0</resource.version>
-        <wsdl4j.version>1.6.3</wsdl4j.version>
-
-        <tycho.version>4.0.13</tycho.version>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!--CycloneDX can't resolve p2 bundles as Maven projects-->
+        <cyclonedx.skip>true</cyclonedx.skip>
+        <!--Tycho takes the version qualifier of the features from the output timestamp-->
+        <maven.build.timestamp.format>yyyy-MM-dd'T'HH:mm:ss'Z'</maven.build.timestamp.format>
+        <project.build.outputTimestamp>${maven.build.timestamp}</project.build.outputTimestamp>
     </properties>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracleddlparser</artifactId>
-            <version>${oracle.ddlparser.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracleddlparser</artifactId>
-            <version>${oracle.ddlparser.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.core</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.core</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.corba</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.corba</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.dbws</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.dbws</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.dbws.builder</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.dbws.builder</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracle</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracle</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.jpa</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.jpa</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.jpa.jpql</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.jpa.jpql</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.sdo</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.sdo</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.nosql</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.nosql</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracle.nosql</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.oracle.nosql</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.extension</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.extension</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.json</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.json</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.pgsql</artifactId>
-            <version>${eclipselink.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.pgsql</artifactId>
-            <version>${eclipselink.version}</version>
-            <classifier>sources</classifier>
-        </dependency>
-    </dependencies>
 
     <build>
         <plugins>
@@ -227,63 +58,126 @@ https://stackoverflow.com/questions/22541301/jarsigner-doesnt-sign-plugin-depend
             </plugin>
 
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-dependency-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>unpack-legal-resource</id>
-                        <phase>generate-resources</phase>
-                        <goals>
-                            <goal>unpack</goal>
-                        </goals>
-                        <configuration>
-                            <artifactItems>
-                                <artifactItem>
-                                    <groupId>org.eclipse.persistence</groupId>
-                                    <artifactId>org.eclipse.persistence.project</artifactId>
-                                    <version>${project.version}</version>
-                                    <classifier>common-license</classifier>
-                                    <type>zip</type>
-                                    <includes>features/*</includes>
-                                    <outputDirectory>${project.build.directory}/license</outputDirectory>
-                                </artifactItem>
-                            </artifactItems>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <plugin>
                 <groupId>org.eclipse.tycho</groupId>
                 <artifactId>target-platform-configuration</artifactId>
                 <version>${tycho.version}</version>
                 <configuration>
-                    <executionEnvironment>JavaSE-17</executionEnvironment>
-                    <pomDependencies>consider</pomDependencies>
+                    <executionEnvironment>JavaSE-21</executionEnvironment>
                     <target>
                         <location includeAllPlatforms="false" includeConfigurePhase="true" includeMode="planner" includeSource="true" type="InstallableUnit">
-                            <repository location="https://download.eclipse.org/tools/orbit/simrel/orbit-aggregation/2025-09"/>
-                            <unit id="org.eclipse.orbit.maven.javax.wsdl.feature.group" version="4.37.0"/>
-                            <unit id="org.eclipse.orbit.maven.javax.wsdl.source.feature.group" version="4.37.0"/>
+                            <repository location="https://download.eclipse.org/tools/orbit/simrel/orbit-aggregation/release/4.42.0"/>
+                            <unit id="org.eclipse.orbit.maven.javax.wsdl.feature.group" version="4.42.0"/>
                         </location>
                         <location includeAllPlatforms="false" includeConfigurePhase="true" includeMode="planner" includeSource="true" type="InstallableUnit">
-                            <repository location="https://download.eclipse.org/releases/latest"/>
-                            <unit id="org.eclipse.e4.rcp.feature.group" version="4.36.0.v20250528-1759"/>
-                            <unit id="org.eclipse.e4.rcp.source.feature.group" version="4.36.0.v20250528-1759"/>
+                            <repository location="https://download.eclipse.org/releases/2026-12"/>
+                            <unit id="org.eclipse.e4.rcp.feature.group" version="0.0.0"/>
                         </location>
-                        <location includeDependencyDepth="infinite" includeDependencyScopes="compile" missingManifest="generate" type="Maven">
+                        <!--includeSource also turns plain Maven source jars into OSGi source bundles-->
+                        <location includeDependencyDepth="infinite" includeDependencyScopes="compile" includeSource="true" missingManifest="error" type="Maven">
+                            <!--Orbit provides the WSDL API as an OSGi bundle-->
+                            <exclude>wsdl4j:wsdl4j:${wsdl4j.version}</exclude>
                             <dependencies>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.core</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.corba</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.dbws</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.dbws.builder</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.oracle</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.jpa</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.jpa.jpql</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.moxy</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.sdo</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.nosql</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.oracle.nosql</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.extension</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.json</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.pgsql</artifactId>
+                                    <version>${project.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.eclipse.persistence</groupId>
+                                    <artifactId>org.eclipse.persistence.oracleddlparser</artifactId>
+                                    <version>${oracle.ddlparser.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.ow2.asm</groupId>
+                                    <artifactId>asm</artifactId>
+                                    <version>${asm.version}</version>
+                                </dependency>
+                                <dependency>
+                                    <groupId>org.ow2.asm</groupId>
+                                    <artifactId>asm-commons</artifactId>
+                                    <version>${asm.version}</version>
+                                </dependency>
+                                <!--MOXy needs 2.2 or later. The version managed in the parent doesn't apply to
+                                    transitive dependencies here, so it has to be listed-->
+                                <dependency>
+                                    <groupId>jakarta.activation</groupId>
+                                    <artifactId>jakarta.activation-api</artifactId>
+                                    <version>${activation-api.version}</version>
+                                </dependency>
                                 <dependency>
                                     <groupId>jakarta.resource</groupId>
                                     <artifactId>jakarta.resource-api</artifactId>
                                     <version>${resource.version}</version>
-                                    <type>jar</type>
                                 </dependency>
                                 <dependency>
                                     <groupId>jakarta.enterprise</groupId>
                                     <artifactId>jakarta.enterprise.cdi-api</artifactId>
                                     <version>${cdi.version}</version>
-                                    <type>jar</type>
                                 </dependency>
                                 <dependency>
                                     <groupId>org.postgresql</groupId>
@@ -295,60 +189,15 @@ https://stackoverflow.com/questions/22541301/jarsigner-doesnt-sign-plugin-depend
                     </target>
                 </configuration>
             </plugin>
-            <plugin>
-                <groupId>org.eclipse.tycho</groupId>
-                <artifactId>tycho-source-plugin</artifactId>
-                <version>${tycho.version}</version>
-                <executions>
-                    <execution>
-                        <id>feature-source</id>
-                        <goals>
-                            <goal>feature-source</goal>
-                        </goals>
-                        <configuration>
-<!--                            <missingSourcesAction>FAIL</missingSourcesAction>-->
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <!--Enable the replacement of the SNAPSHOT version in the final product configuration-->
+            <!--Version qualifier of the features-->
             <plugin>
                 <groupId>org.eclipse.tycho</groupId>
                 <artifactId>tycho-packaging-plugin</artifactId>
                 <version>${tycho.version}</version>
                 <configuration>
-                    <additionalFileSets>
-                        <fileSet>
-                            <directory>${project.build.directory}/license/features</directory>
-                            <includes>
-                                <include>**/*</include>
-                            </includes>
-                        </fileSet>
-                    </additionalFileSets>
+                    <!--Same qualifier format as the EclipseLink bundles-->
+                    <format>'v'yyyyMMddHHmm</format>
                 </configuration>
-                <executions>
-                    <execution>
-                        <phase>package</phase>
-                        <id>package-feature</id>
-                        <configuration>
-                            <finalName>${project.artifactId}_${unqualifiedVersion}.${buildQualifier}</finalName>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.eclipse.tycho</groupId>
-                <artifactId>tycho-p2-plugin</artifactId>
-                <version>${tycho.version}</version>
-                <executions>
-                    <execution>
-                        <id>attach-p2-metadata</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>p2-metadata</goal>
-                        </goals>
-                    </execution>
-                </executions>
             </plugin>
             <plugin>
                 <groupId>org.eclipse.tycho</groupId>
@@ -356,8 +205,7 @@ https://stackoverflow.com/questions/22541301/jarsigner-doesnt-sign-plugin-depend
                 <version>${tycho.version}</version>
                 <configuration>
                     <includeAllDependencies>true</includeAllDependencies>
-                    <includeDependencies>true</includeDependencies>
-                    <includeTransitiveDependencies>true</includeTransitiveDependencies>
+                    <includeAllSources>true</includeAllSources>
                 </configuration>
             </plugin>
        </plugins>
