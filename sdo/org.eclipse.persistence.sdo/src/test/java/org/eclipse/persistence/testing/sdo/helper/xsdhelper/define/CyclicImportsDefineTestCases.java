@@ -18,6 +18,7 @@ import commonj.sdo.DataObject;
 import commonj.sdo.Type;
 import commonj.sdo.helper.XMLDocument;
 import java.io.FileInputStream;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import javax.xml.transform.Source;
@@ -49,8 +50,7 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
         return FILE_PROTOCOL + USER_DIR + "/org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/";
     }
     /**
-     * Failure case - should resolve to the schema location (i.e. base location will be
-     * discarded) which isn't a valid URL
+     * An opaque base cannot anchor a relative schemaLocation, so resolution is skipped.
      */
     public void testFailWithInvalidBaseSchemaLocation() {
         Source xsdSource = new StreamSource(getSchemaToDefine());
@@ -59,18 +59,6 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
 
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, "Cyclic2.xsd");
         assertTrue("The schema should not have been resolved as the base location is invalid", result == null);
-    }
-
-    /**
-     * Absolute schema locations outside the configured base are skipped.
-     */
-    public void testAbsoluteSchemaLocationOutsideBaseIsSkipped() {
-        Source xsdSource = new StreamSource(getSchemaToDefine());
-        DefaultSchemaResolver schemaResolver = new DefaultSchemaResolver();
-        schemaResolver.setBaseSchemaLocation("file:./org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/");
-
-        Source result = schemaResolver.resolveSchema(xsdSource, uri2, getSchemaLocation() + "Cyclic2.xsd");
-        assertNull("An absolute schema location outside the base must be skipped", result);
     }
 
     /**
@@ -85,24 +73,31 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
         assertTrue("The schema should not have been resolved as the base location does not contain a protocol", result == null);
     }
 
-    public void testPassWithNoBaseLocationAndRelativePaths() {
-        Source xsdSource = new StreamSource(FILE_PROTOCOL + USER_DIR + "/org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/Cyclic1.xsd");
+    public void testPassWithNoBaseLocationAndRelativePaths() throws Exception {
+        String root = FILE_PROTOCOL + USER_DIR + "/org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/Cyclic1.xsd";
+        Source xsdSource = new StreamSource(root);
         DefaultSchemaResolver schemaResolver = new DefaultSchemaResolver();
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, "nested/Nested1.xsd");
+        String nested1 = new URI(root).resolve("nested/Nested1.xsd").toURL().toExternalForm();
+        assertNotNull(result);
+        assertEquals(nested1, result.getSystemId());
         Source result2 = schemaResolver.resolveSchema(result, uri2, "Nested2.xsd");
-        assertTrue("The schema should have been resolved based on source system ids", result2 != null);
+        assertNotNull(result2);
+        assertEquals(new URI(nested1).resolve("Nested2.xsd").toURL().toExternalForm(), result2.getSystemId());
     }
 
     /**
      * Success case - relative portions of the location should be normalized
      */
-    public void testBaseSchemaLocationWithRelativePath() {
+    public void testBaseSchemaLocationWithRelativePath() throws Exception {
         Source xsdSource = new StreamSource(getSchemaToDefine());
         DefaultSchemaResolver schemaResolver = new DefaultSchemaResolver();
-        schemaResolver.setBaseSchemaLocation(FILE_PROTOCOL + USER_DIR + "/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/");
+        String base = FILE_PROTOCOL + USER_DIR + "/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/";
+        schemaResolver.setBaseSchemaLocation(base);
 
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, "Cyclic2.xsd");
-        assertTrue("The schema should have been resolved but wasn't", result != null);
+        assertNotNull(result);
+        assertEquals(new URI(base).resolve("Cyclic2.xsd").toURL().toExternalForm(), result.getSystemId());
     }
 
     /**

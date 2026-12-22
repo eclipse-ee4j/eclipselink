@@ -168,11 +168,8 @@ public class DefaultSchemaResolver implements SchemaResolver {
         if (basePath == null || resolvedPath == null) {
             return false;
         }
-        String baseDir = directoryPrefix(basePath);
-        if (baseDir.isEmpty()) {
-            return resolvedPath.equals(basePath);
-        }
-        return resolvedPath.startsWith(baseDir);
+        // Same scheme and authority are not enough: the path must stay inside the base directory.
+        return isWithinDirectory(directoryPrefix(basePath), resolvedPath);
     }
 
     private static boolean jarStaysUnder(String baseLoc, String resolvedLoc) {
@@ -182,9 +179,17 @@ public class DefaultSchemaResolver implements SchemaResolver {
             return false;
         }
         if (base.directory.isEmpty()) {
-            return true;
+            return resolved.entry.indexOf("..") < 0;
         }
-        return resolved.entry.startsWith(base.directory);
+        return isWithinDirectory(base.directory, resolved.entry);
+    }
+
+    /**
+     * {@code directory} must end with {@code /}. A bare string prefix would treat the sibling
+     * directory {@code application} as inside {@code app}.
+     */
+    private static boolean isWithinDirectory(String directory, String candidate) {
+        return directory != null && candidate != null && directory.endsWith("/") && candidate.startsWith(directory);
     }
 
     private static boolean sameScheme(URI base, URI resolved) {
@@ -193,12 +198,22 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     private static boolean sameAuthority(URI base, URI resolved) {
-        String left = base.getAuthority();
-        String right = resolved.getAuthority();
+        if (!sameToken(base.getUserInfo(), resolved.getUserInfo()) || base.getPort() != resolved.getPort()) {
+            return false;
+        }
+        String leftHost = base.getHost();
+        String rightHost = resolved.getHost();
+        if (leftHost != null || rightHost != null) {
+            return leftHost != null && rightHost != null && leftHost.equalsIgnoreCase(rightHost);
+        }
+        return sameToken(base.getAuthority(), resolved.getAuthority());
+    }
+
+    private static boolean sameToken(String left, String right) {
         if (left == null || left.isEmpty()) {
             return right == null || right.isEmpty();
         }
-        return right != null && left.equalsIgnoreCase(right);
+        return left.equals(right);
     }
 
     private static boolean isJar(URI uri) {

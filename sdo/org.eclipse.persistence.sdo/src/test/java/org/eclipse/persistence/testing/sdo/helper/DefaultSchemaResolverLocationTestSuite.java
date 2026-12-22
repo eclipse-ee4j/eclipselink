@@ -128,6 +128,62 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     @Test
+    public void locationsOutsideBaseDirectoryAreRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        Source source = source(BASE);
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com/evil.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com/schemas/application/x.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "//example.com/evil.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com.evil.com/schemas/app/x.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com@evil.com/schemas/app/x.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com/schemas/app/%2e%2e/evil.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "http://example.com/schemas/%2e%2e/evil.xsd"));
+
+        String fileBase = "file:///C:/schemas/app/main.xsd";
+        DefaultSchemaResolver fileResolver = resolverWithBase(fileBase);
+        assertNull(fileResolver.resolveSchema(source(fileBase), "urn:test", "file:///C:/Windows/win.ini"));
+        assertNull(fileResolver.resolveSchema(source(fileBase), "urn:test", "file:///C:/schemas/application/x.xsd"));
+
+        DefaultSchemaResolver jarResolver = resolverWithBase(JAR_BASE);
+        assertNull(jarResolver.resolveSchema(source(JAR_BASE), "urn:test", "jar:file:/C:/libs/schemas.jar!/other/evil.xsd"));
+        assertNull(jarResolver.resolveSchema(source(JAR_BASE), "urn:test", "jar:file:/C:/libs/schemas.jar!/types-extra/evil.xsd"));
+    }
+
+    @Test
+    public void opaqueBaseSkipsRelativeAndOutsideAbsolute() {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        resolver.setBaseSchemaLocation("file:./org/eclipse/persistence/testing/sdo/helper/xsdhelper/generate/");
+        Source source = source("file:///C:/schemas/app/main.xsd");
+        assertNull(resolver.resolveSchema(source, "urn:test", "Cyclic2.xsd"));
+        assertNull(resolver.resolveSchema(source, "urn:test", "file:///C:/schemas/app/Cyclic2.xsd"));
+    }
+
+    @Test
+    public void baseWithoutSchemeIsRejected() {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        resolver.setBaseSchemaLocation("C:/schemas/generate/");
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "Cyclic2.xsd"));
+    }
+
+    @Test
+    public void nestedRelativeUsesPreviousSystemId() throws Exception {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        Source first = resolver.resolveSchema(source(BASE), "urn:test", "nested/Nested1.xsd");
+        String firstId = externalForm(new URI(BASE).resolve("nested/Nested1.xsd"));
+        assertEquals(firstId, systemId(first));
+        Source second = resolver.resolveSchema(first, "urn:test", "Nested2.xsd");
+        assertEquals(externalForm(new URI(firstId).resolve("Nested2.xsd")), systemId(second));
+    }
+
+    @Test
+    public void dotSegmentsInBaseStayInsideNormalizedDirectory() throws Exception {
+        String base = "http://example.com/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/";
+        DefaultSchemaResolver resolver = resolverWithBase(base);
+        Source result = resolver.resolveSchema(source(base), "urn:test", "Cyclic2.xsd");
+        assertEquals(externalForm(new URI(base).resolve("Cyclic2.xsd")), systemId(result));
+    }
+
+    @Test
     public void resolveEntityReturnsNull() {
         DefaultSchemaResolver resolver = resolverWithBase(BASE);
         assertNull(resolver.resolveEntity("public", "http://127.0.0.1/"));
