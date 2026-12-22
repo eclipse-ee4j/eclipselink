@@ -14,6 +14,10 @@
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
+//     12/06/2026 - Doug Clarke
+//       - Issue 3049: share the all-values binding check with ArgumentListFunctionExpression,
+//         pin serialVersionUID to its earlier computed value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -50,6 +54,13 @@ import java.util.Map;
  * These include not, between and all functions.
  */
 public class FunctionExpression extends BaseExpression {
+
+    /**
+     * Pinned to the value computed for the class before issue 3049, so that serialized
+     * queries stay readable across versions when non-private members are added.
+     */
+    private static final long serialVersionUID = 4805230343843516409L;
+
     protected List<Expression> children;
     protected ExpressionOperator operator;
     protected transient ExpressionOperator platformOperator;
@@ -560,25 +571,28 @@ public class FunctionExpression extends BaseExpression {
      */
     @Override
     public void printSQL(ExpressionSQLPrinter printer) {
-        /*
-         * If this ExpressionOperator does not support binding, and the platform allows,
-         * then disable binding for the whole query
-         */
-        if (printer.getPlatform().isDynamicSQLRequiredForFunctions() && !this.children.isEmpty()) {
-            boolean allParams = true;
-            for (Iterator<Expression> iterator = this.children.iterator(); iterator.hasNext(); ) {
-                Expression child = iterator.next();
-                if (!(child.isParameterExpression() || child.isConstantExpression())) {
-                    allParams = false;
-                }
-            }
-            if (allParams) {
-                printer.getCall().setUsesBinding(false);
-            }
-        }
+        disableBindingIfAllArgumentsAreValues(printer);
         ExpressionOperator realOperator;
         realOperator = getPlatformOperator(printer.getPlatform());
         realOperator.printCollection(this.children, printer);
+    }
+
+    /**
+     * INTERNAL:
+     * If the platform requires dynamic SQL for functions and every argument of this
+     * function is a parameter or a constant, disable binding for the whole query.
+     * Such platforms (H2, HSQL, ...) cannot type a function whose arguments are all
+     * untyped parameter markers, e.g. {@code COALESCE(?, ?)}.
+     */
+    protected void disableBindingIfAllArgumentsAreValues(ExpressionSQLPrinter printer) {
+        if (printer.getPlatform().isDynamicSQLRequiredForFunctions() && !this.children.isEmpty()) {
+            for (Expression child : this.children) {
+                if (!(child.isParameterExpression() || child.isConstantExpression())) {
+                    return;
+                }
+            }
+            printer.getCall().setUsesBinding(false);
+        }
     }
 
     /**
