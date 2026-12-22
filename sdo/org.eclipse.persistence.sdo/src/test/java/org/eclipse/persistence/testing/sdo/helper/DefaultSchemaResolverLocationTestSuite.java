@@ -186,7 +186,7 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     @Test
-    public void resolveEntityDoesNotDeferOutsideLocations() {
+    public void resolveEntityDoesNotDeferOutsideLocations() throws Exception {
         DefaultSchemaResolver resolver = resolverWithBase(BASE);
         assertBlocked(resolver.resolveEntity("public", "http://127.0.0.1/"));
         assertBlocked(resolver.resolveEntity(null, "file:///"));
@@ -194,14 +194,19 @@ public class DefaultSchemaResolverLocationTestSuite {
         assertBlocked(resolver.resolveEntity(null, "../escape.xsd"));
         assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
         assertNull(resolver.resolveEntity(null, null));
-        assertNull(resolver.resolveEntity(null, "sibling.xsd"));
         assertNull(resolver.resolveEntity(null, "http://example.com/schemas/app/other.xsd"));
+
+        InputSource sibling = resolver.resolveEntity(null, "sibling.xsd");
+        assertNotNull(sibling);
+        assertNull(sibling.getByteStream());
+        assertEquals(externalForm(new URI(BASE).resolve("sibling.xsd")), sibling.getSystemId());
 
         DefaultSchemaResolver noBase = new DefaultSchemaResolver();
         assertBlocked(noBase.resolveEntity(null, "http://127.0.0.1/"));
         assertBlocked(noBase.resolveEntity(null, "file:///"));
         assertBlocked(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
         assertBlocked(noBase.resolveEntity(null, "../escape.xsd"));
+        assertBlocked(noBase.resolveEntity(null, "sibling.xsd"));
     }
 
     private static void assertBlocked(InputSource source) {

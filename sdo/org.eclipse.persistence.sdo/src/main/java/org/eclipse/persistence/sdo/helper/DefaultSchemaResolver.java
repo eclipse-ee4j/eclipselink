@@ -92,38 +92,47 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * A null return tells the parser to open systemId itself. System ids outside the
-     * base are answered with an empty stream so that open does not happen. A system id
-     * that stays under the base still returns null.
+     * Null tells the parser to open the original system id against the document base.
+     * That is returned only when the incoming id is already absolute and stays under
+     * the configured base. A relative id that stays under the base is rewritten to
+     * that absolute URI and has no byte stream. Anything else is an empty stream
+     * with a null system id, so the parser does not fetch it.
      *
      * @param publicId
      * @param systemId
-     * @return an empty source, or null when the parser may read an allowed location
+     * @return an allowed absolute source, an empty source, or null for an allowed absolute id
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
-        if (systemId != null && !entityStaysUnderBase(systemId)) {
-            // No system id on the source: the parser must use the empty stream.
-            return new InputSource(new ByteArrayInputStream(new byte[0]));
-        }
-        return null;
-    }
-
-    private boolean entityStaysUnderBase(String systemId) {
-        String baseLoc = getBaseSchemaLocation();
-        if (baseLoc == null) {
-            return false;
+        if (systemId == null) {
+            return null;
         }
         try {
             URI location = new URI(systemId);
+            String baseLoc = getBaseSchemaLocation();
             if (location.isAbsolute()) {
-                return staysUnderBase(baseLoc, location);
+                if (baseLoc != null && staysUnderBase(baseLoc, location)) {
+                    return null;
+                }
+                return emptyEntity();
+            }
+            if (baseLoc == null) {
+                return emptyEntity();
             }
             URI resolved = resolveRelative(baseLoc, systemId);
-            return resolved != null && staysUnderBase(baseLoc, resolved);
+            if (resolved == null || !staysUnderBase(baseLoc, resolved)) {
+                return emptyEntity();
+            }
+            InputSource allowed = new InputSource();
+            allowed.setSystemId(resolved.toURL().toExternalForm());
+            return allowed;
         } catch (Exception e) {
-            return false;
+            return emptyEntity();
         }
+    }
+
+    private static InputSource emptyEntity() {
+        return new InputSource(new ByteArrayInputStream(new byte[0]));
     }
 
     /**
