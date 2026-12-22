@@ -50,6 +50,8 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
+import org.eclipse.persistence.internal.expressions.CollectionExpression;
+import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.ExtractOperator;
@@ -63,7 +65,6 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
-import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
@@ -77,14 +78,11 @@ import java.io.Writer;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -146,54 +144,6 @@ public class MySQLPlatform extends DatabasePlatform {
     public boolean isLockTimeoutException(DatabaseException e) {
         return e.getInternalException() instanceof SQLException exception
                 && (exception.getErrorCode() == 1205 || exception.getErrorCode() == 3572);
-    }
-
-    /**
-     * INTERNAL:
-     * Bind {@link LocalTime} as a JDBC 4.2 TIME value. The base class binds a TIMESTAMP on 1970-01-01, which
-     * never equals a TIME value, and conversion through java.sql.Time loses the fraction.
-     */
-    @Override
-    public void setParameterValueInDatabaseCall(Object parameter,
-                                                PreparedStatement statement, int index, AbstractSession session)
-            throws SQLException {
-        if (parameter instanceof LocalTime) {
-            statement.setObject(index, parameter);
-            return;
-        }
-        super.setParameterValueInDatabaseCall(parameter, statement, index, session);
-    }
-
-    /**
-     * INTERNAL:
-     * Same as the indexed variant above, for a callable statement parameter with a name.
-     */
-    @Override
-    public void setParameterValueInDatabaseCall(Object parameter,
-                                                CallableStatement statement, String name, AbstractSession session)
-            throws SQLException {
-        if (parameter instanceof LocalTime) {
-            statement.setObject(name, parameter);
-            return;
-        }
-        super.setParameterValueInDatabaseCall(parameter, statement, name, session);
-    }
-
-    /**
-     * INTERNAL:
-     * Print an unbound {@link LocalTime} as a TIME literal, for the same reason as it is bound as TIME.
-     */
-    @Override
-    public int appendParameterInternal(Call call, Writer writer, Object parameter) {
-        if (parameter instanceof LocalTime) {
-            try {
-                writer.write("TIME '" + DateTimeFormatter.ISO_LOCAL_TIME.format((LocalTime) parameter) + "'");
-            } catch (IOException exception) {
-                throw ValidationException.fileError(exception);
-            }
-            return 0;
-        }
-        return super.appendParameterInternal(call, writer, parameter);
     }
 
     @Override
@@ -421,7 +371,7 @@ public class MySQLPlatform extends DatabasePlatform {
         for (ExpressionOperator comparison : List.of(ExpressionOperator.equal(), ExpressionOperator.notEqual(),
                 ExpressionOperator.lessThan(), ExpressionOperator.lessThanEqual(),
                 ExpressionOperator.greaterThan(), ExpressionOperator.greaterThanEqual(),
-                ExpressionOperator.between())) {
+                ExpressionOperator.between(), ExpressionOperator.in(), ExpressionOperator.notIn())) {
             addOperator(new TimeComparisonOperator(comparison));
         }
     }
@@ -694,9 +644,12 @@ public class MySQLPlatform extends DatabasePlatform {
     /**
      * Comparison that converts values compared with {@code EXTRACT(TIME FROM <date-time>)} to TIME.
      * <p>
-     * The driver sends a TIME value as a string without trailing zeros in the fraction. MySQL compares that
-     * string with the text of the TIME() result, so {@code '14:30:25'} is not equal to {@code 14:30:25.000000}
-     * from a DATETIME(6) column.
+     * A LocalTime is sent as a string, with a date and without trailing zeros in the fraction. MySQL converts
+     * a string that is compared with a column, but compares it as text with the result of a function, so it would
+     * never be equal to TIME(). In an IN list, MySQL also needs the same number of fraction digits on both sides.
+     * <p>
+     * A collection that is one parameter, {@code IN :times}, gets its values after the SQL is printed, so they
+     * are not converted.
      */
     private static final class TimeComparisonOperator extends ExpressionOperator {
 
@@ -706,7 +659,14 @@ public class MySQLPlatform extends DatabasePlatform {
 
         @Override
         public void printDuo(Expression first, Expression second, ExpressionSQLPrinter printer) {
-            if (isExtractTime(first) || isExtractTime(second)) {
+            if (getSelector() == ExpressionOperator.In || getSelector() == ExpressionOperator.NotIn) {
+                if (second instanceof CollectionExpression list && list.getValue() instanceof Collection<?> values
+                        && !values.isEmpty() && (isExtractTime(first) || values.stream().anyMatch(TimeComparisonOperator::isExtractTime))) {
+                    printIn(first, values, printer);
+                } else {
+                    super.printDuo(first, second, printer);
+                }
+            } else if (isExtractTime(first) || isExtractTime(second)) {
                 super.printCollection(List.of(asTime(first), asTime(second)), printer);
             } else {
                 super.printDuo(first, second, printer);
@@ -722,7 +682,25 @@ public class MySQLPlatform extends DatabasePlatform {
             }
         }
 
-        private static boolean isExtractTime(Expression expression) {
+        private void printIn(Expression first, Collection<?> values, ExpressionSQLPrinter printer) {
+            printTimeCast(first, printer);
+            printer.printString(getDatabaseStrings()[0]);
+            String separator = "(";
+            for (Object value : values) {
+                printer.printString(separator);
+                printTimeCast(value instanceof Expression item ? item : new ConstantExpression(value, first), printer);
+                separator = ", ";
+            }
+            printer.printString(")");
+        }
+
+        private static void printTimeCast(Expression value, ExpressionSQLPrinter printer) {
+            printer.printString("CAST(");
+            value.printSQL(printer);
+            printer.printString(((MySQLPlatform) printer.getPlatform()).supportsFractionalTime() ? " AS TIME(6))" : " AS TIME)");
+        }
+
+        private static boolean isExtractTime(Object expression) {
             return expression instanceof FunctionExpression function
                     && function.getOperator().getSelector() == ExpressionOperator.Extract
                     && function.getChildren().size() == 2
