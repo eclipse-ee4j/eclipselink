@@ -13,7 +13,8 @@
 
 #Usage is `passwordUpdate.sh|.cmd -ip <password>`
 #Re-encrypt a password the current encryptor can read.
-#Export eclipselink.security.encryptor.aes.key, or pass its -D in JVM_ARGS.
+#Pass the key with env eclipselink.security.encryptor.aes.key=...
+#or put -Declipselink.security.encryptor.aes.key=... in JVM_ARGS.
 #The value is not printed.
 
 . `dirname $0`/../../bin/setenv.sh
