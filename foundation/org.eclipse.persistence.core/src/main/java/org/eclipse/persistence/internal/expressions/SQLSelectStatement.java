@@ -18,6 +18,9 @@
 //     04/30/2014-2.6 Lukas Jungmann
 //       - 380101: Invalid MySQL SQL syntax in query with LIMIT and FOR UPDATE
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
+//     11/29/2026-5.0 Doug Clarke
+//       - printSQL(printer, boolean) lets a platform defer only this statement's locking clause,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/23/2026-5.0 Doug Clarke
 //       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.internal.expressions;
@@ -1768,6 +1771,18 @@ public class SQLSelectStatement extends SQLStatement {
      * Print the SQL representation of the statement on a stream.
      */
     public List<DatabaseField> printSQL(ExpressionSQLPrinter printer) {
+        return printSQL(printer, true);
+    }
+
+    /**
+     * INTERNAL:
+     * Print the SQL representation of the statement on a stream, optionally leaving out the locking
+     * clause that would follow the ORDER BY clause. A platform that must print this statement's
+     * locking clause somewhere else (for example after LIMIT/OFFSET) passes {@code false} and appends
+     * it itself with {@link #appendForUpdateClause(ExpressionSQLPrinter)}. Only this statement is
+     * affected: nested sub-select statements still print their own locking clause.
+     */
+    public List<DatabaseField> printSQL(ExpressionSQLPrinter printer, boolean shouldPrintForUpdateClause) {
         try {
             List<DatabaseField> selectFields = printSQLSelect(printer);
             printSQLWhereKeyWord(printer);
@@ -1776,7 +1791,9 @@ public class SQLSelectStatement extends SQLStatement {
             printSQLGroupByClause(printer);
             printSQLHavingClause(printer);
             printSQLOrderByClause(printer);
-            printSQLForUpdateClause(printer);
+            if (shouldPrintForUpdateClause) {
+                printSQLForUpdateClause(printer);
+            }
             printSQLUnionClause(printer);
             return selectFields;
         } catch (IOException exception) {
