@@ -14,10 +14,13 @@ package org.eclipse.persistence.jpa.test.ddl;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import java.io.StringWriter;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -27,11 +30,16 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.DelimitedSchemaRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.PlainSchemaRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.ReservedWordRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.SequenceTableRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.SequencedRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
+import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -48,8 +56,9 @@ import org.junit.runner.RunWith;
  * mixed-case schema. Both schemas are unique to the run. A "decoy" table with the same unqualified name is
  * created in the default schema where a test needs it; the test refuses to run if one already exists, and
  * removes only what it created. Oracle is skipped because its schemas are users and are not created by
- * CREATE SCHEMA. MySQL and MariaDB are skipped until their table existence check honours the schema
- * (eclipse-ee4j/eclipselink#3104).
+ * CREATE SCHEMA. On MySQL and MariaDB the table existence check does not find a schema-qualified or delimited table, so
+ * truncate() leaves it alone (eclipse-ee4j/eclipselink#3104); there the tests only check that no other table is
+ * emptied.
  */
 @RunWith(EmfRunner.class)
 public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
@@ -57,8 +66,11 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     private static final String PLAIN_SCHEMA = "TS3103P_" + SUFFIX;
     // Mixed case: the delimited name differs from both upper and lower case folding.
     private static final String DELIMITED_SCHEMA = "Ts3103d_" + SUFFIX;
+    private static final String SEQUENCE_SCHEMA = "TS3103S_" + SUFFIX;
     private static final String PLAIN_TABLE = "SM_PLAIN";
     private static final String DELIMITED_TABLE = "SM_MARK";
+    private static final String REFERRING_TABLE = "SM_REFERRING";
+    private static final String SEQUENCE_TABLE = "SM_TSEQ";
     private static final long MAPPED_ID = 3103L;
     private static final long DECOY_ID = 3104L;
 
@@ -68,9 +80,25 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     @Emf(name = "TruncateDelimitedSchema", classes = {DelimitedSchemaRecord.class}, createTables = DDLGen.NONE)
     private EntityManagerFactory delimited;
 
-    private boolean createdPlain;
-    private boolean createdDelimited;
-    private String decoyTable;
+    // The schema comes from the login's default table qualifier, not from the mapping.
+    @Emf(name = "TruncateDefaultQualifier", classes = {PlainSchemaRecord.class}, createTables = DDLGen.NONE)
+    private EntityManagerFactory defaultQualifier;
+
+    // A delimited reserved word as table name, in the default schema.
+    @Emf(name = "TruncateReservedWord", classes = {ReservedWordRecord.class}, createTables = DDLGen.NONE)
+    private EntityManagerFactory reservedWord;
+
+    // The default sequence table is in the schema, and an entity maps that same table.
+    @Emf(name = "TruncateMappedSequenceTable", classes = {SequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory mappedSequence;
+
+    // The default sequence table is in one schema, and an entity maps a table of that name in another.
+    @Emf(name = "TruncateSequenceNamesake", classes = {SequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory sequenceNamesake;
+
+    private final List<Runnable> cleanUp = new ArrayList<>();
 
     @Override
     public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
@@ -81,6 +109,21 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                     table.setTableQualifier(DELIMITED_SCHEMA);
                     table.setUseDelimiters(true);
                 }
+            };
+            case "TruncateDefaultQualifier" -> session -> session.getLogin().setTableQualifier(PLAIN_SCHEMA);
+            case "TruncateMappedSequenceTable" -> session -> {
+                TableSequence sequence = new TableSequence("SM_TSEQ_GEN", 1, SEQUENCE_TABLE);
+                sequence.setQualifier(PLAIN_SCHEMA);
+                session.getLogin().setDefaultSequence(sequence);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateSequenceNamesake" -> session -> {
+                TableSequence sequence = new TableSequence("SM_TSEQ_GEN", 1, SEQUENCE_TABLE);
+                sequence.setQualifier(SEQUENCE_SCHEMA);
+                session.getLogin().setDefaultSequence(sequence);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
             };
             default -> session -> { };
         };
@@ -93,22 +136,21 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
         Assert.assertNotNull("The factory must be injected", plain);
         Assert.assertNotNull("The factory must be injected", delimited);
         Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform(plain).isOracle());
-        // SHOW TABLES LIKE 'schema.table' never matches, so truncate() takes a schema-qualified table for
-        // missing and skips it (eclipse-ee4j/eclipselink#3104).
-        Assume.assumeFalse("MySQL/MariaDB table existence check ignores the schema (#3104)",
-                platform(plain).isMySQL() || platform(plain).isMariaDB());
     }
 
     @After
     public void cleanUp() {
-        if (decoyTable != null) {
-            executeQuietly(plain, "DROP TABLE " + decoyTable);
+        // Last created, first removed. One failure must not keep the rest from being removed.
+        RuntimeException failure = null;
+        for (int i = cleanUp.size() - 1; i >= 0; i--) {
+            try {
+                cleanUp.get(i).run();
+            } catch (RuntimeException e) {
+                failure = e;
+            }
         }
-        if (createdPlain) {
-            plain.getSchemaManager().drop(true);
-        }
-        if (createdDelimited) {
-            delimited.getSchemaManager().drop(true);
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -121,8 +163,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
         Assert.assertEquals("truncate() must not touch " + PLAIN_TABLE + " in the default schema",
                 1, count(plain, PLAIN_TABLE));
-        Assert.assertEquals("truncate() must empty " + PLAIN_SCHEMA + "." + PLAIN_TABLE,
-                0, count(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE));
+        assertEmptied(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE);
     }
 
     @Test
@@ -133,8 +174,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
         plain.getSchemaManager().truncate();
 
-        Assert.assertEquals("truncate() must empty " + PLAIN_SCHEMA + "." + PLAIN_TABLE,
-                0, count(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE));
+        assertEmptied(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE);
     }
 
     @Test
@@ -146,8 +186,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
         Assert.assertEquals("truncate() must not touch " + DELIMITED_TABLE + " in the default schema",
                 1, count(delimited, DELIMITED_TABLE));
-        Assert.assertEquals("truncate() must empty the delimited " + DELIMITED_SCHEMA + "." + DELIMITED_TABLE,
-                0, count(delimited, delimitedName()));
+        assertEmptied(delimited, delimitedName());
     }
 
     @Test
@@ -158,26 +197,152 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
         delimited.getSchemaManager().truncate();
 
-        Assert.assertEquals("truncate() must empty the delimited " + DELIMITED_SCHEMA + "." + DELIMITED_TABLE,
-                0, count(delimited, delimitedName()));
+        assertEmptied(delimited, delimitedName());
+    }
+
+    @Test
+    public void truncateUsesDefaultTableQualifier() {
+        createDecoy(defaultQualifier, PLAIN_TABLE);
+        createSchema(defaultQualifier, PLAIN_SCHEMA);
+        persist(defaultQualifier, new PlainSchemaRecord(MAPPED_ID, "mapped"));
+        Assert.assertEquals(1, count(defaultQualifier, PLAIN_SCHEMA + "." + PLAIN_TABLE));
+
+        defaultQualifier.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must not touch " + PLAIN_TABLE + " in the default schema",
+                1, count(defaultQualifier, PLAIN_TABLE));
+        assertEmptied(defaultQualifier, PLAIN_SCHEMA + "." + PLAIN_TABLE);
+    }
+
+    @Test
+    public void truncateFallsBackToDeleteOnQualifiedTable() {
+        // A table that the persistence unit does not map refers to the mapped one, so most databases refuse
+        // TRUNCATE and truncate() falls back to DELETE.
+        createDecoy(plain, PLAIN_TABLE);
+        createPlain();
+        createReferringTable(PLAIN_SCHEMA + "." + PLAIN_TABLE);
+
+        plain.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must not touch " + PLAIN_TABLE + " in the default schema",
+                1, count(plain, PLAIN_TABLE));
+        assertEmptied(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE);
+    }
+
+    @Test
+    public void truncateFallsBackToDeleteOnDelimitedTable() {
+        createDecoy(delimited, DELIMITED_TABLE);
+        createDelimited();
+        createReferringTable(delimitedName());
+
+        delimited.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must not touch " + DELIMITED_TABLE + " in the default schema",
+                1, count(delimited, DELIMITED_TABLE));
+        assertEmptied(delimited, delimitedName());
+    }
+
+    @Test
+    public void truncateEmptiesReservedWordTable() {
+        String table = quote(reservedWord, "ORDER");
+        Assert.assertFalse("A table " + table + " exists; refusing to touch it", exists(reservedWord, table));
+        cleanUp.add(() -> reservedWord.getSchemaManager().drop(false));
+        reservedWord.getSchemaManager().create(false);
+        persist(reservedWord, new ReservedWordRecord(MAPPED_ID, "mapped"));
+        Assert.assertEquals(1, count(reservedWord, table));
+
+        reservedWord.getSchemaManager().truncate();
+
+        assertEmptied(reservedWord, table);
+    }
+
+    @Test
+    public void truncateKeepsMappedSequenceTable() {
+        createSchema(mappedSequence, PLAIN_SCHEMA);
+        persist(mappedSequence, new SequencedRecord());
+        String sequenceTable = PLAIN_SCHEMA + "." + SEQUENCE_TABLE;
+        long rows = count(mappedSequence, sequenceTable);
+        Assert.assertTrue("The sequence must have its row", rows > 0);
+
+        mappedSequence.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must keep the counters in " + sequenceTable, rows, count(mappedSequence, sequenceTable));
+        assertEmptied(mappedSequence, PLAIN_SCHEMA + ".SM_TSEQ_USER");
+        persist(mappedSequence, new SequencedRecord());
+    }
+
+    @Test
+    public void truncateEmptiesNamesakeOfSequenceTable() {
+        createDecoy(sequenceNamesake, SEQUENCE_TABLE);
+        if (schemasAreCatalogs(sequenceNamesake)) {
+            cleanUp.add(() -> execute(sequenceNamesake, "DROP DATABASE IF EXISTS " + SEQUENCE_SCHEMA));
+        }
+        createSchema(sequenceNamesake, PLAIN_SCHEMA);
+        persist(sequenceNamesake, new SequencedRecord());
+        persist(sequenceNamesake, new SequenceTableRecord("mapped", 1L));
+        String sequenceTable = SEQUENCE_SCHEMA + "." + SEQUENCE_TABLE;
+        String table = PLAIN_SCHEMA + "." + SEQUENCE_TABLE;
+        long counters = count(sequenceNamesake, sequenceTable);
+        Assert.assertTrue("The sequence must have its row", counters > 0);
+        Assert.assertEquals(1, count(sequenceNamesake, table));
+
+        sequenceNamesake.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must not touch " + SEQUENCE_TABLE + " in the default schema",
+                1, count(sequenceNamesake, SEQUENCE_TABLE));
+        Assert.assertEquals("truncate() must keep the counters in " + sequenceTable,
+                counters, count(sequenceNamesake, sequenceTable));
+        assertEmptied(sequenceNamesake, table);
+        persist(sequenceNamesake, new SequencedRecord());
     }
 
     private void createPlain() {
-        Assert.assertFalse("Table " + PLAIN_SCHEMA + "." + PLAIN_TABLE + " already exists; refusing to touch it",
-                exists(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE));
-        createdPlain = true;
-        plain.getSchemaManager().create(true);
+        createSchema(plain, PLAIN_SCHEMA);
         persist(plain, new PlainSchemaRecord(MAPPED_ID, "mapped"));
         Assert.assertEquals(1, count(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE));
     }
 
     private void createDelimited() {
-        Assert.assertFalse("Table " + delimitedName() + " already exists; refusing to touch it",
-                exists(delimited, delimitedName()));
-        createdDelimited = true;
-        delimited.getSchemaManager().create(true);
+        createSchema(delimited, quote(delimited, DELIMITED_SCHEMA));
         persist(delimited, new DelimitedSchemaRecord(MAPPED_ID, "mapped"));
         Assert.assertEquals(1, count(delimited, delimitedName()));
+    }
+
+    // Creates the mapped tables and their schema, whose name is unique to the run.
+    private void createSchema(EntityManagerFactory factory, String schema) {
+        cleanUp.add(() -> {
+            factory.getSchemaManager().drop(true);
+            if (schemasAreCatalogs(factory)) {
+                // drop(true) never drops a MySQL or MariaDB database.
+                execute(factory, "DROP DATABASE IF EXISTS " + schema);
+            }
+        });
+        factory.getSchemaManager().create(true);
+    }
+
+    private void createReferringTable(String referred) {
+        Assert.assertFalse("A table " + REFERRING_TABLE + " exists; refusing to touch it", exists(plain, REFERRING_TABLE));
+        // Generated like the referred column: SQL Server requires the same length and scale.
+        TableDefinition referring = new TableDefinition();
+        referring.setName(REFERRING_TABLE);
+        referring.addField("REF_ID", Long.class);
+        String create = referring.buildCreationWriter(
+                ((JpaEntityManagerFactory) plain).getDatabaseSession(), new StringWriter()).toString();
+        execute(plain, create);
+        cleanUp.add(() -> execute(plain, "DROP TABLE " + REFERRING_TABLE));
+        execute(plain, "ALTER TABLE " + REFERRING_TABLE + " ADD CONSTRAINT SM_REFERRING_FK FOREIGN KEY (REF_ID) REFERENCES "
+                + referred + " (RECORD_ID)");
+    }
+
+    private static boolean schemasAreCatalogs(EntityManagerFactory factory) {
+        return platform(factory).isMySQL() || platform(factory).isMariaDB();
+    }
+
+    private static void assertEmptied(EntityManagerFactory factory, String table) {
+        if (schemasAreCatalogs(factory)) {
+            return; // eclipse-ee4j/eclipselink#3104: a qualified or delimited table is taken for missing
+        }
+        Assert.assertEquals("truncate() must empty " + table, 0, count(factory, table));
     }
 
     // A table with the mapped table's unqualified name, in the connection's default schema.
@@ -187,9 +352,10 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
         DatabasePlatform platform = platform(factory);
         String id = platform.getDatabaseType(Long.class).name();
         String value = platform.getDatabaseType(String.class).name() + "(20)";
-        decoyTable = table;
         execute(factory,
-                "CREATE TABLE " + table + " (RECORD_ID " + id + " NOT NULL, RECORD_VALUE " + value + ", PRIMARY KEY (RECORD_ID))",
+                "CREATE TABLE " + table + " (RECORD_ID " + id + " NOT NULL, RECORD_VALUE " + value + ", PRIMARY KEY (RECORD_ID))");
+        cleanUp.add(() -> execute(factory, "DROP TABLE " + table));
+        execute(factory,
                 "INSERT INTO " + table + " (RECORD_ID, RECORD_VALUE) VALUES (" + DECOY_ID + ", 'decoy')");
         Assert.assertEquals(1, count(factory, table));
     }
@@ -257,14 +423,6 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                     em.getTransaction().rollback();
                 }
             }
-        }
-    }
-
-    private static void executeQuietly(EntityManagerFactory factory, String sql) {
-        try {
-            execute(factory, sql);
-        } catch (RuntimeException ignored) {
-            // Best-effort cleanup: the table may not have been created.
         }
     }
 

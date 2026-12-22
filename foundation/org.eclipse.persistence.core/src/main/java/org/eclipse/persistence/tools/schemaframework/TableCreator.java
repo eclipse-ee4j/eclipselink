@@ -377,7 +377,7 @@ public class TableCreator {
             // DELETE it falls back to - and the accessor logs each of them at WARNING before this
             // method swallows them. SchemaManager.checkTableExists suppresses logging for the
             // probe itself and restores the previous setting afterwards.
-            if (!table.getName().equals(sequenceTableName) && schemaManager.checkTableExists(table)) {
+            if (!isSequenceTable(table, sequenceTableName) && schemaManager.checkTableExists(table)) {
                 try {
                     Writer stmtWriter = new StringWriter();
                     session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
@@ -408,6 +408,18 @@ public class TableCreator {
             }
         }
         createConstraints(tables, session, schemaManager, false);
+    }
+
+    /**
+     * Whether a mapped table is, or may be, the default sequence table, whose counters truncate must keep.
+     * A sequence table without a schema may be in any schema that is the connection's default, so the table
+     * name alone decides. Otherwise the schemas must match too. The name of a sequence table is never
+     * delimited, so it is also compared with the undelimited name of the table.
+     */
+    static boolean isSequenceTable(TableDefinition table, String sequenceTableName) {
+        return table.getName().equals(sequenceTableName)
+                || table.getFullName().equals(sequenceTableName)
+                || (table.getTable() != null && table.getTable().getQualifiedName().equals(sequenceTableName));
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

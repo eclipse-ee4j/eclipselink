@@ -26,6 +26,8 @@ import org.eclipse.persistence.platform.database.SQLServerPlatform;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@link DatabasePlatform#writeTruncateTable} names the table the way it is created, dropped and probed
@@ -69,6 +71,29 @@ public class TruncateTableNameTest {
         table.setName("T");
         table.setQualifier("A");
         assertEquals("TRUNCATE TABLE A.T", truncate(new DatabasePlatform(), table));
+    }
+
+    @Test
+    void sequenceTableIsRecognized() {
+        DatabasePlatform platform = new DatabasePlatform();
+        // Same schema, or both without one, delimited or not
+        assertTrue(TableCreator.isSequenceTable(definition(platform, "SEQ", "", false), "SEQ"));
+        assertTrue(TableCreator.isSequenceTable(definition(platform, "SEQ", "", true), "SEQ"));
+        assertTrue(TableCreator.isSequenceTable(definition(platform, "SEQ", "A", false), "A.SEQ"));
+        assertTrue(TableCreator.isSequenceTable(definition(platform, "SEQ", "A", true), "A.SEQ"));
+        // Without a schema the sequence table may be in A, if A is the connection's default schema
+        assertTrue(TableCreator.isSequenceTable(definition(platform, "SEQ", "A", false), "SEQ"));
+    }
+
+    @Test
+    void otherTableIsNotTakenForSequenceTable() {
+        DatabasePlatform platform = new DatabasePlatform();
+        assertFalse(TableCreator.isSequenceTable(definition(platform, "SEQ", "B", false), "A.SEQ"));
+        assertFalse(TableCreator.isSequenceTable(definition(platform, "SEQ", "B", true), "A.SEQ"));
+        assertFalse(TableCreator.isSequenceTable(definition(platform, "SEQ", "", false), "A.SEQ"));
+        assertFalse(TableCreator.isSequenceTable(definition(platform, "T", "A", false), "A.SEQ"));
+        // No table sequence is used
+        assertFalse(TableCreator.isSequenceTable(definition(platform, "SEQ", "A", false), null));
     }
 
     // Built the way DefaultTableGenerator builds a definition from a mapped table.
