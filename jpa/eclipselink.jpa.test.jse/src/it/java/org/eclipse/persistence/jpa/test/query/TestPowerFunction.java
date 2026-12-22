@@ -20,6 +20,9 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.TypedQuery;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
 
 import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
@@ -128,6 +131,70 @@ public class TestPowerFunction {
                         assertPower(BASES[i], exponent,
                                 query.setParameter("exponent", exponent).setParameter("id", i).getSingleResult());
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testLiterals() {
+        try (EntityManager em = emf.createEntityManager()) {
+            double[][] values = {{0.5, 2}, {-0.5, 3}, {-2, 3}, {-2, 2}, {2, -1}, {0, 2}, {4, 0.5}};
+            for (double[] value : values) {
+                assertPower(value[0], value[1], em.createQuery("SELECT POWER(" + value[0] + ", " + value[1]
+                        + ") FROM NumberEntity e WHERE e.id = 0", Double.class).getSingleResult());
+            }
+        }
+    }
+
+    // SQL Server rounds the result to the scale of a DECIMAL base, so these have enough decimals
+    @Test
+    public void testParameterTypesForBase() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (Number base : new Number[] {-3, -3L, 0.5F, -0.5F, 0.25D, new BigDecimal("0.50000000"), new BigDecimal("-2.50000000"), 0, 7}) {
+                List<Double> result = em.createQuery("SELECT e.doubleValue FROM NumberEntity e WHERE e.id = 0 "
+                                + "AND POWER(:base, 2) BETWEEN :low AND :high", Double.class)
+                        .setParameter("base", base)
+                        .setParameter("low", Math.pow(base.doubleValue(), 2) - 1e-6)
+                        .setParameter("high", Math.pow(base.doubleValue(), 2) + 1e-6)
+                        .getResultList();
+                assertEquals(base.getClass() + " " + base, 1, result.size());
+            }
+        }
+    }
+
+    @Test
+    public void testNullParameter() {
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(List.of(), em.createQuery("SELECT e.id FROM NumberEntity e WHERE POWER(e.doubleValue, :exponent) >= 0",
+                    Integer.class).setParameter("exponent", null).getResultList());
+        }
+    }
+
+    @Test
+    public void testGroupBy() {
+        try (EntityManager em = emf.createEntityManager()) {
+            List<Object[]> rows = em.createQuery("SELECT e.longValue, POWER(e.longValue, 3), COUNT(e) FROM NumberEntity e "
+                    + "WHERE e.longValue IS NOT NULL GROUP BY e.longValue ORDER BY e.longValue", Object[].class).getResultList();
+            assertEquals(5, rows.size());
+            for (Object[] row : rows) {
+                assertPower(((Number) row[0]).doubleValue(), 3D, ((Number) row[1]).doubleValue());
+            }
+        }
+    }
+
+    @Test
+    public void testCriteria() {
+        try (EntityManager em = emf.createEntityManager()) {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            for (int i = 0; i < BASES.length; i++) {
+                CriteriaQuery<Double> query = cb.createQuery(Double.class);
+                Root<NumberEntity> root = query.from(NumberEntity.class);
+                query.select(cb.power(root.<Double>get("doubleValue"), 3)).where(cb.equal(root.get("id"), i));
+                assertPower(BASES[i], 3D, em.createQuery(query).getSingleResult());
+                if (isDefined(BASES[i], EXPONENTS[i])) {
+                    query.select(cb.power(root.<Double>get("doubleValue"), root.<BigDecimal>get("bdValue")));
+                    assertPower(BASES[i], EXPONENTS[i], em.createQuery(query).getSingleResult());
                 }
             }
         }
