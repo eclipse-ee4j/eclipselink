@@ -251,6 +251,7 @@ public class TableGeneratorMetadata extends TableMetadata {
 
         // Get the database table from the table generator.
         sequence.setTable(getDatabaseTable());
+        sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
         // If the table has a qualifer, make sure to set it on the sequence.
         //sequence.setQualifier(getDatabaseTable().getTableQualifier());
