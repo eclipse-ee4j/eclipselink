@@ -18,6 +18,9 @@
 //     12/03/2026: Doug Clarke
 //       - #3076: compare the undelimited schema with database metadata
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/22/2026: Doug Clarke
+//       - #3103: truncate and its DELETE fallback use the schema-qualified, delimited table name
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -392,7 +395,7 @@ public class TableCreator {
                     try {
                         ((AbstractSession) session)
                                 .priviledgedExecuteNonSelectingCall(
-                                        new SQLCall("DELETE FROM " + qualifiedName(table)));
+                                        new SQLCall("DELETE FROM " + table.getFullName()));
                     } catch (DatabaseException deleteEx) {
                         if (!shouldIgnoreDatabaseException()) {
                             throw deleteEx;
@@ -405,14 +408,6 @@ public class TableCreator {
             }
         }
         createConstraints(tables, session, schemaManager, false);
-    }
-
-    /**
-     * The name to address the table by in plain SQL, derived the same way
-     * the platform derives it when writing a TRUNCATE TABLE statement.
-     */
-    private static String qualifiedName(TableDefinition table) {
-        return table.getTable() == null ? table.getName() : table.getTable().getName();
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {
