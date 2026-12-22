@@ -134,6 +134,28 @@ public class AggregateCollectionFieldTranslationTest {
         assertPrimaryKeyTranslatedOnce(false, "PART_VALUE");
     }
 
+    /** The collection table may be in another schema than the default one, and its name may be delimited. */
+    @Test
+    public void testCollectionTableWithSchemaAndDelimiters() {
+        for (boolean forceUpperCase : new boolean[] {true, false}) {
+            for (String table : List.of("PARTS.OWNER_PART", "\"Parts\".\"Owner Part\"", "\"Owner Part\"")) {
+                AggregateCollectionMapping parts = initializeItems(forceUpperCase, field("partValue", false), false, table);
+                ClassDescriptor item = parts.getReferenceDescriptor();
+                DatabaseField id = item.getMappingForAttributeName("id").getField();
+                DatabaseField amount = item.getMappingForAttributeName("amount").getField();
+                Assert.assertEquals("partValue", id.getName());
+                Assert.assertEquals("PART_COLUMN", amount.getName());
+                Assert.assertEquals(List.of(id), item.getPrimaryKeyFields());
+                String expected = new DatabaseField(table + ".OWNER_ID").getTable().getQualifiedName();
+                for (DatabaseField field : List.of(id, amount, item.getPrimaryKeyFields().get(0),
+                        parts.getTargetForeignKeyFields().get(0))) {
+                    Assert.assertNotNull(table + ", " + field.getName(), field.getTable());
+                    Assert.assertEquals(expected, field.getTable().getQualifiedName());
+                }
+            }
+        }
+    }
+
     private static void assertPrimaryKeyTranslatedOnce(boolean forceUpperCase, String name) {
         assertPrimaryKeyTranslatedOnce(forceUpperCase, field(name, false));
     }
@@ -154,12 +176,17 @@ public class AggregateCollectionFieldTranslationTest {
 
     /** Return the mapping of a collection of items. The column of their id has the name of the field of their amount. */
     private static AggregateCollectionMapping initializeItems(boolean forceUpperCase, DatabaseField amountField, boolean subclass) {
+        return initializeItems(forceUpperCase, amountField, subclass, "OWNER_PART");
+    }
+
+    private static AggregateCollectionMapping initializeItems(boolean forceUpperCase, DatabaseField amountField, boolean subclass,
+            String table) {
         String name = amountField.getName();
         DatabaseSessionImpl session = newSession(forceUpperCase);
 
-        AggregateCollectionMapping parts = addOwner(session, Item.class, "OWNER_PART.OWNER_ID");
-        parts.addFieldNameTranslation("OWNER_PART." + name, "PART_ID");
-        parts.addFieldNameTranslation("OWNER_PART.PART_COLUMN", name);
+        AggregateCollectionMapping parts = addOwner(session, Item.class, table + ".OWNER_ID");
+        parts.addFieldNameTranslation(table + "." + name, "PART_ID");
+        parts.addFieldNameTranslation(table + ".PART_COLUMN", name);
 
         RelationalDescriptor item = new RelationalDescriptor();
         item.setJavaClass(Item.class);
@@ -173,7 +200,7 @@ public class AggregateCollectionFieldTranslationTest {
         session.addDescriptor(item);
 
         if (subclass) {
-            parts.addFieldNameTranslation("OWNER_PART.PART_TYPE", "TYPE");
+            parts.addFieldNameTranslation(table + ".PART_TYPE", "TYPE");
             item.getInheritancePolicy().setClassIndicatorFieldName("TYPE");
             item.getInheritancePolicy().addClassIndicator(Item.class, "I");
             item.getInheritancePolicy().addClassIndicator(SpecialItem.class, "S");
