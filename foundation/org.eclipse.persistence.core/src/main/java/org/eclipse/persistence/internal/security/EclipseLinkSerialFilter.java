@@ -55,7 +55,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     /**
      * Classes named while reading a registered command, including its application
-     * superclasses. Membership here does not authorize that class as the root.
+     * superclasses. Membership here does not authorize that class as the root,
+     * and it does not authorize a column or other data stream.
      */
     private static final Set<Class<?>> streamCommandClasses = ConcurrentHashMap.newKeySet();
 
@@ -89,8 +90,9 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     /**
      * Trust one application command class on this JVM.
-     * The stream also names application superclasses, so those names stay readable.
-     * Only {@code type} itself may arrive as the root command.
+     * The stream also names application superclasses, so those names stay readable
+     * on a command stream. Only {@code type} itself may arrive as the root command.
+     * A column still needs a mapping or {@link #registerDataClass}.
      * An unregistered subclass is not trusted.
      */
     public static void registerCommandClass(Class<?> type) {
@@ -152,8 +154,9 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         }
         Class<?> type = serialClass;
         while (type != null) {
+            // Command registration is not trust for a column or other data stream.
             if (type.isPrimitive() || isPlatformType(type) || isCalendarSupport(type)
-                    || isTrusted(type) || isRegisteredCommand(type)) {
+                    || isTrusted(type) || (commandRoot && isRegisteredCommand(type))) {
                 return Status.ALLOWED;
             }
             if (!type.isArray()) {

@@ -826,6 +826,49 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
+    void columnReadRejectsClassRegisteredOnlyAsCommand() {
+        FilterTypes.ApplicationCommand.called = false;
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ApplicationCommand(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+        assertFalse(FilterTypes.ApplicationCommand.called);
+    }
+
+    @Test
+    void columnCallbackOnSameSerializerRestoresCommandFilter() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ColumnValue.class);
+        SerializedObjectConverter[] column = new SerializedObjectConverter[1];
+        Object[] mappedBytes = new Object[1];
+        Object[] rejectedBytes = new Object[1];
+        boolean[] sawColumn = new boolean[1];
+        JavaSerializer serializer = new JavaSerializer() {
+            @Override
+            public Object deserialize(Object input, Session active) {
+                if (!sawColumn[0]) {
+                    sawColumn[0] = true;
+                    assertInstanceOf(FilterTypes.ColumnValue.class,
+                            column[0].convertDataValueToObjectValue(mappedBytes[0], active));
+                    rejected(() -> column[0].convertDataValueToObjectValue(rejectedBytes[0], active));
+                }
+                return super.deserialize(input, active);
+            }
+        };
+        column[0] = new SerializedObjectConverter(null, serializer);
+        mappedBytes[0] = column[0].convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        rejectedBytes[0] = column[0].convertObjectValueToDataValue(new Outside(), session);
+
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new Outside();
+        byte[] commandBytes = (byte[]) serializer.serialize(command, session);
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(serializer, commandBytes, session));
+        assertTrue(sawColumn[0]);
+    }
+
+    @Test
     void columnReadHonorsJvmSerialFilter() {
         installMarkedFilter();
         JavaSerializer.registerRemoteDataClass(FilterTypes.MarkedValue.class);
