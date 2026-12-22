@@ -1,0 +1,248 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+package org.eclipse.persistence.jpa.test.query;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.function.Consumer;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.PersistenceException;
+import jakarta.persistence.TypedQuery;
+
+import org.eclipse.persistence.config.HintValues;
+import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.jpa.test.criteria.model.NumberEntity;
+import org.eclipse.persistence.jpa.test.framework.DDLGen;
+import org.eclipse.persistence.jpa.test.framework.Emf;
+import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.platform.database.DatabasePlatform;
+import org.eclipse.persistence.sessions.Session;
+import org.junit.After;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+
+/**
+ * JPQL POWER with every sign of the base and the exponent, as columns and as parameters.
+ * Derby has no POWER function, so its platform prints an emulation that has to handle each of these cases.
+ */
+@RunWith(EmfRunner.class)
+public class TestPowerFunction {
+
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = {NumberEntity.class})
+    private EntityManagerFactory emf;
+
+    private static final double[] BASES = {2D, 0.5D, 1D, 2.5D, 0D, -1D, -2D, -0.5D, -2.5D};
+    private static final double[] EXPONENTS = {0D, 1D, 2D, 3D, -1D, -2D, -3D, 0.5D, -1.5D};
+    private static final int NULL_ID = 100;
+
+    // doubleValue is the base, bdValue the exponent, and longValue the base without its fraction
+    @Before
+    public void setup() {
+        inTransaction(em -> {
+            for (int i = 0; i < BASES.length; i++) {
+                em.persist(new NumberEntity(i, (long) BASES[i], (float) BASES[i], BASES[i], BigDecimal.valueOf(EXPONENTS[i])));
+            }
+            em.persist(new NumberEntity(NULL_ID, null, null, null, null));
+        });
+    }
+
+    @After
+    public void cleanup() {
+        inTransaction(em -> em.createQuery("DELETE FROM NumberEntity e").executeUpdate());
+    }
+
+    @Test
+    public void testColumnBaseWithParameterExponent() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (int i = 0; i < BASES.length; i++) {
+                for (double exponent : EXPONENTS) {
+                    if (isDefined(BASES[i], exponent)) {
+                        assertPower(BASES[i], exponent, em.createQuery(
+                                "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                                .setParameter("exponent", exponent).setParameter("id", i).getSingleResult());
+                    }
+                }
+            }
+        }
+    }
+
+    // A fractional base must not be truncated to the type of a literal that it is compared with.
+    @Test
+    public void testParameterBaseWithColumnExponent() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (double base : BASES) {
+                for (int i = 0; i < EXPONENTS.length; i++) {
+                    if (isDefined(base, EXPONENTS[i])) {
+                        assertPower(base, EXPONENTS[i], em.createQuery(
+                                "SELECT POWER(:base, e.bdValue) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                                .setParameter("base", base).setParameter("id", i).getSingleResult());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testIntegerBaseColumn() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (int i = 0; i < BASES.length; i++) {
+                for (int exponent = 0; exponent <= 3; exponent++) {
+                    if (isDefined((long) BASES[i], exponent)) {
+                        assertPower((long) BASES[i], exponent, em.createQuery(
+                                "SELECT POWER(e.longValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                                .setParameter("exponent", exponent).setParameter("id", i).getSingleResult());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testUnboundValues() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (double exponent : new double[] {2D, 3D, 0D, -1D}) {
+                for (int i = 0; i < BASES.length; i++) {
+                    if (isDefined(BASES[i], exponent)) {
+                        TypedQuery<Double> query = em.createQuery(
+                                "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class);
+                        query.setHint(QueryHints.BIND_PARAMETERS, HintValues.FALSE);
+                        assertPower(BASES[i], exponent,
+                                query.setParameter("exponent", exponent).setParameter("id", i).getSingleResult());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testNullBaseOrExponent() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String power : new String[] {"POWER(e.doubleValue, 2)", "POWER(e.doubleValue, 0)", "POWER(2, e.bdValue)",
+                    "POWER(0, e.bdValue)", "POWER(-2, e.bdValue)", "POWER(e.doubleValue, e.bdValue)"}) {
+                List<Double> result = em.createQuery(
+                        "SELECT " + power + " FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class).getResultList();
+                assertEquals(power, 1, result.size());
+                assertNull(power, result.get(0));
+            }
+        }
+    }
+
+    @Test
+    public void testWhereAndOrderBy() {
+        try (EntityManager em = emf.createEntityManager()) {
+            List<Double> bases = em.createQuery(
+                    "SELECT e.doubleValue FROM NumberEntity e WHERE POWER(e.doubleValue, 3) < :limit "
+                            + "ORDER BY POWER(e.doubleValue, 3)", Double.class)
+                    .setParameter("limit", 1.5D).getResultList();
+            assertEquals(List.of(-2.5D, -2D, -1D, -0.5D, 0D, 0.5D, 1D), bases);
+        }
+    }
+
+    @Test
+    public void testAggregateArgument() {
+        try (EntityManager em = emf.createEntityManager()) {
+            double sum = 0D;
+            for (double base : BASES) {
+                sum += base;
+            }
+            assertPower(sum, 2D, em.createQuery(
+                    "SELECT POWER(SUM(e.doubleValue), 2) FROM NumberEntity e", Double.class).getSingleResult());
+            assertPower(-2.5D, 3D, em.createQuery(
+                    "SELECT POWER(MIN(e.doubleValue), 3) FROM NumberEntity e HAVING POWER(MIN(e.doubleValue), 3) < 0",
+                    Double.class).getSingleResult());
+        }
+    }
+
+    @Test
+    public void testNested() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (int i = 0; i < BASES.length; i++) {
+                assertPower(BASES[i], 27D, em.createQuery(
+                        "SELECT POWER(POWER(POWER(e.doubleValue, 3), 3), 3) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                        .setParameter("id", i).getSingleResult());
+            }
+            // On Derby, a nested exponent can be off in the last digit, so it only works for a positive base
+            assertPower(2D, 9D, em.createQuery(
+                    "SELECT POWER(e.doubleValue, POWER(3, 2)) FROM NumberEntity e WHERE e.id = 0", Double.class).getSingleResult());
+        }
+    }
+
+    @Test
+    public void testUpdate() {
+        inTransaction(em -> assertEquals(1, em.createQuery(
+                "UPDATE NumberEntity e SET e.doubleValue = POWER(e.doubleValue, 3) WHERE e.id = 6").executeUpdate()));
+        try (EntityManager em = emf.createEntityManager()) {
+            assertPower(-2D, 3D, em.find(NumberEntity.class, 6).getDoubleValue());
+        }
+    }
+
+    // Databases differ here: some return NULL, NaN or infinity. The Derby emulation must not return a number.
+    @Test
+    public void testUndefinedOnDerby() {
+        DatabasePlatform platform = (DatabasePlatform) emf.unwrap(Session.class).getPlatform();
+        Assume.assumeTrue("Derby only", platform.isDerby());
+        for (int i = 0; i < BASES.length; i++) {
+            for (double exponent : EXPONENTS) {
+                if (!isDefined(BASES[i], exponent)) {
+                    int id = i;
+                    try (EntityManager em = emf.createEntityManager()) {
+                        TypedQuery<Double> query = em.createQuery(
+                                "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                                .setParameter("exponent", exponent).setParameter("id", id);
+                        assertThrows(BASES[i] + " ^ " + exponent, PersistenceException.class, query::getSingleResult);
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean isDefined(double base, double exponent) {
+        // Db2 returns NaN for 0 to the power of 0
+        return Double.isFinite(Math.pow(base, exponent)) && !(base == 0D && exponent == 0D && isDb2());
+    }
+
+    private boolean isDb2() {
+        DatabasePlatform platform = (DatabasePlatform) emf.unwrap(Session.class).getPlatform();
+        return platform.isDB2() && !platform.isDerby();
+    }
+
+    private static void assertPower(double base, double exponent, Double result) {
+        String message = base + " ^ " + exponent;
+        double expected = Math.pow(base, exponent);
+        assertNotNull(message, result);
+        assertEquals(message, expected, result, Math.abs(expected) * 1e-10);
+    }
+
+    private void inTransaction(Consumer<EntityManager> work) {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                work.accept(em);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+    }
+}

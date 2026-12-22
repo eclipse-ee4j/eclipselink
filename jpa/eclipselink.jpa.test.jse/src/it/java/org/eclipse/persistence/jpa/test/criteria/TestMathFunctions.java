@@ -31,6 +31,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.sessions.Session;
 import org.junit.After;
 import org.junit.Assert;
@@ -536,7 +537,11 @@ public class TestMathFunctions {
     @Test
     public void testPower0MethodWithZeroAndNegativeBase() {
         try (final EntityManager em = emf.createEntityManager()) {
-            assertPower(1D, callPower(em, 0, 0, "longValue"));
+            // Db2 returns NaN for 0 to the power of 0
+            final DatabasePlatform platform = (DatabasePlatform) emf.unwrap(Session.class).getPlatform();
+            if (!platform.isDB2() || platform.isDerby()) {
+                assertPower(1D, callPower(em, 0, 0, "longValue"));
+            }
             assertPower(1D, callPower(em, 0, 4, "longValue"));
         }
     }

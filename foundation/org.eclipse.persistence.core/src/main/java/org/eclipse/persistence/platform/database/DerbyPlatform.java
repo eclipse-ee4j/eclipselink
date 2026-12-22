@@ -667,30 +667,32 @@ public class DerbyPlatform extends DB2Platform {
 
     /**
      * Derby has no POWER function. POWER(a, b) is emulated as EXP(b * LN(a)), which only works for
-     * a positive base, so the other cases are handled first:
+     * a positive base:
      * <pre>
-     * CASE WHEN a &gt; 0 THEN EXP(b * LN(a))
-     *      WHEN a = 0 AND b &gt; 0 THEN 0
-     *      WHEN b = 0 THEN 1
-     *      WHEN FLOOR(b / 2) * 2 = b THEN EXP(b * LN(-a))      -- negative base, even exponent
-     *      WHEN FLOOR(b) = b THEN -EXP(b * LN(-a))             -- negative base, odd exponent
-     *      ELSE EXP(b * LN(a)) END                             -- undefined: Derby reports an error
+     * CASE WHEN a = 0 THEN CASE WHEN b &gt; 0 THEN 0 WHEN b = 0 THEN 1 ELSE error END
+     *      ELSE EXP(b * LN(ABS(a)))
+     *           * CASE WHEN a &gt; 0 THEN 1
+     *                  WHEN FLOOR(b / 2) * 2 = b THEN 1     -- negative base, even exponent
+     *                  WHEN FLOOR(b) = b THEN -1            -- negative base, odd exponent
+     *                  ELSE error END END
      * </pre>
-     * A zero base with a negative exponent and a negative base with a fractional exponent still fail,
-     * as they do on databases with a native POWER. Each use of an argument is combined with a typed
-     * DOUBLE literal, so a bound parameter never stands alone as a function or operator operand.
+     * The error is LN(0 * b), which Derby rejects as out of range, or NULL if b is NULL. It is the result for
+     * a zero base with a negative exponent and for a negative base with a fractional exponent. The exponent has
+     * to be exact: a nested POWER can be off in the last digit and then counts as fractional.
+     * <p>
+     * All literals are DOUBLE. Derby takes the type of a parameter from the other operand, so {@code ? > 0} would
+     * truncate a bound 0.5 to an INTEGER. The base is printed only three times, because the SQL of a nested
+     * POWER grows with each repetition.
      */
     private static ExpressionOperator derbyPowerOperator() {
         ExpressionOperator operator = ExpressionOperator.power();
         final int a = 0;
         final int b = 1;
-        List<String> v = List.of(
-                "(CASE WHEN ", " > 0 THEN EXP((", ")*LN(", ")) WHEN ", " = 0 AND ", " > 0 THEN 0E0 WHEN ",
-                " = 0 THEN 1E0 WHEN FLOOR((", ")/2E0)*2E0 = ", " THEN EXP((", ")*LN(0E0-(",
-                "))) WHEN FLOOR((", ")*1E0) = ", " THEN 0E0-EXP((", ")*LN(0E0-(",
-                "))) ELSE EXP((", ")*LN(", ")) END)");
-        operator.printsAs(v);
-        operator.setArgumentIndices(new int[] {a, b, a, a, b, b, b, b, b, a, b, b, b, a, b, a});
+        operator.printsAs(List.of(
+                "(CASE WHEN ", " = 0E0 THEN CASE WHEN ", " > 0E0 THEN 0E0 WHEN ", " = 0E0 THEN 1E0 ELSE LN(0E0*(",
+                ")) END ELSE EXP((", ")*LN(ABS((", ")*1E0)))*CASE WHEN ", " > 0E0 THEN 1E0 WHEN FLOOR((",
+                ")/2E0)*2E0 = ", " THEN 1E0 WHEN FLOOR((", ")*1E0) = ", " THEN -1E0 ELSE LN(0E0*(", ")) END END)"));
+        operator.setArgumentIndices(new int[] {a, b, b, b, b, a, a, b, b, b, b, b});
         return operator;
     }
 
