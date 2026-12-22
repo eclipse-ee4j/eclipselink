@@ -1,0 +1,813 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+// Contributors:
+//     EclipseLink contributors - initial API and implementation
+package org.eclipse.persistence.internal.security;
+
+import example.model.FilterTypes;
+import example.outside.Outside;
+import jakarta.example.ProjectCommand;
+import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.DirectMapChangeRecord;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
+import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
+import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.DirectMapMapping;
+import org.eclipse.persistence.mappings.DirectToFieldMapping;
+import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
+import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
+import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.coordination.Command;
+import org.eclipse.persistence.sessions.coordination.CommandProcessor;
+import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+
+import java.io.IOException;
+import java.io.InvalidClassException;
+import java.io.ObjectInputFilter;
+import java.io.ObjectStreamClass;
+import java.io.UncheckedIOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.sql.BatchUpdateException;
+import java.sql.SQLException;
+import java.sql.SQLSyntaxErrorException;
+import java.util.Calendar;
+import java.util.GregorianCalendar;
+import java.util.HashMap;
+import java.util.TimeZone;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class EclipseLinkSerialFilterTest {
+
+    @Test
+    void remoteDeserializeAllowsEclipseLinkCommand() {
+        MetadataRefreshCommand command = new MetadataRefreshCommand(new HashMap<>());
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, null);
+        Object read = JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
+        assertInstanceOf(MetadataRefreshCommand.class, read);
+    }
+
+    @Test
+    void remoteDeserializeRejectsApplicationClass() {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new Outside(), null);
+        assertThrows(RuntimeException.class,
+                () -> JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+    }
+
+    @Test
+    void columnDeserializeStaysUnfiltered() {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new Outside(), null);
+        Object read = JavaSerializer.instance.deserialize(bytes, null);
+        assertInstanceOf(Outside.class, read);
+    }
+
+    @Test
+    void serializerKeepsHistoricalUid() {
+        assertEquals(-8692275974328669779L, ObjectStreamClass.lookup(JavaSerializer.class).getSerialVersionUID());
+    }
+
+    @Test
+    void unregisteredApplicationCommandIsRejected() {
+        DatabaseSessionImpl session = newSession();
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.UnregisteredCommand(), session);
+        rejected(() -> new RemoteCommandManager(session).processCommandFromRemoteConnection(bytes));
+    }
+
+    @Test
+    void registeredApplicationCommandIsExecuted() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand.called = false;
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.ApplicationCommand(), session);
+        new RemoteCommandManager(session).processCommandFromRemoteConnection(bytes);
+        assertTrue(FilterTypes.ApplicationCommand.called);
+    }
+
+    @Test
+    void serializerOverrideStillRunsAndFilters() {
+        DatabaseSessionImpl session = newSession();
+        CountingSerializer serializer = new CountingSerializer();
+        session.setSerializer(serializer);
+
+        Transporter allowed = new Transporter("hello");
+        allowed.prepare(session);
+        allowed.expand(session);
+        assertEquals("hello", allowed.getObject());
+        assertTrue(serializer.used);
+
+        serializer.used = false;
+        Transporter rejected = new Transporter(new Outside());
+        rejected.prepare(session);
+        rejected(() -> rejected.expand(session));
+        assertTrue(serializer.used);
+    }
+
+    @Test
+    void mappedArrayAndSuperclassAreTrusted() {
+        DatabaseSessionImpl arrays = newSession();
+        arrays.setSerializer(JavaSerializer.instance);
+        addDescriptor(arrays, FilterTypes.Owner.class, FilterTypes.Value[].class);
+        assertInstanceOf(FilterTypes.Value[].class, roundTrip(arrays, new FilterTypes.Value[0]));
+
+        DatabaseSessionImpl inherited = newSession();
+        inherited.setSerializer(JavaSerializer.instance);
+        addDescriptor(inherited, FilterTypes.Child.class, null);
+        assertInstanceOf(FilterTypes.Child.class, roundTrip(inherited, new FilterTypes.Child()));
+
+        DatabaseSessionImpl plain = newSession();
+        plain.setSerializer(JavaSerializer.instance);
+        rejected(() -> roundTrip(plain, new FilterTypes.Value()));
+    }
+
+    @Test
+    void remoteDatabaseErrorKeepsEclipseLinkExceptionAndRejectsApplicationSubclass() {
+        DatabaseException original = DatabaseException.sqlException(new FilterTypes.VendorSqlException());
+        original.setHasBeenLogged(true);
+        original.setIndentationString("..");
+        StackTraceElement[] stack = original.getStackTrace();
+
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Transporter transporter = new Transporter();
+        transporter.setException(original);
+        transporter.prepare(session);
+        transporter.expand(session);
+
+        DatabaseException error = assertInstanceOf(DatabaseException.class, transporter.getException());
+        assertEquals(DatabaseException.class, error.getClass());
+        assertEquals(111, error.getDatabaseErrorCode());
+        SQLException sql = assertInstanceOf(SQLException.class, error.getInternalException());
+        assertEquals(SQLException.class, sql.getClass());
+        assertEquals("test", sql.getMessage());
+        assertArrayEquals(stack, error.getStackTrace());
+        assertEquals("..", error.getIndentationString());
+        assertTrue(error.hasBeenLogged());
+
+        Transporter applicationSubclass = new Transporter();
+        applicationSubclass.setException(new FilterTypes.VendorDatabaseException(new FilterTypes.VendorSqlException()));
+        applicationSubclass.prepare(session);
+        rejected(() -> applicationSubclass.expand(session));
+    }
+
+    @Test
+    void sqlExceptionChainKeepsEveryLink() {
+        SQLException first = new SQLException("one", "1", 1);
+        SQLException second = new SQLException("two", "2", 2);
+        SQLException third = new SQLException("three", "3", 3);
+        first.setNextException(second);
+        second.setNextException(third);
+
+        SQLException read = roundTripSql(first);
+        assertEquals("one", read.getMessage());
+        assertEquals("two", read.getNextException().getMessage());
+        assertEquals("three", read.getNextException().getNextException().getMessage());
+        assertNull(read.getNextException().getNextException().getNextException());
+    }
+
+    @Test
+    void batchUpdateKeepsCountsAndDriverCause() {
+        BatchUpdateException original = new BatchUpdateException(
+                "batch", "42000", 7, new int[] {1, 2}, new FilterTypes.VendorSqlException());
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class, roundTripSql(original));
+        assertArrayEquals(new int[] {1, 2}, read.getUpdateCounts());
+        SQLException cause = assertInstanceOf(SQLException.class, read.getCause());
+        assertEquals(SQLException.class, cause.getClass());
+        assertEquals("test", cause.getMessage());
+        assertEquals(111, cause.getErrorCode());
+    }
+
+    @Test
+    void mappedCalendarKeepsNamedZone() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        addDescriptor(session, FilterTypes.CalendarHolder.class, GregorianCalendar.class);
+        FilterTypes.CalendarHolder holder = new FilterTypes.CalendarHolder();
+        holder.when = new GregorianCalendar(TimeZone.getTimeZone("America/New_York"));
+        holder.when.set(2026, Calendar.DECEMBER, 20, 8, 30, 0);
+        holder.when.set(Calendar.MILLISECOND, 0);
+
+        FilterTypes.CalendarHolder read = assertInstanceOf(FilterTypes.CalendarHolder.class, roundTrip(session, holder));
+        assertEquals("America/New_York", read.when.getTimeZone().getID());
+        assertEquals(holder.when.getTimeInMillis(), read.when.getTimeInMillis());
+    }
+
+    @Test
+    void mappedCommandIsNotExecutableUntilRegistered() {
+        FilterTypes.GraphCommand.called = false;
+        DatabaseSessionImpl session = newSession();
+        addDescriptor(session, FilterTypes.GraphCommand.class, null);
+        byte[] asRoot = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.GraphCommand(), session);
+        rejected(() -> new RemoteCommandManager(session).processCommandFromRemoteConnection(asRoot));
+        assertFalse(FilterTypes.GraphCommand.called);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.GraphCommand();
+        byte[] nested = (byte[]) JavaSerializer.instance.serialize(command, session);
+        FilterTypes.ApplicationCommand.called = false;
+        new RemoteCommandManager(session).processCommandFromRemoteConnection(nested);
+        assertTrue(FilterTypes.ApplicationCommand.called);
+        assertFalse(FilterTypes.GraphCommand.called);
+    }
+
+    @Test
+    void applicationProcessorAcceptsCommandBytes() {
+        RecordingProcessor processor = new RecordingProcessor();
+        RemoteCommandManager manager = new RemoteCommandManager(processor);
+        manager.setShouldPropagateAsynchronously(false);
+        MetadataRefreshCommand command = new MetadataRefreshCommand(new HashMap<>());
+        manager.propagateCommand(command);
+
+        manager.setSerializer(null);
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, null);
+        manager.processCommandFromRemoteConnection(bytes);
+        assertInstanceOf(MetadataRefreshCommand.class, processor.received);
+    }
+
+    @Test
+    void columnSerializeKeepsDriverException() {
+        DatabaseException original = DatabaseException.sqlException(new FilterTypes.VendorSqlException());
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(original, null);
+        DatabaseException read = assertInstanceOf(DatabaseException.class, JavaSerializer.instance.deserialize(bytes, null));
+        assertInstanceOf(FilterTypes.VendorSqlException.class, read.getInternalException());
+    }
+
+    @Test
+    void registeringChildDoesNotAuthorizeParentExecution() {
+        FilterTypes.ParentCommand.ran = false;
+        FilterTypes.ChildCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new FilterTypes.ParentCommand());
+        rejectedCommand(session, new FilterTypes.ChildCommand());
+        assertFalse(FilterTypes.ParentCommand.ran);
+        assertFalse(FilterTypes.ChildCommand.ran);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ChildCommand.class);
+        FilterTypes.ChildCommand.ran = false;
+        sendCommand(session, new FilterTypes.ChildCommand());
+        assertTrue(FilterTypes.ChildCommand.ran);
+
+        FilterTypes.ParentCommand.ran = false;
+        rejectedCommand(session, new FilterTypes.ParentCommand());
+        assertFalse(FilterTypes.ParentCommand.ran);
+    }
+
+    @Test
+    void registeredChildDoesNotAuthorizeSubclassOrSibling() {
+        FilterTypes.SideCommand.ran = false;
+        FilterTypes.SproutCommand.ran = false;
+        FilterTypes.LeafCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.LeafCommand.class);
+        rejectedCommand(session, new FilterTypes.SideCommand());
+        rejectedCommand(session, new FilterTypes.SproutCommand());
+        assertFalse(FilterTypes.SideCommand.ran);
+        assertFalse(FilterTypes.SproutCommand.ran);
+        sendCommand(session, new FilterTypes.LeafCommand());
+        assertTrue(FilterTypes.LeafCommand.ran);
+    }
+
+    @Test
+    void packageNameDoesNotAuthorizeApplicationCommand() {
+        ProjectCommand.ran = false;
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new ProjectCommand());
+        assertFalse(ProjectCommand.ran);
+    }
+
+    @Test
+    void standardSqlExceptionWithVendorCause() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        SQLSyntaxErrorException sql = new SQLSyntaxErrorException(
+                "Invalid identifier", "42000", 904, new FilterTypes.VendorCause());
+        Transporter transporter = new Transporter();
+        transporter.setException(DatabaseException.sqlException(sql));
+        transporter.prepare(session);
+        transporter.expand(session);
+
+        SQLSyntaxErrorException read = assertInstanceOf(SQLSyntaxErrorException.class,
+                ((DatabaseException) transporter.getException()).getInternalException());
+        assertEquals(904, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertEquals("Invalid identifier", read.getMessage());
+        assertFalse(read.getCause() instanceof FilterTypes.VendorCause);
+    }
+
+    @Test
+    void batchUpdateKeepsCountsWhenCauseIsNotSqlException() {
+        BatchUpdateException original = new BatchUpdateException(
+                "batch", "42000", 7, new int[] {1, 2}, new FilterTypes.VendorCause());
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class, roundTripSql(original));
+        assertArrayEquals(new int[] {1, 2}, read.getUpdateCounts());
+        assertEquals(7, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertFalse(read.getCause() instanceof FilterTypes.VendorCause);
+    }
+
+    @Test
+    void mappedExceptionFieldIsNotRewritten() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        addDescriptor(session, FilterTypes.FailureHolder.class, FilterTypes.MappedFailure.class);
+        FilterTypes.FailureHolder holder = new FilterTypes.FailureHolder();
+        holder.failure = new FilterTypes.MappedFailure("kept");
+
+        FilterTypes.FailureHolder read = assertInstanceOf(FilterTypes.FailureHolder.class, roundTrip(session, holder));
+        assertInstanceOf(FilterTypes.MappedFailure.class, read.failure);
+        assertEquals("kept", read.failure.getMessage());
+    }
+
+    @Test
+    void directMapKeySurvivesChangeRecord() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, FilterTypes.MapKey.class, String.class);
+        ObjectChangeSet changes = new ObjectChangeSet(1, mapping.getDescriptor(), new FilterTypes.MapOwner(),
+                new UnitOfWorkChangeSet(session), false);
+        mapping.simpleAddToCollectionChangeRecord(FilterTypes.MapKey.FIRST, "one", changes, session);
+        DirectMapChangeRecord record = (DirectMapChangeRecord) changes.getChangesForAttributeNamed("values");
+
+        Transporter transporter = new Transporter(record);
+        transporter.prepare(session);
+        transporter.expand(session);
+        DirectMapChangeRecord received = (DirectMapChangeRecord) transporter.getObject();
+        assertEquals("one", received.getAddObjects().get(FilterTypes.MapKey.FIRST));
+    }
+
+    @Test
+    void directMapValueClassIsTrustedWithoutAttributeClassification() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, FilterTypes.Amount.class);
+        assertNull(mapping.getAttributeClassification());
+        ObjectChangeSet changes = new ObjectChangeSet(1, mapping.getDescriptor(), new FilterTypes.MapOwner(),
+                new UnitOfWorkChangeSet(session), false);
+        mapping.simpleAddToCollectionChangeRecord("k", new FilterTypes.Amount("n"), changes, session);
+        DirectMapChangeRecord record = (DirectMapChangeRecord) changes.getChangesForAttributeNamed("values");
+
+        Transporter transporter = new Transporter(record);
+        transporter.prepare(session);
+        transporter.expand(session);
+        DirectMapChangeRecord received = (DirectMapChangeRecord) transporter.getObject();
+        FilterTypes.Amount amount = assertInstanceOf(FilterTypes.Amount.class, received.getAddObjects().get("k"));
+        assertEquals("n", amount.text);
+    }
+
+    @Test
+    void columnReadInsideRemoteRead() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object bytes = column.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, session));
+        session.setSerializer(new JavaSerializer() {
+            @Override
+            public Object deserialize(Object input, Session active) {
+                assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, active));
+                return super.deserialize(input, active);
+            }
+        });
+        Transporter transporter = new Transporter("message");
+        transporter.prepare(session);
+        transporter.expand(session);
+        assertEquals("message", transporter.getObject());
+    }
+
+    @Test
+    void columnWriteInsideRemoteWrite() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object[] stored = new Object[1];
+        session.setSerializer(new JavaSerializer() {
+            @Override
+            public Object serialize(Object input, Session active) {
+                stored[0] = column.convertObjectValueToDataValue(new FilterTypes.VendorError(), active);
+                return super.serialize(input, active);
+            }
+        });
+        Transporter transporter = new Transporter("message");
+        transporter.prepare(session);
+        assertEquals(FilterTypes.VendorError.class, column.convertDataValueToObjectValue(stored[0], session).getClass());
+    }
+
+    @Test
+    void columnConversionOnSameSerializerStaysUnfiltered() {
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        DatabaseSessionImpl session = newSession();
+        Object columnBytes = new SerializedObjectConverter().convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        Object[] stored = new Object[1];
+        JavaSerializer serializer = new JavaSerializer() {
+            private int reads;
+            private int writes;
+
+            @Override
+            public Object deserialize(Object input, Session active) {
+                if (reads++ == 0) {
+                    assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(columnBytes, active));
+                }
+                return super.deserialize(input, active);
+            }
+
+            @Override
+            public Object serialize(Object input, Session active) {
+                if (writes++ == 0) {
+                    stored[0] = column.convertObjectValueToDataValue(new FilterTypes.VendorError(), active);
+                }
+                return super.serialize(input, active);
+            }
+        };
+        column.setSerializer(serializer);
+        session.setSerializer(serializer);
+
+        Transporter write = new Transporter("message");
+        write.prepare(session);
+        Object written = new SerializedObjectConverter().convertDataValueToObjectValue(stored[0], session);
+        assertEquals(FilterTypes.VendorError.class, written.getClass());
+
+        Transporter read = new Transporter("message");
+        read.prepare(session);
+        read.expand(session);
+        assertEquals("message", read.getObject());
+    }
+
+    @Test
+    void rejectedClassIsNotInitialized() throws Exception {
+        // Do not reference SerialFilterMarker here. That would initialize the receiver's copy.
+        String className = "example.model.SerialFilterMarker";
+        String key = "eclipselink.serial.filter.marker";
+        URL source = EclipseLinkSerialFilterTest.class.getProtectionDomain().getCodeSource().getLocation();
+        byte[] bytes;
+        try (URLClassLoader sender = new URLClassLoader(new URL[] {source}, ClassLoader.getPlatformClassLoader())) {
+            Object value = sender.loadClass(className).getConstructor().newInstance();
+            bytes = (byte[]) JavaSerializer.instance.serialize(value, null);
+        }
+        assertEquals("yes", System.clearProperty(key));
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Transporter transporter = new Transporter(bytes);
+        try {
+            rejected(() -> transporter.expand(session));
+            assertNull(System.getProperty(key));
+        } finally {
+            System.clearProperty(key);
+        }
+    }
+
+    @Test
+    void columnCallbackDoesNotDisableAnIndependentCommandRead() {
+        DatabaseSessionImpl session = newSession();
+        Command command = new FilterTypes.UnregisteredCommand();
+        rejectedCommand(session, command);
+        SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
+            @Override
+            public Object deserialize(Object data, Session context) {
+                rejectedCommand(session, command);
+                return super.deserialize(data, context);
+            }
+        });
+        Object column = converter.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, converter.convertDataValueToObjectValue(column, session));
+        rejectedCommand(session, command);
+    }
+
+    @Test
+    void columnCallbackDoesNotSkipANestedCommandWrite() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Command command = new FilterTypes.UnregisteredCommand();
+        SerializedObjectConverter converter = new SerializedObjectConverter(null, new JavaSerializer() {
+            @Override
+            public Object serialize(Object data, Session context) {
+                rejectedCommand(session, command);
+                Transporter nested = new Transporter();
+                nested.setException(new FilterTypes.ApplicationFailure("nested write"));
+                nested.prepare(session);
+                nested.expand(session);
+                RuntimeException failure = nested.getException();
+                assertEquals(RuntimeException.class, failure.getClass());
+                assertEquals("nested write", failure.getMessage());
+                return super.serialize(data, context);
+            }
+        });
+        Object column = converter.convertObjectValueToDataValue(new FilterTypes.ColumnValue(), session);
+        assertInstanceOf(FilterTypes.ColumnValue.class, converter.convertDataValueToObjectValue(column, session));
+    }
+
+    @Test
+    void applicationFailureRemainsARuntimeException() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        Transporter transporter = new Transporter();
+        transporter.setException(new FilterTypes.ApplicationFailure("query failed"));
+        transporter.prepare(session);
+        transporter.expand(session);
+        assertFalse(transporter.wasOperationSuccessful());
+        RuntimeException failure = transporter.getException();
+        assertEquals(RuntimeException.class, failure.getClass());
+        assertEquals("query failed", failure.getMessage());
+    }
+
+    @Test
+    void uncheckedIOExceptionRetainsACompatibleCause() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        UncheckedIOException failure = new UncheckedIOException(new FilterTypes.ApplicationIOException());
+        UncheckedIOException read = assertInstanceOf(UncheckedIOException.class, roundTrip(session, failure));
+        assertEquals(IOException.class, read.getCause().getClass());
+    }
+
+    @Test
+    void vendorBatchExceptionKeepsLargeCounts() {
+        long[] counts = {1, Integer.MAX_VALUE + 1L};
+        BatchUpdateException read = assertInstanceOf(BatchUpdateException.class,
+                roundTripSql(new FilterTypes.VendorBatchException(counts)));
+        assertArrayEquals(counts, read.getLargeUpdateCounts());
+        assertEquals(7, read.getErrorCode());
+        assertEquals("42000", read.getSQLState());
+        assertEquals(Exception.class, read.getCause().getClass());
+    }
+
+    @Test
+    void enumKeyUsesTheKeyConverter() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, String.class);
+        mapping.setKeyConverter(new EnumTypeConverter(mapping, FilterTypes.MapKey.class, false));
+        assertNull(mapping.getKeyClass());
+        assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
+    }
+
+    @Test
+    void mapKeyUsesTheNestedAttributeClassification() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        DirectMapMapping mapping = mapWithKey(session, String.class, String.class);
+        DirectToFieldMapping key = new DirectToFieldMapping();
+        key.setAttributeClassification(FilterTypes.Amount.class);
+        ((MappedKeyMapContainerPolicy) mapping.getContainerPolicy()).setKeyMapping(key);
+        FilterTypes.Amount read = assertInstanceOf(FilterTypes.Amount.class,
+                roundTrip(session, new FilterTypes.Amount("five")));
+        assertEquals("five", read.text);
+        rejected(() -> roundTrip(session, new FilterTypes.Value()));
+    }
+
+    @Test
+    void embeddedValueUsesTheInitializedDescriptor() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        RelationalDescriptor owner = new RelationalDescriptor();
+        owner.setJavaClass(FilterTypes.Owner.class);
+        RelationalDescriptor embedded = new RelationalDescriptor();
+        embedded.setJavaClass(FilterTypes.Value.class);
+        DirectToFieldMapping field = new DirectToFieldMapping();
+        field.setAttributeName("kind");
+        field.setAttributeClassification(FilterTypes.MapKey.class);
+        embedded.addMapping(field);
+        AggregateObjectMapping mapping = new AggregateObjectMapping() {
+            @Override
+            public RelationalDescriptor getReferenceDescriptor() {
+                return embedded;
+            }
+        };
+        mapping.setAttributeName("data");
+        mapping.setReferenceClass(FilterTypes.Value.class);
+        owner.addMapping(mapping);
+        session.getProject().addDescriptor(owner);
+        assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
+        rejected(() -> roundTrip(session, new FilterTypes.ColumnValue()));
+    }
+
+    private static DatabaseSessionImpl newSession() {
+        return new DatabaseSessionImpl(new DatabaseLogin());
+    }
+
+    private static SQLException roundTripSql(SQLException value) {
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        return assertInstanceOf(SQLException.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+    }
+
+    private static Object roundTrip(DatabaseSessionImpl session, Object value) {
+        Transporter transporter = new Transporter(value);
+        transporter.prepare(session);
+        transporter.expand(session);
+        return transporter.getObject();
+    }
+
+    @Test
+    void unregisteredSerializableValueIsRejected() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.UnregisteredPayload();
+        rejected(() -> commandRoundTrip(session, command));
+    }
+
+    @Test
+    void registeredDataClassIsReadInsideACommand() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Money(200);
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        assertEquals(200, ((FilterTypes.Money) read.nested).cents);
+    }
+
+    @Test
+    void registeredDataClassTrustsItsEnumFieldAndArray() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Price.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Price[] {new FilterTypes.Price(200, FilterTypes.Currency.EUR)};
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        FilterTypes.Price price = ((FilterTypes.Price[]) read.nested)[0];
+        assertEquals(200, price.cents);
+        assertEquals(FilterTypes.Currency.EUR, price.currency);
+    }
+
+    @Test
+    void registeredDataClassDoesNotTrustASubclass() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.Coin(200);
+        rejected(() -> commandRoundTrip(session, command));
+    }
+
+    @Test
+    void registeredDataClassIsNotExecutable() {
+        FilterTypes.DataCommand.ran = false;
+        JavaSerializer.registerRemoteDataClass(FilterTypes.DataCommand.class);
+        DatabaseSessionImpl session = newSession();
+        rejectedCommand(session, new FilterTypes.DataCommand());
+        assertFalse(FilterTypes.DataCommand.ran);
+
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.DataCommand();
+        FilterTypes.ApplicationCommand read = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                commandRoundTrip(session, command));
+        assertInstanceOf(FilterTypes.DataCommand.class, read.nested);
+        assertFalse(FilterTypes.DataCommand.ran);
+    }
+
+    @Test
+    void jvmFilterStillRejectsARegisteredDataClass() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.MarkedValue.class);
+        DatabaseSessionImpl session = newSession();
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new FilterTypes.MarkedValue();
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, session);
+        ObjectInputFilter denyMarked = info -> FilterTypes.MarkedValue.class.equals(info.serialClass())
+                ? ObjectInputFilter.Status.REJECTED
+                : ObjectInputFilter.Status.UNDECIDED;
+        ObjectInputFilter.Config.setSerialFilter(denyMarked);
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session));
+    }
+
+    private static Object commandRoundTrip(Session session, Object value) {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(value, session);
+        return JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, session);
+    }
+
+    private static void addDescriptor(DatabaseSessionImpl session, Class<?> entity, Class<?> attribute) {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(entity);
+        if (attribute != null) {
+            DirectToFieldMapping mapping = new DirectToFieldMapping();
+            mapping.setAttributeName("data");
+            mapping.setAttributeClassification(attribute);
+            descriptor.addMapping(mapping);
+        }
+        session.getProject().addDescriptor(descriptor);
+    }
+
+    private static void sendCommand(DatabaseSessionImpl session, Command command) {
+        byte[] bytes = (byte[]) JavaSerializer.instance.serialize(command, session);
+        new RemoteCommandManager(session).processCommandFromRemoteConnection(bytes);
+    }
+
+    private static void rejectedCommand(DatabaseSessionImpl session, Command command) {
+        rejected(() -> sendCommand(session, command));
+    }
+
+    private static DirectMapMapping mapWithKey(DatabaseSessionImpl session, Class<?> keyClass, Class<?> valueClass) {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(FilterTypes.MapOwner.class);
+        DirectMapMapping mapping = new DirectMapMapping();
+        mapping.setAttributeName("values");
+        mapping.setDescriptor(descriptor);
+        mapping.setReferenceTableName("OWNER_VALUES");
+        mapping.setDirectFieldName("OWNER_VALUES.VAL");
+        mapping.setDirectKeyFieldName("OWNER_VALUES.KEY_FIELD");
+        mapping.addReferenceKeyFieldName("OWNER_VALUES.ID", "OWNER.ID");
+        mapping.setReferenceClass(HashMap.class);
+        mapping.setUsesIndirection(false);
+        mapping.useMapClass(HashMap.class);
+        mapping.setKeyClass(keyClass);
+        mapping.setValueClass(valueClass);
+        descriptor.addMapping(mapping);
+        session.getProject().addDescriptor(descriptor);
+        return mapping;
+    }
+
+    private static void rejected(Executable action) {
+        RuntimeException ex = assertThrows(RuntimeException.class, action);
+        Throwable cause = ex;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        assertInstanceOf(InvalidClassException.class, cause);
+    }
+
+    private static final class RecordingProcessor implements CommandProcessor {
+        Object received;
+
+        @Override
+        public void processCommand(Object command) {
+            received = command;
+        }
+
+        @Override
+        public org.eclipse.persistence.sessions.coordination.CommandManager getCommandManager() {
+            return null;
+        }
+
+        @Override
+        public void setCommandManager(org.eclipse.persistence.sessions.coordination.CommandManager commandManager) {
+        }
+
+        @Override
+        public boolean shouldLogMessages(int logLevel) {
+            return false;
+        }
+
+        @Override
+        public void logMessage(int logLevel, String message) {
+        }
+
+        @Override
+        public void incrementProfile(String counter) {
+        }
+
+        @Override
+        public void updateProfile(String info, Object value) {
+        }
+
+        @Override
+        public void startOperationProfile(String operationName) {
+        }
+
+        @Override
+        public void endOperationProfile(String operationName) {
+        }
+
+        @Override
+        public Object handleException(RuntimeException exception) {
+            throw exception;
+        }
+    }
+
+    public static final class CountingSerializer extends JavaSerializer {
+        boolean used;
+
+        @Override
+        public Object deserialize(Object bytes, Session session) {
+            used = true;
+            return super.deserialize(bytes, session);
+        }
+    }
+
+}

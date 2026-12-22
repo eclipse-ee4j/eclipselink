@@ -61,7 +61,8 @@ public class Transporter implements Serializable {
      */
     public void prepare(AbstractSession session) {
         if (session.getSerializer() != null) {
-            this.object = session.getSerializer().serialize(this.object, session);
+            this.object = org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                    session.getSerializer(), this.object, session);
         }
     }
 
@@ -70,7 +71,8 @@ public class Transporter implements Serializable {
      */
     public void expand(AbstractSession session) {
         if (session.getSerializer() != null) {
-            this.object = session.getSerializer().deserialize(this.object, session);
+            this.object = org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
+                    session.getSerializer(), this.object, session);
         }
     }
 
