@@ -107,11 +107,11 @@ mvn clean install -Ptest1 \
         <dependency-check.failonerror>false</dependency-check.failonerror>
 
         <!-- PROJECT Properties -->
-        <build.type>SNAPSHOT</build.type>
-        <maven.build.timestamp.format>yyyyMMddHHmm</maven.build.timestamp.format>
-        <build.qualifier>v${maven.build.timestamp}</build.qualifier>
-
-        <bundle.version>${release.version}.${build.qualifier}</bundle.version>
+        <!--Qualifier from the time of the last commit (UTC), not of the build: rebuilding the same commit
+            gives the same versions. git.commit.time is set by git-commit-id-maven-plugin.
+            bundle.version (OSGi version of bundles and source bundles), build.date, build.time, release.date,
+            release.version, specification.version and build.type are set in the validate phase-->
+        <build.qualifier>v${git.commit.time}</build.qualifier>
         <project.build.testReports.settings>test-report-settings/surefire-report.properties</project.build.testReports.settings>
         <project.build.testReports.subdirectory>test-reports</project.build.testReports.subdirectory>
         <project.build.testReports.summaryFile>test-summary</project.build.testReports.summaryFile>
@@ -177,7 +177,7 @@ mvn clean install -Ptest1 \
         <docs.status>DRAFT</docs.status>
 
         <!--Javadoc properties-->
-        <javadoc.prefixTitle>EclipseLink ${release.version}</javadoc.prefixTitle>
+        <javadoc.prefixTitle>EclipseLink ${project.version}</javadoc.prefixTitle>
         <javadoc.postfixTitle>API Reference</javadoc.postfixTitle>
 
         <checkstyle.version>14.5.0</checkstyle.version>
@@ -345,9 +345,9 @@ mvn clean install -Ptest1 \
                     <version>3.9.0</version>
                 </plugin>
                 <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>buildnumber-maven-plugin</artifactId>
-                    <version>3.4.1</version>
+                    <groupId>io.github.git-commit-id</groupId>
+                    <artifactId>git-commit-id-maven-plugin</artifactId>
+                    <version>10.1.1</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
@@ -512,6 +512,37 @@ mvn clean install -Ptest1 \
         </pluginManagement>
 
         <plugins>
+            <!--validate: git.commit.time, the time of the last commit, for build.qualifier and the dates,
+                git.commit.id.full (version.properties, eclipselink.jar) and git.commit.id.abbrev (nightly)-->
+            <plugin>
+                <groupId>io.github.git-commit-id</groupId>
+                <artifactId>git-commit-id-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>commit-time</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>revision</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <!--native git: JGit reads the HEAD of the main checkout in a git worktree-->
+                    <useNativeGit>true</useNativeGit>
+                    <dateFormat>yyyyMMddHHmm</dateFormat>
+                    <dateFormatTimeZone>UTC</dateFormatTimeZone>
+                    <commitIdGenerationMode>full</commitIdGenerationMode>
+                    <abbrevLength>10</abbrevLength>
+                    <includeOnlyProperties>
+                        <includeOnlyProperty>^git.commit.time$</includeOnlyProperty>
+                        <includeOnlyProperty>^git.commit.id.full$</includeOnlyProperty>
+                        <includeOnlyProperty>^git.commit.id.abbrev$</includeOnlyProperty>
+                    </includeOnlyProperties>
+                    <!--a system property would win over the project property in a later build in the same JVM-->
+                    <injectIntoSysProperties>false</injectIntoSysProperties>
+                    <skipPoms>false</skipPoms>
+                </configuration>
+            </plugin>
             <!--validate: derive version and date properties.
                 generate-resources, generate-test-sources, generate-test-resources:
                 register the legal and integration test sources/resources-->
@@ -520,35 +551,79 @@ mvn clean install -Ptest1 \
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <executions>
                     <execution>
+                        <!--All values are resolved before the execution starts, so no setting here can use
+                            a property set by another one: each starts from project.version or git.commit.time-->
+                        <id>version-properties</id>
                         <phase>validate</phase>
-                        <id>parse-project-version</id>
                         <goals>
-                            <goal>parse-version</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <phase>validate</phase>
-                        <id>set-current-date</id>
-                        <goals>
-                            <goal>timestamp-property</goal>
+                            <goal>regex-properties</goal>
                         </goals>
                         <configuration>
-                            <locale>en_US</locale>
-                            <name>release.date</name>
-                            <pattern>MMMM dd, YYYY</pattern>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>release.version-property</id>
-                        <goals>
-                            <goal>regex-property</goal>
-                        </goals>
-                        <configuration>
-                            <name>release.version</name>
-                            <value>${project.version}</value>
-                            <regex>-SNAPSHOT</regex>
-                            <replacement></replacement>
-                            <failIfNoMatch>false</failIfNoMatch>
+                            <regexPropertySettings>
+                                <!--build.date and build.time (version.properties) and release.date (readme.html,
+                                    about.html) from the commit time, like build.qualifier-->
+                                <regexPropertySetting>
+                                    <name>build.date</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(\d{8})\d{4}$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <regexPropertySetting>
+                                    <name>build.time</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^\d{8}(\d{4})$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--time of the entries in jars and zips (reproducible builds), instead of the fixed
+                                    2020-12-19T17:24:00Z of the EE4J parent. Plugins read it when they run, so the
+                                    value set here wins-->
+                                <regexPropertySetting>
+                                    <name>project.build.outputTimestamp</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$</regex>
+                                    <replacement>$1-$2-$3T$4:$5:00Z</replacement>
+                                </regexPropertySetting>
+                                <regexPropertySetting>
+                                    <name>release.date</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(\d{4})(\d{2})(\d{2})\d{4}$</regex>
+                                    <replacement>$1-$2-$3</replacement>
+                                </regexPropertySetting>
+                                <!--major.minor, for readme.html and about.html-->
+                                <regexPropertySetting>
+                                    <name>release.version</name>
+                                    <value>${project.version}</value>
+                                    <regex>^(\d+\.\d+)\..*$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--major.minor.micro (6.0.0, also for -SNAPSHOT and -M1), for Specification-Version,
+                                    which allows digits and dots only, and the nightly folder and file names (bundles/nightly)-->
+                                <regexPropertySetting>
+                                    <name>specification.version</name>
+                                    <value>${project.version}</value>
+                                    <regex>^(\d+\.\d+\.\d+).*$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--version.properties: SNAPSHOT for a -SNAPSHOT version, else RELEASE-->
+                                <regexPropertySetting>
+                                    <name>build.type</name>
+                                    <value>${project.version} RELEASE</value>
+                                    <regex>^\S*-(SNAPSHOT) RELEASE$|^\S* (RELEASE)$</regex>
+                                    <replacement>$1$2</replacement>
+                                </regexPropertySetting>
+                                <!--OSGi version: 6.0.0.v<timestamp>, and for a milestone or RC 6.0.0.M1v<timestamp>.
+                                    6.0.0-M1.v<timestamp> is no OSGi version: maven-bundle-plugin would repair it for the
+                                    bundles, but maven-source-plugin copies it as is into the source bundles.
+                                    A version that has no such form, like 6.1-M1, 6.0.0-beta-1 or 6.0.0-RC1.1, fails the build.
+                                    Not a model property, so the value set here is what the plugins see-->
+                                <regexPropertySetting>
+                                    <name>bundle.version</name>
+                                    <value>${project.version}.${build.qualifier}</value>
+                                    <regex>^(\d+\.\d+\.\d+)(?:-(?!SNAPSHOT\.)([0-9A-Za-z_]+))?(?:-SNAPSHOT)?\.([0-9A-Za-z_-]+)$</regex>
+                                    <replacement>$1.$2$3</replacement>
+                                    <failIfNoMatch>true</failIfNoMatch>
+                                </regexPropertySetting>
+                            </regexPropertySettings>
                         </configuration>
                     </execution>
                     <execution>
@@ -826,8 +901,8 @@ mvn clean install -Ptest1 \
                         <HK2-Bundle-Name>${project.groupId}:${project.artifactId}</HK2-Bundle-Name>
                         <Bundle-Version>${bundle.version}</Bundle-Version>
                         <Extension-Name>${project.artifactId}</Extension-Name>
-                        <Specification-Version>${release.version}</Specification-Version>
-                        <Implementation-Version>${bundle.version}</Implementation-Version>
+                        <Specification-Version>${specification.version}</Specification-Version>
+                        <Implementation-Version>${project.version}.${build.qualifier}</Implementation-Version>
                     </instructions>
                 </configuration>
                 <executions>

@@ -401,6 +401,8 @@
                                     <arg>${warn.limit}</arg>
                                     <arg>-Xmaxerrs</arg>
                                     <arg>${warn.limit}</arg>
+                                    <!--no build time in @Generated of the metamodel classes, for reproducible source jars-->
+                                    <arg>-Aeclipselink.canonicalmodel.generate_timestamp=false</arg>
                                 </compilerArgs>
                             </configuration>
                         </execution>
@@ -559,10 +561,6 @@
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <executions>
-                    <execution>
-                        <id>release.version-property</id>
-                        <phase>none</phase>
-                    </execution>
                     <execution>
                         <id>add-integration-test-sources</id>
                         <phase>none</phase>
