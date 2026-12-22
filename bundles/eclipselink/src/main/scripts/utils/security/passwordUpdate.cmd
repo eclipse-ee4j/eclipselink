@@ -11,14 +11,28 @@
 @REM
 
 @REM Usage is `passwordUpdate.sh|.cmd -ip <password>`
-@REM Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key first.
+@REM Re-encrypt a password the current encryptor can read.
+@REM Set eclipselink.security.encryptor.aes.key, or pass its -D in JVM_ARGS.
+@REM The value is not printed.
 
 @echo off
 setlocal
 call "%~dp0../../bin/setenv.cmd"
 
-@REM User may increase Java memory setting(s) if desired:
-set JVM_ARGS=-Xmx256m
+@REM User may increase Java memory setting(s) if desired.
+@REM Keep a caller-supplied JVM_ARGS value and the default heap size.
+if defined JVM_ARGS (
+  set "JVM_ARGS=-Xmx256m %JVM_ARGS%"
+) else (
+  set "JVM_ARGS=-Xmx256m"
+)
+@REM A shell variable is not a Java system property. Pass one -D when the key
+@REM is set and the caller did not already pass that property.
+set "ADD_ENCRYPTOR_KEY=1"
+set "JVM_ARGS_CHECK=%JVM_ARGS:-Declipselink.security.encryptor.aes.key=%"
+if not "%JVM_ARGS_CHECK%"=="%JVM_ARGS%" set "ADD_ENCRYPTOR_KEY="
+if "%eclipselink.security.encryptor.aes.key%"=="" set "ADD_ENCRYPTOR_KEY="
+if defined ADD_ENCRYPTOR_KEY set "JVM_ARGS=%JVM_ARGS% -Declipselink.security.encryptor.aes.key=%eclipselink.security.encryptor.aes.key%"
 
 REM Please do not change any of the following lines:
 set _FIXPATH=

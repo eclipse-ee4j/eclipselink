@@ -12,12 +12,32 @@
 #
 
 #Usage is `passwordUpdate.sh|.cmd -ip <password>`
-#Re-encrypt a password the current encryptor can read. Set eclipselink.security.encryptor.aes.key first.
+#Re-encrypt a password the current encryptor can read.
+#Export eclipselink.security.encryptor.aes.key, or pass its -D in JVM_ARGS.
+#The value is not printed.
 
 . `dirname $0`/../../bin/setenv.sh
 
-# User may increase Java memory setting(s) if desired:
-JVM_ARGS=-Xmx256m
+# User may increase Java memory setting(s) if desired.
+# Keep a caller-supplied JVM_ARGS value and the default heap size.
+if [ -n "${JVM_ARGS}" ]; then
+    JVM_ARGS="-Xmx256m ${JVM_ARGS}"
+else
+    JVM_ARGS="-Xmx256m"
+fi
+
+# A shell variable is not a Java system property. Pass one -D when the key
+# is set and the caller did not already pass that property.
+encryptor_key=`env | sed -n 's/^eclipselink.security.encryptor.aes.key=//p'`
+case "${JVM_ARGS}" in
+    *-Declipselink.security.encryptor.aes.key=*)
+        ;;
+    *)
+        if [ -n "${encryptor_key}" ]; then
+            JVM_ARGS="${JVM_ARGS} -Declipselink.security.encryptor.aes.key=${encryptor_key}"
+        fi
+        ;;
+esac
 
 # Please do not change any of the following lines:
 CLASSPATH=`dirname $0`/../../jlib/eclipselink.jar:
