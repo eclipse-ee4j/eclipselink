@@ -25,12 +25,15 @@ import org.eclipse.persistence.internal.sessions.DirectMapChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
+import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DirectMapMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
+import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
@@ -40,9 +43,11 @@ import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectInputFilter;
+import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
 import java.io.UncheckedIOException;
 import java.net.URL;
@@ -53,6 +58,7 @@ import java.sql.SQLSyntaxErrorException;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -601,6 +607,81 @@ class EclipseLinkSerialFilterTest {
         session.getProject().addDescriptor(owner);
         assertEquals(FilterTypes.MapKey.FIRST, roundTrip(session, FilterTypes.MapKey.FIRST));
         rejected(() -> roundTrip(session, new FilterTypes.ColumnValue()));
+    }
+
+    @Test
+    void remoteTransporterGraphRejectsUnregisteredClass() {
+        rejected(() -> Transporter.readRemote(iiopBytes(transporter(new Outside(), platformDescriptors(), platformQuery()))));
+        rejected(() -> Transporter.readRemote(iiopBytes(transporter("ok", descriptorsHolding(new Outside()), platformQuery()))));
+        rejected(() -> Transporter.readRemote(iiopBytes(transporter("ok", platformDescriptors(), queryHolding(new Outside())))));
+
+        rejected(() -> Transporter.readRemoteValues(sunBytes(new Outside(), platformDescriptors(), platformQuery())));
+        rejected(() -> Transporter.readRemoteValues(sunBytes("ok", descriptorsHolding(new Outside()), platformQuery())));
+        rejected(() -> Transporter.readRemoteValues(sunBytes("ok", platformDescriptors(), queryHolding(new Outside()))));
+    }
+
+    @Test
+    void remoteTransporterGraphReadsPlatformTypes() {
+        assertPlatform(Transporter.readRemote(iiopBytes(transporter("ok", platformDescriptors(), platformQuery()))));
+        assertPlatform(Transporter.readRemoteValues(sunBytes("ok", platformDescriptors(), platformQuery())));
+    }
+
+    private static void assertPlatform(Transporter transporter) {
+        assertEquals("ok", transporter.getObject());
+        assertEquals("row", transporter.getObjectDescriptors().get("key").getObject());
+        DataReadQuery query = assertInstanceOf(DataReadQuery.class, transporter.getQuery());
+        assertTrue(query.getArgumentValues().isEmpty());
+    }
+
+    private static Transporter transporter(Object object, Map<Object, ObjectDescriptor> descriptors, DatabaseQuery query) {
+        Transporter transporter = new Transporter(object);
+        transporter.setObjectDescriptors(descriptors);
+        transporter.setQuery(query);
+        return transporter;
+    }
+
+    private static Map<Object, ObjectDescriptor> platformDescriptors() {
+        return descriptorsHolding("row");
+    }
+
+    private static Map<Object, ObjectDescriptor> descriptorsHolding(Object value) {
+        ObjectDescriptor descriptor = new ObjectDescriptor();
+        descriptor.setObject(value);
+        Map<Object, ObjectDescriptor> descriptors = new HashMap<>();
+        descriptors.put("key", descriptor);
+        return descriptors;
+    }
+
+    private static DataReadQuery platformQuery() {
+        return new DataReadQuery();
+    }
+
+    private static DataReadQuery queryHolding(Object value) {
+        DataReadQuery query = new DataReadQuery();
+        query.addArgumentValue(value);
+        return query;
+    }
+
+    private static byte[] iiopBytes(Transporter transporter) {
+        return writeObjects(transporter);
+    }
+
+    private static byte[] sunBytes(Object object, Map<Object, ObjectDescriptor> descriptors, DatabaseQuery query) {
+        return writeObjects(object, descriptors, query);
+    }
+
+    private static byte[] writeObjects(Object... values) {
+        ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+        try {
+            ObjectOutputStream objectOut = new ObjectOutputStream(byteOut);
+            for (Object value : values) {
+                objectOut.writeObject(value);
+            }
+            objectOut.flush();
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+        return byteOut.toByteArray();
     }
 
     private static DatabaseSessionImpl newSession() {

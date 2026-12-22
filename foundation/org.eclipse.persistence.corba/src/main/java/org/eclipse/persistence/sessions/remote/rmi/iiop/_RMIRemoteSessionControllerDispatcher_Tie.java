@@ -360,20 +360,10 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
         byte[] bytes = new byte[length];
         stream.read_octet_array(bytes, 0, length);
 
-        java.io.ByteArrayInputStream byteIn = new java.io.ByteArrayInputStream(bytes);
-        org.eclipse.persistence.internal.sessions.remote.Transporter transporter = null;
         if (bytes.length == 0) {
             return null;
         }
-        try {
-            java.io.ObjectInputStream objectIn = new java.io.ObjectInputStream(byteIn);
-            transporter = (org.eclipse.persistence.internal.sessions.remote.Transporter)objectIn.readObject();
-        } catch (Exception exception) {
-            exception.printStackTrace();
-            return null;
-        }
-
-        return transporter;
+        return Transporter.readRemote(bytes);
     }
 
     @Override

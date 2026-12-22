@@ -14,10 +14,6 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.sessions.remote.corba.sun;
 
-import java.util.Map;
-
-import org.eclipse.persistence.queries.DatabaseQuery;
-
 /**
 * INTERNAL:
 * org/eclipse/persistence/internal/remote/TransporterHelper.java
@@ -72,34 +68,26 @@ abstract public class TransporterHelper {
     }
 
     public static org.eclipse.persistence.internal.sessions.remote.Transporter read(org.omg.CORBA.portable.InputStream istream) {
-        org.eclipse.persistence.internal.sessions.remote.Transporter value = new org.eclipse.persistence.internal.sessions.remote.Transporter();
-
         int length = istream.read_long();
 
         byte[] bytes = new byte[length];
         istream.read_octet_array(bytes, 0, length);
 
-        java.io.ByteArrayInputStream byteIn = new java.io.ByteArrayInputStream(bytes);
-        Object anObject = null;
-        Map descriptors = null;
-        DatabaseQuery query = null;
         if (bytes.length == 0) {
             return null;
         }
+        org.eclipse.persistence.internal.sessions.remote.Transporter value;
         try {
-            java.io.ObjectInputStream objectIn = new java.io.ObjectInputStream(byteIn);
-            anObject = objectIn.readObject();
-            descriptors = (Map)objectIn.readObject();
-            query = (DatabaseQuery)objectIn.readObject();
-
+            value = org.eclipse.persistence.internal.sessions.remote.Transporter.readRemoteValues(bytes);
         } catch (Exception exception) {
+            // Filter rejection is a RuntimeException. The historical dump must not drop it.
+            if (exception instanceof RuntimeException) {
+                throw (RuntimeException) exception;
+            }
             exception.printStackTrace();
+            return null;
         }
-
-        value.object = anObject;
         value.wasOperationSuccessful = istream.read_boolean();
-        value.setQuery(query);
-        value.setObjectDescriptors(descriptors);
         return value;
     }
 

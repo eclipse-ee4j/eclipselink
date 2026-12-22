@@ -77,6 +77,35 @@ public class Transporter implements Serializable {
     }
 
     /**
+     * Read an RMI/IIOP transporter graph.
+     * Filtering does not wait for a session serializer.
+     */
+    public static Transporter readRemote(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        return (Transporter) org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null);
+    }
+
+    /**
+     * Read Sun CORBA values written as three objects: payload, descriptors, query.
+     */
+    @SuppressWarnings("unchecked")
+    public static Transporter readRemoteValues(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        Object[] parts = org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null, 3);
+        Transporter value = new Transporter();
+        value.object = parts[0];
+        value.setObjectDescriptors((Map<Object, ObjectDescriptor>) parts[1]);
+        value.setQuery((DatabaseQuery) parts[2]);
+        return value;
+    }
+
+    /**
      * Returns the read object(s) from the server side.
      */
     public Object getObject() {

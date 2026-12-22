@@ -188,6 +188,25 @@ public class JavaSerializer extends AbstractSerializer {
     }
 
     /**
+     * Objects written in order to one remote stream.
+     * Sun CORBA writes the payload, the descriptor map, and the query
+     * with one ObjectOutputStream, so one filtered read has to take all three.
+     * This is the data filter, not the command filter.
+     */
+    public static Object[] deserializeRemote(Serializer serializer, Object bytes, Session session, int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("count");
+        }
+        if (count == 1) {
+            return new Object[] { deserializeRemote(serializer, bytes, session) };
+        }
+        if (!(serializer instanceof JavaSerializer javaSerializer)) {
+            throw new IllegalArgumentException("Expected JavaSerializer");
+        }
+        return javaSerializer.readFiltered(bytes, session, EclipseLinkSerialFilter.create(session), count);
+    }
+
+    /**
      * Command bytes. The root class must be an EclipseLink command or a class
      * passed to {@link #registerRemoteCommandClass}. Nested mapped classes stay allowed.
      */
@@ -229,7 +248,11 @@ public class JavaSerializer extends AbstractSerializer {
      * @param filter {@code null} keeps the historical unfiltered read used by column converters
      */
     public Object deserialize(Object bytes, Session session, ObjectInputFilter filter) {
-        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[])bytes);
+        return readFiltered(bytes, session, filter, 1)[0];
+    }
+
+    private Object[] readFiltered(Object bytes, Session session, ObjectInputFilter filter, int count) {
+        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[]) bytes);
         try (ObjectInputStream objectIn = session == null
                 ? new ObjectInputStream(byteIn)
                 : new CustomObjectInputStream(byteIn, session)) {
@@ -238,7 +261,11 @@ public class JavaSerializer extends AbstractSerializer {
                 // merge rejects when either filter rejects. merge is null-safe for the current filter.
                 objectIn.setObjectInputFilter(ObjectInputFilter.merge(filter, objectIn.getObjectInputFilter()));
             }
-            return objectIn.readObject();
+            Object[] values = new Object[count];
+            for (int i = 0; i < count; i++) {
+                values[i] = objectIn.readObject();
+            }
+            return values;
         } catch (IOException | ClassNotFoundException exception) {
             throw new RuntimeException(exception);
         }
