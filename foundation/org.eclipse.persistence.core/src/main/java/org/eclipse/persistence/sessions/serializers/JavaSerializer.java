@@ -212,8 +212,10 @@ public class JavaSerializer extends AbstractSerializer {
 
     @Override
     public Object deserialize(Object bytes, Session session) {
-        ObjectInputFilter filter = useRemoteState() ? remoteFilter.get() : null;
-        return deserialize(bytes, session, filter);
+        if (!useRemoteState()) {
+            return readUnfiltered(bytes, session);
+        }
+        return readWithFilter(bytes, session, remoteFilterOrDataFilter(session), 1)[0];
     }
 
     /**
@@ -249,7 +251,7 @@ public class JavaSerializer extends AbstractSerializer {
         remoteOwner.set(javaSerializer);
         remoteFilter.set(filter);
         try {
-            return javaSerializer.readFiltered(bytes, session, filter, count);
+            return javaSerializer.readWithFilter(bytes, session, filter, count);
         } finally {
             restoreOwner(previousOwner);
             if (previous == null) {
@@ -302,19 +304,32 @@ public class JavaSerializer extends AbstractSerializer {
      * @param filter {@code null} keeps the historical unfiltered read used by column converters
      */
     public Object deserialize(Object bytes, Session session, ObjectInputFilter filter) {
-        return readFiltered(bytes, session, filter, 1)[0];
+        if (filter == null) {
+            return readUnfiltered(bytes, session);
+        }
+        return readWithFilter(bytes, session, filter, 1)[0];
     }
 
-    private Object[] readFiltered(Object bytes, Session session, ObjectInputFilter filter, int count) {
+    private Object readUnfiltered(Object bytes, Session session) {
         ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[]) bytes);
         try (ObjectInputStream objectIn = session == null
                 ? new ObjectInputStream(byteIn)
                 : new CustomObjectInputStream(byteIn, session)) {
-            if (filter != null) {
-                // The JDK factory replaces the stream filter and drops jdk.serialFilter.
-                // merge rejects when either filter rejects. merge is null-safe for the current filter.
-                objectIn.setObjectInputFilter(ObjectInputFilter.merge(filter, objectIn.getObjectInputFilter()));
-            }
+            return objectIn.readObject();
+        } catch (IOException | ClassNotFoundException exception) {
+            throw new RuntimeException(exception);
+        }
+    }
+
+    private Object[] readWithFilter(Object bytes, Session session, ObjectInputFilter filter, int count) {
+        ObjectInputFilter required = filter == null ? remoteFilterOrDataFilter(session) : filter;
+        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[]) bytes);
+        try (ObjectInputStream objectIn = session == null
+                ? new ObjectInputStream(byteIn)
+                : new CustomObjectInputStream(byteIn, session)) {
+            // The JDK factory replaces the stream filter and drops jdk.serialFilter.
+            // merge rejects when either filter rejects.
+            objectIn.setObjectInputFilter(ObjectInputFilter.merge(required, objectIn.getObjectInputFilter()));
             Object[] values = new Object[count];
             for (int i = 0; i < count; i++) {
                 values[i] = objectIn.readObject();
@@ -323,6 +338,14 @@ public class JavaSerializer extends AbstractSerializer {
         } catch (IOException | ClassNotFoundException exception) {
             throw new RuntimeException(exception);
         }
+    }
+
+    private static ObjectInputFilter remoteFilterOrDataFilter(Session session) {
+        ObjectInputFilter installed = remoteFilter.get();
+        if (installed != null) {
+            return installed;
+        }
+        return EclipseLinkSerialFilter.create(session);
     }
 
     @Override
