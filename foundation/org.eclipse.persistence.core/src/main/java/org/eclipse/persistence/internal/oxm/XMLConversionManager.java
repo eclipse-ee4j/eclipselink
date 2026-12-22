@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -49,6 +50,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.StringTokenizer;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -1704,7 +1706,7 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
                 if (i > 0) {
                     returnStringBuilder.append(' ');
                 }
-                returnStringBuilder.append(convertObject(next, next.getClass().getComponentType(), schemaType));
+                returnStringBuilder.append(convertListItemToString(next, schemaType));
             }
         }
         return returnStringBuilder.toString();
@@ -1717,9 +1719,15 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
             if (i > 0) {
                 returnStringBuilder.append(' ');
             }
-            returnStringBuilder.append(convertObject(next, next.getClass().getComponentType(), schemaType));
+            returnStringBuilder.append(convertListItemToString(next, schemaType));
         }
         return returnStringBuilder.toString();
+    }
+
+    // every item needs the XML form of its type, e.g. INF and not Infinity
+    private String convertListItemToString(Object item, QName schemaType) throws ConversionException {
+        Objects.requireNonNull(item, "An XML list cannot contain null");
+        return convertObject(item, CoreClassConstants.STRING, schemaType);
     }
 
     public static Map<QName, Class<?>> getDefaultXMLTypes() {
