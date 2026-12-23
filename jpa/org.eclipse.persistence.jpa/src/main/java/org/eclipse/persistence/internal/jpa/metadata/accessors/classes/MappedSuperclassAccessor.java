@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1342,7 +1343,7 @@ public class MappedSuperclassAccessor extends ClassAccessor {
             getDescriptor().setPKClass(m_idClass);
 
             if (getDescriptor().usesDefaultPropertyAccess()) {
-                for (MetadataMethod method : m_idClass.getMethods().values()) {
+                for (MetadataMethod method : m_idClass.getPropertyMethods()) {
                     // The is valid check will throw an exception if needed.
                     if (!method.isAnnotationPresent(JPA_TRANSIENT) && method.isValidPersistenceMethod(false, this)) {
                         getDescriptor().addPKClassId(method.getAttributeName(), getBoxedType(method.getType()));

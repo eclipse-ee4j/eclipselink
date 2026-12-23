@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -504,6 +505,10 @@ public class MetadataProject {
      * The caller is responsible for that.
      */
     public void addEntityAccessor(EntityAccessor accessor) {
+        if (accessor.getJavaClass().isRecord()) {
+            m_logger.logWarningMessage(MetadataLogger.RECORD_AS_ENTITY, accessor.getJavaClassName());
+        }
+
         // Add accessor will apply persistence unit defaults.
         addAccessor(accessor);
         // Grab the implemented interfaces (used when defaulting v1-1 mappings)
@@ -565,6 +570,10 @@ public class MetadataProject {
      * model processor will populate all mapped superclasses in this map.
      */
     public void addMappedSuperclass(MappedSuperclassAccessor mappedSuperclass) {
+        if (mappedSuperclass.getJavaClass().isRecord()) {
+            m_logger.logWarningMessage(MetadataLogger.RECORD_AS_MAPPED_SUPERCLASS, mappedSuperclass.getJavaClassName());
+        }
+
         // Process and set the parent class (if one is available).
         mappedSuperclass.processParentClass();
 

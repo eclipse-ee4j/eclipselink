@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -253,6 +254,7 @@ public class ElementVisitor<R, P> extends AbstractElementVisitor14<MetadataAnnot
                     enclosedElement.accept(this, metadataClass);
                 }
             }
+            metadataClass.addComponentAnnotationsToAccessors();
 
             // Visit the annotations only if it is a round element.
             buildMetadataAnnotations(metadataClass, typeElement.getAnnotationMirrors());
@@ -311,10 +313,7 @@ public class ElementVisitor<R, P> extends AbstractElementVisitor14<MetadataAnnot
 
     @Override
     public MetadataAnnotatedElement visitRecordComponent(RecordComponentElement recordElement, MetadataClass metadataClass) {
-        MetadataLogger logger = metadataClass.getMetadataFactory().getLogger();
-        logger.getSession().getSessionLog().log(SessionLog.FINE, SessionLog.PROCESSOR,
-                "ElementVisitor Record NOT IMPLEMENTED : {0}",
-                new Object[] {recordElement}, false);
+        // The field and the accessor of the component are visited on their own.
         return null;
     }
 

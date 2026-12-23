@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -457,7 +458,7 @@ public abstract class ClassAccessor extends MetadataAccessor {
      * setting.
      */
     protected void addAccessorMethods(boolean processingInverse) {
-        for (MetadataMethod metadataMethod : getJavaClass().getMethods().values()) {
+        for (MetadataMethod metadataMethod : getJavaClass().getPropertyMethods()) {
             if ( metadataMethod.isAnnotationPresent(JPA_TRANSIENT, this)) {
                 if (!metadataMethod.areAnnotationsCompatibleWithTransient(this)) {
                     throw ValidationException.mappingAnnotationsAppliedToTransientAttribute(metadataMethod);

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,6 +62,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 public class TestProcessor {
 
@@ -333,6 +335,85 @@ public class TestProcessor {
         Assert.assertTrue("Compilation failed", result.success);
     }
 
+    @Test
+    public void testRecordFieldAccess() throws Exception {
+        verifyRecords("recordFieldAccess", "@Embeddable", """
+                @EmbeddedId public Key id;
+                @Embedded public Value value;
+                """);
+    }
+
+    @Test
+    public void testRecordPropertyAccess() throws Exception {
+        verifyRecords("recordPropertyAccess", "@Embeddable", """
+                private Key id;
+                private Value value;
+                @EmbeddedId public Key getId() { return id; }
+                public void setId(Key id) { this.id = id; }
+                @Embedded public Value getValue() { return value; }
+                public void setValue(Value value) { this.value = value; }
+                """);
+    }
+
+    @Test
+    public void testRecordExplicitPropertyAccess() throws Exception {
+        verifyRecords("recordExplicitPropertyAccess", "@Embeddable @Access(AccessType.PROPERTY)", """
+                @EmbeddedId public Key id;
+                @Embedded public Value value;
+                """);
+    }
+
+    @Test
+    public void testRecordAsEntity() throws Exception {
+        TestFO entity = new TestFO("org.records.EntityRecord",
+                "package org.records; import jakarta.persistence.*; @Entity public record EntityRecord(@Id int id, String name) {}");
+        TestFO mappedSuperclass = new TestFO("org.records.SuperRecord",
+                "package org.records; import jakarta.persistence.*; @MappedSuperclass public record SuperRecord(int number) {}");
+        TestFO entityClass = new TestFO("org.records.EntityClass",
+                "package org.records; import jakarta.persistence.*; @Entity public class EntityClass { @Id int id; }");
+        Result result = runProject("recordAsEntity", getJavacOptions(), List.of(entity, mappedSuperclass, entityClass), PXML32, OXML32);
+        Assert.assertTrue("A warning must not fail the compilation", result.success);
+        List<String> warnings = result.messages.stream().filter(message -> message.contains("The record [")).toList();
+        Assert.assertEquals(warnings.toString(), 2, warnings.size());
+        Assert.assertTrue(warnings.toString(), warnings.stream().anyMatch(message -> message.contains("[org.records.EntityRecord] is used as an entity.")));
+        Assert.assertTrue(warnings.toString(), warnings.stream().anyMatch(message -> message.contains("[org.records.SuperRecord] is used as a mapped superclass")));
+    }
+
+    /**
+     * The components, and nothing else, are the attributes of a record with any access type.
+     */
+    private void verifyRecords(String name, String annotations, String ownerBody) throws Exception {
+        String header = "package org.records; import jakarta.persistence.*;\n";
+        Result result = runProject(name, getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(
+                new TestFO("org.records.Owner", header + "@Entity public class Owner {" + ownerBody + "}"),
+                new TestFO("org.records.Key", header + annotations + " public record Key(int number, String code) {}"),
+                new TestFO("org.records.Value", header + annotations + """
+                         public record Value(@Column(name = "XX") int x, @ManyToOne Owner parent, @Transient String skipped, String getName,
+                                @ElementCollection java.util.List<String> tags,
+                                @Access(AccessType.FIELD) long byField, @Access(AccessType.PROPERTY) long byProperty) {
+                            public static int count;
+                            public Value x(int x) { return this; }
+                            public String skipped() { return skipped; }
+                            public String getOther() { return ""; }
+                            public boolean isEmpty() { return true; }
+                        }
+                        """)), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code"),
+                getFields(result, "Key"));
+        Assert.assertEquals(List.of("EmbeddableType<Value> class_", "ListAttribute<Value, String> tags", "SingularAttribute<Value, Integer> x",
+                "SingularAttribute<Value, Long> byField", "SingularAttribute<Value, Long> byProperty", "SingularAttribute<Value, Owner> parent",
+                "SingularAttribute<Value, String> getName"), getFields(result, "Value"));
+    }
+
+    private static List<String> getFields(Result result, String entity) throws IOException {
+        String prefix = "public static volatile ";
+        try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve("org/records/" + entity + "_.java"))) {
+            return lines.map(String::trim).filter(line -> line.startsWith(prefix))
+                    .map(line -> line.substring(prefix.length(), line.length() - 1)).sorted().toList();
+        }
+    }
+
     private String testEntity(String name, String template, String pxml, String oxml) throws Exception {
         TestFO entity = new TestFO(name,
                 template.replace("$PKG", name.substring(0, name.lastIndexOf('.')))
@@ -464,7 +545,7 @@ public class TestProcessor {
             Assert.assertFalse(msg,
                     msg.contains("The following options were not recognized by any processor:"));
         }
-        return new Result(srcOut, cpDir, result);
+        return new Result(srcOut, cpDir, result, diagnostics.getDiagnostics().stream().map(diagnostic -> diagnostic.getMessage(null)).toList());
     }
 
     private static class TestFO extends SimpleJavaFileObject {
@@ -485,10 +566,12 @@ public class TestProcessor {
     private static class Result {
         File srcOut, binOut;
         boolean success;
-        Result(File srcOut, File binOut, boolean success) {
+        List<String> messages;
+        Result(File srcOut, File binOut, boolean success, List<String> messages) {
             this.srcOut = srcOut;
             this.binOut = binOut;
             this.success = success;
+            this.messages = messages;
         }
     }
 

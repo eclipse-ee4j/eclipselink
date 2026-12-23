@@ -287,6 +287,11 @@ public class MetadataAsmFactory extends MetadataFactory {
             if (this.classMetadata.isLazy() || name.contains("init>")) {
                 return null;
             }
+            // A record which implements a generic interface has a bridge method for the accessor of a component.
+            // It has the name and the annotations of the accessor, but another type.
+            if (this.classMetadata.isRecord() && (access & Opcodes.ACC_BRIDGE) != 0) {
+                return null;
+            }
             return new MetadataMethodVisitor(this.classMetadata, access, name, signature, desc, exceptions);
         }
 
@@ -330,6 +335,9 @@ public class MetadataAsmFactory extends MetadataFactory {
         @Override
         public void visitEnd() {
             //TODO should lead into infinite loop if visitEnd() is not implemented here
+            if (!this.classMetadata.isLazy()) {
+                this.classMetadata.addComponentAnnotationsToAccessors();
+            }
         }
     }
 
