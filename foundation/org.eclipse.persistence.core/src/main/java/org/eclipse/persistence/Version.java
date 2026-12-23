@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -51,8 +52,8 @@ public final class Version {
     }
 
     /**
-     * Returns version {@link String} containing three part version number
-     * and build qualifier.
+     * Returns version {@link String} containing the version and the build qualifier,
+     * i.e. 6.0.0-SNAPSHOT.v20261222033945-&lt;commit id&gt;.
      *
      * @return Version {@link String}.
      */
@@ -61,8 +62,6 @@ public final class Version {
         sb.append(getVersion());
         sb.append(SEPARATOR);
         sb.append(getQualifier());
-        sb.append('-');
-        sb.append(getBuildRevision());
         return sb.toString();
     }
 
@@ -74,13 +73,13 @@ public final class Version {
         product = ProductName;
     }
 
-    // A three part version number (major.minor.service)
+    // The Maven version of the build, i.e. 6.0.0, 6.0.0-M1 or 6.0.0-SNAPSHOT
     public static String getVersion() {
         return getProperty("version");
     }
 
     //private static final String version = "@VERSION@";
-    // A string that describes this build i.e.( vYYYYMMDD-HHMM, etc.)
+    // v<yyyyMMddHHmmss>-<commit id>, the time (UTC) and the first 10 characters of the id of the last commit
     public static String getQualifier() {
         return getProperty("qualifier");
     }
@@ -89,22 +88,22 @@ public final class Version {
         return getBuildDate();
     }
 
-    // Should be in the format YYYYMMDD
+    // The date of the last commit (UTC), in the format yyyyMMdd
     public static String getBuildDate() {
         return getProperty("buildDate");
     }
 
-    // Should be in the format HHMM
+    // The time of the last commit (UTC), in the format HHmm
     public static String getBuildTime() {
         return getProperty("buildTime");
     }
 
-    // revision of source from the repository
+    // The id of the last commit
     public static String getBuildRevision() {
         return getProperty("buildRevision");
     }
 
-    // Typically SNAPSHOT, Milestone name (M1,M2,etc), or RELEASE
+    // SNAPSHOT for a -SNAPSHOT version, otherwise RELEASE (also for milestones and release candidates)
     public static String getBuildType() {
         return getProperty("buildType");
     }
