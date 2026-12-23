@@ -34,6 +34,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.sequencing.Sequence;
 
 import java.io.PrintWriter;
+import java.io.Serial;
 import java.io.Serializable;
 import java.io.StringWriter;
 import java.security.AccessController;
@@ -52,6 +53,10 @@ import java.util.Properties;
  * It is extended to support specific datasources such as JDBC, JCA, XML, etc.
  */
 public abstract class DatasourceLogin implements org.eclipse.persistence.sessions.Login, Serializable, Cloneable {
+
+    /** Matches a login serialized by master, which a remote session still sends. */
+    @Serial
+    private static final long serialVersionUID = 6796241752761643256L;
 
     /** Version info */
     private static final String versionStringTemplate = "{0} - {1}";
