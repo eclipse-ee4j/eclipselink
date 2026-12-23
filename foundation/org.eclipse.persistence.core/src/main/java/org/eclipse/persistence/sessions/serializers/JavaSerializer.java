@@ -61,6 +61,12 @@ public class JavaSerializer extends AbstractSerializer {
     private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
     /**
+     * Set only while {@link #deserializeColumn} reads a mapped value.
+     * Cleared with the remote filter so a column read does not inherit a command filter.
+     */
+    private static final ThreadLocal<ObjectInputFilter> columnFilter = new ThreadLocal<>();
+
+    /**
      * Set only while writing bytes that {@link #deserializeRemote} will read.
      */
     private static final ThreadLocal<Boolean> remoteWrite = new ThreadLocal<>();
@@ -102,12 +108,13 @@ public class JavaSerializer extends AbstractSerializer {
     }
 
     /**
-     * Column conversion stays on the historical unfiltered path, including when
-     * the converter uses this same serializer. The remote owner is cleared for
-     * that call and restored after, so a new remote read or write started inside
-     * the callback still installs its own filter. The caller check keeps a
-     * deserialized object's {@code readObject} from clearing the filter for the
-     * rest of the stream.
+     * Column conversion must not use the remote filter or the remote write flag,
+     * including when the converter uses this same serializer. The remote owner is
+     * cleared for that call and restored after, so a new remote read or write
+     * started inside the callback still installs its own filter. The column read
+     * installs its own data filter and does not inherit the command filter.
+     * The caller check keeps a deserialized object's {@code readObject} from
+     * clearing the filter for the rest of the stream.
      */
     public static <T> T callIgnoringRemoteState(Supplier<T> action) {
         Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
@@ -173,8 +180,29 @@ public class JavaSerializer extends AbstractSerializer {
 
     @Override
     public Object deserialize(Object bytes, Session session) {
-        ObjectInputFilter filter = useRemoteState() ? remoteFilter.get() : null;
+        ObjectInputFilter filter = useRemoteState() ? remoteFilter.get() : columnFilter.get();
         return deserialize(bytes, session, filter);
+    }
+
+    /**
+     * Read bytes stored in a column. The data filter allows mapped classes, JDK types,
+     * and classes passed to {@link #registerRemoteDataClass}. It is not the command-root
+     * filter and it does not apply the remote array-length cap.
+     * A null filter in {@link #deserialize(Object, Session, ObjectInputFilter)}
+     * stays the historical unfiltered read for a direct caller.
+     */
+    public static Object deserializeColumn(JavaSerializer serializer, Object bytes, Session session) {
+        ObjectInputFilter previous = columnFilter.get();
+        columnFilter.set(EclipseLinkSerialFilter.createForColumn(session));
+        try {
+            return serializer.deserialize(bytes, session);
+        } finally {
+            if (previous == null) {
+                columnFilter.remove();
+            } else {
+                columnFilter.set(previous);
+            }
+        }
     }
 
     /**
@@ -226,7 +254,8 @@ public class JavaSerializer extends AbstractSerializer {
     }
 
     /**
-     * @param filter {@code null} keeps the historical unfiltered read used by column converters
+     * @param filter {@code null} keeps the historical unfiltered read. Column conversion
+     * does not pass null; it uses {@link #deserializeColumn}.
      */
     public Object deserialize(Object bytes, Session session, ObjectInputFilter filter) {
         ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[])bytes);

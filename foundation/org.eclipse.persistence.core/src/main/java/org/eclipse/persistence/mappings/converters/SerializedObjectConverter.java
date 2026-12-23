@@ -144,26 +144,46 @@ public class SerializedObjectConverter implements Converter, ClassNameConversion
         }
         Object serialData = data;
         try {
-            return JavaSerializer.callIgnoringRemoteState(() -> this.serializer.deserialize(serialData, session));
+            return JavaSerializer.callIgnoringRemoteState(() -> deserializeColumnValue(serialData, session));
         } catch (Exception exception) {
             throw DescriptorException.notDeserializable(getMapping(), exception);
         }
     }
 
     /**
+     * A Java column uses the data filter. Other serializers stay on their own read.
+     * Remote state is already cleared by the caller, so this does not inherit a command filter.
+     */
+    private Object deserializeColumnValue(Object serialData, Session session) {
+        if (this.serializer instanceof JavaSerializer javaSerializer) {
+            return JavaSerializer.deserializeColumn(javaSerializer, serialData, session);
+        }
+        return this.serializer.deserialize(serialData, session);
+    }
+
+    /**
      *  INTERNAL:
      *  Convert the object to a byte array through serialize.
+     *  A Java column value is read again with the column filter so a value that
+     *  filter will reject is not written. Other serializers keep their own write.
      */
     @Override
     public Object convertObjectValueToDataValue(Object attributeValue, Session session) {
         if (attributeValue == null) {
             return null;
         }
+        Object data;
         try {
-            return JavaSerializer.callIgnoringRemoteState(() -> this.serializer.serialize(attributeValue, session));
+            data = JavaSerializer.callIgnoringRemoteState(() -> this.serializer.serialize(attributeValue, session));
         } catch (Exception exception) {
             throw DescriptorException.notSerializable(getMapping(), exception);
         }
+        if (this.serializer instanceof JavaSerializer) {
+            // Shared by every write path that converts a serialized column, including
+            // immutable attributes, map values, aggregate collections, and EntityAgent.
+            convertDataValueToObjectValue(data, session);
+        }
+        return data;
     }
 
     /**
