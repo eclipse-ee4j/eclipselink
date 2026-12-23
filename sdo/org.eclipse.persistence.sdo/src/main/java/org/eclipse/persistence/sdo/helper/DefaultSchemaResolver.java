@@ -256,8 +256,8 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     /**
      * Read {@code realTarget} by walking down from {@code realDirectory}.
-     * {@link LinkOption#NOFOLLOW_LINKS} applies to every component below that directory.
-     * The lexical path is not opened, so a link swapped into an intermediate name is not followed.
+     * {@link LinkOption#NOFOLLOW_LINKS} covers only the final element, so the bytes are kept
+     * only when {@code toRealPath} still matches and no component below the directory is a link.
      */
     private static Opened readBelow(Path realDirectory, Path realTarget) {
         Path relative;
@@ -284,16 +284,33 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 return Opened.deny();
             }
         }
-        try {
-            if (!current.toRealPath().equals(realTarget)) {
+        try (InputStream in = Files.newInputStream(current, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] body = in.readAllBytes();
+            if (!current.toRealPath().equals(realTarget) || linkBelow(realDirectory, current)) {
                 return Opened.deny();
             }
-            try (InputStream in = Files.newInputStream(current, LinkOption.NOFOLLOW_LINKS)) {
-                return Opened.body(in.readAllBytes());
-            }
+            return Opened.body(body);
         } catch (IOException ex) {
             return Opened.deny();
         }
+    }
+
+    /**
+     * True when a component strictly below {@code realDirectory} is a symbolic link.
+     */
+    private static boolean linkBelow(Path realDirectory, Path opened) {
+        Path current = opened;
+        while (current != null && !current.equals(realDirectory)) {
+            if (Files.isSymbolicLink(current)) {
+                return true;
+            }
+            Path parent = current.getParent();
+            if (parent == null || parent.equals(current)) {
+                return true;
+            }
+            current = parent;
+        }
+        return false;
     }
 
     private static Opened openHttp(URI opened) {
