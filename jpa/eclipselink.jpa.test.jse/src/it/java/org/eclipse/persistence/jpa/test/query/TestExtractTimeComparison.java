@@ -64,6 +64,11 @@ public class TestExtractTimeComparison {
             properties = {@Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory emf;
 
+    @Emf(name = "serverPreparedStatements", createTables = DDLGen.NONE, classes = {DateTimeQueryEntity.class},
+            properties = {@Property(name = "eclipselink.cache.shared.default", value = "false"),
+                    @Property(name = "eclipselink.jdbc.property.useServerPrepStmts", value = "true")})
+    private EntityManagerFactory serverPreparedEmf;
+
     @Emf(name = "timeInDateTimeColumn", createTables = DDLGen.NONE, classes = {TimeInDateTimeColumn.class},
             properties = {@Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory dateTimeColumnEmf;
@@ -96,15 +101,21 @@ public class TestExtractTimeComparison {
 
     @Test
     public void testExtractWithParameter() {
-        assertComparisons(false);
+        assertComparisons(emf, false);
+    }
+
+    /** The parameter is typed when the server prepares the statement, and must keep its fraction. */
+    @Test
+    public void testExtractWithServerPreparedStatement() {
+        assertComparisons(serverPreparedEmf, false);
     }
 
     @Test
     public void testExtractWithUnboundParameter() {
-        assertComparisons(true);
+        assertComparisons(emf, true);
     }
 
-    private void assertComparisons(boolean unbound) {
+    private void assertComparisons(EntityManagerFactory factory, boolean unbound) {
         Map<String, String> forms = new LinkedHashMap<>();
         forms.put(TIME + " = :t", "=");
         forms.put(":t = " + TIME, "=");
@@ -132,7 +143,7 @@ public class TestExtractTimeComparison {
         List<String> wrong = new ArrayList<>();
         forms.forEach((condition, relation) -> {
             for (int i = 0; i < TIMES.length; i++) {
-                check(wrong, condition, expected(relation, i), TIMES[i], unbound);
+                check(factory, wrong, condition, expected(relation, i), TIMES[i], unbound);
             }
         });
         assertEquals("", String.join("\n", wrong));
@@ -238,6 +249,81 @@ public class TestExtractTimeComparison {
         assertEquals("", String.join("\n", wrong));
     }
 
+    /** A row or a list value that is NULL makes the comparison unknown. */
+    @Test
+    public void testNullRowsAndListValues() {
+        LocalDate date = LocalDate.of(2022, 3, 9);
+        inTransaction(em -> {
+            em.persist(new DateTimeQueryEntity(5, null, date, LocalDateTime.of(date, TIMES[2])));
+            em.persist(new DateTimeQueryEntity(6, TIMES[2], date, null));
+        });
+        List<String> wrong = new ArrayList<>();
+        for (boolean unbound : new boolean[] {false, true}) {
+            check(wrong, TIME + " = :t", List.of(2, 5), TIMES[2], unbound);
+            check(wrong, TIME + " <> :t", List.of(0, 1, 3, 4), TIMES[2], unbound);
+            check(wrong, "NOT (" + TIME + " = :t)", List.of(0, 1, 3, 4), TIMES[2], unbound);
+            check(wrong, TIME + " NOT BETWEEN :t AND :t", List.of(0, 1, 3, 4), TIMES[2], unbound);
+            check(wrong, TIME + " NOT IN (:t)", List.of(0, 1, 3, 4), TIMES[2], unbound);
+            check(wrong, TIME + " IN (:t, NULL)", List.of(2, 5), TIMES[2], unbound);
+            check(wrong, TIME + " NOT IN (:t, NULL)", List.of(), TIMES[2], unbound);
+            check(wrong, TIME + " IN (e.timeValue, :t)", List.of(0, 1, 2, 3, 4, 5), TIMES[2], unbound);
+            check(wrong, TIME + " NOT IN (e.timeValue, :t)", List.of(), TIMES[2], unbound);
+            check(wrong, ":t IN (" + TIME + ", e.timeValue)", List.of(2, 5, 6), TIMES[2], unbound);
+            check(wrong, ":t BETWEEN " + TIME + " AND " + TIME, List.of(2, 5), TIMES[2], unbound);
+            check(wrong, TIME + " IS NULL OR " + TIME + " = :t", List.of(2, 5, 6), TIMES[2], unbound);
+        }
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    @Test
+    public void testJoinConditionAndQuantifiedSubquery() {
+        List<String> wrong = new ArrayList<>();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(List.of(2), em.createQuery("SELECT x.id FROM DateTimeQueryEntity e JOIN DateTimeQueryEntity x ON "
+                    + "x.id = e.id AND EXTRACT(TIME FROM x.datetimeValue) = :t", Integer.class)
+                    .setParameter("t", TIMES[2]).getResultList());
+            assertEquals(List.of(2), em.createQuery("SELECT x.id FROM DateTimeQueryEntity e LEFT JOIN DateTimeQueryEntity x ON "
+                    + "x.id = e.id AND EXTRACT(TIME FROM x.datetimeValue) IN (:t) WHERE x.id IS NOT NULL", Integer.class)
+                    .setParameter("t", TIMES[2]).getResultList());
+        }
+        check(wrong, TIME + " = ANY (SELECT x.timeValue FROM DateTimeQueryEntity x WHERE x.id IN (0, 2))", List.of(0, 2), null, false);
+        check(wrong, TIME + " >= ALL (SELECT x.timeValue FROM DateTimeQueryEntity x WHERE x.id IN (0, 3))", List.of(3, 4), null, false);
+        check(wrong, "EXISTS (SELECT x FROM DateTimeQueryEntity x WHERE x.id = e.id AND EXTRACT(TIME FROM x.datetimeValue) = :t)",
+                List.of(2), TIMES[2], false);
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    @Test
+    public void testBulkUpdateAndDelete() {
+        inTransaction(em -> assertEquals(1, em.createQuery("UPDATE DateTimeQueryEntity e SET e.dateValue = NULL WHERE " + TIME + " = :t")
+                .setParameter("t", TIMES[3]).executeUpdate()));
+        inTransaction(em -> assertEquals(2, em.createQuery("DELETE FROM DateTimeQueryEntity e WHERE " + TIME + " IN (:t, :u)")
+                .setParameter("t", TIMES[0]).setParameter("u", TIMES[3]).executeUpdate()));
+        List<String> wrong = new ArrayList<>();
+        check(wrong, "e.id >= 0", List.of(1, 2, 4), null, false);
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    /** The column has fewer fraction digits than TIME(6). */
+    @Test
+    public void testColumnPrecision() {
+        List<String> wrong = new ArrayList<>();
+        try {
+            for (int digits : new int[] {3, 0}) {
+                inTransaction(em -> {
+                    em.createQuery("DELETE FROM DateTimeQueryEntity e WHERE e.id IN (1, 3, 4)").executeUpdate();
+                    em.createNativeQuery("ALTER TABLE DATETIMEQUERYENTITY MODIFY DATETIMEVALUE DATETIME(" + digits + ")").executeUpdate();
+                });
+                for (String condition : new String[] {" = :t", " IN (:t)", " IN (:t, :t)", " BETWEEN :t AND :t"}) {
+                    check(wrong, TIME + condition, List.of(2), TIMES[2], false);
+                }
+            }
+        } finally {
+            inTransaction(em -> em.createNativeQuery("ALTER TABLE DATETIMEQUERYENTITY MODIFY DATETIMEVALUE DATETIME(6)").executeUpdate());
+        }
+        assertEquals("", String.join("\n", wrong));
+    }
+
     @Test
     public void testUpdateAndReadTimeColumn() {
         for (LocalTime time : TIMES) {
@@ -281,8 +367,13 @@ public class TestExtractTimeComparison {
     }
 
     private void check(List<String> wrong, String condition, List<Integer> expected, LocalTime value, boolean unbound) {
+        check(emf, wrong, condition, expected, value, unbound);
+    }
+
+    private static void check(EntityManagerFactory factory, List<String> wrong, String condition, List<Integer> expected,
+            LocalTime value, boolean unbound) {
         String message = condition + (value == null ? "" : " with " + value) + ": ";
-        try (EntityManager em = emf.createEntityManager()) {
+        try (EntityManager em = factory.createEntityManager()) {
             TypedQuery<Integer> query = em.createQuery(
                     "SELECT e.id FROM DateTimeQueryEntity e WHERE " + condition + " ORDER BY e.id", Integer.class);
             if (value != null) {

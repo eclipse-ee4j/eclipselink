@@ -667,7 +667,7 @@ public class MySQLPlatform extends DatabasePlatform {
                     super.printDuo(first, second, printer);
                 }
             } else if (isExtractTime(first) || isExtractTime(second)) {
-                super.printCollection(List.of(asTime(first), asTime(second)), printer);
+                super.printCollection(List.of(asTime(first, printer), asTime(second, printer)), printer);
             } else {
                 super.printDuo(first, second, printer);
             }
@@ -676,7 +676,7 @@ public class MySQLPlatform extends DatabasePlatform {
         @Override
         public void printCollection(List<Expression> items, ExpressionSQLPrinter printer) {
             if (items.stream().anyMatch(TimeComparisonOperator::isExtractTime)) {
-                super.printCollection(items.stream().map(TimeComparisonOperator::asTime).toList(), printer);
+                super.printCollection(items.stream().map(item -> asTime(item, printer)).toList(), printer);
             } else {
                 super.printCollection(items, printer);
             }
@@ -697,7 +697,11 @@ public class MySQLPlatform extends DatabasePlatform {
         private static void printTimeCast(Expression value, ExpressionSQLPrinter printer) {
             printer.printString("CAST(");
             value.printSQL(printer);
-            printer.printString(((MySQLPlatform) printer.getPlatform()).supportsFractionalTime() ? " AS TIME(6))" : " AS TIME)");
+            printer.printString(timeType(printer));
+        }
+
+        private static String timeType(ExpressionSQLPrinter printer) {
+            return ((MySQLPlatform) printer.getPlatform()).supportsFractionalTime() ? " AS TIME(6))" : " AS TIME)";
         }
 
         private static boolean isExtractTime(Object expression) {
@@ -708,8 +712,17 @@ public class MySQLPlatform extends DatabasePlatform {
                     && "TIME".equalsIgnoreCase(part.getValue());
         }
 
-        private static Expression asTime(Expression expression) {
-            return expression.isValueExpression() ? expression.getFunction("TIME") : expression;
+        // TIME(?) without a precision loses the fraction of a parameter in a MariaDB server-side prepared statement
+        private static Expression asTime(Expression expression, ExpressionSQLPrinter printer) {
+            if (!expression.isValueExpression()) {
+                return expression;
+            }
+            ExpressionOperator cast = new ExpressionOperator();
+            cast.setType(ExpressionOperator.FunctionOperator);
+            cast.printsAs(List.of("CAST(", timeType(printer)));
+            cast.bePrefix();
+            cast.setNodeClass(FunctionExpression.class);
+            return cast.expressionFor(expression);
         }
     }
 
