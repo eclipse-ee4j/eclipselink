@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,13 +19,35 @@ import org.eclipse.persistence.exceptions.DescriptorException;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.RecordComponent;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * <b>Purpose</b>: Allows customization of how an {@code java.lang.Record} is created/instantiated.<p>
  */
 public class RecordInstantiationPolicy<T extends Record> extends InstantiationPolicy {
+
+    // Reflection returns new copies on every call, and records are created and cloned often.
+    // The values must be JDK types only: they are reachable from the record class, so an EclipseLink
+    // type would keep the class loader of EclipseLink alive when the record outlives it.
+    private static final ClassValue<RecordComponent[]> COMPONENTS = new ClassValue<>() {
+        @Override
+        protected RecordComponent[] computeValue(Class<?> recordClass) {
+            return recordClass.getRecordComponents();
+        }
+    };
+
+    private static final ClassValue<Constructor<?>> CONSTRUCTORS = new ClassValue<>() {
+        @Override
+        protected Constructor<?> computeValue(Class<?> recordClass) {
+            Class<?>[] types = Arrays.stream(getRecordComponents(recordClass)).map(RecordComponent::getType).toArray(Class<?>[]::new);
+            try {
+                return recordClass.getDeclaredConstructor(types);
+            } catch (NoSuchMethodException e) {
+                throw new IllegalStateException("Record without a canonical constructor: " + recordClass.getName(), e);
+            }
+        }
+    };
 
     /**
      * Record class
@@ -75,17 +98,27 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
         throw new UnsupportedOperationException();
     }
 
+    /**
+     * INTERNAL:
+     * Return the components of the record class in declaration order.
+     * The array is cached and shared, callers must not change it.
+     */
+    public static RecordComponent[] getRecordComponents(Class<?> recordClass) {
+        return COMPONENTS.get(recordClass);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the canonical constructor of the record class. It is cached and shared, callers must not change it.
+     */
+    @SuppressWarnings("unchecked")
+    public static <R extends Record> Constructor<R> getCanonicalConstructor(Class<R> recordClass) {
+        return (Constructor<R>) CONSTRUCTORS.get(recordClass);
+    }
+
     private T newRecord(Class<T> clazz, List<?> values) {
-        List<Class<?>> types = new ArrayList<>();
-        RecordComponent[] recordComponents = clazz.getRecordComponents();
-        for (RecordComponent recordComponent: recordComponents) {
-            types.add(recordComponent.getType());
-        }
         try {
-            Constructor<? extends Record> canonical = clazz.getDeclaredConstructor(types.toArray(Class[]::new));
-            @SuppressWarnings("unchecked")
-            var result = (T) canonical.newInstance(values.toArray(Object[]::new));
-            return result;
+            return getCanonicalConstructor(clazz).newInstance(values.toArray());
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException("New Record creation failed: " + e, e);
         }
