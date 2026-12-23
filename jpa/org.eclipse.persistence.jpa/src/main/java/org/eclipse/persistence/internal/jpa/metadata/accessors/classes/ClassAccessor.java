@@ -697,6 +697,9 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
         // Clear any accessors previously gathered.
         getDescriptor().clearMappingAccessors();
+
+        // Release the names registered by the previous processing.
+        getProject().releaseNamedMetadata(this);
     }
 
     /**

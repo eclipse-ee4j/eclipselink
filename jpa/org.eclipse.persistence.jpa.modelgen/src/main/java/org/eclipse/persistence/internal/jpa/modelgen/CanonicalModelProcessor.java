@@ -254,9 +254,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     generateCanonicalModelClasses(factory, persistenceUnit);
                 }
             } catch (Exception e) {
+                // A missing class may be the reason.
+                logMissingClasses(factory);
                 log.logThrowable(SessionLog.SEVERE, SessionLog.PROCESSOR, e);
                 throw new RuntimeException(e);
             }
+        } else if (! roundEnv.errorRaised()) {
+            // Check this at the end, another processor may generate the classes.
+            logMissingClasses(useStaticFactory ? staticFactory : nonStaticFactory);
         }
 
         return false; // Don't claim any annotations
@@ -692,11 +697,17 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
         if (project.hasEntity(parentCls) || project.hasEmbeddable(parentCls) || project.hasMappedSuperclass(parentCls)) {
             String qualifiedParentCanonicalName = persistenceUnit.getQualifiedCanonicalName(parentCls.getName());
-            parentCanonicalName = getName(qualifiedParentCanonicalName);
-            String parentCanonicalPackage = getPackage(qualifiedParentCanonicalName);
+            MetadataMirrorFactory factory = (MetadataMirrorFactory) accessor.getMetadataFactory();
 
-            if (! parentCanonicalPackage.equals(childCanonicalpackage)) {
-                imps.add(qualifiedParentCanonicalName);
+            // There is no canonical class for a nested parent, and there may be
+            // none for a parent which isn't compiled in this round.
+            if (factory.isRoundElement(factory.getTypeElement(parentCls.getName())) || factory.getTypeElement(qualifiedParentCanonicalName) != null) {
+                parentCanonicalName = getName(qualifiedParentCanonicalName);
+                String parentCanonicalPackage = getPackage(qualifiedParentCanonicalName);
+
+                if (! parentCanonicalPackage.equals(childCanonicalpackage)) {
+                    imps.add(qualifiedParentCanonicalName);
+                }
             }
         }
 
@@ -707,6 +718,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
         writer.append(System.lineSeparator());
         return parentCanonicalName;
+    }
+
+    private void logMissingClasses(MetadataMirrorFactory factory) {
+        if (factory != null) {
+            for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
+                persistenceUnit.logMissingClasses(processingEnv, log);
+            }
+        }
     }
 
     private void log(int level, String msg, Object... args) {
