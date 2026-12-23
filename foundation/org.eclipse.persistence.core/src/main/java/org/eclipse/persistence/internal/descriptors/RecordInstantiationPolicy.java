@@ -18,7 +18,6 @@ package org.eclipse.persistence.internal.descriptors;
 import org.eclipse.persistence.exceptions.DescriptorException;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.List;
@@ -102,16 +101,6 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
      */
     public void setValues(List<?> values) {
         this.values = values;
-    }
-
-    /**
-     * INTERNAL:
-     * Return the value of a record component. The record doesn't have to be public.
-     */
-    public static Object getComponentValue(RecordComponent component, Record record) throws ReflectiveOperationException {
-        Method accessor = component.getAccessor();
-        accessor.trySetAccessible();
-        return accessor.invoke(record);
     }
 
     /**

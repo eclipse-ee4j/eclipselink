@@ -6228,7 +6228,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
         if (recordIdMapping != null) {
             Object original = recordIdMapping.getRealAttributeValueFromObject(clone, this);
-            key = withComponents(recordIdMapping.getReferenceDescriptor().getJavaClass().asSubclass(Record.class), original, derivedComponents);
+            key = withComponents(recordIdMapping.getReferenceDescriptor(), original, derivedComponents);
             if (key != original) {
                 recordIdMapping.setRealAttributeValueInObject(clone, key);
             }
@@ -6266,14 +6266,15 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * Return a record with the given component values and the other components of the original record, which can be null.
      * The original record is returned if it has these values already.
      */
-    private static <T extends Record> Object withComponents(Class<T> recordClass, Object original, Map<String, Object> newValues) {
+    private static Object withComponents(ClassDescriptor descriptor, Object original, Map<String, Object> newValues) {
+        Class<? extends Record> recordClass = descriptor.getJavaClass().asSubclass(Record.class);
         List<Object> values = new ArrayList<>();
         boolean changed = original == null;
         for (RecordComponent component : recordClass.getRecordComponents()) {
             Object current = null;
             if (original != null) {
                 try {
-                    current = RecordInstantiationPolicy.getComponentValue(component, (Record) original);
+                    current = ObjectBuilder.getRecordComponentValue((Record) original, component, descriptor.getMappingForAttributeName(component.getName()));
                 } catch (ReflectiveOperationException e) {
                     throw new RuntimeException("Reading record component " + component.getName() + " failed: " + e, e);
                 }
@@ -6289,7 +6290,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         if (!changed) {
             return original;
         }
-        RecordInstantiationPolicy<T> policy = new RecordInstantiationPolicy<>(recordClass);
+        RecordInstantiationPolicy<?> policy = new RecordInstantiationPolicy<>(recordClass);
         policy.setValues(values);
         return policy.buildNewInstance();
     }
