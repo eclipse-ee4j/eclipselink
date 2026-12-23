@@ -101,7 +101,6 @@ import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
-import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
@@ -513,34 +512,6 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             cloneValue = getValueConverter().convertDataValueToObjectValue(getValueConverter().convertObjectValueToDataValue(cloneValue, cloningSession), cloningSession);
         }
         return cloneValue;
-    }
-
-    /**
-     * INTERNAL:
-     * A serialized element is read again when the collection is loaded.
-     * Reject an element the column filter will not read before the database
-     * transaction commits. Map keys are not walked here.
-     */
-    public void prepareMutableElementsForMerge(Object source, AbstractSession session) {
-        if (!(getValueConverter() instanceof SerializedObjectConverter serialized)
-                || !(serialized.getSerializer() instanceof JavaSerializer)
-                || getContainerPolicy().isMapPolicy()
-                || !isAttributeValueInstantiated(source)) {
-            return;
-        }
-        Object values = getRealCollectionAttributeValueFromObject(source, session);
-        if (values == null) {
-            return;
-        }
-        ContainerPolicy policy = getContainerPolicy();
-        Object iterator = policy.iteratorFor(values);
-        while (policy.hasNext(iterator)) {
-            Object element = policy.next(iterator, session);
-            if (element != null) {
-                serialized.convertDataValueToObjectValue(
-                        serialized.convertObjectValueToDataValue(element, session), session);
-            }
-        }
     }
 
     /**

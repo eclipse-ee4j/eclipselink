@@ -18,38 +18,49 @@ import java.io.InvalidClassException;
 import java.io.Serializable;
 import java.sql.DriverManager;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.Basic;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Lob;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
-import jakarta.persistence.RollbackException;
 import jakarta.persistence.Table;
+import org.eclipse.persistence.annotations.Mutable;
 import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
  * Real JPA metadata for a serialized column. Hand-built attribute classifications
  * do not show the Blob classification {@code @Lob} puts on an element collection.
+ * A value the column filter rejects must fail before the database transaction
+ * commits, including aggregate collections, maps, immutable attributes, and
+ * EntityAgent writes.
  */
 public class TestSerializedColumnFilter {
     public static class Payload implements Serializable {
         private static final long serialVersionUID = 1L;
         public byte[] bytes;
+        public String label = "ok";
+        public Detail detail;
 
         public Payload() {
         }
@@ -58,16 +69,50 @@ public class TestSerializedColumnFilter {
             bytes = new byte[size];
             bytes[0] = 42;
         }
+
+        Payload(boolean nested) {
+            detail = nested ? new Detail() : null;
+        }
     }
 
     public static class Detail implements Serializable {
         private static final long serialVersionUID = 1L;
-        public String code = "A";
+        public String code = "abc";
     }
 
     public static class Envelope implements Serializable {
         private static final long serialVersionUID = 1L;
         public Detail detail = new Detail();
+    }
+
+    @Embeddable
+    public static class Part {
+        @Lob
+        @Column(name = "ITEM")
+        public Payload item;
+    }
+
+    @Entity
+    @Table(name = "DOCS")
+    public static class PartsDocument {
+        @Id
+        public int id = 1;
+        @ElementCollection
+        @CollectionTable(name = "PARTS", joinColumns = @JoinColumn(name = "DOC_ID"))
+        public List<Part> parts = new ArrayList<>();
+    }
+
+    @Entity
+    @Table(name = "DOCS")
+    public static class MapDocument {
+        @Id
+        public int id = 1;
+        @ElementCollection
+        @Lob
+        @MapKeyColumn(name = "PART_KEY")
+        @CollectionTable(name = "PARTS", joinColumns = @JoinColumn(name = "DOC_ID"))
+        @Column(name = "ITEM")
+        public Map<String, Payload> parts = new HashMap<>();
     }
 
     @Entity
@@ -109,6 +154,16 @@ public class TestSerializedColumnFilter {
         public Payload item;
     }
 
+    @Entity
+    @Table(name = "DOCS")
+    public static class ImmutableDocument {
+        @Id
+        public int id = 1;
+        @Lob
+        @Mutable(false)
+        public Payload item;
+    }
+
     private static final class Database implements AutoCloseable {
         private final String name = "colfilter" + UUID.randomUUID().toString().replace("-", "");
         private final String user = "sa";
@@ -118,18 +173,24 @@ public class TestSerializedColumnFilter {
         private final String url = "jdbc:h2:mem:" + name;
         private final java.sql.Connection keeper;
         private final EntityManagerFactory factory;
+        private final boolean hasPartsTable;
 
-        Database(Class<?> entity) throws Exception {
+        Database(Class<?> entity, Class<?>... extras) throws Exception {
             // A failsafe run may publish different jdbc credentials. This database
             // is private, so both connections use the same user and password.
             System.setProperty("jakarta.persistence.jdbc.user", user);
             System.setProperty("jakarta.persistence.jdbc.password", password);
             keeper = DriverManager.getConnection(url, user, password);
+            hasPartsTable = entity == LobCollection.class
+                    || entity == PartsDocument.class
+                    || entity == MapDocument.class;
             try (var sql = keeper.createStatement()) {
                 sql.execute("CREATE TABLE DOCS (ID INT PRIMARY KEY, ITEM BLOB)");
-                sql.execute("CREATE TABLE PARTS (DOC_ID INT, PART BLOB)");
+                if (hasPartsTable) {
+                    sql.execute("CREATE TABLE PARTS (DOC_ID INT, PART_KEY VARCHAR(80), PART BLOB, ITEM BLOB)");
+                }
             }
-            factory = new PersistenceConfiguration(name)
+            PersistenceConfiguration config = new PersistenceConfiguration(name)
                     .provider("org.eclipse.persistence.jpa.PersistenceProvider")
                     .managedClass(entity)
                     .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
@@ -138,26 +199,64 @@ public class TestSerializedColumnFilter {
                     .property(PersistenceConfiguration.JDBC_USER, user)
                     .property(PersistenceConfiguration.JDBC_PASSWORD, password)
                     .property("eclipselink.weaving", "false")
-                    .property("eclipselink.logging.level", "OFF")
-                    .createEntityManagerFactory();
+                    .property("eclipselink.logging.level", "OFF");
+            for (Class<?> extra : extras) {
+                config.managedClass(extra);
+            }
+            factory = config.createEntityManagerFactory();
         }
 
         void persist(Object entity) throws Exception {
-            try (EntityManager em = factory.createEntityManager()) {
-                em.getTransaction().begin();
-                em.persist(entity);
-                em.getTransaction().commit();
-            } catch (RollbackException failure) {
-                try (var other = DriverManager.getConnection(url, user, password);
-                     var sql = other.createStatement();
-                     var rows = sql.executeQuery("SELECT COUNT(*) FROM DOCS WHERE ID = 1")) {
-                    assertTrue(rows.next());
-                    if (rows.getInt(1) != 0) {
-                        throw new AssertionError("RollbackException but a new JDBC connection sees ID 1", failure);
+            write(entity, false);
+        }
+
+        void insertWithAgent(Object entity) throws Exception {
+            write(entity, true);
+        }
+
+        private void write(Object entity, boolean agent) throws Exception {
+            RuntimeException failure = null;
+            try {
+                if (agent) {
+                    try (EntityAgent a = factory.createEntityAgent()) {
+                        a.getTransaction().begin();
+                        a.insert(entity);
+                        a.getTransaction().commit();
                     }
+                } else {
+                    try (EntityManager em = factory.createEntityManager()) {
+                        em.getTransaction().begin();
+                        em.persist(entity);
+                        em.getTransaction().commit();
+                    }
+                }
+            } catch (RuntimeException ex) {
+                failure = ex;
+            }
+            int docs;
+            int parts = 0;
+            try (var other = DriverManager.getConnection(url, user, password);
+                 var sql = other.createStatement()) {
+                try (var rows = sql.executeQuery("SELECT COUNT(*) FROM DOCS")) {
+                    assertTrue(rows.next());
+                    docs = rows.getInt(1);
+                }
+                if (hasPartsTable) {
+                    try (var rows = sql.executeQuery("SELECT COUNT(*) FROM PARTS")) {
+                        assertTrue(rows.next());
+                        parts = rows.getInt(1);
+                    }
+                }
+            }
+            if (failure != null) {
+                if (docs != 0 || parts != 0) {
+                    throw new AssertionError(
+                            "write failed after rows were committed: DOCS=" + docs + ", PARTS=" + parts,
+                            failure);
                 }
                 throw failure;
             }
+            assertEquals(1, docs);
         }
 
         void read(java.util.function.Consumer<EntityManager> check) {
@@ -204,7 +303,137 @@ public class TestSerializedColumnFilter {
             try {
                 db.persist(new NestedDocument());
                 fail("unregistered nested field must be rejected");
-            } catch (RollbackException rejected) {
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void embeddedCollectionControlCommits() throws Exception {
+        try (Database db = new Database(PartsDocument.class, Part.class)) {
+            PartsDocument doc = new PartsDocument();
+            Part part = new Part();
+            part.item = new Payload(false);
+            doc.parts.add(part);
+            db.persist(doc);
+            db.read(em -> {
+                Payload read = em.find(PartsDocument.class, 1).parts.get(0).item;
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void embeddedCollectionNestedRollsBack() throws Exception {
+        try (Database db = new Database(PartsDocument.class, Part.class)) {
+            PartsDocument doc = new PartsDocument();
+            Part part = new Part();
+            part.item = new Payload(true);
+            doc.parts.add(part);
+            try {
+                db.persist(doc);
+                fail("nested field in embeddable collection must be rejected before commit");
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void serializedMapControlCommits() throws Exception {
+        try (Database db = new Database(MapDocument.class)) {
+            MapDocument doc = new MapDocument();
+            doc.parts.put("front", new Payload(false));
+            db.persist(doc);
+            db.read(em -> {
+                Payload read = em.find(MapDocument.class, 1).parts.get("front");
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void serializedMapNestedRollsBack() throws Exception {
+        try (Database db = new Database(MapDocument.class)) {
+            MapDocument doc = new MapDocument();
+            doc.parts.put("front", new Payload(true));
+            try {
+                db.persist(doc);
+                fail("nested field in serialized map value must be rejected before commit");
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void immutableControlCommits() throws Exception {
+        try (Database db = new Database(ImmutableDocument.class)) {
+            ImmutableDocument doc = new ImmutableDocument();
+            doc.item = new Payload(false);
+            db.persist(doc);
+            db.read(em -> {
+                Payload read = em.find(ImmutableDocument.class, 1).item;
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void immutableNestedRollsBack() throws Exception {
+        try (Database db = new Database(ImmutableDocument.class)) {
+            ImmutableDocument doc = new ImmutableDocument();
+            doc.item = new Payload(true);
+            try {
+                db.persist(doc);
+                fail("nested field on immutable serialized attribute must be rejected before commit");
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void agentControlCommits() throws Exception {
+        try (Database db = new Database(Document.class)) {
+            Document doc = new Document();
+            doc.item = new Payload(false);
+            db.insertWithAgent(doc);
+            db.read(em -> {
+                Payload read = em.find(Document.class, 1).item;
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void agentNestedRollsBack() throws Exception {
+        try (Database db = new Database(Document.class)) {
+            Document doc = new Document();
+            doc.item = new Payload(true);
+            try {
+                db.insertWithAgent(doc);
+                fail("EntityAgent insert of nested field must be rejected before commit");
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void directNestedRollsBack() throws Exception {
+        try (Database db = new Database(Document.class)) {
+            Document doc = new Document();
+            doc.item = new Payload(true);
+            try {
+                db.persist(doc);
+                fail("nested field on direct serialized attribute must be rejected before commit");
+            } catch (RuntimeException rejected) {
                 assertTrue(hasFilterRejection(rejected));
             }
         }
@@ -245,3 +474,4 @@ public class TestSerializedColumnFilter {
         return false;
     }
 }
+

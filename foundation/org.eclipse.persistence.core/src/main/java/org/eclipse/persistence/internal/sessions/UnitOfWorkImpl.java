@@ -93,9 +93,7 @@ import org.eclipse.persistence.internal.sequencing.Sequencing;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
-import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
-import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
 import org.eclipse.persistence.platform.server.ServerPlatform;
 import org.eclipse.persistence.queries.Call;
@@ -1761,9 +1759,6 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // writeChanges() does everything but this step.
             // do not lock objects unless we are at the commit stage
             if (commitTransaction) {
-                // The shared-cache merge reads serialized columns again. Reject a
-                // value the column filter will not read before this commit.
-                verifySerializedColumnsBeforeCommit();
                 try {
                     acquireWriteLocks();
                     commitTransaction();
@@ -1901,85 +1896,6 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
-     * Read serialized column values the shared-cache merge will read.
-     * Called only after the SQL is written and before {@code commitTransaction}.
-     * A rejection rolls the database transaction back, so a later retry does
-     * not insert the same row again.
-     */
-    private void verifySerializedColumnsBeforeCommit() {
-        UnitOfWorkChangeSet uowChangeSet = (UnitOfWorkChangeSet) getUnitOfWorkChangeSet();
-        if (uowChangeSet == null) {
-            return;
-        }
-        Set<Object> visited = new IdentityHashSet();
-        for (Map<ObjectChangeSet, ObjectChangeSet> byClass : uowChangeSet.getObjectChanges().values()) {
-            for (ObjectChangeSet objectChangeSet : byClass.values()) {
-                if (objectChangeSet == null || !objectChangeSet.hasChanges()) {
-                    continue;
-                }
-                Object clone = objectChangeSet.getUnitOfWorkClone();
-                if (clone == null) {
-                    continue;
-                }
-                ClassDescriptor descriptor = objectChangeSet.getDescriptor();
-                if (descriptor == null) {
-                    descriptor = getDescriptor(clone);
-                }
-                if (descriptor == null) {
-                    continue;
-                }
-                if (objectChangeSet.isNew() && !descriptor.shouldUseFullChangeSetsForNewObjects()) {
-                    verifyColumnFiltersForMerge(descriptor, clone, visited);
-                } else {
-                    verifyChangedColumnFilters(objectChangeSet, descriptor, clone, visited);
-                }
-            }
-        }
-    }
-
-    private void verifyChangedColumnFilters(ObjectChangeSet objectChangeSet, ClassDescriptor descriptor,
-            Object clone, Set<Object> visited) {
-        List<org.eclipse.persistence.sessions.changesets.ChangeRecord> changes = objectChangeSet.getChanges();
-        int size = changes.size();
-        for (int index = 0; index < size; index++) {
-            org.eclipse.persistence.sessions.changesets.ChangeRecord record = changes.get(index);
-            DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForAttributeName(record.getAttribute());
-            if (mapping == null) {
-                continue;
-            }
-            if (mapping.isAbstractDirectMapping() && record instanceof DirectToFieldChangeRecord directRecord) {
-                ((AbstractDirectMapping) mapping).prepareMutableValueForMerge(directRecord.getNewValue(), this);
-            } else if (mapping instanceof DirectCollectionMapping directCollection) {
-                directCollection.prepareMutableElementsForMerge(clone, this);
-            } else if (mapping.isAggregateObjectMapping()) {
-                verifyColumnFiltersForMerge(mapping.getReferenceDescriptor(),
-                        mapping.getAttributeValueFromObject(clone), visited);
-            }
-        }
-    }
-
-    private void verifyColumnFiltersForMerge(ClassDescriptor descriptor, Object source, Set<Object> visited) {
-        if (descriptor == null || source == null || !visited.add(source)) {
-            return;
-        }
-        List<DatabaseMapping> mappings = descriptor.getMappings();
-        int size = mappings.size();
-        for (int index = 0; index < size; index++) {
-            DatabaseMapping mapping = mappings.get(index);
-            if (mapping.isAbstractDirectMapping()) {
-                ((AbstractDirectMapping) mapping).prepareMutableValueForMerge(
-                        mapping.getAttributeValueFromObject(source), this);
-            } else if (mapping instanceof DirectCollectionMapping directCollection) {
-                directCollection.prepareMutableElementsForMerge(source, this);
-            } else if (mapping.isAggregateObjectMapping()) {
-                verifyColumnFiltersForMerge(mapping.getReferenceDescriptor(),
-                        mapping.getAttributeValueFromObject(source), visited);
-            }
-        }
-    }
-
-    /**
-     * INTERNAL:
      * After writeChanges() everything has been done except for committing
      * the transaction.  This allows that execution path to 'catch up'.
      */
@@ -1989,9 +1905,6 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
              try{
                 //gf934: ensuring release doesn't cause an extra rollback call if acquireRequiredLocks throws an exception
                 setWasTransactionBegunPrematurely(false);
-                // RepeatableWriteUnitOfWork commits here, after the SQL is written.
-                // A filter rejection must roll this transaction back.
-                verifySerializedColumnsBeforeCommit();
                 acquireWriteLocks();
                 commitTransaction();
             } catch (RuntimeException exception) {
