@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -255,9 +256,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     generateCanonicalModelClasses(factory, persistenceUnit);
                 }
             } catch (Exception e) {
+                // A missing class may be the reason.
+                logMissingClasses(factory);
                 log.logThrowable(SessionLog.SEVERE, SessionLog.PROCESSOR, e);
                 throw new RuntimeException(e);
             }
+        } else if (! roundEnv.errorRaised()) {
+            // Check this at the end, another processor may generate the classes.
+            logMissingClasses(useStaticFactory ? staticFactory : nonStaticFactory);
         }
 
         return false; // Don't claim any annotations
@@ -720,6 +726,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
         writer.append(System.lineSeparator());
         return parentCanonicalName;
+    }
+
+    private void logMissingClasses(MetadataMirrorFactory factory) {
+        if (factory != null) {
+            for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
+                persistenceUnit.logMissingClasses(processingEnv, log);
+            }
+        }
     }
 
     private void log(int level, String msg, Object... args) {

@@ -18,6 +18,7 @@ package org.eclipse.persistence.jpa.test.modelgen;
 
 import jakarta.annotation.Generated;
 import jakarta.persistence.Entity;
+import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProcessor;
 import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProperties;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
@@ -224,6 +225,204 @@ public class TestProcessor {
         Assert.assertFalse(childModel.contains("EntityGraph<GraphRoot>"));
         Assert.assertTrue(new File(result.binOut, "org/graphs/GraphRoot_.class").isFile());
         Assert.assertTrue(new File(result.binOut, "org/graphs/GraphChild_.class").isFile());
+    }
+
+    /**
+     * The persistence unit is read again in each round, so an entity from XML must not conflict with itself.
+     */
+    @Test
+    public void testEntitiesInOrmXml() throws Exception {
+        String oxml = OXML32.replace("</entity-mappings>", """
+                <package>org.xml</package>
+                <entity class="Root">
+                    <named-query name="rootQuery" result-class="Root"><query>select r from Root r</query></named-query>
+                    <named-entity-graph name="rootGraph"><named-attribute-node name="id"/></named-entity-graph>
+                    <attributes><id name="id"/></attributes>
+                </entity>
+                <entity class="Sub"/>
+                </entity-mappings>""");
+        TestFO root = new TestFO("org.xml.Root", "package org.xml; public class Root { int id; }");
+        TestFO sub = new TestFO("org.xml.Sub", "package org.xml; @jakarta.persistence.Entity public class Sub extends Root { String name; }");
+
+        Result result = runProject("testEntitiesInOrmXml", getFullJavacOptions(false), Arrays.asList(root, sub), PXML32, oxml);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        String rootModel = Files.readString(new File(result.srcOut, "org/xml/Root_.java").toPath());
+        Assert.assertTrue(rootModel, rootModel.contains("TypedQueryReference<Root> _rootQuery_;"));
+        Assert.assertTrue(rootModel, rootModel.contains("EntityGraph<Root> _rootGraph;"));
+        String subModel = Files.readString(new File(result.srcOut, "org/xml/Sub_.java").toPath());
+        Assert.assertTrue(subModel, subModel.contains("class Sub_ extends Root_"));
+    }
+
+    /**
+     * Annotated entity with a cache expiry from eclipselink-orm.xml.
+     */
+    @Test
+    public void testEntityInEclipseLinkOrmXml() throws Exception {
+        addMappingFile("testEntityInEclipseLinkOrmXml", "META-INF/eclipselink-orm.xml", ELORM.formatted("""
+                <entity name="Address" class="org.elxml.Address" metadata-complete="false">
+                    <cache><expiry>1000</expiry></cache>
+                </entity>"""));
+        String pxml = PXML32.replace("<exclude-unlisted-classes>",
+                "<mapping-file>META-INF/eclipselink-orm.xml</mapping-file><exclude-unlisted-classes>");
+        TestFO address = new TestFO("org.elxml.Address",
+                "package org.elxml; @jakarta.persistence.Entity public class Address { @jakarta.persistence.Id int id; }");
+
+        Result result = runProject("testEntityInEclipseLinkOrmXml", getFullJavacOptions(false), Arrays.asList(address), pxml, OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertTrue("Model file not generated", new File(result.srcOut, "org/elxml/Address_.java").exists());
+    }
+
+    /**
+     * Attributes from a mapping file for nested classes and for classes which are already compiled.
+     */
+    @Test
+    public void testAttributesInMappingFile() throws Exception {
+        String name = "testAttributesInMappingFile";
+        addMappingFile(name, "META-INF/attributes.xml", ELORM.formatted("""
+                <package>org.attrs</package>
+                <entity class="Outer$Nested"><attributes><id name="id"/></attributes></entity>
+                <entity class="Compiled"><attributes><id name="id"/></attributes></entity>
+                <entity class="Compiled$Other" access="PROPERTY"><attributes><id name="id"/></attributes></entity>
+                <embeddable class="Outer$Part"><attributes><basic name="part"/></attributes></embeddable>"""));
+        String pxml = PXML32.replace("sample-pu", "attributes-pu")
+                .replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/attributes.xml</mapping-file><exclude-unlisted-classes>");
+
+        File cpDir = new File(new File(System.getProperty("run.dir"), name), "cp");
+        TestFO compiled = new TestFO("org.attrs.Compiled",
+                "package org.attrs; public class Compiled { int id;"
+                + " public static class Other { public int getId() { return 0; } public void setId(int id) {} } }");
+        Assert.assertTrue("Compilation failed", ToolProvider.getSystemJavaCompiler().getTask(null, null, null,
+                List.of("-proc:none", "-d", cpDir.getPath()), null, List.of(compiled)).call());
+
+        TestFO outer = new TestFO("org.attrs.Outer",
+                "package org.attrs; public class Outer { public static class Nested { int id; } public static class Part { int part; } }");
+        TestFO entity = new TestFO("org.attrs.User", """
+                package org.attrs;
+                import jakarta.persistence.*;
+                @Entity public class User {
+                    @Id int id;
+                    @ManyToOne Compiled compiled;
+                    @ManyToOne Outer.Nested nested;
+                    @Embedded Outer.Part part;
+                }""");
+
+        Result result = runProject(name, getFullJavacOptions(false), Arrays.asList(outer, entity), pxml, OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        String model = Files.readString(result.srcOut.toPath().resolve("org/attrs/User_.java"));
+        Assert.assertTrue(model, model.contains("SingularAttribute<User, Compiled> compiled"));
+        Assert.assertTrue(model, model.contains("SingularAttribute<User, Nested> nested"));
+        Assert.assertTrue(model, model.contains("SingularAttribute<User, Part> part"));
+    }
+
+    /**
+     * Only classes which don't exist and don't use virtual access are reported, and each only once.
+     */
+    @Test
+    public void testMissingClassesInMappingFile() throws Exception {
+        String pxml = PXML32.replace("sample-pu", "missing-classes-pu")
+                .replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/missing.xml</mapping-file><exclude-unlisted-classes>");
+        addMappingFile("testMissingClassesInMappingFile", "META-INF/missing.xml", ELORM.formatted("""
+                <package>org.missing</package>
+                <entity class="Addresss"><cache><expiry>1000</expiry></cache></entity>
+                <entity class="Dynamic" access="VIRTUAL">
+                    <attributes><id name="id" attribute-type="int"/></attributes>
+                </entity>
+                <entity class="Outer$Nested"/>
+                <mapped-superclass class="NoBase"/>
+                <embeddable class="NoPart"/>"""));
+        TestFO address = new TestFO("org.missing.Address",
+                "package org.missing; @jakarta.persistence.Entity public class Address { @jakarta.persistence.Id int id; }");
+        TestFO outer = new TestFO("org.missing.Outer",
+                "package org.missing; public class Outer { public static class Nested { int id; } }");
+
+        Result result = runProject("testMissingClassesInMappingFile",
+                List.of("-proc:full", "-Aeclipselink.logging.level.processor=WARNING"),
+                Arrays.asList(address, outer), pxml, OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        assertMissingClasses(result, "org.missing.Addresss", "org.missing.NoBase", "org.missing.NoPart");
+
+        // The static factory still has the unit from above, but it isn't part of this compilation.
+        result = runProject("testMissingClassesInMappingFile2",
+                List.of("-proc:full", "-Aeclipselink.logging.level.processor=WARNING"),
+                Arrays.asList(address), PXML32.replace("sample-pu", "no-missing-classes-pu"), OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        assertMissingClasses(result);
+    }
+
+    private static void assertMissingClasses(Result result, String... expected) {
+        List<String> missing = result.messages.stream()
+                .filter(m -> m.contains("was not found"))
+                .map(m -> m.replaceAll("(?s).*The class (\\S+) from the mapping file META-INF/missing.xml in persistence unit missing-classes-pu .*", "$1"))
+                .sorted()
+                .toList();
+        Assert.assertEquals(List.of(expected), missing);
+    }
+
+    @Test
+    public void testDuplicateEntityNameInOrmXml() throws Exception {
+        String oxml = OXML32.replace("</entity-mappings>",
+                "<entity class=\"org.dup.First\" name=\"Same\"/></entity-mappings>");
+        TestFO first = new TestFO("org.dup.First", "package org.dup; public class First { int id; }");
+        TestFO second = new TestFO("org.dup.Second",
+                "package org.dup; @jakarta.persistence.Entity(name = \"Same\") public class Second { @jakarta.persistence.Id int id; }");
+
+        RuntimeException e = Assert.assertThrows(RuntimeException.class, () -> runProject("testDuplicateEntityNameInOrmXml",
+                getFullJavacOptions(false), Arrays.asList(first, second), PXML32, oxml));
+
+        Throwable cause = e;
+        while (cause != null && !(cause instanceof ValidationException)) {
+            cause = cause.getCause();
+        }
+        Assert.assertNotNull("Unexpected exception: " + e, cause);
+        Assert.assertEquals(ValidationException.NON_UNIQUE_ENTITY_NAME, ((ValidationException) cause).getErrorCode());
+    }
+
+    /**
+     * With the static factory, which is the default, the metadata also outlives a compilation.
+     */
+    @Test
+    public void testCompileAgainWithStaticFactory() throws Exception {
+        // Own unit name, because the static factory keeps the unit for the other tests.
+        String pxml = PXML32.replace("sample-pu", "compile-again-pu");
+        String source = """
+                package org.again;
+                import jakarta.persistence.*;
+                @Entity(name = "$NAME")
+                @NamedQuery(name = "again", query = "$QUERY", resultClass = Again.class)
+                @NamedEntityGraph(name = "againGraph")
+                @SqlResultSetMapping(name = "againMapping")
+                public class Again extends Base {
+                }
+                """;
+        TestFO base = new TestFO("org.again.Base", """
+                package org.again;
+                import jakarta.persistence.*;
+                @MappedSuperclass
+                @NamedQuery(name = "base", query = "select a from Again a", resultClass = Again.class)
+                public class Base { @Id int id; }
+                """);
+        for (int i = 0; i < 3; i++) {
+            // The second compilation has no changes, the third one has a new entity name and query.
+            TestFO again = new TestFO("org.again.Again", source
+                    .replace("$NAME", i < 2 ? "First" : "Second")
+                    .replace("$QUERY", i < 2 ? "select a from First a" : "select a from Second a"));
+
+            Result result = runProject("testCompileAgainWithStaticFactory" + i, getFullJavacOptions(true),
+                    Arrays.asList(base, again), pxml, OXML32);
+
+            Assert.assertTrue("Compilation failed", result.success);
+            String model = Files.readString(new File(result.srcOut, "org/again/Again_.java").toPath());
+            Assert.assertTrue(model, model.contains("TypedQueryReference<Again> _again_;"));
+            Assert.assertTrue(model, model.contains("EntityGraph<Again> _againGraph;"));
+            Assert.assertTrue(model, model.contains("MAPPING_AGAIN_MAPPING"));
+            String baseModel = Files.readString(new File(result.srcOut, "org/again/Base_.java").toPath());
+            Assert.assertTrue(baseModel, baseModel.contains("TypedQueryReference<Again> _base_;"));
+        }
     }
 
     @Test
@@ -446,6 +645,12 @@ public class TestProcessor {
         Assert.assertTrue("Compilation failed", result.success);
     }
 
+    private List<String> getFullJavacOptions(boolean useStaticFactory) {
+        // The generated classes are only compiled, and seen in a further round, with -proc:full.
+        return List.of("-proc:full", "-Aeclipselink.logging.level.processor=OFF",
+                "-Aeclipselink.canonicalmodel.use_static_factory=" + useStaticFactory);
+    }
+
     private List<String> getJavacOptions(String... opts) {
         List<String> result = new ArrayList<>();
         result.add("-proc:only");
@@ -545,7 +750,14 @@ public class TestProcessor {
             Assert.assertFalse(msg,
                     msg.contains("The following options were not recognized by any processor:"));
         }
-        return new Result(srcOut, cpDir, result, diagnostics.getDiagnostics().stream().map(diagnostic -> diagnostic.getMessage(null)).toList());
+        return new Result(srcOut, cpDir, result,
+                diagnostics.getDiagnostics().stream().map(d -> d.getMessage(null)).toList());
+    }
+
+    private static void addMappingFile(String testName, String fileName, String content) throws IOException {
+        Path file = Path.of(System.getProperty("run.dir"), testName, "cp", fileName);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
     }
 
     private static class TestFO extends SimpleJavaFileObject {
@@ -620,6 +832,9 @@ public class TestProcessor {
                          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                          xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm/orm_3_2.xsd"
                          version="3.2"></entity-mappings>""";
+
+    private static final String ELORM = """
+            <entity-mappings xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" version="2.1">%s</entity-mappings>""";
 
     private static final String PXML_LOG_BEG =
             """

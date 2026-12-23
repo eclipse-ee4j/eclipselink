@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -215,11 +216,34 @@ public class MetadataMirrorFactory extends MetadataFactory {
                 // are the only classes we really care about. This is acting like a
                 // catch all for any jdk classes we didn't visit and just returns a
                 // MetadataClass with the same class name.
-                addMetadataClass(new MetadataClass(this, className));
+                MetadataClass metadataClass = new MetadataClass(this, className);
+
+                // A mapping file can also name a class which isn't compiled in
+                // this round, or use the binary name of a nested class. Those
+                // were not visited yet, or have a different name.
+                TypeElement element = metadataClass.isJDK() ? null : getTypeElement(className);
+                if (element != null) {
+                    return getMetadataClass(element);
+                }
+
+                addMetadataClass(metadataClass);
             }
 
             return getMetadataClasses().get(className);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the element for the given qualified or binary class name, or null
+     * if there is no such class.
+     */
+    public TypeElement getTypeElement(String className) {
+        TypeElement element = processingEnv.getElementUtils().getTypeElement(className);
+        if (element == null && className.indexOf('$') > 0) {
+            element = processingEnv.getElementUtils().getTypeElement(className.replace('$', '.'));
+        }
+        return element;
     }
 
     /**

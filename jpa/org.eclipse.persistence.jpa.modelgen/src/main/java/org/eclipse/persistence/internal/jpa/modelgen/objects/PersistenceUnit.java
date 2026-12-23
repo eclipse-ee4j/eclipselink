@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -31,6 +32,7 @@
 //       - JPA 3.1 UUID Support
 package org.eclipse.persistence.internal.jpa.modelgen.objects;
 
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.EL_ACCESS_VIRTUAL;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_EMBEDDABLE;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ENTITY;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_MAPPED_SUPERCLASS;
@@ -492,6 +494,36 @@ public class PersistenceUnit {
         }
 
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * Log a warning for each class from the mapping files which doesn't exist,
+     * for example because its name is misspelled. The static factory also keeps
+     * persistence units from previous compilations, those are ignored. Its own
+     * log may belong to a previous compilation too, so the current one is given.
+     */
+    public void logMissingClasses(ProcessingEnvironment currentEnv, SessionLog log) {
+        if (processingEnv != currentEnv) {
+            return;
+        }
+
+        for (XMLEntityMappings entityMappings : xmlEntityMappings) {
+            List<ClassAccessor> accessors = new ArrayList<>(entityMappings.getEntities());
+            accessors.addAll(entityMappings.getEmbeddables());
+            accessors.addAll(entityMappings.getMappedSuperclasses());
+
+            for (ClassAccessor accessor : accessors) {
+                // Classes with virtual access don't have to exist. The accessor
+                // in the project has the merged metadata of all mapping files.
+                ClassAccessor projectAccessor = getClassAccessor(accessor.getJavaClass());
+                if (projectAccessor != null && ! EL_ACCESS_VIRTUAL.equals(projectAccessor.getAccessType()) && factory.getTypeElement(accessor.getJavaClassName()) == null) {
+                    log.log(SessionLog.WARNING, SessionLog.PROCESSOR,
+                            "The class {0} from the mapping file {1} in persistence unit {2} was not found. Please check its name.",
+                            new Object[] {accessor.getJavaClassName(), entityMappings.getMappingFileOrURL(), this}, false);
+                }
+            }
+        }
     }
 
     /**
