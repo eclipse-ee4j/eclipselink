@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -876,6 +877,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 return builder.buildNewRecordInstance(recordClass, descriptor.getMappings(), row, session,
                         sourceQuery, joinManager, (Record) original, cacheKey, isTargetProtected);
             }
+            if (sourceQuery != null && (original == null || embedded.containsAllAggregateFields(row))) {
+                return embedded.buildAggregateFromRow(row, null, cacheKey, joinManager, sourceQuery, false, session, isTargetProtected);
+            }
             if (original != null) {
                 Object clone = builder.instantiateWorkingCopyClone(original, session);
                 builder.populateAttributesForClone(original, cacheKey, clone, null, session);
@@ -885,6 +889,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
         if (mapping instanceof ForeignReferenceMapping reference) {
             if (sourceQuery != null) {
+                if (cachedRecord != null && !reference.getFields().isEmpty() && reference.getFields().stream().noneMatch(row::containsKey)) {
+                    return original;
+                }
                 Object value = reference.valueFromRow(row, joinManager, sourceQuery, cacheKey, session, isTargetProtected, null);
                 if (value instanceof ValueHolderInterface) {
                     value = ((ValueHolderInterface<?>) value).getValue();
