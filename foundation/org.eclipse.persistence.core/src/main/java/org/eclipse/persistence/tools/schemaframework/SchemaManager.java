@@ -661,8 +661,9 @@ public class SchemaManager {
             return definition;
         } else if (sequence.isUnaryTable() || (defaultSequence != null && defaultSequence.isUnaryTable())) {
             UnaryTableSequenceDefinition definition = initSequenceDefinition(new UnaryTableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
-            UnaryTableSequence ut = sequence.isTable() ? (UnaryTableSequence) sequence : (UnaryTableSequence) defaultSequence;
-            definition.setSequenceTableName(ut.getName());
+            UnaryTableSequence ut = sequence.isUnaryTable() ? (UnaryTableSequence) sequence : (UnaryTableSequence) defaultSequence;
+            // The table has the name of the sequence itself, also when it refers to a unary default sequence.
+            definition.setSequenceTableName(sequence.getName());
             definition.setSequenceTableQualifier(ut.getQualifier());
             definition.setSequenceCounterFieldName(ut.getCounterFieldName());
             return definition;
