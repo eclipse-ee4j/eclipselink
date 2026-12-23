@@ -251,11 +251,46 @@ public class DefaultSchemaResolver implements SchemaResolver {
         if (!isInsideDirectory(realDirectory, realTarget)) {
             return Opened.deny();
         }
-        if (linkBetween(directory, target)) {
+        return readBelow(realDirectory, realTarget);
+    }
+
+    /**
+     * Read {@code realTarget} by walking down from {@code realDirectory}.
+     * {@link LinkOption#NOFOLLOW_LINKS} applies to every component below that directory.
+     * The lexical path is not opened, so a link swapped into an intermediate name is not followed.
+     */
+    private static Opened readBelow(Path realDirectory, Path realTarget) {
+        Path relative;
+        try {
+            relative = realDirectory.relativize(realTarget);
+        } catch (IllegalArgumentException ex) {
             return Opened.deny();
         }
-        try (InputStream in = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
-            return Opened.body(in.readAllBytes());
+        if (relative.isAbsolute() || relative.getNameCount() == 0) {
+            return Opened.deny();
+        }
+        Path current = realDirectory;
+        for (int i = 0; i < relative.getNameCount(); i++) {
+            String name = relative.getName(i).toString();
+            if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+                return Opened.deny();
+            }
+            current = current.resolve(name);
+            if (Files.isSymbolicLink(current)) {
+                return Opened.deny();
+            }
+            boolean last = i == relative.getNameCount() - 1;
+            if (!last && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                return Opened.deny();
+            }
+        }
+        try {
+            if (!current.toRealPath().equals(realTarget)) {
+                return Opened.deny();
+            }
+            try (InputStream in = Files.newInputStream(current, LinkOption.NOFOLLOW_LINKS)) {
+                return Opened.body(in.readAllBytes());
+            }
         } catch (IOException ex) {
             return Opened.deny();
         }
@@ -302,15 +337,21 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     /**
      * True when a component strictly below the trusted directory is a symbolic link.
-     * The trusted directory itself may be a link; that does not make a missing child unauthorized.
+     * Dot segments are removed before the directory comparison, so a link above that
+     * directory, or the directory itself, is not a denial.
      */
     private static boolean linkBetween(Path directory, Path target) {
+        Path root = directory.normalize();
         Path current = target;
-        while (current != null && !current.equals(directory) && current.getParent() != null) {
+        while (current != null && !current.normalize().equals(root)) {
             if (Files.isSymbolicLink(current)) {
                 return true;
             }
-            current = current.getParent();
+            Path parent = current.getParent();
+            if (parent == null || parent.equals(current)) {
+                return false;
+            }
+            current = parent;
         }
         return false;
     }

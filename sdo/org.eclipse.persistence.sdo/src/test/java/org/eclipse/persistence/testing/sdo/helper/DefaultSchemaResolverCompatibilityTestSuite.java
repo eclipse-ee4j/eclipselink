@@ -288,6 +288,86 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
     }
 
     @Test
+    public void dotSegmentBaseWithSymlinkParentDefinesInsideSchema() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-linkparent");
+        try {
+            Path real = Files.createDirectory(top.resolve("real"));
+            Path generate = Files.createDirectory(real.resolve("generate"));
+            Files.writeString(generate.resolve("Cyclic2.xsd"), schema("Expected", null));
+            Path linkParent = top.resolve("linkparent");
+            try {
+                Files.createSymbolicLink(linkParent, real);
+            } catch (UnsupportedOperationException | IOException denied) {
+                Assume.assumeNoException(denied);
+            }
+            String dirUri = linkParent.resolve("generate").toUri().toASCIIString();
+            if (!dirUri.endsWith("/")) {
+                dirUri = dirUri + "/";
+            }
+            String marker = "/generate/";
+            int at = dirUri.lastIndexOf(marker);
+            assertFalse(at < 0);
+            String dottedBase = dirUri.substring(0, at) + "/./generate/";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(dottedBase);
+            StreamSource source = new StreamSource(new StringReader(schema("Host", "Cyclic2.xsd")), dottedBase + "main.xsd");
+            SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+            Set<String> names = new TreeSet<>();
+            for (Object type : helper.define(source, resolver)) {
+                names.add(((Type) type).getName());
+            }
+            assertEquals(Set.of("Expected", "Host"), names);
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void rawQueryOnInDirectoryUrlDoesNotDefineOutside() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            server.createContext("/safe/sibling.xsd", exchange -> {
+                try (exchange) {
+                    reads.incrementAndGet();
+                    if (exchange.getRequestURI().getRawQuery() != null) {
+                        byte[] content = schema("Outside", null).getBytes(StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(200, content.length);
+                        exchange.getResponseBody().write(content);
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                    }
+                }
+            });
+            server.start();
+            int port = server.getAddress().getPort();
+            String base = "http://127.0.0.1:" + port + "/safe/main.xsd";
+            assertEquals(Set.of("Host"), includeHttp(base, "sibling.xsd?x=1"));
+            assertEquals(0, reads.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void fileQueryUnderBaseIsEmptyEntity() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            String directory = fixture.root.substring(0, fixture.root.lastIndexOf('/') + 1);
+            String queried = directory + "good.xsd?x=1";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(directory);
+            InputSource denied = resolver.resolveEntity(null, queried);
+            assertNotNull(denied);
+            assertNull(denied.getSystemId());
+            assertNotNull(denied.getByteStream());
+            assertEquals(-1, denied.getByteStream().read());
+        } finally {
+            fixture.delete();
+        }
+    }
+
+    @Test
     public void symlinkInIntermediateDirectoryDoesNotDefineOutside() throws Exception {
         Fixture fixture = new Fixture();
         try {
@@ -314,6 +394,23 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
             names.add(((Type) type).getName());
         }
         return names;
+    }
+
+    private static void deleteTree(Path top) throws IOException {
+        if (top == null || !Files.exists(top)) {
+            return;
+        }
+        List<Path> paths = new ArrayList<>();
+        try (var walk = Files.walk(top)) {
+            walk.forEach(paths::add);
+        }
+        for (int i = paths.size() - 1; i >= 0; i--) {
+            try {
+                Files.deleteIfExists(paths.get(i));
+            } catch (IOException ex) {
+                // Windows can keep a file open after the parser reads it.
+            }
+        }
     }
 
     private static String schema(String type, String include) {
