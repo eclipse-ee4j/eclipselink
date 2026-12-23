@@ -37,19 +37,22 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.util.ElementFilter;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.MappedSuperclass;
@@ -98,8 +101,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private static final String TYPE_TEMPLATE = "    public static volatile %s<%s> class_;%n";
     private static final String ATTRIBUTE_NAME_TEMPLATE = "    public static final String %s = \"%s\";%n";
     private static final String ATTRIBUTE_TYPE_TEMPLATE = "    public static volatile %s<%s> %s;%n";
-    private static final String REFERENCE_TEMPLATE = "    public static volatile TypedQueryReference<%s> _%s_;%n";
-    private static final String GRAPH_TEMPLATE = "    public static volatile EntityGraph<%s> _%s;%n";
+    private static final String REFERENCE_TEMPLATE = "    public static volatile %s<%s> _%s_;%n";
+    private static final String GRAPH_TEMPLATE = "    public static volatile %s<%s> _%s;%n";
 
     private static final Set<String> SUPPORTED_ANNOTATIONS = Collections.unmodifiableSet(new HashSet<>() {{
         if (SourceVersion.latest().compareTo(SourceVersion.RELEASE_8) > 0) {
@@ -225,8 +228,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 final PersistenceUnitReader puReader = new PersistenceUnitReader(logger, processingEnv);
                 puReader.initPersistenceUnits(factory);
 
-                // Step 3 - iterate over all the persistence units and generate
-                // their canonical model classes.
+                // Step 3 - iterate over all the persistence units and pre-process
+                // their classes.
                 for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
 
                     // Step 3a - add the Entities not defined in XML that are
@@ -249,10 +252,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
                     // Step 3d - tell the persistence unit to pre-process itself.
                     persistenceUnit.preProcessForCanonicalModel();
-
-                    // Step 3e - We're set, generate the canonical model classes.
-                    generateCanonicalModelClasses(factory, persistenceUnit);
                 }
+
+                // Step 4 - We're set, generate the canonical model classes.
+                generateCanonicalModelClasses(factory);
             } catch (Exception e) {
                 // A missing class may be the reason.
                 logMissingClasses(factory);
@@ -269,25 +272,21 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     /**
      * INTERNAL:
+     * Generate the metamodel class of a top level class. It contains the ones of the nested classes in the same
+     * structure, e.g. {@code Outer_.Inner_} for {@code Outer.Inner}.
+     *
+     * @param units the persistence units of the classes to generate
      */
-    protected void generateCanonicalModelClass(MetadataClass metadataClass, Element element, PersistenceUnit persistenceUnit) throws IOException {
-        ClassAccessor accessor = persistenceUnit.getClassAccessor(metadataClass);
-        String qualifiedName = accessor.getAccessibleObjectName();
-        String className = getName(qualifiedName);
-        String classPackage = getPackage(qualifiedName);
-
-        String qualifiedCanonicalName = persistenceUnit.getQualifiedCanonicalName(qualifiedName);
-        String canonicalName = getName(qualifiedCanonicalName);
+    protected void generateCanonicalModelClass(TypeElement element, Map<TypeElement, PersistenceUnit> units) throws IOException {
+        // The outer class may not be managed.
+        PersistenceUnit persistenceUnit = getNestedUnit(element, units);
+        String qualifiedCanonicalName = getQualifiedCanonicalName(element, persistenceUnit);
         String canonicalpackage = getPackage(qualifiedCanonicalName);
 
         boolean isNewJava = SourceVersion.RELEASE_8.compareTo(processingEnv.getSourceVersion()) < 0;
 
-        // Go through the accessor list, ignoring any transient accessors
-        // to build our attributes and import list.
-        List<String> attributes = new ArrayList<>();
-        // All the types of the class share the imports, by simple name.
+        // All the classes of the file share the imports.
         Map<String, String> imports = new HashMap<>();
-
         if (generateGenerated) {
             if (isNewJava) {
                 imports.put("Generated", "javax.annotation.processing.Generated");
@@ -296,25 +295,31 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             }
         }
 
-        // Import the model class if the canonical class is generated elsewhere.
-        if (!classPackage.equals(canonicalpackage)) {
-            imports.put(className, qualifiedName);
-        }
-
-        // process accessor to find all necessary imports
-        MetadataProject project = accessor.getProject();
-
-        Map<String, String> constants = new HashMap<>();
-        for (Collection<String> processedAttributes : List.of(
-                processAccessorType(accessor, imports),
-                processNamedQueries(project, accessor, constants, element, imports),
-                processNamedGraphs(project, accessor, constants, element, imports),
-                processNamedSqlResultSets(project, accessor, constants, element),
-                processMappings(accessor, constants, element, imports))) {
-            if (attributes.addAll(processedAttributes)) {
-                attributes.add(System.lineSeparator());
+        StringBuilder body = new StringBuilder();
+        if (generateGenerated) {
+            // Write out the generation annotations.
+            String elVersion = "EclipseLink-" + Version.getVersion() + ".v" + Version.getBuildDate() + "-r" + Version.getBuildRevision();
+            body.append("@Generated(value=\"");
+            if (isNewJava) {
+                body.append(CanonicalModelProcessor.class.getName());
+            } else {
+                body.append(elVersion);
             }
+            body.append("\"");
+            if (generateTimestamp) {
+                Date date = new Date();
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
+                body.append(", date=\"").append(sdf.format(date)).append("\"");
+            }
+            if (isNewJava && generateComments) {
+                body.append(", comments=\"");
+                body.append(elVersion);
+                body.append("\"");
+            }
+            body.append(")");
+            body.append(System.lineSeparator());
         }
+        writeClass(body, element, units, imports, canonicalpackage);
 
         JavaFileObject file = processingEnv.getFiler().createSourceFile(qualifiedCanonicalName, element);
         try (Writer writer = file.openWriter()) {
@@ -326,74 +331,177 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         .append(System.lineSeparator());
             }
 
-            // avoid same package imports and the ones every class has
-            Map<String, String> filteredImports = imports.entrySet().stream()
-                    .filter(entry -> !Set.of(canonicalpackage, "java.lang").contains(getPackage(entry.getValue())))
-                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-
-            // Will import the parent as well if needed.
-            String parent = writeImportStatements(filteredImports, accessor, writer, persistenceUnit, canonicalpackage);
-
-            if (generateGenerated) {
-                // Write out the generation annotations.
-                String elVersion = "EclipseLink-" + Version.getVersion() + ".v" + Version.getBuildDate() + "-r" + Version.getBuildRevision();
-                writer.append("@Generated(value=\"");
-                if (isNewJava) {
-                    writer.append(CanonicalModelProcessor.class.getName());
-                } else {
-                    writer.append(elVersion);
+            // Write out the sorted imports, without the same package and the ones every class has.
+            for (String typeImport : new TreeSet<>(imports.values())) {
+                if (!Set.of(canonicalpackage, "java.lang").contains(getPackage(typeImport))) {
+                    writer.append("import ").append(typeImport).append(";").append(System.lineSeparator());
                 }
-                writer.append("\"");
-                if (generateTimestamp) {
-                    Date date = new Date();
-                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
-                    writer.append(", date=\"").append(sdf.format(date)).append("\"");
-                }
-                if (isNewJava && generateComments) {
-                    writer.append(", comments=\"");
-                    writer.append(elVersion);
-                    writer.append("\"");
-                }
-                writer.append(")");
-                writer.append(System.lineSeparator());
             }
-            writer.append("@StaticMetamodel(").append(className).append(".class)").append(System.lineSeparator());
-            writer.append("@SuppressWarnings({\"rawtypes\", \"deprecation\"})").append(System.lineSeparator());
-
-            int modifier = accessor.getAccessibleObject().getModifiers();
-            writer.append(java.lang.reflect.Modifier.toString(modifier)).append(" class ").append(canonicalName);
-
-            if (parent != null) {
-                writer.append(" extends ").append(parent);
-            }
-            writer.append(" {").append(System.lineSeparator()).append(System.lineSeparator());
-
-            // Go through the attributes and write them out.
-            for (String str : attributes) {
-                writer.append(str);
-            }
-
-            writer.append("}");
+            writer.append(System.lineSeparator());
+            writer.append(body);
             writer.flush();
         }
     }
 
     /**
-     * INTERNAL:
+     * Write the metamodel class of the given class and of the classes nested in it. The metamodel class is only
+     * a container for the nested ones if the given class is not managed.
      */
-    protected void generateCanonicalModelClasses(MetadataMirrorFactory factory, PersistenceUnit persistenceUnit) throws IOException {
-        Map<Element, MetadataClass> roundElements = factory.getRoundElements();
+    private void writeClass(StringBuilder body, TypeElement element, Map<TypeElement, PersistenceUnit> units,
+            Map<String, String> imports, String canonicalpackage) {
+        PersistenceUnit persistenceUnit = units.get(element);
+        boolean isNested = element.getEnclosingElement() instanceof TypeElement;
+        int modifier;
+        String canonicalName;
+        String parent = null;
+        List<String> attributes = new ArrayList<>();
 
-        for (Map.Entry<Element, MetadataClass> entry : roundElements.entrySet()) {
-            Element roundElement = entry.getKey();
-            MetadataClass roundClass = entry.getValue();
+        if (persistenceUnit != null) {
+            ClassAccessor accessor = persistenceUnit.getClassAccessor(element);
+            modifier = accessor.getAccessibleObject().getModifiers();
+            canonicalName = getName(getQualifiedCanonicalName(element, persistenceUnit));
 
-            if (persistenceUnit.containsClass(roundClass) && !factory.isProcessed(roundElement)) {
-                log(SessionLog.FINEST, "Generating class: {0}", roundClass.getName());
-                generateCanonicalModelClass(roundClass, roundElement, persistenceUnit);
-                factory.addProcessed(roundElement);
+            // The model class must be imported if it is nested or the canonical class is generated elsewhere.
+            String className = importType(accessor.getAccessibleObjectName(), imports);
+            parent = getParent(accessor, isNested, units, imports, canonicalpackage, persistenceUnit);
+
+            // process accessor to find all necessary imports
+            MetadataProject project = accessor.getProject();
+            Map<String, String> constants = new HashMap<>();
+            for (Collection<String> processedAttributes : List.of(
+                    processAccessorType(accessor, className, imports),
+                    processNamedQueries(project, accessor, constants, element, imports),
+                    processNamedGraphs(project, accessor, className, constants, element, imports),
+                    processNamedSqlResultSets(project, accessor, constants, element),
+                    processMappings(accessor, className, constants, element, imports))) {
+                if (attributes.addAll(processedAttributes)) {
+                    attributes.add(System.lineSeparator());
+                }
+            }
+            body.append("@").append(importType("jakarta.persistence.metamodel.StaticMetamodel", imports))
+                    .append("(").append(className).append(".class)").append(System.lineSeparator());
+        } else {
+            modifier = 0;
+            if (element.getModifiers().contains(Modifier.PUBLIC)) {
+                modifier = java.lang.reflect.Modifier.PUBLIC;
+            } else if (element.getModifiers().contains(Modifier.PROTECTED)) {
+                modifier = java.lang.reflect.Modifier.PROTECTED;
+            }
+            canonicalName = getName(getQualifiedCanonicalName(element, getNestedUnit(element, units)));
+        }
+
+        if (isNested) {
+            modifier |= java.lang.reflect.Modifier.STATIC;
+        } else {
+            body.append("@SuppressWarnings({\"rawtypes\", \"deprecation\"})").append(System.lineSeparator());
+        }
+        body.append(modifier == 0 ? "" : java.lang.reflect.Modifier.toString(modifier) + " ").append("class ").append(canonicalName);
+
+        if (parent != null) {
+            body.append(" extends ").append(parent);
+        }
+        body.append(" {").append(System.lineSeparator()).append(System.lineSeparator());
+
+        // Go through the attributes and write them out.
+        attributes.forEach(body::append);
+
+        for (TypeElement nested : ElementFilter.typesIn(element.getEnclosedElements())) {
+            if (getNestedUnit(nested, units) != null) {
+                StringBuilder nestedBody = new StringBuilder();
+                writeClass(nestedBody, nested, units, imports, canonicalpackage);
+                // Indent all the lines except of the empty ones.
+                body.append(nestedBody.toString().replaceAll("(?m)^(?=.)", "    "))
+                        .append(System.lineSeparator()).append(System.lineSeparator());
             }
         }
+
+        body.append("}");
+    }
+
+    /**
+     * Return the persistence unit of the class, or of the first managed class nested in it, or null.
+     */
+    private static PersistenceUnit getNestedUnit(TypeElement element, Map<TypeElement, PersistenceUnit> units) {
+        PersistenceUnit persistenceUnit = units.get(element);
+        Iterator<TypeElement> nested = ElementFilter.typesIn(element.getEnclosedElements()).iterator();
+        while (persistenceUnit == null && nested.hasNext()) {
+            persistenceUnit = getNestedUnit(nested.next(), units);
+        }
+        return persistenceUnit;
+    }
+
+    /**
+     * Return the metamodel class of the managed superclass, or null if there is none.
+     */
+    private String getParent(ClassAccessor accessor, boolean isNested, Map<TypeElement, PersistenceUnit> units,
+            Map<String, String> imports, String canonicalpackage, PersistenceUnit persistenceUnit) {
+        MetadataClass parentCls = accessor.getJavaClass().getSuperclass();
+        MetadataProject project = accessor.getProject();
+
+        if (project.hasEntity(parentCls) || project.hasEmbeddable(parentCls) || project.hasMappedSuperclass(parentCls)) {
+            TypeElement element = ((MetadataMirrorFactory) accessor.getMetadataFactory()).getTypeElement(parentCls.getName());
+            boolean isParentNested = element != null && element.getEnclosingElement() instanceof TypeElement;
+            String qualifiedName = element == null ? persistenceUnit.getQualifiedCanonicalName(parentCls.getName())
+                    : getQualifiedCanonicalName(element, persistenceUnit);
+            if (!units.containsKey(element) && processingEnv.getElementUtils().getTypeElement(qualifiedName) == null) {
+                // The parent may not be compiled in this round, or it is private.
+                return null;
+            }
+            if (isNested || isParentNested) {
+                // The simple name of a nested class may have another meaning here.
+                return qualifiedName;
+            }
+            return getPackage(qualifiedName).equals(canonicalpackage) ? getName(qualifiedName) : importType(qualifiedName, imports);
+        }
+        return null;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    protected void generateCanonicalModelClasses(MetadataMirrorFactory factory) throws IOException {
+        Map<TypeElement, PersistenceUnit> units = new HashMap<>();
+        Set<TypeElement> topLevelClasses = new LinkedHashSet<>();
+
+        for (Map.Entry<Element, MetadataClass> entry : factory.getRoundElements().entrySet()) {
+            TypeElement roundElement = (TypeElement) entry.getKey();
+            MetadataClass roundClass = entry.getValue();
+
+            for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
+                if (persistenceUnit.containsClass(roundClass)) {
+                    if (isAccessible(roundElement)) {
+                        units.put(roundElement, persistenceUnit);
+                        topLevelClasses.add(getTopLevelClass(roundElement));
+                    } else {
+                        log(SessionLog.FINE, "No metamodel class for the private class: {0}", roundClass.getName());
+                    }
+                    break;
+                }
+            }
+        }
+
+        for (TypeElement element : topLevelClasses) {
+            log(SessionLog.FINEST, "Generating class: {0}", element);
+            generateCanonicalModelClass(element, units);
+        }
+    }
+
+    private static TypeElement getTopLevelClass(TypeElement element) {
+        return element.getEnclosingElement() instanceof TypeElement outer ? getTopLevelClass(outer) : element;
+    }
+
+    /**
+     * Return false for a private class and for a class nested in one, another class can not refer to it.
+     */
+    private static boolean isAccessible(TypeElement element) {
+        return !element.getModifiers().contains(Modifier.PRIVATE)
+                && (!(element.getEnclosingElement() instanceof TypeElement outer) || isAccessible(outer));
+    }
+
+    private static String getQualifiedCanonicalName(TypeElement element, PersistenceUnit persistenceUnit) {
+        String name = persistenceUnit.getQualifiedCanonicalName(element.getQualifiedName().toString());
+        return element.getEnclosingElement() instanceof TypeElement outer
+                ? getQualifiedCanonicalName(outer, persistenceUnit) + name.substring(name.lastIndexOf('.')) : name;
     }
 
     /**
@@ -485,6 +593,21 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     /**
+     * Return the name to use for a class, which is the simple one if it can be imported.
+     */
+    private String importType(String type, Map<String, String> imports) {
+        String shortClassName = getName(type);
+        TypeElement element = processingEnv.getElementUtils().getTypeElement(type);
+        if (element != null && element.getEnclosingElement() instanceof TypeElement
+                && processingEnv.getElementUtils().getPackageOf(element).isUnnamed()) {
+            // Nothing can be imported from the unnamed package.
+            return type;
+        }
+        String other = imports.putIfAbsent(shortClassName, type);
+        return other == null || other.equals(type) ? shortClassName : type;
+    }
+
+    /**
      * INTERNAL: This method will hack off any package qualification. It will
      * add that type to the import list unless the list has another type with the
      * same simple name. This method also trims the type from leading and trailing
@@ -518,30 +641,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
                 return getUnqualifiedType(raw, imports) + "<" + getUnqualifiedType(generic, imports) + ">";
             } else if (type.indexOf('.') > -1) {
-                String shortClassName = type.substring(type.lastIndexOf('.') + 1);
-
-                // We already have an import for this class, look at it further.
-                if (imports.containsKey(shortClassName)) {
-                    if (imports.get(shortClassName).equals(type)) {
-                        // We're hitting the same class from the same package,
-                        // return the short name for this class.
-                        return type.substring(type.lastIndexOf('.') + 1);
-                    } else {
-                        // Same class name different package. Don't hack off the
-                        // qualification and don't add it to the import list.
-                        return type;
-                    }
-                } else {
-                    imports.put(shortClassName, type);
-                    return shortClassName;
-                }
+                return importType(type, imports);
             } else {
                 return type;
             }
         }
     }
 
-    private Collection<String> processAccessorType(ClassAccessor accessor, Map<String, String> imports) {
+    private Collection<String> processAccessorType(ClassAccessor accessor, String className, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         String type = null;
         if (accessor.isEntityAccessor()) {
@@ -552,15 +659,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             type = "MappedSuperclassType";
         }
         if (type != null) {
-            attributes.add(TYPE_TEMPLATE.formatted(type, getUnqualifiedType(accessor.getAccessibleObjectName(), imports)));
-            imports.put(type, "jakarta.persistence.metamodel." + type);
+            attributes.add(TYPE_TEMPLATE.formatted(importType("jakarta.persistence.metamodel." + type, imports), className));
         }
         return attributes;
     }
 
-    private Collection<String> processMappings(ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
+    private Collection<String> processMappings(ClassAccessor accessor, String className, Map<String, String> constants, Element element,
+            Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
-        String className = getName(accessor.getAccessibleObjectName());
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
 
@@ -619,7 +725,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     }
                 }
 
-                imports.put(attributeType, "jakarta.persistence.metamodel." + attributeType);
+                // A class of the model may have the same name.
+                attributeType = importType("jakarta.persistence.metamodel." + attributeType, imports);
                 // Add the mapping attribute to the list of attributes for this class.
                 names.add(annotatedElement.getAttributeName());
                 attributes.add(ATTRIBUTE_TYPE_TEMPLATE.formatted(attributeType, types, annotatedElement.getAttributeName()));
@@ -632,7 +739,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return attributes;
     }
 
-    private Collection<String> processNamedGraphs(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
+    private Collection<String> processNamedGraphs(MetadataProject project, ClassAccessor accessor, String className,
+            Map<String, String> constants, Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         for (NamedEntityGraphMetadata namedEntityGraph : project.getNamedEntityGraphs(accessor)) {
             String name = namedEntityGraph.getName();
@@ -645,15 +753,13 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 }
             }
             addNameConstant(attributes, "GRAPH_", name, constants, element);
-            attributes.add(GRAPH_TEMPLATE.formatted(getName(accessor.getAccessibleObjectName()), toJavaIdentifier(name)));
-        }
-        if (!attributes.isEmpty()) {
-            imports.put("EntityGraph", "jakarta.persistence.EntityGraph");
+            attributes.add(GRAPH_TEMPLATE.formatted(importType("jakarta.persistence.EntityGraph", imports), className, toJavaIdentifier(name)));
         }
         return attributes;
     }
 
-    private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
+    private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
+            Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         Set<String> refAttributes = new HashSet<>();
         for (NamedQueryMetadata namedQueryMetadata : project.getNamedQueries(accessor)) {
@@ -661,11 +767,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
             if (!namedQueryMetadata.getResultClass().isVoid()) {
                 MetadataClass resultClass = namedQueryMetadata.getResultClass();
-                refAttributes.add(REFERENCE_TEMPLATE.formatted(getUnqualifiedType(resultClass.getName(), imports), toJavaIdentifier(namedQueryMetadata.getName())));
+                refAttributes.add(REFERENCE_TEMPLATE.formatted(importType("jakarta.persistence.TypedQueryReference", imports),
+                        getUnqualifiedType(resultClass.getName(), imports), toJavaIdentifier(namedQueryMetadata.getName())));
             }
-        }
-        if (!refAttributes.isEmpty()) {
-            imports.put("TypedQueryReference", "jakarta.persistence.TypedQueryReference");
         }
         attributes.addAll(refAttributes);
         return attributes;
@@ -677,47 +781,6 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             addNameConstant(attributes, "MAPPING_", sqlResultSetMapping.getName(), constants, element);
         }
         return attributes;
-    }
-
-    /**
-     * INTERNAL:
-     */
-    protected String writeImportStatements(Map<String, String> typeImports, ClassAccessor accessor, Writer writer, PersistenceUnit persistenceUnit, String childCanonicalpackage) throws IOException {
-        String parentCanonicalName = null;
-
-        // Get the sorted import list ready.
-        Set<String> imps = new TreeSet<>(typeImports.values());
-
-        // Add the standard canonical model generator imports.
-        imps.add("jakarta.persistence.metamodel.StaticMetamodel");
-
-        // Import the parent canonical class if need be.
-        MetadataClass parentCls = accessor.getJavaClass().getSuperclass();
-        MetadataProject project = accessor.getProject();
-
-        if (project.hasEntity(parentCls) || project.hasEmbeddable(parentCls) || project.hasMappedSuperclass(parentCls)) {
-            String qualifiedParentCanonicalName = persistenceUnit.getQualifiedCanonicalName(parentCls.getName());
-            MetadataMirrorFactory factory = (MetadataMirrorFactory) accessor.getMetadataFactory();
-
-            // There is no canonical class for a nested parent, and there may be
-            // none for a parent which isn't compiled in this round.
-            if (factory.isRoundElement(factory.getTypeElement(parentCls.getName())) || factory.getTypeElement(qualifiedParentCanonicalName) != null) {
-                parentCanonicalName = getName(qualifiedParentCanonicalName);
-                String parentCanonicalPackage = getPackage(qualifiedParentCanonicalName);
-
-                if (! parentCanonicalPackage.equals(childCanonicalpackage)) {
-                    imps.add(qualifiedParentCanonicalName);
-                }
-            }
-        }
-
-        // Write out the imports.
-        for (String typeImport : imps) {
-            writer.append("import ").append(typeImport).append(";").append(System.lineSeparator());
-        }
-
-        writer.append(System.lineSeparator());
-        return parentCanonicalName;
     }
 
     private void logMissingClasses(MetadataMirrorFactory factory) {

@@ -357,10 +357,11 @@ public class TestProcessor {
 
         Assert.assertTrue("Compilation failed", result.success);
         Path models = result.srcOut.toPath().resolve("org/parents");
-        for (String child : List.of("NestedChild", "SecondChild", "AnnotatedChild", "CompiledChild")) {
-            String model = Files.readString(models.resolve(child + "_.java"));
-            Assert.assertTrue(model, model.contains("class " + child + "_ {"));
-            Assert.assertTrue(model, model.contains("SingularAttribute<" + child + ", String> title"));
+        for (String[] child : new String[][] {{"NestedChild", " extends org.parents.Outer_.Base_"},
+                {"SecondChild", " extends org.parents.Outer_.Base_"}, {"AnnotatedChild", " extends org.parents.Outer_.Annotated_"}, {"CompiledChild", ""}}) {
+            String model = Files.readString(models.resolve(child[0] + "_.java"));
+            Assert.assertTrue(model, model.contains("class " + child[0] + "_" + child[1] + " {"));
+            Assert.assertTrue(model, model.contains("SingularAttribute<" + child[0] + ", String> title"));
         }
         String known = Files.readString(models.resolve("KnownChild_.java"));
         Assert.assertTrue(known, known.contains("class KnownChild_ extends Known_ {"));
@@ -608,6 +609,116 @@ public class TestProcessor {
         Assert.assertEquals(query + "org.names.References>", types.get("__all_\uD842\uDFB7_"));
         Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_1view"));
         Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_2view"));
+    }
+
+    /**
+     * The metamodel class of a nested class is nested in the same way.
+     */
+    @Test
+    public void testNestedClasses() throws Exception {
+        TestFO container = new TestFO("org.nested.Container", """
+                package org.nested;
+                import jakarta.persistence.*;
+                public final class Container {
+                    @MappedSuperclass public abstract static class Base { @Id int id; }
+                    @Embeddable public record Key(int number, String code) { }
+                    @Entity protected static class Customer extends Base {
+                        String name; @Embedded Key key;
+                        @Entity static class Key2 { @EmbeddedId Key key; @ManyToOne Customer customer; }
+                    }
+                    public static class NotManaged { }
+                    @Entity private static class Hidden extends Base { @Embeddable static class Part { int part; } }
+                }
+                """);
+        // The nested classes of both have the same name, and the superclass is nested.
+        TestFO order = new TestFO("org.nested.Order", """
+                package org.nested;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity
+                @NamedQuery(name = "all", query = "select o from Order o", resultClass = Order.class)
+                public class Order extends Container.Base {
+                    @ManyToOne Container.Customer customer; @Embedded Key key; @OneToMany List<Item> items;
+                    @Embeddable public static class Key { String text; @Embedded Container.Key other; }
+                    @Entity @NamedEntityGraph(name = "graph") public static class Item extends Container.Base { @ManyToOne Order order; }
+                }
+                """);
+        TestFO model = new TestFO("org.nested.Model", """
+                package org.nested;
+                import jakarta.persistence.*;
+                interface Model {
+                    @Entity class InInterface { @Id int id; }
+                    enum InEnum { A; @Entity static class Deep extends InInterface { boolean flag; } }
+                }
+                """);
+        Result result = runProject("nestedClasses", getFullJavacOptions(), List.of(container, order, model), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+
+        Assert.assertEquals(List.of("abstract static class Base_ {", "class Container_ {", "static class Customer_ extends org.nested.Container_.Base_ {",
+                "static class Key2_ {", "static final class Key_ {"), getClasses(result, "org/nested/Container"));
+        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityType<Customer> class_", "EntityType<Key2> class_",
+                "MappedSuperclassType<Base> class_", "SingularAttribute<Base, Integer> id",
+                "SingularAttribute<Customer, Key> key", "SingularAttribute<Customer, String> name",
+                "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code",
+                "SingularAttribute<Key2, Customer> customer", "SingularAttribute<Key2, Key> key"),
+                getFields(result, "org/nested/Container", "public static volatile "));
+        Assert.assertEquals(List.of("class Order_ extends org.nested.Container_.Base_ {", "static class Item_ extends org.nested.Container_.Base_ {",
+                "static class Key_ {"), getClasses(result, "org/nested/Order"));
+        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityGraph<Item> _graph", "EntityType<Item> class_",
+                "EntityType<Order> class_", "ListAttribute<Order, Item> items",
+                "SingularAttribute<Item, Order> order", "SingularAttribute<Key, String> text",
+                "SingularAttribute<Key, org.nested.Container.Key> other",
+                "SingularAttribute<Order, Customer> customer", "SingularAttribute<Order, Key> key",
+                "TypedQueryReference<Order> _all_"), getFields(result, "org/nested/Order", "public static volatile "));
+        Assert.assertEquals(List.of("class Model_ {", "static class Deep_ extends org.nested.Model_.InInterface_ {", "static class InEnum_ {",
+                "static class InInterface_ {"), getClasses(result, "org/nested/Model"));
+    }
+
+    /**
+     * The persistence unit has the binary names of the classes.
+     */
+    @Test
+    public void testNestedClassesOfUnit() throws Exception {
+        String pxml = PXML32.replace("<exclude-unlisted-classes>false</exclude-unlisted-classes>", """
+                <class>org.nested.Outer$Listed</class><class>org.nested.Outer</class>
+                <exclude-unlisted-classes>true</exclude-unlisted-classes>
+                <properties><property name="eclipselink.canonicalmodel.subpackage" value="meta"/>
+                <property name="eclipselink.canonicalmodel.prefix" value="Q"/></properties>
+                """);
+        Assert.assertNotEquals(PXML32, pxml);
+        TestFO outer = new TestFO("org.nested.Outer", """
+                package org.nested;
+                import jakarta.persistence.*;
+                @Entity public class Outer {
+                    @Id int id;
+                    @Entity public static class Listed extends Outer { String name; }
+                    @Entity public static class Unlisted { @Id int id; }
+                }
+                """);
+        Result result = runProject("nestedClassesOfUnit", getFullJavacOptions(), List.of(outer), pxml, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        String model = Files.readString(result.srcOut.toPath().resolve("org/nested/meta/QOuter.java"));
+        Assert.assertTrue(model, model.contains("public static class QListed extends org.nested.meta.QOuter {"));
+        Assert.assertFalse(model, model.contains("Unlisted"));
+    }
+
+    @Test
+    public void testNestedClassInUnnamedPackage() throws Exception {
+        TestFO outer = new TestFO("Outer", """
+                import jakarta.persistence.*;
+                public class Outer { @Entity public static class Nested { @Id int id; @ManyToOne Nested other; } }
+                """);
+        Result result = runProject("nestedClassInUnnamedPackage", getFullJavacOptions(), List.of(outer), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertEquals(List.of("EntityType<Outer.Nested> class_", "SingularAttribute<Outer.Nested, Integer> id",
+                "SingularAttribute<Outer.Nested, Outer.Nested> other"), getFields(result, "Outer", "public static volatile "));
+    }
+
+    private static List<String> getClasses(Result result, String entity) throws IOException {
+        try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
+            return lines.filter(line -> line.contains("class ") && line.endsWith("{"))
+                    .map(line -> line.replaceAll("^ *(public |protected )?", "")).sorted().toList();
+        }
     }
 
     @Test

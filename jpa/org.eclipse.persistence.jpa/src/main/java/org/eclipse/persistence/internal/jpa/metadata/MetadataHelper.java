@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,6 +37,7 @@ import static org.eclipse.persistence.config.PersistenceUnitProperties.CANONICAL
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 
@@ -186,6 +188,51 @@ public class MetadataHelper {
         } else {
             return sessionStaticMetamodelClass;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the canonical metamodel class for the given model class, or null if there is none. The metamodel
+     * class of a nested class is nested too, {@code Outer_$Inner_} for {@code Outer$Inner}.
+     *
+     * @param loader returns the class with the given name, or null
+     */
+    public static Class<?> getCanonicalMetamodelClass(String modelClassName, AbstractSession session, Function<String, Class<?>> loader) {
+        if (session.getStaticMetamodelClass(modelClassName) == null) {
+            int start = modelClassName.lastIndexOf('.') + 1;
+            Class<?> nested = getNestedMetamodelClass(modelClassName.substring(0, start), modelClassName.substring(start), session, loader);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        return loader.apply(getQualifiedCanonicalName(modelClassName, session));
+    }
+
+    /**
+     * Each $ may separate an outer class from a nested one, but it may also be a part of a simple name.
+     *
+     * @param prefix the package of the model class, or the metamodel class which contains the one to find
+     */
+    private static Class<?> getNestedMetamodelClass(String prefix, String name, AbstractSession session, Function<String, Class<?>> loader) {
+        for (int i = name.indexOf('$', 1); i > 0 && i < name.length() - 1; i = name.indexOf('$', i + 1)) {
+            String outerName = getNestedCanonicalName(prefix, name.substring(0, i), session);
+            if (loader.apply(outerName) != null) {
+                String nestedName = name.substring(i + 1);
+                Class<?> nested = getNestedMetamodelClass(outerName + "$", nestedName, session, loader);
+                if (nested == null) {
+                    nested = loader.apply(getNestedCanonicalName(outerName + "$", nestedName, session));
+                }
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String getNestedCanonicalName(String prefix, String name, AbstractSession session) {
+        return prefix.endsWith("$") ? prefix + getCanonicalName(name, session.getProperties())
+                : getQualifiedCanonicalName(prefix + name, session.getProperties());
     }
 
     /**
