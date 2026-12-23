@@ -722,6 +722,29 @@ public class DefaultTableGenerator {
     /**
      * Build a table definition object from a database table object
      */
+    /**
+     * A mapped index names its table and schema as the mapping spells them, without delimiters. An index on
+     * the mapped table must name them as its table definition does, or a delimited schema or table would
+     * resolve to another table that has the undelimited name. An index on another table is kept as it is.
+     */
+    private static IndexDefinition indexOnTableDefinition(IndexDefinition index, DatabaseTable databaseTable,
+                                                          TableDefinition tableDefinition) {
+        boolean onThisTable = databaseTable.getQualifiedName().equals(index.getTargetTable())
+                || databaseTable.getName().equals(index.getTargetTable());
+        if (!onThisTable) {
+            return index;
+        }
+        IndexDefinition copy = new IndexDefinition();
+        copy.setName(index.getName());
+        copy.setIsUnique(index.isUnique());
+        copy.getFields().addAll(index.getFields());
+        copy.setTargetTable(tableDefinition.getFullName());
+        String qualifier = index.getQualifier();
+        copy.setQualifier(qualifier == null || qualifier.equals(databaseTable.getTableQualifier())
+                ? tableDefinition.getQualifier() : qualifier);
+        return copy;
+    }
+
     protected TableDefinition getTableDefFromDBTable(DatabaseTable databaseTable) {
         TableDefinition tableDefinition = this.tableMap.get(databaseTable.getName());
 
@@ -736,7 +759,9 @@ public class DefaultTableGenerator {
                 addUniqueKeyConstraints(tableDefinition, databaseTable.getUniqueConstraints());
             }
             if (databaseTable.hasIndexes()) {
-                tableDefinition.getIndexes().addAll(databaseTable.getIndexes());
+                for (IndexDefinition index : databaseTable.getIndexes()) {
+                    tableDefinition.addIndex(indexOnTableDefinition(index, databaseTable, tableDefinition));
+                }
             }
             if (databaseTable.getCreationSuffix() !=null){
                 tableDefinition.setCreationSuffix(databaseTable.getCreationSuffix());

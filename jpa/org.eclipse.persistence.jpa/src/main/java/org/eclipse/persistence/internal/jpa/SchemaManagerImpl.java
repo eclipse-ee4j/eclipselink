@@ -46,6 +46,9 @@ class SchemaManagerImpl implements SchemaManager {
     // EclipseLink schema manager
     private final org.eclipse.persistence.tools.schemaframework.SchemaManager schemaManager;
     private final DatabaseSessionImpl session;
+    // The manager of the last create(boolean): its table creator has the foreign key constraints,
+    // which truncate() drops and creates again around the TRUNCATE statements.
+    private volatile org.eclipse.persistence.tools.schemaframework.SchemaManager createManager;
     // Persistence unit properties
     final Map<String, ?> props;
 
@@ -59,7 +62,9 @@ class SchemaManagerImpl implements SchemaManager {
     public void create(boolean createSchemas) {
         // Tables, sequences and constraints are always created. The flag only
         // controls whether database schemas are created as well.
-        newSchemaManager(createSchemas).createDefaultTables(true);
+        org.eclipse.persistence.tools.schemaframework.SchemaManager manager = newSchemaManager(createSchemas);
+        manager.createDefaultTables(true);
+        createManager = manager;
     }
 
     @Override
@@ -103,7 +108,10 @@ class SchemaManagerImpl implements SchemaManager {
     @Override
     public void truncate() {
         try {
-            schemaManager.truncateDefaultTables(false);
+            // As before create(boolean) used a new manager: after create(), truncate() uses its table
+            // creator, which knows the foreign keys, so a referenced table is emptied too.
+            org.eclipse.persistence.tools.schemaframework.SchemaManager manager = createManager;
+            (manager != null ? manager : schemaManager).truncateDefaultTables(false);
         } catch (EclipseLinkException ex) {
             throw new PersistenceException(ex.getMessage(), ex);
         }

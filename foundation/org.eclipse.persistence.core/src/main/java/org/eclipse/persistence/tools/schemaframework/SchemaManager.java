@@ -416,7 +416,8 @@ public class SchemaManager {
                     // they have a schema name and the jpa create database schemas flag is set to true.
                     if (definition.isTableSequenceDefinition()) {
                         if (((TableSequenceDefinition) definition).shouldDropTableDefinition()) {
-                            String tableDefinitionTableName = ((TableSequenceDefinition) definition).getSequenceTableName();
+                            // Two generators may use tables of the same name in different schemas.
+                            String tableDefinitionTableName = ((TableSequenceDefinition) definition).getSequenceTableQualifiedName();
 
                             // If we have already dropped it, move on, otherwise drop it!
                             if (droppedTableNames.contains(tableDefinitionTableName)) {
@@ -537,6 +538,15 @@ public class SchemaManager {
         return checkTableExists(table, true);
     }
 
+    private boolean isDelimitedSequenceTable(TableSequence sequence) {
+        if (sequence.getTable() != null && sequence.getTable().shouldUseDelimiters()) {
+            return true;
+        }
+        String qualifier = sequence.getQualifier();
+        String start = getSession().getPlatform().getStartDelimiter();
+        return qualifier != null && start != null && !start.isEmpty() && qualifier.contains(start);
+    }
+
     protected SequenceDefinition buildSequenceDefinition(Sequence sequence) {
         if (sequence.shouldAcquireValueAfterInsert()) {
             return null;
@@ -545,7 +555,11 @@ public class SchemaManager {
         if (sequence.isTable() || (defaultSequence != null && defaultSequence.isTable())) {
             TableSequenceDefinition definition = initSequenceDefinition(new TableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
             TableSequence ts = sequence.isTable() ? (TableSequence) sequence : (TableSequence) defaultSequence;
-            definition.tableDeclaredInSchema = sequence.isTable() && ts.isTableDeclaredInSchema();
+            // The sequence table and its schema are used without their delimiters (as by the SQL of the
+            // sequence), so a delimited name could resolve to another table. Such a table is not dropped
+            // as a whole; only the generator's row is deleted, as before the table was declared.
+            definition.tableDeclaredInSchema = sequence.isTable() && ts.isTableDeclaredInSchema()
+                    && !isDelimitedSequenceTable(ts);
             definition.setSequenceTableName(ts.getTableName());
             definition.setSequenceTableQualifier(ts.getQualifier());
             definition.setSequenceNameFieldName(ts.getNameFieldName());

@@ -46,6 +46,8 @@ import java.util.Map;
  *@see DatabaseField
  */
 public class DatabaseTable implements CoreTable, Cloneable, Serializable {
+    /** The value computed for this class on 5.0, kept so the serialized form stays compatible. */
+    private static final long serialVersionUID = -8641737975960112973L;
     protected String name;
     protected String tableQualifier;
     protected String qualifiedName;
@@ -72,6 +74,14 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     protected List<IndexDefinition> indexes;
 
     protected boolean useDelimiters = false;
+
+    /**
+     * Whether the qualifier itself was given with delimiters, or delimiters were turned on for the whole
+     * table. A delimited table name sets {@link #useDelimiters} but not this, so that DDL can spell an
+     * undelimited schema of a delimited table without delimiters, as Jakarta Persistence delimits each
+     * name on its own. Runtime SQL still uses {@link #useDelimiters} for both names.
+     */
+    protected boolean qualifierUseDelimiters = false;
 
     protected String creationSuffix;
 
@@ -102,6 +112,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         setName(tableName, startDelimiter, endDelimiter);
         this.tableQualifier = qualifier;
         this.useDelimiters = useDelimiters;
+        this.qualifierUseDelimiters = useDelimiters;
     }
 
     public void addCheckConstraint(CheckConstraint checkConstraint) {
@@ -283,7 +294,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     }
 
     public String getTableQualifierDelimited(DatasourcePlatform platform) {
-        if (useDelimiters && tableQualifier != null && !tableQualifier.isEmpty()){
+        if (qualifierUseDelimiters && tableQualifier != null && !tableQualifier.isEmpty()){
             return platform.getStartDelimiter() + tableQualifier + platform.getEndDelimiter();
         }
         return tableQualifier;
@@ -421,6 +432,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         if ((startDelimiter != null) && (endDelimiter != null) && !startDelimiter.isEmpty() && !endDelimiter.isEmpty() && qualifier.startsWith(startDelimiter) && qualifier.endsWith(endDelimiter)){
             this.tableQualifier = qualifier.substring(startDelimiter.length(), qualifier.length() - endDelimiter.length());
             useDelimiters = true;
+            qualifierUseDelimiters = true;
         } else {
             this.tableQualifier = qualifier;
         }
@@ -434,6 +446,15 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
 
     public void setUseDelimiters(boolean useDelimiters) {
         this.useDelimiters = useDelimiters;
+        this.qualifierUseDelimiters = useDelimiters;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the qualifier is delimited on its own account, see {@link #getTableQualifierDelimited}.
+     */
+    public boolean shouldUseDelimitersForQualifier() {
+        return qualifierUseDelimiters;
     }
 
     public boolean shouldUseDelimiters() {
