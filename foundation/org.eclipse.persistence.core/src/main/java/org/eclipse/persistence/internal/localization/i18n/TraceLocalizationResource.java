@@ -403,7 +403,7 @@ Total number of cacheKeys to describe: {0}\s
         { "sending_announcement", "Sending service announcement..." },
         { "register_local_connection_in_jndi", "Registering local connection in JNDI under name {0}" },
         { "register_local_connection_in_registry", "Registering local connection in RMIRegistry under name {0}" },
-        { "context_props_for_remote_lookup", "Remote context properties: {0}" },
+        { "context_props_for_remote_lookup", "Looking up remote context" },
         { "looking_up_remote_conn_in_jndi", "Looking up remote connection in JNDI under name {0} at URL {1}" },
         { "looking_up_remote_conn_in_registry", "Looking up remote connection in RMIRegistry at {0}" },
         { "unable_to_look_up_remote_conn_in_jndi", "Unable to look up remote connection in JNDI under name {0} at URL {1}" },

@@ -158,8 +158,9 @@ public class TableCreatorClassGenerator {
             method.addLine("login.setUserName(\"" + login.getUserName() + "\");");
         }
 
-        if (login.getPassword() != null) {
-            method.addLine("login.setPassword(\"" + login.getPassword() + "\");");
+        String exportPassword = login.getExportablePassword();
+        if (exportPassword != null) {
+            method.addLine("login.setPassword(\"" + exportPassword + "\");");
         }
 
         method.addLine("");

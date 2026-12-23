@@ -430,7 +430,9 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
     }
 
     /**
-     * Return the password. It will be encrypted.
+     * Return the stored password.
+     * A clear string from {@link #setPassword(String)} is returned unchanged.
+     * A char array is returned as that stored ciphertext, not as the decrypted password.
      */
     @Override
     public String getPassword() {
@@ -446,6 +448,20 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
              // respect explicit de-referencing of password
             return null;
         }
+    }
+
+    /**
+     * Password text that deployment output may contain.
+     * A clear string is omitted. Ciphertext is returned for {@code setEncryptedPassword}.
+     * The encryptor key at export time is not consulted: a value stored before the key
+     * was set is still clear.
+     */
+    public String getExportablePassword() {
+        Object password = properties.get("password");
+        if (password instanceof char[]) {
+            return new String((char[]) password);
+        }
+        return null;
     }
 
     /**

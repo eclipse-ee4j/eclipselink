@@ -1739,8 +1739,9 @@ public class ProjectClassGenerator {
                 method.addLine("login.setUserName(\"" + login.getUserName() + "\");");
             }
 
-            if (login.getPassword() != null) {
-                method.addLine("login.setEncryptedPassword(\"" + login.getPassword() + "\");");
+            String exportPassword = login.getExportablePassword();
+            if (exportPassword != null) {
+                method.addLine("login.setEncryptedPassword(\"" + exportPassword + "\");");
             }
 
             method.addLine("");
