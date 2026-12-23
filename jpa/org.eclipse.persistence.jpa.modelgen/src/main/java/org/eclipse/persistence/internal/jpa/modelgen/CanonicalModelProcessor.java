@@ -101,8 +101,6 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private static final String REFERENCE_TEMPLATE = "    public static volatile TypedQueryReference<%s> _%s_;%n";
     private static final String GRAPH_TEMPLATE = "    public static volatile EntityGraph<%s> _%s;%n";
 
-    private record Attributes(Collection<String> attributes, Map<String, String> imports) {}
-
     private static final Set<String> SUPPORTED_ANNOTATIONS = Collections.unmodifiableSet(new HashSet<>() {{
         if (SourceVersion.latest().compareTo(SourceVersion.RELEASE_8) > 0) {
             add("java.persistence/jakarta.persistence.*");
@@ -282,6 +280,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         // Go through the accessor list, ignoring any transient accessors
         // to build our attributes and import list.
         List<String> attributes = new ArrayList<>();
+        // All the types of the class share the imports, by simple name.
         Map<String, String> imports = new HashMap<>();
 
         if (generateGenerated) {
@@ -301,34 +300,15 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         MetadataProject project = accessor.getProject();
 
         Map<String, String> constants = new HashMap<>();
-        Attributes processedAttributes = processAccessorType(accessor);
-        imports.putAll(processedAttributes.imports());
-        if (attributes.addAll(processedAttributes.attributes())) {
-            attributes.add(System.lineSeparator());
-        }
-
-        processedAttributes = processNamedQueries(project, accessor, constants, element);
-        imports.putAll(processedAttributes.imports());
-        if (attributes.addAll(processedAttributes.attributes())) {
-            attributes.add(System.lineSeparator());
-        }
-
-        processedAttributes = processNamedGraphs(project, accessor, constants, element);
-        imports.putAll(processedAttributes.imports());
-        if (attributes.addAll(processedAttributes.attributes())) {
-            attributes.add(System.lineSeparator());
-        }
-
-        processedAttributes = processNamedSqlResultSets(project, accessor, constants, element);
-        imports.putAll(processedAttributes.imports());
-        if (attributes.addAll(processedAttributes.attributes())) {
-            attributes.add(System.lineSeparator());
-        }
-
-        processedAttributes = processMappings(accessor, constants, element);
-        imports.putAll(processedAttributes.imports());
-        if (attributes.addAll(processedAttributes.attributes())) {
-            attributes.add(System.lineSeparator());
+        for (Collection<String> processedAttributes : List.of(
+                processAccessorType(accessor, imports),
+                processNamedQueries(project, accessor, constants, element, imports),
+                processNamedGraphs(project, accessor, constants, element, imports),
+                processNamedSqlResultSets(project, accessor, constants, element),
+                processMappings(accessor, constants, element, imports))) {
+            if (attributes.addAll(processedAttributes)) {
+                attributes.add(System.lineSeparator());
+            }
         }
 
         JavaFileObject file = processingEnv.getFiler().createSourceFile(qualifiedCanonicalName, element);
@@ -341,9 +321,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         .append(System.lineSeparator());
             }
 
-            // avoid same package imports
+            // avoid same package imports and the ones every class has
             Map<String, String> filteredImports = imports.entrySet().stream()
-                    .filter(entry -> !canonicalpackage.equals(getPackage(entry.getValue())))
+                    .filter(entry -> !Set.of(canonicalpackage, "java.lang").contains(getPackage(entry.getValue())))
                     .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 
             // Will import the parent as well if needed.
@@ -446,20 +426,13 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return "";
     }
 
+    /**
+     * Return the given name with an underscore in place of each character which is not allowed in a Java identifier.
+     * It always follows an underscore, so the first character may be a digit.
+     */
     private String toJavaIdentifier(String s) {
         StringBuilder sb = new StringBuilder();
-        if (Character.isJavaIdentifierStart(s.charAt(0))) {
-            sb.append(s.charAt(0));
-        } else {
-            sb.append('_');
-        }
-        for (int i = 1; i < s.length(); i++) {
-            if (Character.isJavaIdentifierPart(s.charAt(i))) {
-                sb.append(s.charAt(i));
-            } else {
-                sb.append('_');
-            }
-        }
+        s.codePoints().map(c -> Character.isJavaIdentifierPart(c) ? c : '_').forEach(sb::appendCodePoint);
         return sb.toString();
     }
 
@@ -492,10 +465,11 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      */
     private String toUpperCase(String s) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            if (Character.isJavaIdentifierPart(s.charAt(i))) {
-                sb.append(Character.toUpperCase(s.charAt(i)));
-                if (Character.isLowerCase(s.charAt(i)) && i + 1 < s.length() && Character.isUpperCase(s.charAt(i + 1))) {
+        int[] characters = s.codePoints().toArray();
+        for (int i = 0; i < characters.length; i++) {
+            if (Character.isJavaIdentifierPart(characters[i])) {
+                sb.appendCodePoint(Character.toUpperCase(characters[i]));
+                if (Character.isLowerCase(characters[i]) && i + 1 < characters.length && Character.isUpperCase(characters[i + 1])) {
                     sb.append('_');
                 }
             } else {
@@ -507,9 +481,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     /**
      * INTERNAL: This method will hack off any package qualification. It will
-     * add that type to the import list unless it is a known JDK type that does
-     * not need to be imported (java.lang). This method also trims the type
-     * from leading and trailing white spaces.
+     * add that type to the import list unless the list has another type with the
+     * same simple name. This method also trims the type from leading and trailing
+     * white spaces.
      */
     protected String getUnqualifiedType(String type, Map<String, String> imports) {
         // Remove any leading and trailing white spaces.
@@ -523,8 +497,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             // This case hits when the user defines something like:
             // @BasicCollection public Collection responsibilities;
             return TypeVisitor.GENERIC_TYPE;
-        } else if (type.startsWith("java.lang")) {
-            return type.substring(type.lastIndexOf('.') + 1);
+        } else if (type.endsWith("[]")) {
+            // Only the component type is imported.
+            return getUnqualifiedType(type.substring(0, type.length() - 2), imports) + "[]";
         } else {
             if (type.indexOf('<') > -1) {
                 String raw = type.substring(0, type.indexOf('>'));
@@ -552,14 +527,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         return type;
                     }
                 } else {
-                    // Add it to the import list. If the type is used in an array
-                    // hack off the [].
-                    if (shortClassName.indexOf('[') > 1) {
-                        imports.put(shortClassName, type.substring(0, type.indexOf('[')));
-                    } else {
-                        imports.put(shortClassName, type);
-                    }
-
+                    imports.put(shortClassName, type);
                     return shortClassName;
                 }
             } else {
@@ -568,9 +536,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         }
     }
 
-    private Attributes processAccessorType(ClassAccessor accessor) {
+    private Collection<String> processAccessorType(ClassAccessor accessor, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
-        Map<String, String> imports = new HashMap<>();
         String type = null;
         if (accessor.isEntityAccessor()) {
             type = "EntityType";
@@ -583,12 +550,11 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             attributes.add(TYPE_TEMPLATE.formatted(type, getUnqualifiedType(accessor.getAccessibleObjectName(), imports)));
             imports.put(type, "jakarta.persistence.metamodel." + type);
         }
-        return new Attributes(attributes, imports);
+        return attributes;
     }
 
-    private Attributes processMappings(ClassAccessor accessor, Map<String, String> constants, Element element) {
+    private Collection<String> processMappings(ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
-        Map<String, String> imports = new HashMap<>();
         String className = getName(accessor.getAccessibleObjectName());
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
@@ -658,10 +624,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             addNameConstant(attributes, "", name, constants, element);
         }
 
-        return new Attributes(attributes, imports);
+        return attributes;
     }
 
-    private Attributes processNamedGraphs(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
+    private Collection<String> processNamedGraphs(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         for (NamedEntityGraphMetadata namedEntityGraph : project.getNamedEntityGraphs(accessor)) {
             String name = namedEntityGraph.getName();
@@ -676,16 +642,15 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             addNameConstant(attributes, "GRAPH_", name, constants, element);
             attributes.add(GRAPH_TEMPLATE.formatted(getName(accessor.getAccessibleObjectName()), toJavaIdentifier(name)));
         }
-        return new Attributes(attributes,
-                attributes.isEmpty()
-                        ? Collections.emptyMap()
-                        : Map.of("EntityGraph", "jakarta.persistence.EntityGraph"));
+        if (!attributes.isEmpty()) {
+            imports.put("EntityGraph", "jakarta.persistence.EntityGraph");
+        }
+        return attributes;
     }
 
-    private Attributes processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
+    private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         Set<String> refAttributes = new HashSet<>();
-        Map<String, String> imports = new HashMap<>();
         for (NamedQueryMetadata namedQueryMetadata : project.getNamedQueries(accessor)) {
             addNameConstant(attributes, "QUERY_", namedQueryMetadata.getName(), constants, element);
 
@@ -698,15 +663,15 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             imports.put("TypedQueryReference", "jakarta.persistence.TypedQueryReference");
         }
         attributes.addAll(refAttributes);
-        return new Attributes(attributes, imports);
+        return attributes;
     }
 
-    private Attributes processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
+    private Collection<String> processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
         Set<String> attributes = new TreeSet<>();
         for (SQLResultSetMappingMetadata sqlResultSetMapping : project.getNamedSQLResultSetMappings(accessor)) {
             addNameConstant(attributes, "MAPPING_", sqlResultSetMapping.getName(), constants, element);
         }
-        return new Attributes(attributes, Collections.emptyMap());
+        return attributes;
     }
 
     /**

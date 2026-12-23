@@ -46,9 +46,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,6 +64,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class TestProcessor {
@@ -254,10 +257,7 @@ public class TestProcessor {
                     public void setLists(List<String>[] lists) { this.lists = lists; }
                 }
                 """);
-        List<String> options = getJavacOptions("-Aeclipselink.logging.level.processor=OFF");
-        options.remove("-proc:only");
-        options.add("-proc:full");
-        Result result = runProject("arrayOfTypeVariable", options, List.of(fields, properties), PXML32, OXML32);
+        Result result = runProject("arrayOfTypeVariable", getFullJavacOptions(), List.of(fields, properties), PXML32, OXML32);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         String prefix = "public static volatile SingularAttribute";
         Assert.assertEquals(List.of("<Fields, Comparable[]> comparable", "<Fields, List[]> list", "<Fields, Number[]> number",
@@ -265,6 +265,63 @@ public class TestProcessor {
                 "<Fields, String[]> plain"), getFields(result, "org/arrays/Fields", prefix));
         Assert.assertEquals(List.of("<Properties, List[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
                 getFields(result, "org/arrays/Properties", prefix));
+    }
+
+    @Test
+    public void testTypesWithSameSimpleName() throws Exception {
+        TestFO integer = new TestFO("org.other.Integer", "package org.other; public class Integer implements java.io.Serializable {}");
+        TestFO entity = new TestFO("org.types.Types", """
+                package org.types;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "times", query = "SELECT t.time FROM Types t", resultClass = java.sql.Time.class)
+                public class Types {
+                    @Id int id;
+                    java.util.Date date;
+                    java.sql.Date[] dates;
+                    java.sql.Date[][] nested;
+                    java.lang.ref.WeakReference reference;
+                    java.lang.ref.SoftReference[] references;
+                    Thread.State[] states;
+                    Integer number;
+                    org.other.Integer[] numbers;
+                    org.other.Time[] time;
+                }
+                """);
+        TestFO time = new TestFO("org.other.Time", "package org.other; public class Time implements java.io.Serializable {}");
+        Result result = runProject("typesWithSameSimpleName", getFullJavacOptions(), List.of(entity, integer, time), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Map<String, String> types = getFieldTypes(result, "org.types.Types_");
+        Map.of("date", "java.util.Date", "dates", "java.sql.Date[]", "nested", "java.sql.Date[][]",
+                "reference", "java.lang.ref.WeakReference", "references", "java.lang.ref.SoftReference[]",
+                "states", "java.lang.Thread$State[]", "number", "java.lang.Integer", "numbers", "org.other.Integer[]",
+                "time", "org.other.Time[]").forEach((name, type) -> Assert.assertEquals(
+                        "jakarta.persistence.metamodel.SingularAttribute<org.types.Types, " + type + ">", types.get(name)));
+        Assert.assertEquals("jakarta.persistence.TypedQueryReference<java.sql.Time>", types.get("_times_"));
+    }
+
+    @Test
+    public void testReferenceNames() throws Exception {
+        TestFO entity = new TestFO("org.names.References", """
+                package org.names;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "1view", query = "SELECT r FROM References r", resultClass = References.class)
+                @NamedQuery(name = "2view", query = "SELECT r.id FROM References r", resultClass = Integer.class)
+                @NamedQuery(name = "-all.\uD842\uDFB7", query = "SELECT r FROM References r", resultClass = References.class)
+                @NamedEntityGraph(name = "1view")
+                @NamedEntityGraph(name = "2view")
+                public class References { @Id int id; }
+                """);
+        Result result = runProject("referenceNames", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Map<String, String> types = getFieldTypes(result, "org.names.References_");
+        String query = "jakarta.persistence.TypedQueryReference<";
+        Assert.assertEquals(query + "org.names.References>", types.get("_1view_"));
+        Assert.assertEquals(query + "java.lang.Integer>", types.get("_2view_"));
+        Assert.assertEquals(query + "org.names.References>", types.get("__all_\uD842\uDFB7_"));
+        Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_1view"));
+        Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_2view"));
     }
 
     @Test
@@ -383,6 +440,22 @@ public class TestProcessor {
             Assert.assertEquals(String.join("\n", result.messages), 1, result.messages.stream().filter(m -> m.contains(warning)).count());
         }
         Assert.assertEquals(2, result.messages.stream().filter(m -> m.contains("has no name constant")).count());
+    }
+
+    @Test
+    public void testNameConstantsWithSupplementaryCharacters() throws Exception {
+        // U+20BB7 has no case, U+10428 is the lower case letter of U+10400.
+        TestFO entity = new TestFO("org.names.Supplementary", """
+                package org.names;
+                import jakarta.persistence.*;
+                @Entity
+                public class Supplementary { @Id int id; int \uD842\uDFB7Code, __Code, \uD801\uDC28Item, a\uD801\uDC00; }
+                """);
+        Result result = runProject("supplementaryCharacters", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Stream.of("A_\uD801\uDC00 = \"a\uD801\uDC00\"", "ID = \"id\"", "__CODE = \"__Code\"",
+                        "\uD801\uDC00_ITEM = \"\uD801\uDC28Item\"", "\uD842\uDFB7CODE = \"\uD842\uDFB7Code\"").sorted().toList(),
+                getFields(result, "org/names/Supplementary", "public static final String "));
     }
 
     @Test
@@ -588,6 +661,26 @@ public class TestProcessor {
         System.out.println("OPTIONS: " + result);
         return result;
     }
+
+    /**
+     * Compile the generated classes too.
+     */
+    private List<String> getFullJavacOptions() {
+        List<String> result = getJavacOptions("-Aeclipselink.logging.level.processor=OFF");
+        result.set(result.indexOf("-proc:only"), "-proc:full");
+        return result;
+    }
+
+    /**
+     * Return the types of the fields of a compiled class by name.
+     */
+    private static Map<String, String> getFieldTypes(Result result, String className) throws Exception {
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {result.binOut.toURI().toURL()}, Entity.class.getClassLoader())) {
+            return Stream.of(loader.loadClass(className).getDeclaredFields())
+                    .collect(Collectors.toMap(Field::getName, field -> field.getGenericType().getTypeName()));
+        }
+    }
+
     private static List<String> getFields(Result result, String entity, String prefix) throws IOException {
         try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
             return lines.map(String::trim).filter(line -> line.startsWith(prefix))
