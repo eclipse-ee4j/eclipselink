@@ -54,6 +54,7 @@ public class XDKParser implements XMLParser {
     private final DocumentBuilderFactory documentBuilderFactory;
     private final XdkExternalResolver externalResolver;
     private ErrorHandler errorHandler;
+    private Schema xmlSchema;
 
     public XDKParser() {
         documentBuilderFactory = new JXDocumentBuilderFactory();
@@ -292,11 +293,32 @@ public class XDKParser implements XMLParser {
 
     @Override
     public void setXMLSchema(Schema schema) {
-        this.documentBuilderFactory.setSchema(schema);
+        this.xmlSchema = schema;
+        // newSchema() with no arguments loads xsi:schemaLocation itself and does
+        // not call this parser's entity resolver. Leave it off the builder.
+        this.documentBuilderFactory.setSchema(usesDocumentSchemaHints(schema) ? null : schema);
     }
 
     @Override
     public Schema getXMLSchema() {
-        return documentBuilderFactory.getSchema();
+        return xmlSchema != null ? xmlSchema : documentBuilderFactory.getSchema();
+    }
+
+    private static boolean usesDocumentSchemaHints(Schema schema) {
+        if (schema == null) {
+            return false;
+        }
+        String name = schema.getClass().getName();
+        if (name.endsWith(".WeakReferenceXMLSchema")) {
+            return true;
+        }
+        if (!"oracle.xml.parser.schema.JXSchema".equals(name)) {
+            return false;
+        }
+        try {
+            return schema.getClass().getMethod("getXMLSchema").invoke(schema) == null;
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
     }
 }

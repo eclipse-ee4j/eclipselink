@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.xml.XMLConstants;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.Schema;
 import javax.xml.validation.SchemaFactory;
@@ -257,16 +258,122 @@ class XDKParserSecureProcessingTest {
     }
 
     @Test
+    void documentCannotChooseASiblingSchema(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("other.xsd"), elementSchema("a"));
+        Path root = Files.writeString(dir.resolve("root.xsd"), elementSchema("b"));
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(root.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:noNamespaceSchemaLocation='"
+                + dir.resolve("other.xsd").toUri() + "'>ok</a>";
+        assertRejected(parse(parser, xml));
+        assertAccepted(parse(parser, "<b>ok</b>"), "ok");
+    }
+
+    @Test
+    void schemaMayIncludeANestedRelative(@TempDir Path dir) throws Exception {
+        Path nested = Files.createDirectory(dir.resolve("nested"));
+        Files.writeString(nested.resolve("other.xsd"), elementSchema("a"));
+        Path root = Files.writeString(dir.resolve("root.xsd"),
+                "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:include schemaLocation='nested/other.xsd'/></xs:schema>");
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(root.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        assertAccepted(parse(parser, "<a>ok</a>"), "ok");
+    }
+
+    @Test
+    void schemaMayIncludeSiblingByAbsoluteFileUri(@TempDir Path dir) throws Exception {
+        Path sibling = Files.writeString(dir.resolve("other.xsd"), elementSchema("a"));
+        Path root = Files.writeString(dir.resolve("root.xsd"),
+                "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:include schemaLocation='"
+                        + sibling.toUri() + "'/></xs:schema>");
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(root.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        assertAccepted(parse(parser, "<a>ok</a>"), "ok");
+    }
+
+    @Test
+    void catalogRedirectsIncludeToLocalFile(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("remote"))) {
+            Path sibling = Files.writeString(dir.resolve("other.xsd"), elementSchema("a"));
+            String remote = http.url("/other.xsd");
+            Path root = Files.writeString(dir.resolve("root.xsd"),
+                    "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:include schemaLocation='"
+                            + remote + "'/></xs:schema>");
+            XDKParser parser = new XDKParser();
+            parser.setEntityResolver((publicId, systemId) -> remote.equals(systemId)
+                    ? new InputSource(sibling.toUri().toString()) : null);
+            parser.setXMLSchema(root.toUri().toURL());
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            assertAccepted(parse(parser, "<a>ok</a>"), "ok");
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void catalogRedirectsDocumentHintWithoutContactingOriginalUrl(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("remote"))) {
+            Path outside = Files.writeString(dir.resolve("outside.xsd"), elementSchema("a"));
+            String remote = http.url("/other.xsd");
+            XDKParser parser = new XDKParser();
+            parser.setEntityResolver((publicId, systemId) -> remote.equals(systemId)
+                    ? new InputSource(outside.toUri().toString()) : null);
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:noNamespaceSchemaLocation='"
+                    + remote + "'>ok</a>";
+            parse(parser, xml);
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void inputSourceSchemaKeepsRelativeInclude(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("other.xsd"), elementSchema("a"));
+        Path root = Files.writeString(dir.resolve("root.xsd"),
+                "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:include schemaLocation='other.xsd'/></xs:schema>");
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchemas(new Object[] { new InputSource(root.toUri().toString()) });
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        assertAccepted(parse(parser, "<a>ok</a>"), "ok");
+    }
+
+    @Test
     void schemaObjectDoesNotFetchADocumentLocation(@TempDir Path dir) throws Exception {
         try (LocalHttp http = new LocalHttp(elementSchema("a"))) {
             Path schemaFile = Files.writeString(dir.resolve("root.xsd"), elementSchema("b"));
-            Schema schema = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(schemaFile.toFile());
+            Schema schema = SchemaFactory.newDefaultInstance().newSchema(schemaFile.toFile());
             XDKParser parser = new XDKParser();
             parser.setXMLSchema(schema);
-            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            assertAccepted(parse(parser, "<b>ok</b>"), "ok");
             String xml = "<missing xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
                     + "xsi:noNamespaceSchemaLocation='" + http.url("/remote.xsd") + "'>ok</missing>";
             assertRejected(parse(parser, xml));
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void dynamicSchemaDoesNotFetchDocumentHints() throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("a"))) {
+            Schema schema = SchemaFactory.newDefaultInstance().newSchema();
+            String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:noNamespaceSchemaLocation='"
+                    + http.url("/remote.xsd") + "'>ok</a>";
+            XDKParser streamParser = new XDKParser();
+            streamParser.setXMLSchema(schema);
+            try {
+                streamParser.parse(new StreamSource(new StringReader(xml)));
+            } catch (XMLPlatformException rejected) {
+                // The count is the contract. A hint schema is not installed.
+            }
+            XDKParser saxParser = new XDKParser();
+            saxParser.setXMLSchema(schema);
+            try {
+                saxParser.parse(new SAXSource(new InputSource(new StringReader(xml))));
+            } catch (XMLPlatformException rejected) {
+                // No application XMLReader was supplied.
+            }
             assertEquals(0, http.requests.get());
         }
     }
