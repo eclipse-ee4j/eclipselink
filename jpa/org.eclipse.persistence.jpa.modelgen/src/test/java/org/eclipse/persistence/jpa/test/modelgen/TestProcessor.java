@@ -317,6 +317,56 @@ public class TestProcessor {
     }
 
     @Test
+    public void testNameConstants() throws Exception {
+        TestFO entity = new TestFO("org.names.Names", """
+                package org.names;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "q", query = "SELECT e FROM Names e")
+                @NamedQuery(name = "qq", query = "SELECT e FROM Names e")
+                @NamedQuery(name = "Names.findAll!", query = "SELECT e FROM Names e")
+                public class Names {
+                    @Id int n;
+                    int nn, id, orderId, customerID, homeURLPath, line2Item, URL, A1;
+                }
+                """);
+        Result result = runProject("nameConstants", getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        // There is no constant for URL and A1, because the field of the attribute has the same name.
+        Assert.assertEquals(List.of("CUSTOMER_ID = \"customerID\"", "HOME_URLPATH = \"homeURLPath\"", "ID = \"id\"", "LINE2ITEM = \"line2Item\"",
+                "N = \"n\"", "NN = \"nn\"", "ORDER_ID = \"orderId\"",
+                "QUERY_NAMES_FIND_ALL_ = \"Names.findAll!\"", "QUERY_Q = \"q\"", "QUERY_QQ = \"qq\""),
+                getFields(result, "org/names/Names", "public static final String "));
+        for (String name : List.of("URL", "A1")) {
+            String warning = "The attribute [" + name + "] in the class [org.names.Names] has no name constant";
+            Assert.assertEquals(String.join("\n", result.messages), 1, result.messages.stream().filter(m -> m.contains(warning)).count());
+        }
+        Assert.assertEquals(2, result.messages.stream().filter(m -> m.contains("has no name constant")).count());
+    }
+
+    @Test
+    public void testNameConstantsClash() throws Exception {
+        TestFO entity = new TestFO("org.names.Clash", """
+                package org.names;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "byId", query = "SELECT e FROM Clash e")
+                @NamedQuery(name = "byID", query = "SELECT e FROM Clash e")
+                @NamedQuery(name = "all", query = "SELECT e FROM Clash e")
+                public class Clash { @Id int userId; int userID; int x; int X; int queryAll; }
+                """);
+        Result result = runProject("nameConstantsClash", getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(entity), PXML32, OXML32);
+        Assert.assertFalse("Compilation must fail", result.success);
+        String messages = String.join("\n", result.messages);
+        for (String constant : List.of("USER_ID", "X", "QUERY_BY_ID", "QUERY_ALL")) {
+            Assert.assertTrue(messages, messages.contains("have the same constant [" + constant + "]"));
+        }
+        Assert.assertTrue(messages, messages.contains("in the class [org.names.Clash]"));
+        Assert.assertTrue(messages, messages.contains("[userId]") && messages.contains("[userID]"));
+        Assert.assertFalse(messages, messages.contains("already defined"));
+    }
+
+    @Test
     public void testGlobalLoggingFinestFromPU() throws Exception {
         final String pu = buildPU("testGlobalLoggingFinestFromPU",
                 new Property("eclipselink.logging.level", "FINEST"));
@@ -497,6 +547,13 @@ public class TestProcessor {
         System.out.println("OPTIONS: " + result);
         return result;
     }
+    private static List<String> getFields(Result result, String entity, String prefix) throws IOException {
+        try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
+            return lines.map(String::trim).filter(line -> line.startsWith(prefix))
+                    .map(line -> line.substring(prefix.length(), line.length() - 1)).sorted().toList();
+        }
+    }
+
     /**
      * Verify logging output suppression
      * @param testName name of the test

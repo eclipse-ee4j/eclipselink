@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -52,6 +53,7 @@ import javax.lang.model.type.PrimitiveType;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.MappedSuperclass;
+import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
 
 import org.eclipse.persistence.Version;
@@ -95,7 +97,6 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     private static final String TYPE_TEMPLATE = "    public static volatile %s<%s> class_;%n";
     private static final String ATTRIBUTE_NAME_TEMPLATE = "    public static final String %s = \"%s\";%n";
-    private static final String NAMED_NAME_TEMPLATE = "    public static final String %s_%s = \"%s\";%n";
     private static final String ATTRIBUTE_TYPE_TEMPLATE = "    public static volatile %s<%s> %s;%n";
     private static final String REFERENCE_TEMPLATE = "    public static volatile TypedQueryReference<%s> _%s_;%n";
     private static final String GRAPH_TEMPLATE = "    public static volatile EntityGraph<%s> _%s;%n";
@@ -299,31 +300,32 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         // process accessor to find all necessary imports
         MetadataProject project = accessor.getProject();
 
+        Map<String, String> constants = new HashMap<>();
         Attributes processedAttributes = processAccessorType(accessor);
         imports.putAll(processedAttributes.imports());
         if (attributes.addAll(processedAttributes.attributes())) {
             attributes.add(System.lineSeparator());
         }
 
-        processedAttributes = processNamedQueries(project, accessor);
+        processedAttributes = processNamedQueries(project, accessor, constants, element);
         imports.putAll(processedAttributes.imports());
         if (attributes.addAll(processedAttributes.attributes())) {
             attributes.add(System.lineSeparator());
         }
 
-        processedAttributes = processNamedGraphs(project, accessor);
+        processedAttributes = processNamedGraphs(project, accessor, constants, element);
         imports.putAll(processedAttributes.imports());
         if (attributes.addAll(processedAttributes.attributes())) {
             attributes.add(System.lineSeparator());
         }
 
-        processedAttributes = processNamedSqlResultSets(project, accessor);
+        processedAttributes = processNamedSqlResultSets(project, accessor, constants, element);
         imports.putAll(processedAttributes.imports());
         if (attributes.addAll(processedAttributes.attributes())) {
             attributes.add(System.lineSeparator());
         }
 
-        processedAttributes = processMappings(accessor);
+        processedAttributes = processMappings(accessor, constants, element);
         imports.putAll(processedAttributes.imports());
         if (attributes.addAll(processedAttributes.attributes())) {
             attributes.add(System.lineSeparator());
@@ -461,27 +463,45 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return sb.toString();
     }
 
+    /**
+     * Add the constant for a name. The names of a class must have different constants, e.g. userId and userID do not.
+     *
+     * @param constants names of the class by constant
+     */
+    private void addNameConstant(Set<String> attributes, String prefix, String name, Map<String, String> constants, Element element) {
+        String constant = prefix + toUpperCase(name);
+        String other = constants.putIfAbsent(constant, name);
+        if (other != null) {
+            if (!other.equals(name)) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ("The names [%s] and [%s] in the class [%s] have the same constant [%s]"
+                        + " in the metamodel class. Rename one of them.").formatted(other, name, element, constant), element);
+            }
+        } else if (constant.equals(name)) {
+            // Only an attribute like ID, the other constants have a prefix.
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The attribute [%s] in the class [%s] has no name constant"
+                    + " in the metamodel class, because the constant would have the same name as the attribute.").formatted(name, element), element);
+        } else {
+            attributes.add(ATTRIBUTE_NAME_TEMPLATE.formatted(constant, name));
+        }
+    }
+
+    /**
+     * Return the given name as the Jakarta Persistence specification defines it for a constant: in upper case,
+     * with an underscore between a lower case and an upper case letter, and in place of a character which is
+     * not allowed in a Java identifier.
+     */
     private String toUpperCase(String s) {
         StringBuilder sb = new StringBuilder();
-        if (Character.isJavaIdentifierStart(s.charAt(0))) {
-            sb.append(Character.toUpperCase(s.charAt(0)));
-            if (s.length() > 1 && Character.isUpperCase(s.charAt(1))) {
-                sb.append('_');
-            }
-        } else {
-            sb.append('_');
-        }
-        for (int i = 1; i < s.length() - 1; i++) {
+        for (int i = 0; i < s.length(); i++) {
             if (Character.isJavaIdentifierPart(s.charAt(i))) {
                 sb.append(Character.toUpperCase(s.charAt(i)));
-                if (Character.isUpperCase(s.charAt(i + 1))) {
+                if (Character.isLowerCase(s.charAt(i)) && i + 1 < s.length() && Character.isUpperCase(s.charAt(i + 1))) {
                     sb.append('_');
                 }
             } else {
                 sb.append('_');
             }
         }
-        sb.append(Character.toUpperCase(s.charAt(s.length() - 1)));
         return sb.toString();
     }
 
@@ -566,10 +586,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return new Attributes(attributes, imports);
     }
 
-    private Attributes processMappings(ClassAccessor accessor) {
+    private Attributes processMappings(ClassAccessor accessor, Map<String, String> constants, Element element) {
         Set<String> attributes = new TreeSet<>();
         Map<String, String> imports = new HashMap<>();
         String className = getName(accessor.getAccessibleObjectName());
+        // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
+        Set<String> names = new TreeSet<>();
 
         for (MappingAccessor mappingAccessor : accessor.getDescriptor().getMappingAccessors()) {
             if (!mappingAccessor.isTransient()) {
@@ -628,15 +650,18 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
                 imports.put(attributeType, "jakarta.persistence.metamodel." + attributeType);
                 // Add the mapping attribute to the list of attributes for this class.
-                attributes.add(ATTRIBUTE_NAME_TEMPLATE.formatted(toUpperCase(annotatedElement.getAttributeName()), annotatedElement.getAttributeName()));
+                names.add(annotatedElement.getAttributeName());
                 attributes.add(ATTRIBUTE_TYPE_TEMPLATE.formatted(attributeType, types, annotatedElement.getAttributeName()));
             }
+        }
+        for (String name : names) {
+            addNameConstant(attributes, "", name, constants, element);
         }
 
         return new Attributes(attributes, imports);
     }
 
-    private Attributes processNamedGraphs(MetadataProject project, ClassAccessor accessor) {
+    private Attributes processNamedGraphs(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
         Set<String> attributes = new TreeSet<>();
         for (NamedEntityGraphMetadata namedEntityGraph : project.getNamedEntityGraphs(accessor)) {
             String name = namedEntityGraph.getName();
@@ -648,8 +673,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     name = getName(accessor.getAccessibleObjectName());
                 }
             }
-            attributes.add(NAMED_NAME_TEMPLATE.formatted("GRAPH",
-                    toUpperCase(name), name));
+            addNameConstant(attributes, "GRAPH_", name, constants, element);
             attributes.add(GRAPH_TEMPLATE.formatted(getName(accessor.getAccessibleObjectName()), toJavaIdentifier(name)));
         }
         return new Attributes(attributes,
@@ -658,13 +682,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         : Map.of("EntityGraph", "jakarta.persistence.EntityGraph"));
     }
 
-    private Attributes processNamedQueries(MetadataProject project, ClassAccessor accessor) {
+    private Attributes processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
         Set<String> attributes = new TreeSet<>();
         Set<String> refAttributes = new HashSet<>();
         Map<String, String> imports = new HashMap<>();
         for (NamedQueryMetadata namedQueryMetadata : project.getNamedQueries(accessor)) {
-            attributes.add(NAMED_NAME_TEMPLATE.formatted("QUERY",
-                    toUpperCase(namedQueryMetadata.getName()), namedQueryMetadata.getName()));
+            addNameConstant(attributes, "QUERY_", namedQueryMetadata.getName(), constants, element);
 
             if (!namedQueryMetadata.getResultClass().isVoid()) {
                 MetadataClass resultClass = namedQueryMetadata.getResultClass();
@@ -678,11 +701,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return new Attributes(attributes, imports);
     }
 
-    private Attributes processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor) {
+    private Attributes processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
         Set<String> attributes = new TreeSet<>();
         for (SQLResultSetMappingMetadata sqlResultSetMapping : project.getNamedSQLResultSetMappings(accessor)) {
-            attributes.add(NAMED_NAME_TEMPLATE.formatted("MAPPING",
-                    toUpperCase(sqlResultSetMapping.getName()), sqlResultSetMapping.getName()));
+            addNameConstant(attributes, "MAPPING_", sqlResultSetMapping.getName(), constants, element);
         }
         return new Attributes(attributes, Collections.emptyMap());
     }
