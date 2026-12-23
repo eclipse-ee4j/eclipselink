@@ -146,9 +146,10 @@ public class TestCoalesceCaseValues {
         if (expected instanceof LocalDateTime time) {
             return time.equals(actual) || Timestamp.valueOf(time).equals(actual);
         }
-        // A string literal is a CHAR on Derby, so the shorter one of two is padded.
+        // Derby and Db2 pad the shorter one of two strings with spaces.
         return expected.equals(actual) || expected instanceof String text && actual instanceof String padded
-                && platform().isDerby() && text.stripTrailing().equals(padded.stripTrailing());
+                && (platform().isDerby() || platform().isDB2())
+                && padded.startsWith(text) && padded.substring(text.length()).chars().allMatch(c -> c == ' ');
     }
 
     /** A minus before a negative value must not become a comment. */

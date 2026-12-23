@@ -109,7 +109,9 @@ public class ArgumentListFunctionExpression extends FunctionExpression {
      */
     @Override
     public void printSQL(ExpressionSQLPrinter printer) {
-        disableBindingIfAllArgumentsAreValues(printer);
+        if (requiresDynamicSQLForValues(printer)) {
+            printer.getCall().disableBindingForFunctionOfValues();
+        }
         // All threads share the platform operator, so it must not be changed here. Nothing has to be copied
         // to it either: a platform that overrides the operator wins, as for any other function.
         ListExpressionOperator realOperator = (ListExpressionOperator) getPlatformOperator(printer.getPlatform());

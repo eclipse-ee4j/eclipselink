@@ -17,7 +17,10 @@
 package org.eclipse.persistence.testing.tests.junit.mapping;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
@@ -154,6 +157,79 @@ public class AggregateCollectionFieldTranslationTest {
                 }
             }
         }
+    }
+
+    /** Several translations added at once replace the translation of a delimited column, as one translation does. */
+    @Test
+    public void testTranslationsAddedAtOnceReplaceDelimitedField() {
+        for (boolean forceUpperCase : new boolean[] {true, false}) {
+            DatabaseField column = new DatabaseField("OWNER_PART.NEW_VALUE");
+            Assert.assertEquals("OWNER_PART.NEW_VALUE", translateDelimitedField(forceUpperCase,
+                    parts -> parts.addFieldTranslations(Map.of("PART_VALUE", column))));
+            Assert.assertEquals("OWNER_PART.NEW_VALUE", translateDelimitedField(forceUpperCase,
+                    parts -> parts.addFieldTranslation(column, "PART_VALUE")));
+        }
+    }
+
+    /** The translation with the exact name is used, in whatever order the map returns the names. */
+    @Test
+    public void testExactNameWinsAmongTranslationsAddedAtOnce() {
+        for (List<String> names : List.of(List.of("PART_VALUE", "part_value"), List.of("part_value", "PART_VALUE"))) {
+            Map<String, DatabaseField> translations = new LinkedHashMap<>();
+            for (String name : names) {
+                translations.put(name, new DatabaseField(name.equals("PART_VALUE") ? "OWNER_PART.EXACT" : "OWNER_PART.OTHER"));
+            }
+            Assert.assertEquals("OWNER_PART.EXACT",
+                    translateDelimitedField(true, parts -> parts.addFieldTranslations(translations)));
+        }
+    }
+
+    /** A translation of another column leaves that of the delimited one alone. */
+    @Test
+    public void testOtherTranslationsAddedAtOnceKeepDelimitedField() {
+        Assert.assertEquals("OWNER_PART.PART_VALUE", translateDelimitedField(true,
+                parts -> parts.addFieldTranslations(Map.of("PART_VALUES", new DatabaseField("OWNER_PART.NEW_VALUE")))));
+        Assert.assertEquals("OWNER_PART.PART_VALUE",
+                translateDelimitedField(true, parts -> parts.addFieldTranslations(Map.of())));
+    }
+
+    /** A name that differs only in case is another column, which the embeddable may have as well. */
+    @Test
+    public void testTranslationOfOtherCaseKeepsDelimitedField() {
+        DatabaseField other = new DatabaseField("OWNER_PART.NEW_VALUE");
+        for (boolean forceUpperCase : new boolean[] {true, false}) {
+            Assert.assertEquals("OWNER_PART.PART_VALUE",
+                    translateDelimitedField(forceUpperCase, parts -> parts.addFieldTranslation(other, "part_value")));
+            Assert.assertEquals("OWNER_PART.PART_VALUE",
+                    translateDelimitedField(forceUpperCase, parts -> parts.addFieldTranslations(Map.of("part_value", other))));
+        }
+    }
+
+    /**
+     * Map a delimited "PART_VALUE" as JPA metadata processing does, change the translations as a DescriptorCustomizer
+     * does, and return the column it is translated to.
+     */
+    private static String translateDelimitedField(boolean forceUpperCase, Consumer<AggregateCollectionMapping> customizer) {
+        DatabaseSessionImpl session = newSession(forceUpperCase);
+        DatabaseField delimited = field("PART_VALUE", false);
+        delimited.setUseDelimiters(true);
+
+        AggregateCollectionMapping parts = addOwner(session, Item.class, "OWNER_PART.OWNER_ID");
+        DatabaseField column = new DatabaseField("OWNER_PART.PART_VALUE");
+        column.setUseDelimiters(true);
+        parts.addFieldTranslation(column, delimited);
+        customizer.accept(parts);
+
+        RelationalDescriptor item = new RelationalDescriptor();
+        item.setJavaClass(Item.class);
+        item.descriptorIsAggregate();
+        DirectToFieldMapping amount = new DirectToFieldMapping();
+        amount.setAttributeName("amount");
+        amount.setField(delimited);
+        item.addMapping(amount);
+        session.addDescriptor(item);
+        session.initializeDescriptors();
+        return parts.getReferenceDescriptor().getMappingForAttributeName("amount").getField().getQualifiedName();
     }
 
     private static void assertPrimaryKeyTranslatedOnce(boolean forceUpperCase, String name) {

@@ -43,6 +43,7 @@ import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
@@ -361,6 +362,26 @@ public class H2Platform extends DatabasePlatform {
             return;
         }
         super.setParameterValueInDatabaseCall(parameter, statement, name, session);
+    }
+
+    /**
+     * INTERNAL
+     * Print a {@link java.time.LocalTime} as the TIME that {@link #setParameterValueInDatabaseCall} would bind if
+     * the statement does not use binding only because all arguments of a COALESCE or CASE are values. A TIMESTAMP
+     * (the base-class default) never matches a TIME. Otherwise the base-class default is kept, as a LocalTime may be
+     * stored in a TIMESTAMP column.
+     */
+    @Override
+    public int appendParameterInternal(Call call, Writer writer, Object parameter) {
+        if (parameter instanceof LocalTime time && isBindingDisabledForFunctionOfValues(call)) {
+            try {
+                appendTime(java.sql.Time.valueOf(time), writer);
+            } catch (IOException e) {
+                throw ValidationException.fileError(e);
+            }
+            return 0;
+        }
+        return super.appendParameterInternal(call, writer, parameter);
     }
 
     // H2 does not accept EXTRACT(DATE FROM ...) or EXTRACT(TIME FROM ...) because

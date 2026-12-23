@@ -2210,6 +2210,21 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         return nBoundParameters;
     }
 
+    /**
+     * INTERNAL
+     * Return true if the values of the call are printed only because it has a COALESCE or CASE of values, although the
+     * session, or the query, uses binding. They should then compare as they would if they were bound. Statements whose
+     * values were printed before, because of another function or because the user turned binding off, don't change.
+     */
+    protected boolean isBindingDisabledForFunctionOfValues(Call call) {
+        if (!(call instanceof DatabaseCall databaseCall) || !databaseCall.isBindingDisabledForFunctionOfValues()) {
+            return false;
+        }
+        DatabaseQuery query = databaseCall.getQuery();
+        return query == null || query.shouldIgnoreBindAllParameters()
+                ? shouldBindAllParameters() : query.shouldBindAllParameters();
+    }
+
     /** INTERNAL: Render a null parameter when this occurrence cannot use binding. */
     public void appendNullParameter(Writer writer, DatabaseField field) throws IOException {
         writer.write("NULL");

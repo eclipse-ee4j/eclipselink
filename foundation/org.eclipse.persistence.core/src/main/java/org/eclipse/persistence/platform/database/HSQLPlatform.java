@@ -32,6 +32,7 @@ import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
@@ -41,6 +42,9 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.time.LocalTime;
+import java.time.OffsetTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -242,6 +246,28 @@ public class HSQLPlatform extends DatabasePlatform {
     @Override
     public boolean isDynamicSQLRequiredForFunctions() {
         return true;
+    }
+
+    /**
+     * INTERNAL
+     * Print a {@link LocalTime} or {@link OffsetTime} as a TIME if the statement does not use binding only because all
+     * arguments of a COALESCE or CASE are values. HSQLDB converts a bound TIMESTAMP to the TIME it is compared with,
+     * fraction included, but rejects a TIMESTAMP literal there. Otherwise the base-class default is kept, as the value
+     * may be stored in a TIMESTAMP column.
+     */
+    @Override
+    public int appendParameterInternal(Call call, Writer writer, Object parameter) {
+        LocalTime time = parameter instanceof OffsetTime offsetTime ? offsetTime.toLocalTime()
+                : parameter instanceof LocalTime localTime ? localTime : null;
+        if (time != null && isBindingDisabledForFunctionOfValues(call)) {
+            try {
+                writer.write("TIME '" + DateTimeFormatter.ISO_LOCAL_TIME.format(time) + "'");
+            } catch (IOException e) {
+                throw ValidationException.fileError(e);
+            }
+            return 0;
+        }
+        return super.appendParameterInternal(call, writer, parameter);
     }
 
     @Override

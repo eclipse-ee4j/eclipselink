@@ -259,23 +259,10 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
     public void addFieldTranslation(DatabaseField sourceField, String aggregateField) {
         aggregateToSourceFields.put(aggregateField, sourceField);
         // A translation by name, as a DescriptorCustomizer adds it, also replaces the translation of a delimited
-        // field of that name, as it did before delimited fields were translated on their own (3184). If the name
-        // matches more than one delimited field only in case, none is replaced.
+        // field of that name, as it did before delimited fields were translated on their own (3184). A name that
+        // differs in case is another column.
         if (delimitedAggregateToSourceFields != null) {
-            String delimitedName = delimitedAggregateToSourceFields.containsKey(aggregateField) ? aggregateField : null;
-            if (delimitedName == null) {
-                for (String name : delimitedAggregateToSourceFields.keySet()) {
-                    if (name.equalsIgnoreCase(aggregateField)) {
-                        if (delimitedName != null) {
-                            return;
-                        }
-                        delimitedName = name;
-                    }
-                }
-            }
-            if (delimitedName != null) {
-                delimitedAggregateToSourceFields.put(delimitedName, sourceField);
-            }
+            delimitedAggregateToSourceFields.replace(aggregateField, sourceField);
         }
     }
 
@@ -304,7 +291,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
      * to a field name in the source table.
      */
     public void addFieldTranslations(Map<String, DatabaseField> map) {
-        aggregateToSourceFields.putAll(map);
+        for (Map.Entry<String, DatabaseField> translation : map.entrySet()) {
+            addFieldTranslation(translation.getValue(), translation.getKey());
+        }
     }
 
     /**

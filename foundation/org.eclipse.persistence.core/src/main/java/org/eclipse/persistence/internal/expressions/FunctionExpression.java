@@ -571,7 +571,9 @@ public class FunctionExpression extends BaseExpression {
      */
     @Override
     public void printSQL(ExpressionSQLPrinter printer) {
-        disableBindingIfAllArgumentsAreValues(printer);
+        if (requiresDynamicSQLForValues(printer)) {
+            printer.getCall().setUsesBinding(false);
+        }
         ExpressionOperator realOperator;
         realOperator = getPlatformOperator(printer.getPlatform());
         realOperator.printCollection(this.children, printer);
@@ -579,20 +581,21 @@ public class FunctionExpression extends BaseExpression {
 
     /**
      * INTERNAL:
-     * If the platform requires dynamic SQL for functions and every argument of this
-     * function is a parameter or a constant, disable binding for the whole query.
+     * Whether the platform requires dynamic SQL for functions and every argument of this
+     * function is a parameter or a constant, so that binding is disabled for the whole query.
      * Such platforms (H2, HSQL, ...) cannot type a function whose arguments are all
      * untyped parameter markers, e.g. {@code COALESCE(?, ?)}.
      */
-    protected void disableBindingIfAllArgumentsAreValues(ExpressionSQLPrinter printer) {
+    protected boolean requiresDynamicSQLForValues(ExpressionSQLPrinter printer) {
         if (printer.getPlatform().isDynamicSQLRequiredForFunctions() && !this.children.isEmpty()) {
             for (Expression child : this.children) {
                 if (!(child.isParameterExpression() || child.isConstantExpression())) {
-                    return;
+                    return false;
                 }
             }
-            printer.getCall().setUsesBinding(false);
+            return true;
         }
+        return false;
     }
 
     /**

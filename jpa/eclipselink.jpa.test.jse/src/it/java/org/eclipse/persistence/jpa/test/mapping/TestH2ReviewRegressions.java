@@ -22,8 +22,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.logging.Logger;
 
@@ -38,6 +41,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.SecondaryTable;
@@ -47,6 +51,7 @@ import org.eclipse.persistence.annotations.Customizer;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -65,8 +70,9 @@ import org.junit.runner.RunWith;
 
 /**
  * H2 regressions found in the review of eclipse-ee4j/eclipselink#3238 (Robert Patrick): the identity value read
- * back from H2 when another column has a default, statements left open by a multi-table insert, an unqualified
- * aggregate collection join column, and a translation that replaces a delimited column. Each test has its own
+ * back from H2 when another column has a default or the same name in another case, statements left open by a multi-table insert, an unqualified
+ * aggregate collection join column, and a translation that replaces a
+ * delimited column, and a time compared in a query that does not use binding. Each test has its own
  * in-memory H2 database, in both the LEGACY and the default (REGULAR) compatibility mode.
  */
 @RunWith(EmfRunner.class)
@@ -76,16 +82,20 @@ public class TestH2ReviewRegressions {
     private static final String REGULAR = "";
 
     // Only to find out which database the run is for.
-    @Emf(name = "H2ReviewPlatform", classes = {Document.class}, createTables = DDLGen.NONE)
+    @Emf(name = "H2ReviewPlatform", classes = {Named.class, Document.class}, createTables = DDLGen.NONE)
     private EntityManagerFactory emf;
 
     @Entity
     @Table(name = "DOCUMENTS")
-    public static class Document {
+    public static class Document extends Named {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
         public Long id;
-        public String name;
+
+        @Override
+        Long id() {
+            return id;
+        }
     }
 
     @Entity
@@ -111,6 +121,65 @@ public class TestH2ReviewRegressions {
         public List<Part> parts = new ArrayList<>();
     }
 
+    @Entity
+    @Table(name = "OWNERS")
+    @Customizer(QuotedColumnTranslations.class)
+    public static class BulkOwner {
+        @Id
+        public int id;
+        @ElementCollection
+        @CollectionTable(name = "OWNER_PART", joinColumns = @JoinColumn(name = "OWNER_ID"))
+        public List<Part> parts = new ArrayList<>();
+    }
+
+    @MappedSuperclass
+    public abstract static class Named {
+        public String name;
+
+        abstract Long id();
+
+        void name(String value) {
+            name = value;
+        }
+    }
+
+    @Entity
+    @Table(name = "DOCUMENTS")
+    public static class LowerCaseDocument extends Named {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "id")
+        public Long id;
+
+        @Override
+        Long id() {
+            return id;
+        }
+    }
+
+    @Entity
+    @Table(name = "DOCUMENTS")
+    public static class DelimitedDocument extends Named {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "\"id\"")
+        public Long id;
+
+        @Override
+        Long id() {
+            return id;
+        }
+    }
+
+    @Entity(name = "Appointment")
+    @Table(name = "APPOINTMENT")
+    public static class Appointment {
+        @Id
+        public int id;
+        public LocalDateTime startTime;
+        public LocalTime alarm;
+    }
+
     @Embeddable
     public static class Part {
         @Column(name = "\"PART_VALUE\"")
@@ -123,6 +192,15 @@ public class TestH2ReviewRegressions {
         public void customize(ClassDescriptor descriptor) {
             ((AggregateCollectionMapping) descriptor.getMappingForAttributeName("parts"))
                     .addFieldNameTranslation("OWNER_PART.NEW_VALUE", "PART_VALUE");
+        }
+    }
+
+    /** The same translation, added with a map. */
+    public static class QuotedColumnTranslations implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            ((AggregateCollectionMapping) descriptor.getMappingForAttributeName("parts"))
+                    .addFieldTranslations(Map.of("PART_VALUE", new DatabaseField("OWNER_PART.NEW_VALUE")));
         }
     }
 
@@ -230,6 +308,142 @@ public class TestH2ReviewRegressions {
                 }
             }
         }
+    }
+
+    @Test
+    public void translationsAddedAtOnceReplaceDelimitedColumn() throws Exception {
+        assertTranslationsAddedAtOnce("OWNER_ID INTEGER REFERENCES OWNERS(ID), NEW_VALUE INTEGER");
+    }
+
+    // If the delimited column exists as well, a lost translation would write to the wrong column without an error.
+    @Test
+    public void translationsAddedAtOnceReplaceExistingDelimitedColumn() throws Exception {
+        assertTranslationsAddedAtOnce("OWNER_ID INTEGER REFERENCES OWNERS(ID), NEW_VALUE INTEGER, PART_VALUE INTEGER");
+    }
+
+    private void assertTranslationsAddedAtOnce(String columns) throws Exception {
+        String url = url(REGULAR);
+        try (Connection db = DriverManager.getConnection(url, "sa", ""); Statement sql = db.createStatement()) {
+            sql.execute("CREATE TABLE OWNERS (ID INTEGER PRIMARY KEY)");
+            sql.execute("CREATE TABLE OWNER_PART (" + columns + ")");
+            try (EntityManagerFactory factory = factory(url, BulkOwner.class, Part.class)) {
+                EntityManager em = factory.createEntityManager();
+                try {
+                    BulkOwner owner = new BulkOwner();
+                    owner.id = 7;
+                    Part part = new Part();
+                    part.value = 42;
+                    owner.parts.add(part);
+                    em.getTransaction().begin();
+                    em.persist(owner);
+                    em.getTransaction().commit();
+                    em.clear();
+                    factory.getCache().evictAll();
+                    Assert.assertEquals(42, single(sql, "SELECT NEW_VALUE FROM OWNER_PART WHERE OWNER_ID = 7"));
+                    Assert.assertEquals(42, em.find(BulkOwner.class, 7).parts.get(0).value);
+                } finally {
+                    em.close();
+                }
+            }
+        }
+    }
+
+    // H2 returns the column with exactly the given name first, which may be a delimited column other than the identity.
+    @Test
+    public void identityIsNotTheDelimitedNamesake() throws Exception {
+        String identity = " BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, NAME VARCHAR(32), ";
+        for (String mode : new String[] {REGULAR, LEGACY, ";MODE=PostgreSQL"}) {
+            assertIdentity(mode, LowerCaseDocument.class, "id" + identity + "\"id\" BIGINT DEFAULT 900", "\"ID\"");
+            assertIdentity(mode, LowerCaseDocument.class, "id" + identity + "\"Id\" BIGINT DEFAULT 900", "\"ID\"");
+            assertIdentity(mode, DelimitedDocument.class, "\"id\"" + identity + "ID BIGINT DEFAULT 900", "\"id\"");
+            assertIdentity(mode, Document.class, "ID" + identity + "\"id\" BIGINT DEFAULT 900", "\"ID\"");
+        }
+    }
+
+    @Test
+    public void identityIsNotTheDelimitedNamesakeWithOtherIdentifierCase() throws Exception {
+        String identity = " BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, NAME VARCHAR(32), ";
+        assertIdentity(";DATABASE_TO_LOWER=TRUE", Document.class, "ID" + identity + "\"ID\" BIGINT DEFAULT 900", "\"id\"");
+        assertIdentity(";DATABASE_TO_LOWER=TRUE", DelimitedDocument.class,
+                "\"id\"" + identity + "\"ID\" BIGINT DEFAULT 900", "\"id\"");
+        assertIdentity(";DATABASE_TO_UPPER=FALSE", LowerCaseDocument.class,
+                "id" + identity + "ID BIGINT DEFAULT 900", "\"id\"");
+        assertIdentity(";DATABASE_TO_UPPER=FALSE", LowerCaseDocument.class, "id" + identity + "N INT", "\"id\"");
+        assertIdentity(";DATABASE_TO_UPPER=FALSE;CASE_INSENSITIVE_IDENTIFIERS=TRUE", Document.class,
+                "id" + identity + "N INT", "\"id\"");
+    }
+
+    private void assertIdentity(String mode, Class<? extends Named> type, String columns, String idColumn) throws Exception {
+        String url = url(mode);
+        try (Connection db = DriverManager.getConnection(url, "sa", ""); Statement sql = db.createStatement()) {
+            sql.execute("CREATE TABLE DOCUMENTS (" + columns + ")");
+            try (EntityManagerFactory factory = factory(url, type); EntityManager em = factory.createEntityManager()) {
+                for (int i = 0; i < 2; i++) {
+                    Named document = type.getConstructor().newInstance();
+                    document.name("doc" + i);
+                    em.getTransaction().begin();
+                    em.persist(document);
+                    em.getTransaction().commit();
+                    Assert.assertEquals(mode + " " + columns,
+                            single(sql, "SELECT " + idColumn + " FROM DOCUMENTS WHERE NAME = 'doc" + i + "'"),
+                            document.id().longValue());
+                }
+            }
+        }
+    }
+
+    // COALESCE of values turns off binding for the whole query, which must not change another comparison in it.
+    @Test
+    public void functionOfValuesKeepsTimeComparison() throws Exception {
+        for (String mode : new String[] {REGULAR, LEGACY}) {
+            for (String bindLiterals : new String[] {"true", "false"}) {
+                String url = url(mode);
+                try (Connection db = DriverManager.getConnection(url, "sa", ""); Statement sql = db.createStatement()) {
+                    sql.execute("CREATE TABLE APPOINTMENT (ID INTEGER PRIMARY KEY, STARTTIME TIMESTAMP, ALARM TIME)");
+                    sql.execute("INSERT INTO APPOINTMENT VALUES (1, TIMESTAMP '2026-03-01 14:30:25', TIME '14:15:00')");
+                    sql.execute("INSERT INTO APPOINTMENT VALUES (2, TIMESTAMP '2026-03-01 00:00:00', TIME '00:00:00')");
+                    try (EntityManagerFactory factory = factory(url,
+                            Map.of("eclipselink.target-database-properties", "shouldBindLiterals=" + bindLiterals), Appointment.class);
+                            EntityManager em = factory.createEntityManager()) {
+                        assertAppointment(em, 1, "EXTRACT(TIME FROM a.startTime) = :t", LocalTime.of(14, 30, 25));
+                        assertAppointment(em, 2, "EXTRACT(TIME FROM a.startTime) = :t", LocalTime.MIDNIGHT);
+                        assertAppointment(em, 1, "a.alarm = :t", LocalTime.of(14, 15));
+                        assertAppointment(em, 1, "a.alarm > :t", LocalTime.of(14, 14, 59));
+                        assertAppointment(em, 1, "a.startTime = :t", LocalDateTime.of(2026, 3, 1, 14, 30, 25));
+                    }
+                }
+            }
+        }
+    }
+
+    // CASE always printed its values. A time assigned through it keeps its fraction, and its date in a TIMESTAMP column.
+    @Test
+    public void caseOfValuesKeepsTimeWritten() throws Exception {
+        String url = url(REGULAR);
+        try (Connection db = DriverManager.getConnection(url, "sa", ""); Statement sql = db.createStatement()) {
+            sql.execute("CREATE TABLE APPOINTMENT (ID INTEGER PRIMARY KEY, STARTTIME TIMESTAMP, ALARM TIME(6))");
+            sql.execute("INSERT INTO APPOINTMENT VALUES (1, NULL, NULL)");
+            try (EntityManagerFactory factory = factory(url, Appointment.class)) {
+                factory.runInTransaction(em -> em.createQuery(
+                        "UPDATE Appointment a SET a.alarm = CASE WHEN a.id = 1 THEN :t ELSE :other END")
+                        .setParameter("t", LocalTime.of(10, 11, 12, 345_678_000)).setParameter("other", LocalTime.NOON).executeUpdate());
+                Assert.assertEquals(1, single(sql, "SELECT COUNT(*) FROM APPOINTMENT WHERE ALARM = TIME '10:11:12.345678'"));
+                sql.execute("ALTER TABLE APPOINTMENT ALTER COLUMN ALARM TIMESTAMP");
+                factory.runInTransaction(em -> em.createQuery(
+                        "UPDATE Appointment a SET a.alarm = CASE WHEN a.id = 1 THEN :t ELSE :other END")
+                        .setParameter("t", LocalTime.of(10, 11, 12)).setParameter("other", LocalTime.NOON).executeUpdate());
+                Assert.assertEquals(1, single(sql, "SELECT COUNT(*) FROM APPOINTMENT WHERE ALARM = TIMESTAMP '1970-01-01 10:11:12'"));
+            }
+        }
+    }
+
+    // Each condition finds the row with the ID on its own, and with a COALESCE that has only values.
+    private static void assertAppointment(EntityManager em, int id, String condition, Object value) {
+        String jpql = "SELECT a.id FROM Appointment a WHERE " + condition;
+        Assert.assertEquals(condition, List.of(id), em.createQuery(jpql + " AND a.id = :id", Integer.class)
+                .setParameter("t", value).setParameter("id", id).getResultList());
+        Assert.assertEquals(condition, List.of(id), em.createQuery(jpql + " AND a.id = COALESCE(:id, 9)", Integer.class)
+                .setParameter("t", value).setParameter("id", id).getResultList());
     }
 
     private void assertIdentityReadBack(String mode, String columnsBeforeId) throws Exception {
@@ -370,6 +584,10 @@ public class TestH2ReviewRegressions {
     }
 
     private static EntityManagerFactory factory(String url, Class<?>... classes) {
+        return factory(url, Map.of(), classes);
+    }
+
+    private static EntityManagerFactory factory(String url, Map<String, String> properties, Class<?>... classes) {
         PersistenceConfiguration configuration = new PersistenceConfiguration("review" + System.nanoTime())
                 .provider("org.eclipse.persistence.jpa.PersistenceProvider")
                 .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
@@ -379,7 +597,11 @@ public class TestH2ReviewRegressions {
                 .property(PersistenceConfiguration.JDBC_DRIVER, "org.h2.Driver")
                 .property("eclipselink.weaving", "false")
                 .property("eclipselink.logging.level", "OFF");
+        properties.forEach(configuration::property);
         for (Class<?> type : classes) {
+            if (Named.class.isAssignableFrom(type)) {
+                configuration.managedClass(Named.class);
+            }
             configuration.managedClass(type);
         }
         return configuration.createEntityManagerFactory();
