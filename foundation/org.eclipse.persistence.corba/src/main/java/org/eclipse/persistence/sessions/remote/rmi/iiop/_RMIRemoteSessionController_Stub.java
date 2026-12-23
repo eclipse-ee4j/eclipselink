@@ -54,7 +54,8 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)_request("processCommand", true);
                     out.write_value(Transporter.filterRemote(remoteTransporter), Transporter.class);
                     in = (org.omg.CORBA_2_3.portable.InputStream)_invoke(out);
-                    return Transporter.filterRemote((Transporter) in.read_value(Transporter.class));
+                    org.omg.CORBA_2_3.portable.InputStream reply = in;
+                    return Transporter.readValueRemote(() -> (Transporter) reply.read_value(Transporter.class));
                 } catch (ApplicationException ex) {
                     in = (org.omg.CORBA_2_3.portable.InputStream)ex.getInputStream();
                     String id = in.read_string();

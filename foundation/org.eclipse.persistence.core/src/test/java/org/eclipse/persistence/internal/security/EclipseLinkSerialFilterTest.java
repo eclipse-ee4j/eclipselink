@@ -16,6 +16,7 @@ package org.eclipse.persistence.internal.security;
 
 import example.model.FilterTypes;
 import example.outside.Outside;
+import example.remote.ReadObjectProbe;
 import jakarta.example.ProjectCommand;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -682,27 +683,31 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
-    void mappedClassRoundTripsOnASessionlessRead() {
-        DatabaseSessionImpl session = newSession();
-        addDescriptor(session, FilterTypes.Value.class, null);
+    void sessionlessReadDoesNotInheritUnrelatedProjectMappings() {
         FilterTypes.Value value = new FilterTypes.Value();
+        byte[] payload = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, null));
+
+        DatabaseSessionImpl unrelated = newSession();
+        addDescriptor(unrelated, FilterTypes.Value.class, null);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, null));
+
+        DatabaseSessionImpl other = newSession();
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, other));
+
+        FilterTypes.Value read = assertInstanceOf(FilterTypes.Value.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, unrelated));
+        assertEquals(FilterTypes.Value.class, read.getClass());
+
         ObjectDescriptor row = new ObjectDescriptor();
         row.setObject(value);
         Transporter transporter = new Transporter(value);
         transporter.setObjectDescriptors(Map.of(value, row));
         byte[] iiop = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, transporter, null);
-        Transporter iiopRead = Transporter.readRemote(iiop);
-        assertInstanceOf(FilterTypes.Value.class, iiopRead.getObject());
-        assertEquals(1, iiopRead.getObjectDescriptors().size());
-
-        byte[] sun = JavaSerializer.serializeRemote(
-                JavaSerializer.instance, null, value, Map.of(value, row), null);
-        Transporter sunRead = Transporter.readRemoteValues(sun);
-        assertInstanceOf(FilterTypes.Value.class, sunRead.getObject());
-
-        DatabaseSessionImpl other = newSession();
-        byte[] payload = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
-        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, other));
+        rejected(() -> Transporter.readRemote(iiop));
+        rejected(() -> Transporter.readRemoteValues(
+                JavaSerializer.serializeRemote(JavaSerializer.instance, null, value, Map.of(value, row), null)));
     }
 
     @Test
@@ -741,6 +746,42 @@ class EclipseLinkSerialFilterTest {
         EclipseLinkSerialFilter command = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.createForCommand(null);
         assertEquals(-1L, command.useBufferedBytes(2_000_000));
         assertEquals(ObjectInputFilter.Status.REJECTED, command.checkInput(filterInfo(byte[].class, 1_000_001)));
+    }
+
+    @Test
+    void bufferedBytesDoNotRaiseOtherPrimitiveArrayLimits() {
+        // 2_000_000 buffered bytes must not permit 1_500_000 long or double elements
+        // (12_000_000 bytes of storage). Only byte[] uses the buffered-byte cap.
+        EclipseLinkSerialFilter data = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(null);
+        long previous = data.useBufferedBytes(2_000_000);
+        try {
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(long[].class, 1_500_000)));
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(double[].class, 1_500_000)));
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(int[].class, 1_000_001)));
+            assertEquals(ObjectInputFilter.Status.ALLOWED, data.checkInput(filterInfo(long[].class, 1_000_000)));
+            assertEquals(ObjectInputFilter.Status.ALLOWED, data.checkInput(filterInfo(byte[].class, 1_500_000)));
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(byte[].class, 2_000_001)));
+        } finally {
+            data.restoreBufferedBytes(previous);
+        }
+    }
+
+    @Test
+    void readValueRemoteRejectsBeforeReadObject() {
+        ReadObjectProbe.callbacks = 0;
+        Transporter transporter = new Transporter(new ReadObjectProbe());
+        transporter.setObjectDescriptors(platformDescriptors());
+        transporter.setQuery(platformQuery());
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, transporter, null);
+        // Stand-in for CORBA read_value: builds an ObjectInputStream like the ORB ValueHandler.
+        rejected(() -> Transporter.readValueRemote(() -> {
+            try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(bytes))) {
+                return (Transporter) in.readObject();
+            } catch (IOException | ClassNotFoundException exception) {
+                throw new RuntimeException(exception);
+            }
+        }));
+        assertEquals(0, ReadObjectProbe.callbacks);
     }
 
     private static void assertPreparedRoundTrip(DatabaseSessionImpl session, int size) {

@@ -80,7 +80,7 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
                 }
             case 14:
                 if (method.equals("processCommand")) {
-                    Transporter arg0 = Transporter.filterRemote((Transporter) in.read_value(Transporter.class));
+                    Transporter arg0 = Transporter.readValueRemote(() -> (Transporter) in.read_value(Transporter.class));
                     Transporter result = target.processCommand(arg0);
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)reply.createReply();
                     out.write_value(Transporter.filterRemote(result), Transporter.class);

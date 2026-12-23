@@ -36,28 +36,22 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Limits classes read from a remote command or remote-session byte stream.
  * Column converters keep the unfiltered {@code JavaSerializer.deserialize}.
  * Command streams reject every array longer than one million elements.
- * A remote-session read may accept a primitive array up to the number of bytes
- * already buffered for that read. Object arrays keep the one million element limit.
- * A class mapped by a live project is trusted when the read has no session.
+ * A remote-session read may accept a {@code byte[]} up to the number of bytes
+ * already buffered for that read. Other arrays keep the one million element limit.
+ * A sessionless remote read trusts only registered data classes and platform types.
+ * Mapping a class in one project does not authorize an unrelated remote read.
  * A class that is not mapped still needs {@code JavaSerializer.registerRemoteDataClass}.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     private static final int MAX_DEPTH = 128;
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
-
-    /**
-     * Projects whose mapped classes may appear in a remote read that has no session.
-     * The project is not kept alive by this map.
-     */
-    private static final Map<Project, Boolean> liveProjects = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Application command classes this JVM has agreed to execute as the root.
@@ -81,8 +75,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private final Session session;
     private final boolean commandRoot;
     private volatile Set<Class<?>> sessionClasses;
-    private volatile Set<Class<?>> liveMapped;
-    private long primitiveArrayCap = MAX_ARRAY_LENGTH;
+    private long byteArrayCap = MAX_ARRAY_LENGTH;
 
     private EclipseLinkSerialFilter(Session session, boolean commandRoot) {
         this.session = session;
@@ -90,17 +83,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     /**
-     * Remember a project so a later remote read with no session can trust its mapped classes.
-     */
-    public static void noteProject(Project project) {
-        if (project != null) {
-            liveProjects.put(project, Boolean.TRUE);
-        }
-    }
-
-    /**
-     * Let a primitive array be as long as the bytes already buffered for this read.
-     * Command streams keep the one million element limit.
+     * Let a {@code byte[]} be as long as the bytes already buffered for this read.
+     * Other primitive arrays and command streams keep the one million element limit.
      *
      * @return the previous cap, or {@code -1} when this filter does not raise it
      */
@@ -108,8 +92,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (commandRoot || bufferedBytes < 0) {
             return -1L;
         }
-        long previous = primitiveArrayCap;
-        primitiveArrayCap = Math.max(MAX_ARRAY_LENGTH, bufferedBytes);
+        long previous = byteArrayCap;
+        byteArrayCap = Math.max(MAX_ARRAY_LENGTH, bufferedBytes);
         return previous;
     }
 
@@ -118,7 +102,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      */
     public void restoreBufferedBytes(long previous) {
         if (previous >= 0) {
-            primitiveArrayCap = previous;
+            byteArrayCap = previous;
         }
     }
 
@@ -255,23 +239,19 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (session != null) {
             return sessionClasses().contains(type);
         }
-        return liveMappedClasses().contains(type);
+        return false;
     }
 
     /**
-     * Primitive arrays in a remote-session payload are bounded by the buffered bytes.
+     * A {@code byte[]} in a remote-session payload may use the buffered-byte cap.
      * Every other array, and every command stream, keeps the one million element limit.
      */
     private long arrayLimit(FilterInfo info) {
         if (commandRoot) {
             return MAX_ARRAY_LENGTH;
         }
-        Class<?> serialClass = info.serialClass();
-        if (serialClass != null && serialClass.isArray()) {
-            Class<?> component = serialClass.getComponentType();
-            if (component != null && component.isPrimitive()) {
-                return primitiveArrayCap;
-            }
+        if (info.serialClass() == byte[].class) {
+            return byteArrayCap;
         }
         return MAX_ARRAY_LENGTH;
     }
@@ -311,23 +291,6 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
             addProjectClasses(found, abstractSession.getProject());
         }
         sessionClasses = found;
-        return found;
-    }
-
-    private Set<Class<?>> liveMappedClasses() {
-        Set<Class<?>> cached = liveMapped;
-        if (cached != null) {
-            return cached;
-        }
-        Project[] projects;
-        synchronized (liveProjects) {
-            projects = liveProjects.keySet().toArray(new Project[0]);
-        }
-        Set<Class<?>> found = new HashSet<>();
-        for (Project project : projects) {
-            addProjectClasses(found, project);
-        }
-        liveMapped = found;
         return found;
     }
 

@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.testing.tests.transporter;
 
+import example.remote.ReadObjectProbe;
 import example.remote.RemotePayload;
 import example.remote.VendorSql;
 import example.remote.FailureBox;
@@ -46,6 +47,27 @@ import static org.junit.Assert.fail;
  * processCommand calls these readers. Invoking it needs an ORB.
  */
 public class RemoteTransporterFilterTest {
+
+    @Test
+    public void processCommandPathRejectsBeforeReadObject() {
+        ReadObjectProbe.callbacks = 0;
+        byte[] bytes = write(transporter(new ReadObjectProbe()));
+        // Same call path as the stub and tie: read_value then product filter install.
+        // Stand-in ObjectInputStream mirrors the ORB ValueHandler stream.
+        assertRejected(() -> Transporter.readValueRemote(() -> {
+            try {
+                java.io.ObjectInputStream in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes));
+                try {
+                    return (Transporter) in.readObject();
+                } finally {
+                    in.close();
+                }
+            } catch (IOException | ClassNotFoundException exception) {
+                throw new RuntimeException(exception);
+            }
+        }));
+        assertEquals(0, ReadObjectProbe.callbacks);
+    }
 
     @Test
     public void stubRejectsUnregisteredClass() {
@@ -227,11 +249,15 @@ public class RemoteTransporterFilterTest {
         }
     }
 
-    private static byte[] iiopBytes(Object payload) {
+    private static Transporter transporter(Object payload) {
         Transporter transporter = new Transporter(payload);
         transporter.setObjectDescriptors(descriptors("row"));
         transporter.setQuery(query(null));
-        return write(transporter);
+        return transporter;
+    }
+
+    private static byte[] iiopBytes(Object payload) {
+        return write(transporter(payload));
     }
 
     private static byte[] sunBytes(Object payload, Map<Object, ObjectDescriptor> descriptors, DataReadQuery query) {

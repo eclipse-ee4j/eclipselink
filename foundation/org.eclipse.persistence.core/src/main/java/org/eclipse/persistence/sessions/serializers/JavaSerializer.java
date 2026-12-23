@@ -30,6 +30,7 @@ import java.sql.BatchUpdateException;
 import java.sql.SQLException;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.function.BinaryOperator;
 import java.util.function.Supplier;
 
 /**
@@ -57,6 +58,8 @@ public class JavaSerializer extends AbstractSerializer {
     /**
      * Set only for a remote read. A subclass can still override
      * {@link #deserialize(Object, Session)}; {@code super.deserialize} keeps the filter.
+     * Also merged into every {@link ObjectInputStream} while set, so CORBA
+     * {@code read_value} rejects before {@code readObject} runs.
      */
     private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
@@ -67,6 +70,70 @@ public class JavaSerializer extends AbstractSerializer {
 
     private static final String COLUMN_CONVERTER =
             "org.eclipse.persistence.mappings.converters.SerializedObjectConverter";
+
+    private static final java.util.concurrent.atomic.AtomicBoolean remoteFilterFactoryInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    static {
+        installRemoteFilterFactory();
+    }
+
+    /**
+     * Merge {@link #remoteFilter} into streams created while a remote read is active.
+     * CORBA ValueHandler builds an {@link ObjectInputStream} for {@code read_value};
+     * the factory must be in place before that stream is constructed.
+     */
+    private static void installRemoteFilterFactory() {
+        if (!remoteFilterFactoryInstalled.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            BinaryOperator<ObjectInputFilter> current = ObjectInputFilter.Config.getSerialFilterFactory();
+            ObjectInputFilter.Config.setSerialFilterFactory((curr, next) -> {
+                ObjectInputFilter base = current != null ? current.apply(curr, next) : (next != null ? next : curr);
+                ObjectInputFilter remote = remoteFilter.get();
+                if (remote == null) {
+                    return base;
+                }
+                if (base == null) {
+                    return remote;
+                }
+                return ObjectInputFilter.merge(remote, base);
+            });
+        } catch (IllegalStateException alreadySet) {
+            // The JVM or the container already locked the factory.
+        }
+    }
+
+    /**
+     * Run {@code action} with the remote data filter installed on this thread.
+     * Object streams created inside the action, including CORBA {@code read_value},
+     * see that filter before any {@code readObject} callback.
+     */
+    public static <T> T withRemoteFilter(Supplier<T> action) {
+        return withRemoteFilter(null, action);
+    }
+
+    /**
+     * Like {@link #withRemoteFilter(Supplier)} with a session for mapped classes.
+     */
+    public static <T> T withRemoteFilter(Session session, Supplier<T> action) {
+        installRemoteFilterFactory();
+        JavaSerializer previousOwner = remoteOwner.get();
+        ObjectInputFilter previous = remoteFilter.get();
+        remoteOwner.set(instance);
+        remoteFilter.set(EclipseLinkSerialFilter.create(session));
+        try {
+            return action.get();
+        } finally {
+            restoreOwner(previousOwner);
+            if (previous == null) {
+                remoteFilter.remove();
+            } else {
+                remoteFilter.set(previous);
+            }
+        }
+    }
 
     /**
      * Trust an application {@code Command} subclass for remote reads on this JVM.
@@ -423,7 +490,7 @@ public class JavaSerializer extends AbstractSerializer {
             if (type == null) {
                 return false;
             }
-            // A null session still honors registerRemoteDataClass and mapped projects.
+            // A null session still honors registerRemoteDataClass.
             if (trust == null) {
                 trust = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(session);
             }

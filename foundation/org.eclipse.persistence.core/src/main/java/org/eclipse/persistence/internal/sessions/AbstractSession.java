@@ -81,7 +81,6 @@ import org.eclipse.persistence.internal.indirection.ProxyIndirectionPolicy;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.localization.TraceLocalization;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
-import org.eclipse.persistence.internal.security.EclipseLinkSerialFilter;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedClassForName;
 import org.eclipse.persistence.internal.security.PrivilegedGetConstructorFor;
@@ -424,7 +423,6 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         if (project.getDatasourceLogin() == null) {
             throw ValidationException.projectLoginIsNull(this);
         }
-        EclipseLinkSerialFilter.noteProject(project);
         // add the Project's queries as session queries
         for (DatabaseQuery query : project.getQueries()) {
             addQuery(query.getName(), query);
@@ -4285,7 +4283,6 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      */
     public void setProject(org.eclipse.persistence.sessions.Project project) {
         this.project = project;
-        EclipseLinkSerialFilter.noteProject(project);
     }
 
     /**

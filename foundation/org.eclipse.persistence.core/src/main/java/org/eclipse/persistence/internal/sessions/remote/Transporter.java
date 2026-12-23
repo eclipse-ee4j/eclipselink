@@ -16,19 +16,23 @@ package org.eclipse.persistence.internal.sessions.remote;
 
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 
 import java.io.Serializable;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * As the name signifies the object is responsible for carrying read objects from the server to the client.
- * RMI/IIOP {@code processCommand} stays on the CORBA value encoding.
+ * RMI/IIOP {@code processCommand} stays on the CORBA value encoding and installs the remote
+ * filter before {@code read_value} so rejection happens during the initial graph read.
  * The other remote methods use a length-prefixed Java serialization frame.
  * A frame longer than {@link #MAX_REMOTE_FRAME_BYTES} is rejected before the buffer is allocated.
- * A class mapped by a live session does not need
+ * A class mapped by the read's session does not need
  * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#registerRemoteDataClass}
- * to appear in that frame. A class that is not mapped still does.
- * The one million element limit on remote commands does not apply to a primitive array in this frame.
+ * to appear in that frame. A sessionless read does not inherit every live project's classes.
+ * The one million element limit on remote commands does not apply to a {@code byte[]} in this frame.
  */
 public class Transporter implements Serializable {
 
@@ -99,15 +103,30 @@ public class Transporter implements Serializable {
      * Copy a transporter through the remote serializer.
      * Driver exceptions are rewritten. An unregistered class is rejected.
      * A null argument returns null.
+     * Used on the write path before CORBA {@code write_value}.
      */
     public static Transporter filterRemote(Transporter value) {
         if (value == null) {
             return null;
         }
-        byte[] bytes = (byte[]) org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
-                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, value, null);
-        return (Transporter) org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
-                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null);
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        return (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
+    }
+
+    /**
+     * Read a transporter from CORBA {@code read_value}.
+     * The remote filter is installed before {@code read} runs so rejection
+     * happens during the initial graph construction, not after {@code readObject}.
+     */
+    public static Transporter readValueRemote(Supplier<Transporter> read) {
+        return JavaSerializer.withRemoteFilter(read);
+    }
+
+    /**
+     * Read a transporter from CORBA {@code read_value} with a session for mapped classes.
+     */
+    public static Transporter readValueRemote(Session session, Supplier<Transporter> read) {
+        return JavaSerializer.withRemoteFilter(session, read);
     }
 
     /**
@@ -118,8 +137,7 @@ public class Transporter implements Serializable {
         if (bytes == null || bytes.length == 0) {
             return null;
         }
-        return (Transporter) org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
-                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null);
+        return (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
     }
 
     /**
@@ -130,8 +148,7 @@ public class Transporter implements Serializable {
         if (bytes == null || bytes.length == 0) {
             return null;
         }
-        Object[] parts = org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
-                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null, 3);
+        Object[] parts = JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null, 3);
         Transporter value = new Transporter();
         value.object = parts[0];
         value.setObjectDescriptors((Map<Object, ObjectDescriptor>) parts[1]);
