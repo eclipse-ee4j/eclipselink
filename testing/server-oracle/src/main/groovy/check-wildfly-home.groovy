@@ -14,7 +14,13 @@
 // Child modules of testing/server-oracle: skip the WildFly configuration (skip.wildfly.configuration)
 // unless cargo.container.installation.home exists and server.name is jboss.
 
-def prop = { name -> session.userProperties.getProperty(name, session.systemProperties.getProperty(name, project.properties.getProperty(name))) }
+// Like the old plugin's properties binding: placeholders of properties set during the build are
+// resolved when the property is read
+def prop
+prop = { name ->
+    def value = session.userProperties.getProperty(name, session.systemProperties.getProperty(name, project.properties.getProperty(name)))
+    value?.replaceAll(/\$\{([^}]+)\}/) { all, key -> prop(key) ?: all }
+}
 project.properties.setProperty("skip.wildfly.configuration", "true")
 if (prop("cargo.container.installation.home") == null) {
     return

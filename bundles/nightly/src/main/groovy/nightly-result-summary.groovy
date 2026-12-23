@@ -22,7 +22,13 @@ final NO_OF_ERRORS_XPATH = "/html/body/div[@id='bodyColumn']/div[@id='contentBox
 final NO_OF_FAILURES_XPATH = "/html/body/div[@id='bodyColumn']/div[@id='contentBox']/section[2]/table/tr[2]/td[3]/text()"
 
 final OUTPUT_FILE = "ResultSummary.dat"
-def prop = { name -> session.userProperties.getProperty(name, session.systemProperties.getProperty(name, project.properties.getProperty(name))) }
+// Like the old plugin's properties binding: placeholders of properties set during the build, such as
+// specification.version from the root pom's validate phase, are resolved when the property is read
+def prop
+prop = { name ->
+    def value = session.userProperties.getProperty(name, session.systemProperties.getProperty(name, project.properties.getProperty(name)))
+    value?.replaceAll(/\$\{([^}]+)\}/) { all, key -> prop(key) ?: all }
+}
 
 def resultSummaryFile = new File(prop("nightlyTestReportsDir") + "/" + OUTPUT_FILE)
 def reportDir = new File(prop("nightlyTestReportsDir"))
