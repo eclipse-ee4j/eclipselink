@@ -1689,6 +1689,21 @@ public class DatabaseAccessor extends DatasourceAccessor {
     }
 
     /**
+     * The columns whose generated values an INSERT returns: only the sequence number (identity) column,
+     * on H2, which returns every column with a generated or default value for RETURN_GENERATED_KEYS, in
+     * table order. The value read is the first column, which could otherwise be another one, such as a
+     * column filled from a sequence or with the current time. H2 matches an undelimited name in any case.
+     * Null to let the driver choose, as other drivers return the identity column only.
+     */
+    private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session) {
+        if (!session.getPlatform().isH2() || call.getQuery() == null || call.getQuery().getDescriptor() == null) {
+            return null;
+        }
+        DatabaseField field = call.getQuery().getDescriptor().getSequenceNumberField();
+        return field == null ? null : new String[] {field.getName()};
+    }
+
+    /**
      * Prepare the SQL statement for the call.
      * First check if the statement is cached before building a new one.
      * Currently the SQL string is used as the cache key, this may have to be switched if it becomes a performance problem.
@@ -1745,7 +1760,10 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 // PERF: Dynamic statements are used for dynamic SQL.
                 statement = allocateDynamicStatement(nativeConnection);
             } else if(call.shouldReturnGeneratedKeys()) {
-                statement = nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS);
+                String[] keyColumns = generatedKeyColumns(call, session);
+                statement = keyColumns == null
+                        ? nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
+                        : nativeConnection.prepareStatement(call.getSQLString(), keyColumns);
             } else {
                 statement = nativeConnection.prepareStatement(call.getSQLString());
             }

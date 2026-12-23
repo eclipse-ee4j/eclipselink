@@ -258,6 +258,25 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
     @Override
     public void addFieldTranslation(DatabaseField sourceField, String aggregateField) {
         aggregateToSourceFields.put(aggregateField, sourceField);
+        // A translation by name, as a DescriptorCustomizer adds it, also replaces the translation of a delimited
+        // field of that name, as it did before delimited fields were translated on their own (3184). If the name
+        // matches more than one delimited field only in case, none is replaced.
+        if (delimitedAggregateToSourceFields != null) {
+            String delimitedName = delimitedAggregateToSourceFields.containsKey(aggregateField) ? aggregateField : null;
+            if (delimitedName == null) {
+                for (String name : delimitedAggregateToSourceFields.keySet()) {
+                    if (name.equalsIgnoreCase(aggregateField)) {
+                        if (delimitedName != null) {
+                            return;
+                        }
+                        delimitedName = name;
+                    }
+                }
+            }
+            if (delimitedName != null) {
+                delimitedAggregateToSourceFields.put(delimitedName, sourceField);
+            }
+        }
     }
 
     /**
@@ -273,7 +292,8 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             }
             delimitedAggregateToSourceFields.put(aggregateField.getName(), sourceField);
         } else {
-            addFieldTranslation(sourceField, aggregateField.getName());
+            // Not the String method: an undelimited field must not replace the translation of a delimited one.
+            aggregateToSourceFields.put(aggregateField.getName(), sourceField);
         }
     }
 
@@ -1809,8 +1829,13 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         Map<DatabaseField, DatabaseField> fieldsMap = clonedDescriptor.getObjectBuilder().getFieldsMap();
         fieldsMap.keySet().removeAll(exactNameTranslation.keySet());
         fieldsMap.putAll(defaultTranslation);
+        // Only a primary key that is itself a translated field may have lost its entry above. Any other primary
+        // key keeps the entry that initialization gave it, qualified with its table: an unqualified one would make
+        // a join on a column of the same name in both tables ambiguous.
         for (DatabaseField primaryKey : clonedDescriptor.getPrimaryKeyFields()) {
-            fieldsMap.putIfAbsent(primaryKey, primaryKey);
+            if (exactNameTranslation.containsKey(primaryKey)) {
+                fieldsMap.putIfAbsent(primaryKey, primaryKey);
+            }
         }
 
         // Apply any converters to their cloned mappings (after initialization)
