@@ -29,6 +29,7 @@ import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.ddl.model.DelimitedSchemaRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.NamedSequencedRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.PlainSchemaRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.ReservedWordRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.SequenceTableRecord;
@@ -98,6 +99,26 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
             createTables = DDLGen.NONE)
     private EntityManagerFactory sequenceNamesake;
 
+    // As TruncateMappedSequenceTable, but the default sequence spells the schema in lower case. Unquoted, it is the same schema.
+    @Emf(name = "TruncateSequenceLowerSchema", classes = {SequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory lowerSchemaSequence;
+
+    // As TruncateMappedSequenceTable, but the default sequence spells the table in lower case.
+    @Emf(name = "TruncateSequenceLowerTable", classes = {SequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory lowerTableSequence;
+
+    // A named table generator, not the default sequence, uses the mapped table in the same schema.
+    @Emf(name = "TruncateMappedGeneratorTable", classes = {NamedSequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory mappedGenerator;
+
+    // A named table generator uses a table of the mapped table's name in another schema.
+    @Emf(name = "TruncateGeneratorNamesake", classes = {NamedSequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory generatorNamesake;
+
     private final List<Runnable> cleanUp = new ArrayList<>();
 
     @Override
@@ -123,6 +144,26 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                 sequence.setQualifier(SEQUENCE_SCHEMA);
                 session.getLogin().setDefaultSequence(sequence);
                 session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateSequenceLowerSchema" -> session -> {
+                TableSequence sequence = new TableSequence("SM_TSEQ_GEN", 1, SEQUENCE_TABLE);
+                sequence.setQualifier(PLAIN_SCHEMA.toLowerCase(Locale.ROOT));
+                session.getLogin().setDefaultSequence(sequence);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateSequenceLowerTable" -> session -> {
+                TableSequence sequence = new TableSequence("SM_TSEQ_GEN", 1, SEQUENCE_TABLE.toLowerCase(Locale.ROOT));
+                sequence.setQualifier(PLAIN_SCHEMA);
+                session.getLogin().setDefaultSequence(sequence);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateMappedGeneratorTable", "TruncateGeneratorNamesake" -> session -> {
+                ((TableSequence) session.getLogin().getSequence(NamedSequencedRecord.GENERATOR))
+                        .setQualifier("TruncateMappedGeneratorTable".equals(puName) ? PLAIN_SCHEMA : SEQUENCE_SCHEMA);
+                session.getDescriptor(NamedSequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
                 session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
             };
             default -> session -> { };
@@ -294,6 +335,84 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                 counters, count(sequenceNamesake, sequenceTable));
         assertEmptied(sequenceNamesake, table);
         persist(sequenceNamesake, new SequencedRecord());
+    }
+
+    // The default sequence names the mapped table with another spelling of the unquoted schema.
+    @Test
+    public void truncateKeepsMappedSequenceTableSpelledInLowerCaseSchema() {
+        if (schemasAreCatalogs(lowerSchemaSequence)) {
+            cleanUp.add(() -> execute(lowerSchemaSequence, "DROP DATABASE IF EXISTS " + PLAIN_SCHEMA.toLowerCase(Locale.ROOT)));
+        }
+        assertKeepsCounters(lowerSchemaSequence, PLAIN_SCHEMA.toLowerCase(Locale.ROOT) + "." + SEQUENCE_TABLE,
+                new SequencedRecord(), "SM_TSEQ_USER");
+    }
+
+    // The default sequence names the mapped table with another spelling of the unquoted table name.
+    @Test
+    public void truncateKeepsMappedSequenceTableSpelledInLowerCase() {
+        assertKeepsCounters(lowerTableSequence, PLAIN_SCHEMA + "." + SEQUENCE_TABLE.toLowerCase(Locale.ROOT),
+                new SequencedRecord(), "SM_TSEQ_USER");
+    }
+
+    // A named @TableGenerator, not only the default sequence, keeps the counters in its table.
+    @Test
+    public void truncateKeepsMappedGeneratorTable() {
+        assertKeepsCounters(mappedGenerator, PLAIN_SCHEMA + "." + SEQUENCE_TABLE,
+                new NamedSequencedRecord(), "SM_TSEQ_NAMED_USER");
+    }
+
+    // A named generator's table in another schema does not keep truncate() from emptying the mapped namesake.
+    @Test
+    public void truncateEmptiesNamesakeOfGeneratorTable() {
+        if (schemasAreCatalogs(generatorNamesake)) {
+            cleanUp.add(() -> execute(generatorNamesake, "DROP DATABASE IF EXISTS " + SEQUENCE_SCHEMA));
+        }
+        createSchema(generatorNamesake, PLAIN_SCHEMA);
+        persist(generatorNamesake, new NamedSequencedRecord());
+        persist(generatorNamesake, new SequenceTableRecord("mapped", 1L));
+        String generatorTable = SEQUENCE_SCHEMA + "." + SEQUENCE_TABLE;
+        String table = PLAIN_SCHEMA + "." + SEQUENCE_TABLE;
+        long counters = count(generatorNamesake, generatorTable);
+        Assert.assertTrue("The generator must have its row", counters > 0);
+        Assert.assertEquals(1, count(generatorNamesake, table));
+
+        generatorNamesake.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must keep the counters in " + generatorTable,
+                counters, count(generatorNamesake, generatorTable));
+        assertEmptied(generatorNamesake, table);
+        assertEmptied(generatorNamesake, PLAIN_SCHEMA + ".SM_TSEQ_NAMED_USER");
+        persist(generatorNamesake, new NamedSequencedRecord());
+    }
+
+    // The generator's counters survive truncate(), the entity table is emptied, and the next id can be generated.
+    private void assertKeepsCounters(EntityManagerFactory factory, String sequenceTable, Object entity, String entityTable) {
+        createSchema(factory, PLAIN_SCHEMA);
+        persist(factory, entity);
+        long rows = count(factory, sequenceTable);
+        long counter = sum(factory, sequenceTable);
+        Assert.assertTrue("The sequence must have its row", rows > 0);
+
+        factory.getSchemaManager().truncate();
+
+        Assert.assertEquals("truncate() must keep the counters in " + sequenceTable, rows, count(factory, sequenceTable));
+        Assert.assertEquals("truncate() must keep the counter value in " + sequenceTable, counter, sum(factory, sequenceTable));
+        assertEmptied(factory, PLAIN_SCHEMA + "." + entityTable);
+        try {
+            persist(factory, entity.getClass().getConstructor().newInstance());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static long sum(EntityManagerFactory factory, String table) {
+        return jdbc(factory, connection -> {
+            try (Statement statement = connection.createStatement();
+                 ResultSet rows = statement.executeQuery("SELECT SUM(SEQ_COUNT) FROM " + table)) {
+                Assert.assertTrue(rows.next());
+                return rows.getLong(1);
+            }
+        });
     }
 
     private void createPlain() {

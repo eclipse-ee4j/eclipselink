@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URL;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -520,6 +521,43 @@ public class SchemaManager {
         return sequenceIdentifiersMayAlias(first.getSequenceTableName(), second.getSequenceTableName())
                 && (first.getSequenceTableQualifier().isEmpty() || second.getSequenceTableQualifier().isEmpty()
                     || sequenceIdentifiersMayAlias(first.getSequenceTableQualifier(), second.getSequenceTableQualifier()));
+    }
+
+    /**
+     * INTERNAL:
+     * Whether a mapped table is, or may be, a table that holds the counters of one of the given sequences.
+     * Identifiers are compared the way {@link #sequenceTablesMayAlias} compares two sequence tables: an
+     * undelimited name matches any spelling of it, and a table or sequence without a schema may be in the
+     * connection's default schema, so then the name alone decides. When in doubt the table counts as a
+     * sequence table, because emptying it would lose the counters.
+     */
+    boolean mayBeSequenceTable(TableDefinition table, Collection<SequenceDefinition> sequences) {
+        String name = table.getName();
+        String qualifier = table.getQualifier() == null ? "" : table.getQualifier();
+        for (SequenceDefinition sequence : sequences) {
+            if (sequence instanceof TableSequenceDefinition sequenceTable
+                    && sequenceTable.getSequenceTableName() != null
+                    && sequenceIdentifiersMayAlias(sequenceTable.getSequenceTableName(), name)) {
+                String sequenceQualifier = sequenceTable.getSequenceTableQualifier() == null
+                        ? "" : sequenceTable.getSequenceTableQualifier();
+                if (sequenceQualifier.isEmpty() || qualifier.isEmpty()
+                        || sequenceIdentifiersMayAlias(sequenceQualifier, qualifier)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * The definitions of the sequences that the descriptors use, or none if the session has no sequencing.
+     */
+    Set<SequenceDefinition> buildSequenceDefinitionsInUse() {
+        if (getSession().getSequencing() == null) {
+            return Set.of();
+        }
+        return buildSequenceDefinitions();
     }
 
     private boolean sequenceIdentifiersMayAlias(String first, String second) {

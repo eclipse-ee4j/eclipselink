@@ -369,6 +369,8 @@ public class TableCreator {
     void truncateTables(DatabaseSession session, SchemaManager schemaManager, boolean generateFKConstraints) {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
+        // Every table generator in use, named or default, and the default sequence table keep their counters
+        Set<SequenceDefinition> sequences = schemaManager.buildSequenceDefinitionsInUse();
         List<TableDefinition> tables = tableCreator.getTableDefinitions();
         dropConstraints(session, schemaManager, false);
         for (TableDefinition table : tables) {
@@ -377,7 +379,8 @@ public class TableCreator {
             // DELETE it falls back to - and the accessor logs each of them at WARNING before this
             // method swallows them. SchemaManager.checkTableExists suppresses logging for the
             // probe itself and restores the previous setting afterwards.
-            if (!isSequenceTable(table, sequenceTableName) && schemaManager.checkTableExists(table)) {
+            if (!isSequenceTable(table, sequenceTableName) && !schemaManager.mayBeSequenceTable(table, sequences)
+                    && schemaManager.checkTableExists(table)) {
                 try {
                     Writer stmtWriter = new StringWriter();
                     session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
