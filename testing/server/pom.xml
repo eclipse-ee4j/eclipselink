@@ -58,23 +58,13 @@
             </plugin>
             <!--Skip WildFly configuration if server binaries are not available.-->
             <plugin>
-                <groupId>org.codehaus.gmaven</groupId>
-                <artifactId>groovy-maven-plugin</artifactId>
+                <groupId>org.codehaus.gmavenplus</groupId>
+                <artifactId>gmavenplus-plugin</artifactId>
                 <configuration>
-                    <source>
-                        <![CDATA[
-                        project.properties.setProperty("skip.wildfly.configuration", "true")
-                        if (properties["cargo.container.installation.home"] == null) {
-                            return
-                        }
-                        def wildFlyHomeDir = new File(properties["cargo.container.installation.home"])
-                        log.info "WildFlyHomeDir exists:" + wildFlyHomeDir.exists()
-                        if (wildFlyHomeDir.exists() && properties["server.name"] == "jboss") {
-                            project.properties.setProperty("skip.wildfly.configuration", "false")
-                        }
-                        log.info "Skip WildFly configuration: " + project.properties.getProperty("skip.wildfly.configuration")
-                        ]]>
-                    </source>
+                    <scripts>
+                        <!--Runs in the child modules, so the script is in src/main/groovy of their parent, this module-->
+                        <script>${project.parent.basedir}/src/main/groovy/check-wildfly-home.groovy</script>
+                    </scripts>
                 </configuration>
             </plugin>
             <!--Set current EclipseLink JARs into JBoss/WildFly org.eclipse.persistence system module-->
