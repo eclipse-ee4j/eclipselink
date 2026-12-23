@@ -41,6 +41,9 @@ import java.util.Set;
 
 import org.eclipse.persistence.internal.helper.Helper;
 
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ACCESS;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_TRANSIENT;
+
 /**
  * INTERNAL:
  * An object to hold onto a valid JPA decorated class.
@@ -397,8 +400,9 @@ public class MetadataClass extends MetadataAnnotatedElement {
      * Java copies the annotations of a record component to its field and to the
      * generated accessor, but not to an accessor which is written by hand. Add
      * them there too, so that both kinds of accessors have the same metadata.
-     * An annotation declared on the accessor itself is kept. A metadata factory
-     * calls this once all members of the class are known.
+     * An annotation declared on the accessor itself is kept, so nothing is added
+     * if only one of the two is transient by its own annotations. A metadata
+     * factory calls this once all members of the class are known.
      */
     public void addComponentAnnotationsToAccessors() {
         if (!isRecord()) {
@@ -406,7 +410,12 @@ public class MetadataClass extends MetadataAnnotatedElement {
         }
         for (MetadataMethod method : getPropertyMethods()) {
             if (method.isRecordAccessor()) {
-                getField(method.getName(), false).getAnnotations().forEach(method.getAnnotations()::putIfAbsent);
+                MetadataField field = getField(method.getName(), false);
+                boolean mappedByAccessorOnly = field.isAnnotationPresent(JPA_TRANSIENT)
+                        && (method.isAnnotationPresent(JPA_ACCESS) || !method.areAnnotationsCompatibleWithTransient(null));
+                if (!method.isAnnotationPresent(JPA_TRANSIENT) && !mappedByAccessorOnly) {
+                    field.getAnnotations().forEach(method.getAnnotations()::putIfAbsent);
+                }
             }
         }
     }
