@@ -671,11 +671,13 @@ public class DerbyPlatform extends DB2Platform {
      * <pre>
      * CASE WHEN a = 0 THEN CASE WHEN b &gt; 0 THEN 0 WHEN b = 0 THEN 1 ELSE error END
      *      ELSE EXP(b * LN(ABS(a)))
-     *           * CASE WHEN a &gt; 0 THEN 1
-     *                  WHEN FLOOR(b / 2) * 2 = b THEN 1     -- negative base, even exponent
-     *                  WHEN FLOOR(b) = b THEN -1            -- negative base, odd exponent
-     *                  ELSE error END END
+     *           * CASE WHEN a &lt; 0 THEN CASE WHEN FLOOR(b / 2) * 2 = b THEN 1   -- even exponent
+     *                                     WHEN FLOOR(b) = b THEN -1            -- odd exponent
+     *                                     ELSE error END                       -- fractional exponent
+     *                  ELSE 1 END END
      * </pre>
+     * The sign is tested with {@code a < 0} so that a NULL base takes the ELSE 1 branch: the magnitude is then
+     * NULL, and a fractional exponent must not reach the error.
      * The error is LN(0 * b), which Derby rejects as out of range, or NULL if b is NULL. It is the result for
      * a zero base with a negative exponent and for a negative base with a fractional exponent. The exponent has
      * to be exact: a nested POWER can be off in the last digit and then counts as fractional.
@@ -690,8 +692,8 @@ public class DerbyPlatform extends DB2Platform {
         final int b = 1;
         operator.printsAs(List.of(
                 "(CASE WHEN ", " = 0E0 THEN CASE WHEN ", " > 0E0 THEN 0E0 WHEN ", " = 0E0 THEN 1E0 ELSE LN(0E0*(",
-                ")) END ELSE EXP((", ")*LN(ABS((", ")*1E0)))*CASE WHEN ", " > 0E0 THEN 1E0 WHEN FLOOR((",
-                ")/2E0)*2E0 = ", " THEN 1E0 WHEN FLOOR((", ")*1E0) = ", " THEN -1E0 ELSE LN(0E0*(", ")) END END)"));
+                ")) END ELSE EXP((", ")*LN(ABS((", ")*1E0)))*CASE WHEN ", " < 0E0 THEN CASE WHEN FLOOR((",
+                ")/2E0)*2E0 = ", " THEN 1E0 WHEN FLOOR((", ")*1E0) = ", " THEN -1E0 ELSE LN(0E0*(", ")) END ELSE 1E0 END END)"));
         operator.setArgumentIndices(new int[] {a, b, b, b, b, a, a, b, b, b, b, b});
         return operator;
     }

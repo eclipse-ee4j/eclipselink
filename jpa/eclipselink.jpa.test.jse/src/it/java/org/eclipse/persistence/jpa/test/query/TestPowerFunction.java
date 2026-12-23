@@ -56,6 +56,9 @@ public class TestPowerFunction {
     private static final double[] BASES = {2D, 0.5D, 1D, 2.5D, 0D, -1D, -2D, -0.5D, -2.5D};
     private static final double[] EXPONENTS = {0D, 1D, 2D, 3D, -1D, -2D, -3D, 0.5D, -1.5D};
     private static final int NULL_ID = 100;
+    // A NULL base with a fractional exponent column
+    private static final int NULL_BASE_HALF_ID = 101;
+    private static final int NULL_BASE_MINUS_ONE_AND_HALF_ID = 102;
 
     // doubleValue is the base, bdValue the exponent, and longValue the base without its fraction
     @Before
@@ -65,6 +68,8 @@ public class TestPowerFunction {
                 em.persist(new NumberEntity(i, (long) BASES[i], (float) BASES[i], BASES[i], BigDecimal.valueOf(EXPONENTS[i])));
             }
             em.persist(new NumberEntity(NULL_ID, null, null, null, null));
+            em.persist(new NumberEntity(NULL_BASE_HALF_ID, null, null, null, new BigDecimal("0.5")));
+            em.persist(new NumberEntity(NULL_BASE_MINUS_ONE_AND_HALF_ID, null, null, null, new BigDecimal("-1.5")));
         });
     }
 
@@ -213,6 +218,63 @@ public class TestPowerFunction {
         }
     }
 
+    // A NULL base is neither zero nor positive, so it must not reach the error for a negative base with a fractional exponent
+    @Test
+    public void testNullBaseWithFractionalExponent() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String power : new String[] {"POWER(e.doubleValue, 0.5)", "POWER(e.doubleValue, -1.5)",
+                    "POWER(e.longValue, 0.5)", "POWER(e.doubleValue, e.bdValue)"}) {
+                for (int id : new int[] {NULL_BASE_HALF_ID, NULL_BASE_MINUS_ONE_AND_HALF_ID}) {
+                    assertNullPower(power + " id " + id, em.createQuery(
+                            "SELECT " + power + " FROM NumberEntity e WHERE e.id = " + id, Double.class));
+                }
+            }
+            for (double exponent : new double[] {0.5D, -1.5D, 2D, -1D, 0D}) {
+                assertNullPower("bound exponent " + exponent, em.createQuery(
+                        "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class)
+                        .setParameter("exponent", exponent));
+                TypedQuery<Double> unbound = em.createQuery(
+                        "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class);
+                unbound.setHint(QueryHints.BIND_PARAMETERS, HintValues.FALSE);
+                assertNullPower("unbound exponent " + exponent, unbound.setParameter("exponent", exponent));
+            }
+            // PostgreSQL types a bound NULL as VARCHAR and then finds no POWER(VARCHAR, NUMERIC)
+            for (int id : isPostgreSQL() ? new int[0] : new int[] {NULL_BASE_HALF_ID, NULL_BASE_MINUS_ONE_AND_HALF_ID}) {
+                assertNullPower("bound NULL base id " + id, em.createQuery(
+                        "SELECT POWER(:base, e.bdValue) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                        .setParameter("base", (Double) null).setParameter("id", id));
+            }
+            // The same NULL base in CriteriaBuilder. (Not in a WHERE clause: SQL Server may evaluate POWER
+            // on rows that the id filter excludes, such as zero to the power of -1.)
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<Double> query = cb.createQuery(Double.class);
+            Root<NumberEntity> root = query.from(NumberEntity.class);
+            query.select(cb.power(root.<Double>get("doubleValue"), 0.5D)).where(cb.equal(root.get("id"), NULL_BASE_HALF_ID));
+            assertNullPower("criteria", em.createQuery(query));
+        }
+    }
+
+    // A negative base with a NULL exponent is NULL, also for a fractional base and for a bound base or exponent
+    @Test
+    public void testNegativeBaseWithNullExponent() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String power : new String[] {"POWER(-2.5, e.bdValue)", "POWER(-0.5, e.bdValue)", "POWER(-3, e.bdValue)"}) {
+                assertNullPower(power, em.createQuery(
+                        "SELECT " + power + " FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class));
+            }
+            for (double base : new double[] {-2.5D, -2D, -0.5D}) {
+                assertNullPower("bound base " + base, em.createQuery(
+                        "SELECT POWER(:base, e.bdValue) FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class)
+                        .setParameter("base", base));
+            }
+            for (int i = 0; !isPostgreSQL() && i < BASES.length; i++) {
+                assertNullPower("bound NULL exponent " + BASES[i], em.createQuery(
+                        "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class)
+                        .setParameter("exponent", (Double) null).setParameter("id", i));
+            }
+        }
+    }
+
     @Test
     public void testWhereAndOrderBy() {
         try (EntityManager em = emf.createEntityManager()) {
@@ -287,9 +349,19 @@ public class TestPowerFunction {
         return Double.isFinite(Math.pow(base, exponent)) && !(base == 0D && exponent == 0D && isDb2());
     }
 
+    private boolean isPostgreSQL() {
+        return ((DatabasePlatform) emf.unwrap(Session.class).getPlatform()).isPostgreSQL();
+    }
+
     private boolean isDb2() {
         DatabasePlatform platform = (DatabasePlatform) emf.unwrap(Session.class).getPlatform();
         return platform.isDB2() && !platform.isDerby();
+    }
+
+    private static void assertNullPower(String message, TypedQuery<Double> query) {
+        List<Double> result = query.getResultList();
+        assertEquals(message, 1, result.size());
+        assertNull(message, result.get(0));
     }
 
     private static void assertPower(double base, double exponent, Double result) {
