@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -103,7 +105,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             ClassDescriptor descriptor = nestedDescriptor != null ? nestedDescriptor : descriptorFor(template, session);
             for (RecordComponent component : template.getClass().getRecordComponents()) {
                 types.add(component.getType());
-                Object value = component.getAccessor().invoke(template);
+                Object value = RecordInstantiationPolicy.getComponentValue(component, template);
                 DatabaseMapping mapping = descriptor != null
                         ? descriptor.getMappingForAttributeName(component.getName()) : null;
                 if (value instanceof Record nested) {
@@ -120,6 +122,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                 values.add(value);
             }
             Constructor<? extends Record> canonical = template.getClass().getDeclaredConstructor(types.toArray(Class[]::new));
+            canonical.trySetAccessible();
             @SuppressWarnings("unchecked")
             var result = (R) canonical.newInstance(values.toArray(Object[]::new));
             return result;

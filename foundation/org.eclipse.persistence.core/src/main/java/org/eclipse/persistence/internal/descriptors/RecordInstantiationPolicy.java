@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,6 +18,7 @@ package org.eclipse.persistence.internal.descriptors;
 import org.eclipse.persistence.exceptions.DescriptorException;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.List;
@@ -83,6 +85,8 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
         }
         try {
             Constructor<? extends Record> canonical = clazz.getDeclaredConstructor(types.toArray(Class[]::new));
+            // The constructor of a record that isn't public can't be called otherwise.
+            canonical.trySetAccessible();
             @SuppressWarnings("unchecked")
             var result = (T) canonical.newInstance(values.toArray(Object[]::new));
             return result;
@@ -98,6 +102,16 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
      */
     public void setValues(List<?> values) {
         this.values = values;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the value of a record component. The record doesn't have to be public.
+     */
+    public static Object getComponentValue(RecordComponent component, Record record) throws ReflectiveOperationException {
+        Method accessor = component.getAccessor();
+        accessor.trySetAccessible();
+        return accessor.invoke(record);
     }
 
     /**

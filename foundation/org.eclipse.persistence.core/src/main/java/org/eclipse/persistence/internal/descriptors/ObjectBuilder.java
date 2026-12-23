@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -817,7 +818,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (cachedRecord != null && !mappedValues.containsKey(name)) {
                 // Transient components still participate in the canonical constructor.
                 try {
-                    values.add(component.getAccessor().invoke(cachedRecord));
+                    values.add(RecordInstantiationPolicy.getComponentValue(component, cachedRecord));
                 } catch (ReflectiveOperationException ex) {
                     throw DescriptorException.illegalAccessWhileCloning(cachedRecord, name, this.descriptor, ex);
                 }
