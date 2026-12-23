@@ -127,7 +127,6 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 import java.io.Serial;
 import java.io.Serializable;
 import java.lang.ref.Reference;
-import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -818,11 +817,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             String name = component.getName();
             if (cachedRecord != null && !mappedValues.containsKey(name)) {
                 // Transient components still participate in the canonical constructor.
-                try {
-                    values.add(getRecordComponentValue(cachedRecord, component, null));
-                } catch (ReflectiveOperationException ex) {
-                    throw DescriptorException.illegalAccessWhileCloning(cachedRecord, name, this.descriptor, ex);
-                }
+                values.add(new UnmappedComponentAccessor(clazz, name).getAttributeValueFromObject(cachedRecord));
             } else {
                 values.add(mappedValues.get(name));
             }
@@ -842,23 +837,6 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         } finally {
             instanceLock.unlock();
         }
-    }
-
-    /**
-     * INTERNAL:
-     * Return the value of a record component. A mapped component is read through the attribute accessor of its mapping, so
-     * that the access type applies. The accessor of the record is used for the other components, the record doesn't have to be public.
-     *
-     * @param mapping the mapping of the component, or null
-     */
-    public static Object getRecordComponentValue(Record record, RecordComponent component, DatabaseMapping mapping) throws ReflectiveOperationException {
-        if (mapping != null && mapping.getAttributeAccessor().isInitialized()) {
-            // The mapping itself could try to replace a missing collection in the record.
-            return mapping.getAttributeAccessor().getAttributeValueFromObject(record);
-        }
-        Method accessor = component.getAccessor();
-        accessor.trySetAccessible();
-        return accessor.invoke(record);
     }
 
     private Object recordComponentValue(DatabaseMapping mapping, AbstractRecord row, AbstractSession session,

@@ -77,6 +77,7 @@ import org.eclipse.persistence.internal.descriptors.DescriptorIterator.CascadeCo
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
 import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
+import org.eclipse.persistence.internal.descriptors.UnmappedComponentAccessor;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
@@ -6273,11 +6274,8 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         for (RecordComponent component : recordClass.getRecordComponents()) {
             Object current = null;
             if (original != null) {
-                try {
-                    current = ObjectBuilder.getRecordComponentValue((Record) original, component, descriptor.getMappingForAttributeName(component.getName()));
-                } catch (ReflectiveOperationException e) {
-                    throw new RuntimeException("Reading record component " + component.getName() + " failed: " + e, e);
-                }
+                current = UnmappedComponentAccessor.getAccessor(recordClass, component.getName(), descriptor.getMappingForAttributeName(component.getName()))
+                        .getAttributeValueFromObject(original);
             }
             Object value = newValues.containsKey(component.getName()) ? newValues.get(component.getName()) : current;
             if (value == null && component.getType().isPrimitive()) {

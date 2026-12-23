@@ -19,6 +19,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.UnmappedComponentAccessor;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -106,7 +107,8 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                 types.add(component.getType());
                 DatabaseMapping mapping = descriptor != null
                         ? descriptor.getMappingForAttributeName(component.getName()) : null;
-                Object value = ObjectBuilder.getRecordComponentValue(template, component, mapping);
+                Object value = UnmappedComponentAccessor.getAccessor(template.getClass(), component.getName(), mapping)
+                        .getAttributeValueFromObject(template);
                 if (value instanceof Record nested) {
                     ClassDescriptor childDescriptor = null;
                     if (mapping != null && mapping.isAggregateObjectMapping()) {

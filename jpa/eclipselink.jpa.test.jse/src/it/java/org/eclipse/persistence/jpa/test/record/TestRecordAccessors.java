@@ -48,7 +48,8 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * The accessor of a record can return something else than the stored value. EclipseLink copies records for its caches
- * and to detect changes. With field access, a copy must have the stored values.
+ * and to detect changes. With field access, a copy must have the stored values. Components without a
+ * mapping always keep their value.
  */
 @RunWith(EmfRunner.class)
 public class TestRecordAccessors {
@@ -58,6 +59,12 @@ public class TestRecordAccessors {
         @Override
         public String name() {
             return name + "!";
+        }
+
+        /** Must not be called to copy the record. */
+        @Override
+        public String hint() {
+            throw new IllegalStateException("no hint");
         }
 
         String stored() {
