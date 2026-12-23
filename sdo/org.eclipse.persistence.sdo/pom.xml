@@ -191,12 +191,26 @@
                     <!-- XXX deprecated comes from commonj.sdo which we don't want to touch -->
                     <showDeprecation>false</showDeprecation>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>default-testCompile</id>
+                        <configuration>
+                            <compilerArgs combine.children="append">
+                                <arg>--add-modules</arg>
+                                <arg>jdk.httpserver</arg>
+                                <arg>--add-reads</arg>
+                                <arg>org.eclipse.persistence.sdo=jdk.httpserver</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <workingDirectory>${project.build.directory}/test-run</workingDirectory>
+                    <argLine>--add-modules jdk.httpserver</argLine>
                     <!--Set system properties required for tests-->
                     <systemPropertyVariables>
                         <loggingLevelFinest>false</loggingLevelFinest>

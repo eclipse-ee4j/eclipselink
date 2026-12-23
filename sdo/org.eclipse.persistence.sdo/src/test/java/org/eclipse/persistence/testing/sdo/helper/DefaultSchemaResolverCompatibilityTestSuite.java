@@ -16,6 +16,7 @@ package org.eclipse.persistence.testing.sdo.helper;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,19 +24,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import javax.xml.transform.stream.StreamSource;
 
+import com.sun.net.httpserver.HttpServer;
 import commonj.sdo.Type;
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
 import org.eclipse.persistence.sdo.helper.SDOHelperContext;
 import org.eclipse.persistence.sdo.helper.SDOXSDHelper;
+import org.junit.Assume;
 import org.junit.Test;
+import org.xml.sax.InputSource;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 /**
  * Defines schemas through SDO and checks the types that were actually built.
@@ -133,6 +140,110 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
         } finally {
             fixture.delete();
         }
+    }
+
+    @Test
+    public void redirectThatChangesOnlyThePortDoesNotDefineOutside() throws Exception {
+        HttpServer allowed = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            other.createContext("/safe/sibling.xsd", exchange -> {
+                try (exchange) {
+                    reads.incrementAndGet();
+                    byte[] content = schema("Outside", null).getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/xml");
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                }
+            });
+            allowed.createContext("/safe/sibling.xsd", exchange -> {
+                try (exchange) {
+                    String next = "http://127.0.0.1:" + other.getAddress().getPort() + "/safe/sibling.xsd";
+                    exchange.getResponseHeaders().set("Location", next);
+                    exchange.sendResponseHeaders(302, -1);
+                }
+            });
+            other.start();
+            allowed.start();
+            String base = "http://127.0.0.1:" + allowed.getAddress().getPort() + "/safe/main.xsd";
+            String sibling = "http://127.0.0.1:" + allowed.getAddress().getPort() + "/safe/sibling.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(base);
+            assertNull(resolver.resolveSchema(new StreamSource(base), "urn:review", "sibling.xsd"));
+            InputSource denied = resolver.resolveEntity(null, sibling);
+            assertNotNull(denied);
+            assertNull(denied.getSystemId());
+            assertNotNull(denied.getByteStream());
+            assertEquals(-1, denied.getByteStream().read());
+            assertEquals(Set.of("Host"), includeHttp(base, "sibling.xsd"));
+            assertEquals(0, reads.get());
+        } finally {
+            allowed.stop(0);
+            other.stop(0);
+        }
+    }
+
+    @Test
+    public void redirectThatChangesOnlyTheDirectoryDoesNotDefineOutside() throws Exception {
+        HttpServer allowed = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            int port = 0;
+            allowed.createContext("/other/schema.xsd", exchange -> {
+                try (exchange) {
+                    reads.incrementAndGet();
+                    byte[] content = schema("Outside", null).getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/xml");
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                }
+            });
+            allowed.createContext("/safe/sibling.xsd", exchange -> {
+                try (exchange) {
+                    int localPort = exchange.getLocalAddress().getPort();
+                    String next = "http://127.0.0.1:" + localPort + "/other/schema.xsd";
+                    exchange.getResponseHeaders().set("Location", next);
+                    exchange.sendResponseHeaders(302, -1);
+                }
+            });
+            allowed.start();
+            port = allowed.getAddress().getPort();
+            String base = "http://127.0.0.1:" + port + "/safe/main.xsd";
+            assertEquals(Set.of("Host"), includeHttp(base, "sibling.xsd"));
+            assertEquals(0, reads.get());
+        } finally {
+            allowed.stop(0);
+        }
+    }
+
+    @Test
+    public void symlinkInIntermediateDirectoryDoesNotDefineOutside() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            Path outsideDir = Files.createDirectory(fixture.top.resolve("outside-dir"));
+            Files.writeString(outsideDir.resolve("child.xsd"), schema("Outside", null));
+            try {
+                Files.createSymbolicLink(fixture.safe.resolve("linked"), outsideDir);
+            } catch (UnsupportedOperationException | IOException denied) {
+                Assume.assumeNoException(denied);
+            }
+            assertEquals(Set.of("Host"), fixture.include(fixture.root, "linked/child.xsd"));
+        } finally {
+            fixture.delete();
+        }
+    }
+
+    private static Set<String> includeHttp(String base, String location) {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        resolver.setBaseSchemaLocation(base);
+        StreamSource source = new StreamSource(new StringReader(schema("Host", location)), base);
+        SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+        Set<String> names = new TreeSet<>();
+        for (Object type : helper.define(source, resolver)) {
+            names.add(((Type) type).getName());
+        }
+        return names;
     }
 
     private static String schema(String type, String include) {
