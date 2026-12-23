@@ -19,10 +19,18 @@ import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 
 /**
- * Re-encrypts a password with {@link JCEEncryptor}.
+ * Encrypts a clear password with {@link JCEEncryptor}.
  * Decryption uses only that encryptor's external AES key.
+ * A password encrypted with the previous built-in key cannot be decrypted.
+ * Obtain the original clear password and encrypt that clear password.
  */
 public final class JCEEncryptorCmd {
+
+    /**
+     * Clear password that is not placed on the process command line.
+     * The name has no period, so dash keeps it.
+     */
+    public static final String PASSWORD_ENVIRONMENT = "ECLIPSELINK_PASSWORD";
 
     private final JCEEncryptor jceEncryptor;
 
@@ -37,12 +45,32 @@ public final class JCEEncryptorCmd {
     }
 
     private void start(String[] args) throws Exception {
-        if (args.length < 2 || !args[0].equals("-ip")) {
-            System.out.println(LoggingLocalization.buildMessage("encryptor_script_usage", null) +
-                    "\n" + LoggingLocalization.buildMessage("encryptor_script_description", null));
-        } else {
-            System.out.println(LoggingLocalization.buildMessage("encryptor_script_output", new Object[]{jceEncryptor.encryptPassword(decryptPassword(args[1]))}));
+        String password = clearPassword(args);
+        if (password == null) {
+            System.out.println(LoggingLocalization.buildMessage("encryptor_script_usage", null));
+            System.out.println(LoggingLocalization.buildMessage("encryptor_script_description", null));
+            return;
         }
+        // Print only the new ciphertext. Do not print the clear password or the key.
+        String encrypted = jceEncryptor.encryptPassword(decryptPassword(password));
+        System.out.println(LoggingLocalization.buildMessage("encryptor_script_output", new Object[] {encrypted}));
+    }
+
+    /**
+     * Prefer an explicit {@code -ip} argument. Otherwise, when no arguments were
+     * passed, read {@link #PASSWORD_ENVIRONMENT}. A wrong argument list prints usage
+     * and does not read the environment.
+     *
+     * @return the clear password, or null when usage should be printed
+     */
+    private static String clearPassword(String[] args) {
+        if (args.length >= 2 && "-ip".equals(args[0])) {
+            return args[1];
+        }
+        if (args.length == 0) {
+            return System.getenv(PASSWORD_ENVIRONMENT);
+        }
+        return null;
     }
 
     public String decryptPassword(String encryptedPwd) throws Exception {

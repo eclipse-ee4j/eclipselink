@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -15,6 +15,7 @@
 package org.eclipse.persistence.internal.sessions.factories.model.login;
 
 import org.eclipse.persistence.internal.security.JCEEncryptor;
+import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
 import org.eclipse.persistence.internal.sessions.factories.model.property.PropertyConfig;
 import org.eclipse.persistence.internal.sessions.factories.model.sequencing.SequencingConfig;
@@ -28,6 +29,8 @@ public abstract class LoginConfig {
     private String m_platformClass;
     private String m_username;
     private char[] m_encryptedPassword;
+    // True when the stored value is clear text because the default encryptor had no key.
+    private boolean m_passwordStoredInClear;
     private SecurableObjectHolder m_securableObjectHolder;
     private String m_tableQualifier;
     private boolean m_externalConnectionPooling;
@@ -74,7 +77,8 @@ public abstract class LoginConfig {
      *
      */
     public void setPassword(String password) {
-        setEncryptedPassword(password);
+        // The caller supplied clear text. Do not run it through decryptPassword.
+        storeClearPassword(password);
     }
 
     /**
@@ -86,24 +90,44 @@ public abstract class LoginConfig {
      */
     public void setEncryptedPassword(String encryptedPassword) {
         // Bug 4117441 - Secure programming practices, store password in char[]
-        if (encryptedPassword == null) {
-            // respect explicit de-referencing of password
-            m_encryptedPassword = null;
-        } else if (encryptedPassword.isEmpty()) {
-            m_encryptedPassword = new char[0];
-        } else {
-            // If the decrypted password is the same as the encrypted one then
-            // it was not encrypted so make sure to store the encrypted password.
-            if (encryptedPassword.equals(m_securableObjectHolder.getSecurableObject().decryptPassword(encryptedPassword))) {
-                String storedPassword = encryptedPassword;
-                if (JCEEncryptor.externalAesKeyIsSet()) {
-                    storedPassword = m_securableObjectHolder.getSecurableObject().encryptPassword(encryptedPassword);
-                }
-                m_encryptedPassword = storedPassword.toCharArray();
-            } else {
-                m_encryptedPassword = encryptedPassword.toCharArray();
-            }
+        if (encryptedPassword == null || encryptedPassword.isEmpty()) {
+            storeClearPassword(encryptedPassword);
+            return;
         }
+        // Sessions XML may contain either ciphertext or a clear password.
+        // A value decryptPassword does not change was clear text.
+        Securable securable = m_securableObjectHolder.getSecurableObject();
+        if (encryptedPassword.equals(securable.decryptPassword(encryptedPassword))) {
+            storeClearPassword(encryptedPassword);
+        } else {
+            m_passwordStoredInClear = false;
+            m_encryptedPassword = encryptedPassword.toCharArray();
+        }
+    }
+
+    /**
+     * Store a clear password. The default encryptor keeps it clear until its
+     * key is set. A custom encryptor does not use that key.
+     */
+    private void storeClearPassword(String password) {
+        if (password == null) {
+            m_passwordStoredInClear = false;
+            m_encryptedPassword = null;
+            return;
+        }
+        if (password.isEmpty()) {
+            m_passwordStoredInClear = true;
+            m_encryptedPassword = new char[0];
+            return;
+        }
+        Securable securable = m_securableObjectHolder.getSecurableObject();
+        if (securable instanceof JCEEncryptor && !JCEEncryptor.externalAesKeyIsSet()) {
+            m_passwordStoredInClear = true;
+            m_encryptedPassword = password.toCharArray();
+            return;
+        }
+        m_passwordStoredInClear = false;
+        m_encryptedPassword = securable.encryptPassword(password).toCharArray();
     }
 
     /**
@@ -113,6 +137,9 @@ public abstract class LoginConfig {
      * @return decryptedPassword
      */
     public String getPassword() {
+        if (m_passwordStoredInClear || m_encryptedPassword == null) {
+            return getEncryptedPassword();
+        }
         return m_securableObjectHolder.getSecurableObject().decryptPassword(getEncryptedPassword());
     }
 

@@ -1,5 +1,5 @@
 @REM
-@REM Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
+@REM Copyright (c) 2023, 2026 Oracle and/or its affiliates. All rights reserved.
 @REM
 @REM This program and the accompanying materials are made available under the
 @REM terms of the Eclipse Public License v. 2.0 which is available at
@@ -10,11 +10,14 @@
 @REM SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 @REM
 
-@REM Usage is `passwordUpdate.sh|.cmd -ip <password>`
-@REM Re-encrypt a password the current encryptor can read.
-@REM Set eclipselink.security.encryptor.aes.key=...,
+@REM Usage: passwordUpdate.cmd -ip <clear password>
+@REM Or set ECLIPSELINK_PASSWORD and omit -ip so the password is not a process argument.
+@REM Set ECLIPSELINK_SECURITY_ENCRYPTOR_AES_KEY (no period in the name)
 @REM or put -Declipselink.security.encryptor.aes.key=... in JVM_ARGS.
-@REM The value is not printed.
+@REM This utility cannot decrypt a password encrypted with the previous built-in key.
+@REM Obtain the original clear password, encrypt that clear password, and store the new value.
+@REM The password and the key are not printed, and those environment values are not
+@REM placed on the Java command line.
 
 @echo off
 setlocal
@@ -27,24 +30,14 @@ if defined JVM_ARGS (
 ) else (
   set "JVM_ARGS=-Xmx256m"
 )
-@REM A shell variable is not a Java system property. Pass one -D when the key
-@REM is set and the caller did not already pass that property.
-set "ADD_ENCRYPTOR_KEY=1"
-set "JVM_ARGS_CHECK=%JVM_ARGS:-Declipselink.security.encryptor.aes.key=%"
-if not "%JVM_ARGS_CHECK%"=="%JVM_ARGS%" set "ADD_ENCRYPTOR_KEY="
-if "%eclipselink.security.encryptor.aes.key%"=="" set "ADD_ENCRYPTOR_KEY="
-if defined ADD_ENCRYPTOR_KEY set "JVM_ARGS=%JVM_ARGS% -Declipselink.security.encryptor.aes.key=%eclipselink.security.encryptor.aes.key%"
-
-REM Please do not change any of the following lines:
 set _FIXPATH=
 call :fixpath "%~dp0"
 set THIS=%_FIXPATH:~1%
 
 set CLASSPATH=%CLASSPATH%;%THIS%..\..\jlib\eclipselink.jar
 
-set PASSWORD_UPDATE_ARGS=%*
- 
-%JAVA_HOME%\bin\java.exe %JVM_ARGS% -cp %CLASSPATH% org.eclipse.persistence.tools.security.JCEEncryptorCmd %PASSWORD_UPDATE_ARGS%
+REM %* keeps each quoted argument. Do not copy the password or the key into JVM_ARGS.
+%JAVA_HOME%\bin\java.exe %JVM_ARGS% -cp %CLASSPATH% org.eclipse.persistence.tools.security.JCEEncryptorCmd %*
 
 endlocal
 goto :EOF

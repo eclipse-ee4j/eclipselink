@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -316,34 +316,21 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
         Properties result = (Properties) properties.clone();
         Object passwordObject = result.get("password");
         if (passwordObject != null) {
-            // Fix for bug # 2700529
-            // The securable object is initialized on first call of
-            // getSecurableObject. When setting an encrypted password
-            // we don't make this call since it is already encrypted, hence,
-            // we do not initialize the securable object on the holder.
-            //
-            // If neither setPassword or setEncryptedPassword is called
-            // (example, user sets properties via the setProperties method),
-            // when the user tries to connect they  will get a null pointer
-            // exception. So if the holder does not hold
-            // a securable object or the setEncryptedPassword flag is not true,
-            // don't bother trying to decrypt.
-            if (getSecurableObjectHolder().hasSecurableObject() || isEncryptedPasswordSet) {
-                // Bug 4117441 - Secure programming practices, store password in char[]
-                // If isEncryptedPasswordSet is true, or we have a SecurableObject then we stored
-                // the password as a char[], and we need to convert it into a String for the
-                // prepared Properties object.
-                if (passwordObject instanceof char[]) {
-                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword(new String((char[])passwordObject)));
-                } else if (passwordObject instanceof String) {
-                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword((String)passwordObject));
-                } else {
-                    //properties cannot store null
-                    result.remove("password");
+            // A String set by the caller is clear text. A char[] is ciphertext
+            // from encryption, or a value placed in the properties with no
+            // encryptor. Do not decrypt a String. Decrypt a char[] only when an
+            // encryptor was initialized or setEncryptedPassword was used.
+            // A non-empty char[] with neither stays in place: dropping it makes
+            // the JDBC connector connect with no password.
+            if (passwordObject instanceof char[]) {
+                if (getSecurableObjectHolder().hasSecurableObject() || isEncryptedPasswordSet) {
+                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword(new String((char[]) passwordObject)));
+                } else if (((char[]) passwordObject).length == 0) {
+                    // Bug 236726 - deal with empty string for passwords
+                    result.put("password", "");
                 }
-            } else if ((passwordObject instanceof char[]) && (((char[])passwordObject).length == 0)) {
-                // Bug 236726 - deal with empty string for passwords
-                result.put("password", "");
+            } else if (!(passwordObject instanceof String)) {
+                result.remove("password");
             }
         }
 

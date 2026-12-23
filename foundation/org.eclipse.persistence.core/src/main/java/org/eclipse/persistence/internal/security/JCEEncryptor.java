@@ -34,8 +34,15 @@ import java.util.HexFormat;
  * EclipseLink reference implementation for password encryption.
  * <p>
  * Encryption and decryption require the hex-encoded AES key in
- * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY}. Operators set that
- * property and re-encrypt stored passwords.
+ * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY}. There is no built-in key.
+ * A password encrypted with the previous built-in key cannot be decrypted.
+ * Obtain the original clear password and encrypt that clear password with the
+ * external key.
+ * <p>
+ * When the system property is not set, the environment variable
+ * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY_ENV} is used. Its name has
+ * no period, so a POSIX shell that discards dotted environment names still
+ * passes it through. The value is not logged.
  *
  * @author Guy Pelletier
  */
@@ -70,8 +77,31 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
      * Encryption still requires that key. There is no key in this class.
      */
     public static boolean externalAesKeyIsSet() {
-        String keyHex = PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
-        return keyHex != null && !keyHex.isBlank();
+        return configuredAesKey() != null;
+    }
+
+    /**
+     * The system property wins. Otherwise the environment variable whose name
+     * dash keeps, then the dotted environment name when the shell kept it.
+     * The value is not logged.
+     */
+    private static String configuredAesKey() {
+        String keyHex = nonBlank(PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY));
+        if (keyHex != null) {
+            return keyHex;
+        }
+        keyHex = nonBlank(System.getenv(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY_ENV));
+        if (keyHex != null) {
+            return keyHex;
+        }
+        return nonBlank(System.getenv(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY));
+    }
+
+    private static String nonBlank(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value;
     }
 
     /**
@@ -137,8 +167,8 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
     private static class Synergizer {
 
         private static SecretKey getAESGCMMultitasker() throws Exception {
-            String keyHex = PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
-            if (keyHex == null || keyHex.isBlank()) {
+            String keyHex = configuredAesKey();
+            if (keyHex == null) {
                 throw rejectExternalAesKey(new IllegalStateException("property is not set"));
             }
             try {

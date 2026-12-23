@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -291,14 +291,31 @@ public final class SystemProperties {
     /**
      * <p>
      * Hex-encoded AES key used to encrypt and decrypt passwords.
-     * Required. There is no default key.
+     * Required for encryption. There is no default key and no built-in key.
+     * </p>
+     * <p>
+     * A password encrypted with the previous built-in key cannot be decrypted.
+     * Obtain the original clear password and encrypt that clear password with
+     * this key, then store the new value.
      * </p>
      * <p>
      * <b>Allowed Values</b> (String)<b>:</b>
      * a hex encoding of 16, 24, or 32 bytes.
      * </p>
+     * <p>
+     * When this system property is not set, the environment variable
+     * {@link #SECURITY_ENCRYPTOR_AES_KEY_ENV} is used. The value is not logged.
+     * </p>
      */
     public static final String SECURITY_ENCRYPTOR_AES_KEY = "eclipselink.security.encryptor.aes.key";
+
+    /**
+     * Environment variable for {@link #SECURITY_ENCRYPTOR_AES_KEY}.
+     * The name has no period, so a POSIX shell that discards environment names
+     * containing periods still passes it to the process. It is not a system
+     * property, and it is not written to the log.
+     */
+    public static final String SECURITY_ENCRYPTOR_AES_KEY_ENV = "ECLIPSELINK_SECURITY_ENCRYPTOR_AES_KEY";
 
     private SystemProperties() {
         // no instance please
