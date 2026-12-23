@@ -548,11 +548,6 @@ public class TestDateTimeFunctions {
     // Issue 2555
     @Test
     public void testLocalDateTimeSecondFraction() {
-        DatabasePlatform platform = emf.unwrap(Session.class).getPlatform();
-
-        // Derby does not support SECOND fractions
-        Assume.assumeFalse(platform.isDerby());
-
         final EntityManager em = emf.createEntityManager();
         try {
             em.getTransaction().begin();
@@ -756,7 +751,7 @@ public class TestDateTimeFunctions {
     public void testLocalTimeSecondFraction() {
         DatabasePlatform platform = emf.unwrap(Session.class).getPlatform();
 
-        // Derby does not support SECOND fractions
+        // Derby TIME has no fractional seconds
         Assume.assumeFalse(platform.isDerby());
 
         // DB2 does not support SECOND fractions for the LocalTime mapped to TIME type

@@ -665,19 +665,36 @@ public class DerbyPlatform extends DB2Platform {
         return operator;
     }
 
-    // Emulate POWER(:a,:b) as EXP((:b)*LN(:a))
+    /**
+     * Derby has no POWER function. POWER(a, b) is emulated as EXP(b * LN(a)), which only works for
+     * a positive base:
+     * <pre>
+     * CASE WHEN a = 0 THEN CASE WHEN b &gt; 0 THEN 0 WHEN b = 0 THEN 1 ELSE error END
+     *      ELSE EXP(b * LN(ABS(a)))
+     *           * CASE WHEN a &lt; 0 THEN CASE WHEN FLOOR(b / 2) * 2 = b THEN 1   -- even exponent
+     *                                     WHEN FLOOR(b) = b THEN -1            -- odd exponent
+     *                                     ELSE error END                       -- fractional exponent
+     *                  ELSE 1 END END
+     * </pre>
+     * The sign is tested with {@code a < 0} so that a NULL base takes the ELSE 1 branch: the magnitude is then
+     * NULL, and a fractional exponent must not reach the error.
+     * The error is LN(0 * b), which Derby rejects as out of range, or NULL if b is NULL. It is the result for
+     * a zero base with a negative exponent and for a negative base with a fractional exponent. The exponent has
+     * to be exact: a nested POWER can be off in the last digit and then counts as fractional.
+     * <p>
+     * All literals are DOUBLE. Derby takes the type of a parameter from the other operand, so {@code ? > 0} would
+     * truncate a bound 0.5 to an INTEGER. The base is printed only three times, because the SQL of a nested
+     * POWER grows with each repetition.
+     */
     private static ExpressionOperator derbyPowerOperator() {
         ExpressionOperator operator = ExpressionOperator.power();
-
-        List<String> v = new ArrayList<>(4);
-        v.add("EXP((");
-        v.add(")*LN(");
-        v.add("))");
-        operator.printsAs(v);
-        int[] argumentIndices = new int[2];
-        argumentIndices[0] = 1;
-        argumentIndices[1] = 0;
-        operator.setArgumentIndices(argumentIndices);
+        final int a = 0;
+        final int b = 1;
+        operator.printsAs(List.of(
+                "(CASE WHEN ", " = 0E0 THEN CASE WHEN ", " > 0E0 THEN 0E0 WHEN ", " = 0E0 THEN 1E0 ELSE LN(0E0*(",
+                ")) END ELSE EXP((", ")*LN(ABS((", ")*1E0)))*CASE WHEN ", " < 0E0 THEN CASE WHEN FLOOR((",
+                ")/2E0)*2E0 = ", " THEN 1E0 WHEN FLOOR((", ")*1E0) = ", " THEN -1E0 ELSE LN(0E0*(", ")) END ELSE 1E0 END END)"));
+        operator.setArgumentIndices(new int[] {a, b, b, b, b, a, a, b, b, b, b, b});
         return operator;
     }
 
