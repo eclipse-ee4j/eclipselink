@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -812,7 +813,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
 
         List<Object> values = new ArrayList<>();
-        for (RecordComponent component : clazz.getRecordComponents()) {
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(clazz)) {
             String name = component.getName();
             if (cachedRecord != null && !mappedValues.containsKey(name)) {
                 // Transient components still participate in the canonical constructor.
