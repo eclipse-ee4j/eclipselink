@@ -51,7 +51,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -59,11 +61,17 @@ import static org.junit.Assert.assertTrue;
 @RunWith(EmfRunner.class)
 public class TestSchemaForeignKeyDeclarations {
     private static final String CUSTOM_DEFINITION = "FOREIGN KEY (CUSTOM_ID) REFERENCES FKD_OWNER (ID)";
+    private static final String FIRST_DEFINITION = "FOREIGN KEY (FIRST_ID) REFERENCES FKD_OWNER (ID)";
+    private static final String SECOND_DEFINITION = "FOREIGN KEY (SECOND_ID) REFERENCES FKD_OWNER (ID)";
 
     @Emf(name = "ForeignKeyDeclarations", createTables = DDLGen.DROP_CREATE,
             mappingFiles = "META-INF/schema-foreign-key-declarations.xml",
             classes = { Owner.class, CompositeOwner.class, CompositeChild.class, OverriddenOwner.class, EmbeddedOwner.class, Items.class, Target.class,
-                    Root.class, AnnotationChild.class, XmlNestedChild.class, XmlSiblingChild.class, NoConstraintChild.class, DefaultChild.class })
+                    Root.class, AnnotationChild.class, XmlNestedChild.class, XmlSiblingChild.class, NoConstraintChild.class, DefaultChild.class, UnnamedChild.class,
+                    UnnamedCompositeChild.class, UnnamedJoinedChild.class, UnnamedParent.class, UnnamedBidirectionalChild.class,
+                    DelimitedParent.class, DelimitedBidirectionalChild.class, SharedKeyChild.class,
+                    SuppressedParent.class, SuppressedBidirectionalChild.class,
+                    UnnamedSingleTableRoot.class, UnnamedSingleTableChild1.class, UnnamedSingleTableChild2.class, UnnamedDefinitionChild.class })
     private EntityManagerFactory emf;
 
     @Test
@@ -158,6 +166,96 @@ public class TestSchemaForeignKeyDeclarations {
         } finally {
             emf.runInTransaction(em -> em.createNativeStatement("DELETE FROM FKD_TARGET").execute());
         }
+    }
+
+    @Test
+    public void unnamedDeclarationsGetDistinctNamesAndKeepOwnOptions() {
+        Map<String, ForeignKeyConstraint> byColumn = table("FKD_UNNAMED").getForeignKeys().stream()
+                .collect(Collectors.toMap(key -> key.getSourceFields().get(0), key -> key));
+        assertEquals(Set.of("FIRST_ID", "SECOND_ID"), byColumn.keySet());
+        assertNotNull(byColumn.get("FIRST_ID").getName());
+        assertNotNull(byColumn.get("SECOND_ID").getName());
+        assertNotEquals(byColumn.get("FIRST_ID").getName(), byColumn.get("SECOND_ID").getName());
+        assertEquals("ON DELETE CASCADE", byColumn.get("FIRST_ID").getOptions());
+        assertNull(byColumn.get("SECOND_ID").getOptions());
+    }
+
+    @Test
+    public void databaseAppliesOptionsOfUnnamedDeclaration() {
+        emf.runInTransaction(em -> {
+            em.createNativeStatement("INSERT INTO FKD_OWNER (ID) VALUES (1)").execute();
+            em.createNativeStatement("INSERT INTO FKD_UNNAMED (ID, FIRST_ID) VALUES (1, 1)").execute();
+        });
+        try {
+            emf.runInTransaction(em -> em.createNativeStatement("DELETE FROM FKD_OWNER WHERE ID = 1").execute());
+            assertEquals(0L, ((Number) emf.callInTransaction(em -> em.createNativeQuery("SELECT COUNT(*) FROM FKD_UNNAMED").getSingleResult())).longValue());
+            assertThrows(PersistenceException.class, () -> emf.runInTransaction(em -> em.createNativeStatement(
+                    "INSERT INTO FKD_UNNAMED (ID, SECOND_ID) VALUES (2, 999)").execute()));
+        } finally {
+            emf.runInTransaction(em -> {
+                em.createNativeStatement("DELETE FROM FKD_UNNAMED").execute();
+                em.createNativeStatement("DELETE FROM FKD_OWNER").execute();
+            });
+        }
+    }
+
+    @Test
+    public void unnamedCompositeDeclarationsSharingFirstColumnGetDistinctNames() {
+        assertDistinctNames("FKD_UNNAMED_COMPOSITE", List.of("SHARED_OWNER_ID", "FIRST_REGION_ID"), List.of("SHARED_OWNER_ID", "SECOND_REGION_ID"));
+    }
+
+    @Test
+    public void databaseEnforcesEachUnnamedCompositeDeclaration() {
+        for (String column : List.of("FIRST_REGION_ID", "SECOND_REGION_ID")) {
+            assertThrows(column, PersistenceException.class, () -> emf.runInTransaction(em -> em.createNativeStatement(
+                    "INSERT INTO FKD_UNNAMED_COMPOSITE (ID, SHARED_OWNER_ID, " + column + ") VALUES (1, 999, 999)").execute()));
+        }
+    }
+
+    @Test
+    public void unnamedInheritanceKeySharingFirstColumnGetsDistinctName() {
+        assertDistinctNames("FKD_UNNAMED_JOINED", List.of("JOINED_OWNER_ID", "JOINED_REGION_ID"), List.of("JOINED_OWNER_ID", "OTHER_REGION_ID"));
+    }
+
+    @Test
+    public void unnamedDeclarationsOnBothSidesOfSameColumnYieldOneKey() {
+        assertEquals("ON DELETE CASCADE", onlyKey("FKD_UNNAMED_BIDI").getOptions());
+    }
+
+    @Test
+    public void unnamedDeclarationsOnBothSidesOfSameDelimitedColumnYieldOneKey() {
+        assertEquals("ON DELETE CASCADE", onlyKey("FKD_DELIMITED_BIDI").getOptions());
+    }
+
+    @Test
+    public void unnamedInheritanceKeyIsKeptWhenItsColumnReferencesAnotherTableToo() {
+        assertEquals(Set.of("FKD_ROOT", "FKD_OWNER"),
+                table("FKD_SHARED_KEY").getForeignKeys().stream().map(ForeignKeyConstraint::getTargetTable).collect(Collectors.toSet()));
+    }
+
+    @Test
+    public void unnamedDeclarationIsKeptWhenOtherSideSuppressesItsOwn() {
+        assertEquals(1, table("FKD_SUPPRESSED_BIDI").getForeignKeys().stream().filter(key -> !key.disableForeignKey()).count());
+    }
+
+    @Test
+    public void unnamedDeclarationsOfSameColumnInSingleTableHierarchyYieldOneKey() {
+        assertEquals(List.of("OWNER_ID"), onlyKey("FKD_UNNAMED_SINGLE").getSourceFields());
+    }
+
+    @Test
+    public void unnamedDefinitionsGetDistinctNames() {
+        var keys = table("FKD_UNNAMED_DEFINITION").getForeignKeys();
+        assertEquals(Set.of(FIRST_DEFINITION, SECOND_DEFINITION),
+                keys.stream().map(ForeignKeyConstraint::getForeignKeyDefinition).collect(Collectors.toSet()));
+        assertEquals(2, keys.stream().map(ForeignKeyConstraint::getName).distinct().count());
+    }
+
+    private void assertDistinctNames(String table, List<String> firstSourceFields, List<String> secondSourceFields) {
+        var keys = table(table).getForeignKeys();
+        assertEquals(Set.of(firstSourceFields, secondSourceFields),
+                keys.stream().map(ForeignKeyConstraint::getSourceFields).collect(Collectors.toSet()));
+        assertEquals(2, keys.stream().map(ForeignKeyConstraint::getName).distinct().count());
     }
 
     private void assertJoinedKey(String table, String name, String column) {
@@ -306,4 +404,154 @@ public class TestSchemaForeignKeyDeclarations {
     @Entity
     @Table(name = "FKD_DEFAULT")
     public static class DefaultChild extends Root {}
+
+    @Entity
+    @Table(name = "FKD_UNNAMED")
+    public static class UnnamedChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumn(name = "FIRST_ID", foreignKey = @ForeignKey(options = "ON DELETE CASCADE"))
+        Owner first;
+        @ManyToOne
+        @JoinColumn(name = "SECOND_ID", foreignKey = @ForeignKey)
+        Target second;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_COMPOSITE")
+    public static class UnnamedCompositeChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumns(value = {
+                @JoinColumn(name = "SHARED_OWNER_ID", referencedColumnName = "OWNER_ID", insertable = false, updatable = false),
+                @JoinColumn(name = "FIRST_REGION_ID", referencedColumnName = "REGION_ID", insertable = false, updatable = false)
+        }, foreignKey = @ForeignKey)
+        CompositeOwner first;
+        @ManyToOne
+        @JoinColumns(value = {
+                @JoinColumn(name = "SHARED_OWNER_ID", referencedColumnName = "OWNER_ID", insertable = false, updatable = false),
+                @JoinColumn(name = "SECOND_REGION_ID", referencedColumnName = "REGION_ID", insertable = false, updatable = false)
+        }, foreignKey = @ForeignKey)
+        CompositeOwner second;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_JOINED")
+    @PrimaryKeyJoinColumns(value = {
+            @PrimaryKeyJoinColumn(name = "JOINED_OWNER_ID", referencedColumnName = "OWNER_ID"),
+            @PrimaryKeyJoinColumn(name = "JOINED_REGION_ID", referencedColumnName = "REGION_ID")
+    }, foreignKey = @ForeignKey)
+    public static class UnnamedJoinedChild extends CompositeOwner {
+        @ManyToOne
+        @JoinColumns(value = {
+                @JoinColumn(name = "JOINED_OWNER_ID", referencedColumnName = "OWNER_ID", insertable = false, updatable = false),
+                @JoinColumn(name = "OTHER_REGION_ID", referencedColumnName = "REGION_ID", insertable = false, updatable = false)
+        }, foreignKey = @ForeignKey)
+        CompositeOwner other;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_PARENT")
+    public static class UnnamedParent {
+        @Id
+        long id;
+        @OneToMany
+        @JoinColumn(name = "PARENT_ID", foreignKey = @ForeignKey)
+        List<UnnamedBidirectionalChild> children;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_BIDI")
+    public static class UnnamedBidirectionalChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumn(name = "PARENT_ID", insertable = false, updatable = false, foreignKey = @ForeignKey(options = "ON DELETE CASCADE"))
+        UnnamedParent parent;
+    }
+
+    @Entity
+    @Table(name = "FKD_DELIMITED_PARENT")
+    public static class DelimitedParent {
+        @Id
+        long id;
+        @OneToMany
+        @JoinColumn(name = "\"PARENT_ID\"", foreignKey = @ForeignKey)
+        List<DelimitedBidirectionalChild> children;
+    }
+
+    @Entity
+    @Table(name = "FKD_DELIMITED_BIDI")
+    public static class DelimitedBidirectionalChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumn(name = "\"PARENT_ID\"", insertable = false, updatable = false, foreignKey = @ForeignKey(options = "ON DELETE CASCADE"))
+        DelimitedParent parent;
+    }
+
+    @Entity
+    @Table(name = "FKD_SHARED_KEY")
+    @PrimaryKeyJoinColumn(name = "ID", foreignKey = @ForeignKey)
+    public static class SharedKeyChild extends Root {
+        @ManyToOne
+        @JoinColumn(name = "ID", insertable = false, updatable = false, foreignKey = @ForeignKey(name = "FKD_SHARED_OWNER"))
+        Owner owner;
+    }
+
+    @Entity
+    @Table(name = "FKD_SUPPRESSED_PARENT")
+    public static class SuppressedParent {
+        @Id
+        long id;
+        @OneToMany
+        @JoinColumn(name = "PARENT_ID", foreignKey = @ForeignKey)
+        List<SuppressedBidirectionalChild> children;
+    }
+
+    @Entity
+    @Table(name = "FKD_SUPPRESSED_BIDI")
+    public static class SuppressedBidirectionalChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumn(name = "PARENT_ID", insertable = false, updatable = false, foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        SuppressedParent parent;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_SINGLE")
+    public static class UnnamedSingleTableRoot {
+        @Id
+        long id;
+    }
+
+    @Entity
+    public static class UnnamedSingleTableChild1 extends UnnamedSingleTableRoot {
+        @ManyToOne
+        @JoinColumn(name = "OWNER_ID", foreignKey = @ForeignKey)
+        Owner owner;
+    }
+
+    @Entity
+    public static class UnnamedSingleTableChild2 extends UnnamedSingleTableRoot {
+        @ManyToOne
+        @JoinColumn(name = "OWNER_ID", foreignKey = @ForeignKey)
+        Owner owner;
+    }
+
+    @Entity
+    @Table(name = "FKD_UNNAMED_DEFINITION")
+    public static class UnnamedDefinitionChild {
+        @Id
+        long id;
+        @ManyToOne
+        @JoinColumn(name = "FIRST_ID", foreignKey = @ForeignKey(foreignKeyDefinition = FIRST_DEFINITION))
+        Owner first;
+        @ManyToOne
+        @JoinColumn(name = "SECOND_ID", foreignKey = @ForeignKey(foreignKeyDefinition = SECOND_DEFINITION))
+        Owner second;
+    }
 }

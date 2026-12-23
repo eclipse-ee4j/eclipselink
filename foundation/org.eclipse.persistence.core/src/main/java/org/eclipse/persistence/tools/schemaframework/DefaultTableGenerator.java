@@ -41,10 +41,13 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -852,15 +855,16 @@ public class DefaultTableGenerator {
             if (databaseTable.hasForeignKeyConstraints()) {
                 Map<String, ForeignKeyConstraint> constraints = databaseTable.getForeignKeyConstraints();
                 ForeignKeyConstraint inheritanceKey = databaseTable.getPrimaryKeyForeignKey();
-                if (inheritanceKey == null) {
-                    tableDefinition.setUserDefinedForeignKeyConstraints(constraints);
-                } else {
-                    // The inheritance declaration is resolved separately against its join columns.
-                    Map<String, ForeignKeyConstraint> tableConstraints = new LinkedHashMap<>(constraints);
-                    tableConstraints.values().remove(inheritanceKey);
-                    if (!tableConstraints.isEmpty()) {
-                        tableDefinition.setUserDefinedForeignKeyConstraints(tableConstraints);
+                nameUnnamedForeignKeyConstraints(tableDefinition, constraints.values(), inheritanceKey);
+                // The inheritance declaration is resolved separately against its join columns.
+                Map<String, ForeignKeyConstraint> tableConstraints = new LinkedHashMap<>();
+                for (ForeignKeyConstraint constraint : constraints.values()) {
+                    if (constraint != inheritanceKey) {
+                        tableConstraints.put(constraint.getName(), constraint);
                     }
+                }
+                if (inheritanceKey == null || !tableConstraints.isEmpty()) {
+                    tableDefinition.setUserDefinedForeignKeyConstraints(tableConstraints);
                 }
             }
 
@@ -1187,21 +1191,92 @@ public class DefaultTableGenerator {
             targetTableDef, this.databasePlatform);
         constraint.setShouldCascadeOnDelete(cascadeOnDelete);
         if (declaration != null) {
-            if (declaration.getName() != null && !declaration.getName().isEmpty()) {
-                constraint.setName(declaration.getName());
-            }
-            constraint.setOptions(declaration.getOptions());
-            if (declaration.getForeignKeyDefinition() != null && !declaration.getForeignKeyDefinition().isEmpty()) {
-                constraint.setForeignKeyDefinition(declaration.getForeignKeyDefinition());
-            }
-            if (sourceTableDef.getForeignKeyMap() == sourceTableDef.getTable().getForeignKeyConstraints()) {
-                // The table definition initially shares explicit constraints with the descriptor.
-                sourceTableDef.setForeignKeyMap(new LinkedHashMap<>(sourceTableDef.getForeignKeyMap()));
-            }
-            sourceTableDef.getForeignKeyMap().putIfAbsent(constraint.getName(), constraint);
+            addDeclaredForeignKeyConstraint(sourceTableDef, targetTableDef, constraint, declaration);
         } else {
             sourceTableDef.addForeignKeyConstraint(constraint);
         }
+    }
+
+    /**
+     * Apply the declaration to the constraint and add it to the table. A declaration without name adds nothing when the table
+     * has an enabled constraint from the same source fields to the same table already, such as the one of the other side of a
+     * bidirectional relationship.
+     */
+    private void addDeclaredForeignKeyConstraint(TableDefinition sourceTableDef, TableDefinition targetTableDef,
+            ForeignKeyConstraint constraint, ForeignKeyConstraint declaration) {
+        Map<String, ForeignKeyConstraint> foreignKeyMap = sourceTableDef.getForeignKeyMap();
+        if (isUnnamed(declaration)) {
+            Set<String> sourceFields = getUndelimitedSourceFields(constraint);
+            if (foreignKeyMap.values().stream().anyMatch(existing -> isSameEnabledForeignKey(existing, sourceFields, targetTableDef))) {
+                return;
+            }
+            constraint.setName(buildUniqueForeignKeyName(sourceTableDef, constraint.getSourceFields(), foreignKeyMap.values()));
+        } else {
+            constraint.setName(declaration.getName());
+        }
+        constraint.setOptions(declaration.getOptions());
+        if (declaration.getForeignKeyDefinition() != null && !declaration.getForeignKeyDefinition().isEmpty()) {
+            constraint.setForeignKeyDefinition(declaration.getForeignKeyDefinition());
+        }
+        foreignKeyMap.putIfAbsent(constraint.getName(), constraint);
+    }
+
+    private boolean isSameEnabledForeignKey(ForeignKeyConstraint constraint, Set<String> undelimitedSourceFields, TableDefinition targetTableDef) {
+        if (constraint.disableForeignKey() || constraint.getTargetTable() == null
+                || !undelimitedSourceFields.equals(getUndelimitedSourceFields(constraint))) {
+            return false;
+        }
+        String targetTable = removeDelimiters(constraint.getTargetTable());
+        return targetTable.equals(targetTableDef.getTable().getName()) || targetTable.equals(removeDelimiters(targetTableDef.getFullName()));
+    }
+
+    private Set<String> getUndelimitedSourceFields(ForeignKeyConstraint constraint) {
+        return constraint.getSourceFields().stream().map(this::removeDelimiters).collect(Collectors.toSet());
+    }
+
+    private String removeDelimiters(String name) {
+        return name.replace(databasePlatform.getStartDelimiter(), "").replace(databasePlatform.getEndDelimiter(), "");
+    }
+
+    /**
+     * Give each declared constraint without name a generated one, except the inheritance key, which is resolved separately.
+     */
+    private void nameUnnamedForeignKeyConstraints(TableDefinition tableDefinition, Collection<ForeignKeyConstraint> constraints,
+            ForeignKeyConstraint inheritanceKey) {
+        for (ForeignKeyConstraint constraint : constraints) {
+            if (constraint != inheritanceKey && isUnnamed(constraint)) {
+                constraint.setName(buildUniqueForeignKeyName(tableDefinition, constraint.getSourceFields(), constraints));
+            }
+        }
+    }
+
+    private static boolean isUnnamed(ForeignKeyConstraint constraint) {
+        return constraint.getName() == null || constraint.getName().isEmpty();
+    }
+
+    /**
+     * Build a constraint name from the first source field, or a numbered one when there is no source field or when one of the
+     * given constraints has that name already. Names are compared case insensitively, as a database does when they are not delimited.
+     */
+    private String buildUniqueForeignKeyName(TableDefinition tableDefinition, List<String> sourceFields,
+            Collection<ForeignKeyConstraint> constraints) {
+        int serialNumber = 0;
+        String name = buildForeignKeyName(tableDefinition, sourceFields.isEmpty() ? String.valueOf(serialNumber++) : sourceFields.get(0));
+
+        while (hasForeignKeyName(constraints, name)) {
+            name = buildForeignKeyName(tableDefinition, String.valueOf(serialNumber++));
+        }
+
+        return name;
+    }
+
+    private static boolean hasForeignKeyName(Collection<ForeignKeyConstraint> constraints, String name) {
+        return constraints.stream().anyMatch(constraint -> name.equalsIgnoreCase(constraint.getName()));
+    }
+
+    private String buildForeignKeyName(TableDefinition tableDefinition, String suffix) {
+        return FrameworkHelper.buildConstraintName(tableDefinition.getName(), suffix, "FK_",
+                databasePlatform.getStartDelimiter(), databasePlatform.getEndDelimiter(), databasePlatform.getMaxForeignKeyNameSize());
     }
 
     protected void addUniqueKeyConstraints(TableDefinition sourceTableDef, Map<String, List<List<String>>> uniqueConstraintsMap) {

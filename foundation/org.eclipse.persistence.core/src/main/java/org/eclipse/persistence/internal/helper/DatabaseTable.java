@@ -117,11 +117,30 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     }
 
     public void addForeignKeyConstraint(ForeignKeyConstraint foreignKeyConstraint) {
+        putForeignKeyConstraint(getForeignKeyConstraintKey(foreignKeyConstraint), foreignKeyConstraint);
+    }
+
+    private void putForeignKeyConstraint(String key, ForeignKeyConstraint foreignKeyConstraint) {
         if (foreignKeyConstraints == null) {
             foreignKeyConstraints = new HashMap<>();
         }
 
-        foreignKeyConstraints.put(foreignKeyConstraint.getName(), foreignKeyConstraint);
+        foreignKeyConstraints.put(key, foreignKeyConstraint);
+    }
+
+    /**
+     * Returns the name of the given constraint, or else its definition, or else its source fields. An unnamed constraint gets
+     * its name only during schema generation.
+     */
+    private static String getForeignKeyConstraintKey(ForeignKeyConstraint foreignKeyConstraint) {
+        String name = foreignKeyConstraint.getName();
+
+        if (name != null && !name.isEmpty()) {
+            return name;
+        }
+
+        String definition = foreignKeyConstraint.getForeignKeyDefinition();
+        return definition != null && !definition.isEmpty() ? definition : foreignKeyConstraint.getSourceFields().toString();
     }
 
     /**
@@ -227,7 +246,8 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         }
         primaryKeyForeignKey = constraint;
         if (constraint != null) {
-            addForeignKeyConstraint(constraint);
+            // A descriptor customizer finds this declaration by its name, also when that is empty.
+            putForeignKeyConstraint(constraint.getName(), constraint);
         }
     }
 
