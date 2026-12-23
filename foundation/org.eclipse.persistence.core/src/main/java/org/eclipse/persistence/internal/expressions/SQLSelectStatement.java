@@ -18,6 +18,8 @@
 //     04/30/2014-2.6 Lukas Jungmann
 //       - 380101: Invalid MySQL SQL syntax in query with LIMIT and FOR UPDATE
 //     IBM - Bug 537795: CASE THEN and ELSE scalar expression Constants should not be casted to CASE operand type
+//     12/23/2026-5.0 Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -124,6 +126,8 @@ public class SQLSelectStatement extends SQLStatement {
     /** Used for Oracle Hierarchical Queries */
     protected Expression startWithExpression;
     protected Expression connectByExpression;
+    /** A condition on each object of the hierarchy. An object which does not meet it is left out with those below it. */
+    private Expression hierarchicalCriteria;
     protected List<Expression> orderSiblingsByExpressions;
     protected ReadAllQuery.Direction direction;
 
@@ -653,6 +657,13 @@ public class SQLSelectStatement extends SQLStatement {
         if (startWith != null) {
             printer.getWriter().write(" START WITH ");
             startWith.printSQL(printer);
+            if (this.hierarchicalCriteria != null) {
+                printer.getWriter().write(" AND ");
+                this.hierarchicalCriteria.printSQL(printer);
+            }
+        } else if (this.hierarchicalCriteria != null) {
+            printer.getWriter().write(" START WITH ");
+            this.hierarchicalCriteria.printSQL(printer);
         }
 
         if (connectBy != null) {
@@ -731,6 +742,10 @@ public class SQLSelectStatement extends SQLStatement {
                 if (foreignKeys.size() > 1) {
                     printer.getWriter().write("))");
                 }
+            }
+            if (this.hierarchicalCriteria != null) {
+                printer.getWriter().write(" AND ");
+                this.hierarchicalCriteria.printSQL(printer);
             }
         }
 
@@ -1525,6 +1540,10 @@ public class SQLSelectStatement extends SQLStatement {
             connectByExpression = getConnectByExpression().rebuildOn(builder);
         }
 
+        if (this.hierarchicalCriteria != null) {
+            allExpressions.add(this.hierarchicalCriteria);
+        }
+
         if (hasOrderSiblingsByExpressions()) {
             rebuildAndAddExpressions(getOrderSiblingsByExpressions(), allExpressions, builder, clonedExpressions);
         }
@@ -2046,6 +2065,14 @@ public class SQLSelectStatement extends SQLStatement {
         this.connectByExpression = connectBy;
         this.orderSiblingsByExpressions = orderSiblingsExpressions;
         this.direction = direction;
+    }
+
+    /**
+     * INTERNAL:
+     * Add a condition to both START WITH and CONNECT BY.
+     */
+    public void addHierarchicalCriteria(Expression criteria) {
+        this.hierarchicalCriteria = criteria;
     }
 
     public void setIsAggregateSelect(boolean isAggregateSelect) {
