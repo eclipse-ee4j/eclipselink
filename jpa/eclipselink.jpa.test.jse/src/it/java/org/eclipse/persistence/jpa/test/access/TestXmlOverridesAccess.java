@@ -76,6 +76,34 @@ public class TestXmlOverridesAccess {
         assertEquals(new TreeMap<>(Map.of("partCode", "XML_PART_CODE property", "kept", "XML_PART_KEPT field")), mappings(part));
     }
 
+    /**
+     * The access annotations of a metadata-complete superclass are ignored.
+     */
+    @Test
+    public void metadataCompleteSuperclass() {
+        assertEquals(Map.of("id", "ID field", "value", "XML_VALUE field"), mappings(descriptor(CompleteField.class)));
+        assertEquals(Map.of("id", "ID property", "value", "XML_VALUE property"), mappings(descriptor(CompleteProperty.class)));
+    }
+
+    @Test
+    public void superclassWithAccessTypeFromXml() {
+        assertEquals(Map.of("id", "ID field", "value", "XML_VALUE property"), mappings(descriptor(XmlField.class)));
+        assertEquals(Map.of("id", "ID property", "value", "XML_VALUE field"), mappings(descriptor(XmlProperty.class)));
+    }
+
+    /**
+     * The annotated getter is used, not another one which could belong to the attribute.
+     */
+    @Test
+    public void annotatedGetter() {
+        ClassDescriptor descriptor = descriptor(Getters.class);
+        assertEquals(Map.of("id", "ID field", "active", "XML_ACTIVE property", "eMail", "XML_EMAIL property",
+                "open", "XML_OPEN property", "overridden", "XML_OVERRIDDEN property"), mappings(descriptor));
+        assertEquals("isActive", descriptor.getMappingForAttributeName("active").getGetMethodName());
+        assertEquals("geteMail", descriptor.getMappingForAttributeName("eMail").getGetMethodName());
+        assertEquals("isOpen", descriptor.getMappingForAttributeName("open").getGetMethodName());
+    }
+
     @Test
     public void storeAndRead() {
         PropertyEntity other = new PropertyEntity();
@@ -314,6 +342,172 @@ public class TestXmlOverridesAccess {
 
         public void setKept(String kept) {
             this.kept = kept;
+        }
+    }
+
+    @Access(AccessType.FIELD)
+    public static class CompleteFieldBase {
+        String value;
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED")
+        public String getValue() {
+            return value;
+        }
+
+        public void setValue(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class CompleteField extends CompleteFieldBase {
+        @Id
+        int id;
+    }
+
+    @Access(AccessType.PROPERTY)
+    public static class CompletePropertyBase {
+        @Access(AccessType.FIELD)
+        @Column(name = "ANNOTATED")
+        String value;
+
+        @Transient
+        public String getValue() {
+            return value;
+        }
+
+        public void setValue(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class CompleteProperty extends CompletePropertyBase {
+        int id;
+
+        @Id
+        public int getId() {
+            return id;
+        }
+
+        public void setId(int id) {
+            this.id = id;
+        }
+    }
+
+    public static class XmlFieldBase {
+        String value;
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED")
+        public String getValue() {
+            return value;
+        }
+
+        public void setValue(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class XmlField extends XmlFieldBase {
+        @Id
+        int id;
+    }
+
+    public static class XmlPropertyBase {
+        @Access(AccessType.FIELD)
+        @Column(name = "ANNOTATED")
+        String value;
+
+        @Transient
+        public String getValue() {
+            return value;
+        }
+
+        public void setValue(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class XmlProperty extends XmlPropertyBase {
+        int id;
+
+        @Id
+        public int getId() {
+            return id;
+        }
+
+        public void setId(int id) {
+            this.id = id;
+        }
+    }
+
+    @Access(AccessType.FIELD)
+    public static class GettersBase {
+        String overridden;
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED_OVERRIDDEN")
+        public String getOverridden() {
+            return overridden;
+        }
+
+        public void setOverridden(String overridden) {
+            this.overridden = overridden;
+        }
+    }
+
+    @Access(AccessType.FIELD)
+    public static class Getters extends GettersBase {
+        @Id
+        int id;
+        boolean active;
+        boolean open;
+        String eMail;
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED_ACTIVE")
+        public boolean isActive() {
+            return active;
+        }
+
+        public void setActive(boolean active) {
+            this.active = active;
+        }
+
+        @Transient
+        public boolean getActive() {
+            return false;
+        }
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED_OPEN")
+        public boolean isOpen() {
+            return open;
+        }
+
+        public void setOpen(boolean open) {
+            this.open = open;
+        }
+
+        @Transient
+        public boolean getOpen() {
+            return false;
+        }
+
+        @Access(AccessType.PROPERTY)
+        @Column(name = "ANNOTATED_EMAIL")
+        public String geteMail() {
+            return eMail;
+        }
+
+        public void seteMail(String eMail) {
+            this.eMail = eMail;
+        }
+
+        /** Without annotations, so the ones of the superclass count. */
+        @Override
+        public String getOverridden() {
+            return super.getOverridden();
         }
     }
 

@@ -83,6 +83,7 @@ package org.eclipse.persistence.internal.jpa.metadata.accessors.classes;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 
@@ -354,8 +355,15 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
                 // XML overrides the mapping of an attribute, but the access
                 // type from its annotations remains, unless XML sets it too.
-                if (! accessor.hasAccess() && ! accessor.hasAccessMethods() && ! accessor.usesVirtualAccess() && hasExplicitInverseAccess(accessor.getName())) {
-                    accessor.setAccess(usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY);
+                MetadataAnnotatedElement annotatedElement = accessor.hasAccessMethods() || accessor.usesVirtualAccess() ? null : getInverseAccessElement(accessor.getName());
+                if (annotatedElement != null) {
+                    String annotatedAccess = annotatedElement instanceof MetadataMethod ? JPA_ACCESS_PROPERTY : JPA_ACCESS_FIELD;
+
+                    if (! accessor.hasAccess()) {
+                        accessor.setAccess(annotatedAccess);
+                    } else if (! accessor.getAccess().equals(annotatedAccess)) {
+                        annotatedElement = null;
+                    }
                 }
 
                 // To load the accessible object we must check the access type
@@ -365,6 +373,8 @@ public abstract class ClassAccessor extends MetadataAccessor {
                 // from a parent class)
                 if (accessor.usesVirtualAccess()) {
                     accessibleObject = getAccessibleVirtualMethod(accessor);
+                } else if (annotatedElement != null) {
+                    accessibleObject = getAccessibleElement(accessor, annotatedElement);
                 } else if (accessor.usesPropertyAccess()) {
                     accessibleObject = getAccessibleMethod(accessor);
                 } else {
@@ -494,36 +504,48 @@ public abstract class ClassAccessor extends MetadataAccessor {
     }
 
     /**
-     * Return true if the annotations of the attribute set the access type which
-     * is the inverse of the one of this class. As in the processing of the
-     * annotations, they count only if the class which declares the attribute
-     * has an explicit access type.
+     * Return the field or method of the attribute whose annotations set the
+     * access type which is the inverse of the one of its class. The attribute
+     * may be inherited from a mapped superclass. Null is returned if there is
+     * no such field or method.
      */
-    private boolean hasExplicitInverseAccess(String attributeName) {
-        MetadataAnnotatedElement inverse;
-        MetadataClass declaringClass;
+    private MetadataAnnotatedElement getInverseAccessElement(String attributeName) {
+        MetadataAnnotatedElement element = getDeclaredInverseAccessElement(attributeName);
 
-        if (usesPropertyAccess()) {
-            MetadataField field = getJavaClass().getField(attributeName);
-            inverse = field;
-            declaringClass = field == null ? null : field.getDeclaringClass();
-        } else {
-            MetadataMethod method = getJavaClass().getMethodForPropertyName(attributeName);
-            inverse = method;
-            declaringClass = method == null ? null : method.getMetadataClass();
+        for (MappedSuperclassAccessor mappedSuperclass : getMappedSuperclasses()) {
+            if (element != null) {
+                break;
+            }
+
+            element = ((ClassAccessor) mappedSuperclass).getDeclaredInverseAccessElement(attributeName);
         }
 
-        if (inverse == null || inverse.isAnnotationPresent(JPA_TRANSIENT, this)) {
-            return false;
+        return element;
+    }
+
+    /**
+     * This finds the same fields and methods as the processing of the inverse
+     * access type in addAccessorFields and addAccessorMethods.
+     */
+    private MetadataAnnotatedElement getDeclaredInverseAccessElement(String attributeName) {
+        if (! hasAccess() || usesVirtualAccess() || ignoreAnnotations()) {
+            return null;
         }
 
-        // The attribute may be inherited from a mapped superclass.
-        if (declaringClass == getJavaClass() ? ! hasAccess() : ! declaringClass.isAnnotationPresent(JPA_ACCESS)) {
-            return false;
+        String inverseAccess = usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY;
+        Collection<? extends MetadataAnnotatedElement> elements = usesPropertyAccess() ? getJavaClass().getFields().values() : getJavaClass().getPropertyMethods();
+
+        for (MetadataAnnotatedElement element : elements) {
+            if (attributeName.equals(element.getAttributeName()) && ! element.isAnnotationPresent(JPA_TRANSIENT)) {
+                MetadataAnnotation access = element.getAnnotation(JPA_ACCESS);
+
+                if (access != null && inverseAccess.equals(access.getAttributeString("value"))) {
+                    return element;
+                }
+            }
         }
 
-        MetadataAnnotation access = inverse.getAnnotation(JPA_ACCESS, this);
-        return access != null && access.getAttributeString("value").equals(usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY);
+        return null;
     }
 
     /**
@@ -758,6 +780,16 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
             return null;
         }
+    }
+
+    /**
+     * Return the given field or method for the mapping accessor, with the same
+     * validation as in getAccessibleField and getAccessibleMethod.
+     */
+    private MetadataAnnotatedElement getAccessibleElement(MappingAccessor accessor, MetadataAnnotatedElement element) {
+        boolean valid = accessor.isTransient() || (element instanceof MetadataMethod method
+                ? method.isValidPersistenceMethod(this, true) : ((MetadataField) element).isValidPersistenceField(this, true));
+        return valid ? element : null;
     }
 
     /**

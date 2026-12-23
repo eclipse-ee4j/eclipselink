@@ -22,6 +22,11 @@
             <transient name="baseSecret"/>
         </attributes>
     </mapped-superclass>
+    <mapped-superclass class="TestXmlOverridesAccess$CompleteFieldBase" metadata-complete="true"/>
+    <mapped-superclass class="TestXmlOverridesAccess$CompletePropertyBase" metadata-complete="true"/>
+    <mapped-superclass class="TestXmlOverridesAccess$XmlFieldBase" access="FIELD"/>
+    <mapped-superclass class="TestXmlOverridesAccess$GettersBase"/>
+    <mapped-superclass class="TestXmlOverridesAccess$XmlPropertyBase" access="PROPERTY"/>
     <entity class="TestXmlOverridesAccess$FieldEntity" name="XoaField">
         <table name="XOA_FIELD"/>
         <attributes>
@@ -57,6 +62,55 @@
                 <column name="XML_SHOWN"/>
             </basic>
             <transient name="secret"/>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$CompleteField" name="XoaCompleteField">
+        <table name="XOA_COMPLETEFIELD"/>
+        <attributes>
+            <basic name="value">
+                <column name="XML_VALUE"/>
+            </basic>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$CompleteProperty" name="XoaCompleteProperty">
+        <table name="XOA_COMPLETEPROPERTY"/>
+        <attributes>
+            <basic name="value">
+                <column name="XML_VALUE"/>
+            </basic>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$XmlField" name="XoaXmlField">
+        <table name="XOA_XMLFIELD"/>
+        <attributes>
+            <basic name="value">
+                <column name="XML_VALUE"/>
+            </basic>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$XmlProperty" name="XoaXmlProperty">
+        <table name="XOA_XMLPROPERTY"/>
+        <attributes>
+            <basic name="value">
+                <column name="XML_VALUE"/>
+            </basic>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$Getters" name="XoaGetters">
+        <table name="XOA_GETTERS"/>
+        <attributes>
+            <basic name="active">
+                <column name="XML_ACTIVE"/>
+            </basic>
+            <basic name="eMail">
+                <column name="XML_EMAIL"/>
+            </basic>
+            <basic name="open" access="PROPERTY">
+                <column name="XML_OPEN"/>
+            </basic>
+            <basic name="overridden">
+                <column name="XML_OVERRIDDEN"/>
+            </basic>
         </attributes>
     </entity>
     <embeddable class="TestXmlOverridesAccess$Part">

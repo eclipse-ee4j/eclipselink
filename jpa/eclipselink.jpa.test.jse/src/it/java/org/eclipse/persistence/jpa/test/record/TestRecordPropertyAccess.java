@@ -505,9 +505,18 @@ public class TestRecordPropertyAccess {
     @Access(AccessType.FIELD)
     public record XmlFieldCodes(@Access(AccessType.PROPERTY) @Column(name = "ANNOTATED_CODE") String code,
             @Access(AccessType.PROPERTY) @Column(name = "ANNOTATED_ACCESS") String access, @Access(AccessType.PROPERTY) String secret) {
+        /** The overloaded methods don't belong to the component, before or after its accessor. */
+        public String code(int length) {
+            return code.substring(0, length);
+        }
+
         @Override
         public String code() {
             return code.toUpperCase();
+        }
+
+        public String code(String prefix) {
+            return prefix + code;
         }
 
         @Override
