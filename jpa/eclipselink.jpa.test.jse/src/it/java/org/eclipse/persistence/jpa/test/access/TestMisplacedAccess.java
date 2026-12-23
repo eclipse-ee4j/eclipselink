@@ -17,6 +17,10 @@ import jakarta.persistence.AccessType;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.metamodel.Attribute;
+
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -57,6 +61,11 @@ public class TestMisplacedAccess {
         deploy("xml");
     }
 
+    @Test
+    public void xmlMakesTheFieldTransient() {
+        assertEquals(Set.of("id"), deploy("transient"));
+    }
+
     private void assertInvalid(String mapping) {
         Throwable cause = assertThrows(Exception.class, () -> deploy(mapping));
         while (cause.getCause() != null && !(cause instanceof ValidationException)) {
@@ -67,7 +76,10 @@ public class TestMisplacedAccess {
         assertTrue(cause.getMessage(), cause.getMessage().contains("[field name]"));
     }
 
-    private void deploy(String mapping) {
+    /**
+     * Returns the names of the persistent attributes.
+     */
+    private Set<String> deploy(String mapping) {
         PersistenceConfiguration configuration = new PersistenceConfiguration("misplaced-access-" + mapping);
         configuration.mappingFile("META-INF/misplaced-access/" + mapping + "-orm.xml");
         emf.getProperties().forEach((name, value) -> {
@@ -77,6 +89,8 @@ public class TestMisplacedAccess {
         });
         try (EntityManagerFactory factory = configuration.createEntityManagerFactory()) {
             factory.createEntityManager().close();
+            return factory.getMetamodel().getEntities().iterator().next().getAttributes().stream()
+                    .map(Attribute::getName).collect(Collectors.toSet());
         }
     }
 

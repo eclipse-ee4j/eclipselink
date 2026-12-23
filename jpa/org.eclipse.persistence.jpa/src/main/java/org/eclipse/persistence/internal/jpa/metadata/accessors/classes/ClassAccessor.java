@@ -456,13 +456,14 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
     /**
      * An Access(PROPERTY) annotation belongs on the getter method. A field with
-     * it can't be mapped, unless the getter is mapped or XML sets another access.
+     * it can't be mapped, unless the getter is mapped or XML sets another access
+     * or makes the attribute transient.
      */
     private void validateFieldAccess() {
         for (MetadataField metadataField : getJavaClass().getFields().values()) {
             MappingAccessor accessor = getDescriptor().getMappingAccessor(metadataField.getAttributeName());
 
-            if (accessor != null && accessor.getAccessibleObject() == metadataField && accessor.hasAccess() && accessor.usesPropertyAccess() && ! accessor.hasAccessMethods()) {
+            if (accessor != null && ! accessor.isTransient() && accessor.getAccessibleObject() == metadataField && accessor.hasAccess() && accessor.usesPropertyAccess() && ! accessor.hasAccessMethods()) {
                 throw ValidationException.invalidExplicitAccessTypeSpecified(metadataField, getJavaClass(), JPA_ACCESS_FIELD);
             }
         }

@@ -290,6 +290,32 @@ public class TestProcessor {
     }
 
     @Test
+    public void testPropertyAccessOnFieldTransientInXml() throws Exception {
+        TestFO superclass = new TestFO("org.access.MisplacedBase", """
+                package org.access;
+                import jakarta.persistence.*;
+                @MappedSuperclass public class MisplacedBase {
+                    @Id int id;
+                    @Access(AccessType.PROPERTY) String name;
+                    public String getName() { return name; }
+                    public void setName(String name) { this.name = name; }
+                }
+                """);
+        String oxml = OXML32.replace("</entity-mappings>", """
+                <mapped-superclass class="org.access.MisplacedBase">
+                    <attributes>
+                        <transient name="name"/>
+                    </attributes>
+                </mapped-superclass></entity-mappings>""");
+        Result result = runProject("propertyAccessOnFieldTransientInXml",
+                getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(superclass), PXML32, oxml);
+        Assert.assertTrue("Compilation failed", result.success);
+        String model = Files.readString(result.srcOut.toPath().resolve("org/access/MisplacedBase_.java"));
+        Assert.assertTrue(model, model.contains(" id;"));
+        Assert.assertFalse(model, model.contains(" name;"));
+    }
+
+    @Test
     public void testGlobalLoggingFinestFromPU() throws Exception {
         final String pu = buildPU("testGlobalLoggingFinestFromPU",
                 new Property("eclipselink.logging.level", "FINEST"));
