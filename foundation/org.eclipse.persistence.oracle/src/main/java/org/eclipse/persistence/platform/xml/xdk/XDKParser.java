@@ -146,6 +146,7 @@ public class XDKParser implements XMLParser {
         if (null == url) {
             return;
         }
+        externalResolver.replaceAllowed(new Object[] { url });
         try {
             documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
             documentBuilderFactory.setAttribute(JAXP_SCHEMA_SOURCE, url.toString());
@@ -161,6 +162,7 @@ public class XDKParser implements XMLParser {
         if ((null == schemas) || (schemas.length == 0)) {
             return;
         }
+        externalResolver.replaceAllowed(schemas);
         try {
             documentBuilderFactory.setAttribute(SCHEMA_LANGUAGE, XML_SCHEMA);
             documentBuilderFactory.setAttribute(JAXP_SCHEMA_SOURCE, schemas);

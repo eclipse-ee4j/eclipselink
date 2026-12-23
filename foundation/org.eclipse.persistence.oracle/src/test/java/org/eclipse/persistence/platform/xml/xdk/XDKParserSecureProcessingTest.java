@@ -18,17 +18,28 @@ import java.io.OutputStream;
 import java.io.StringReader;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.xml.XMLConstants;
 import javax.xml.transform.stream.StreamSource;
+import javax.xml.validation.Schema;
+import javax.xml.validation.SchemaFactory;
 
 import com.sun.net.httpserver.HttpServer;
 
+import org.eclipse.persistence.platform.xml.XMLParser;
 import org.eclipse.persistence.platform.xml.XMLPlatformException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXParseException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -156,6 +167,168 @@ class XDKParserSecureProcessingTest {
             assertEquals(0, http.requests.get());
             assertFalse(textOf(thrown).contains(ENTITY_SECRET));
         }
+    }
+
+    @Test
+    void localSchemaWithoutADocumentLocationParses(@TempDir Path dir) throws Exception {
+        Path schema = Files.writeString(dir.resolve("root.xsd"), elementSchema("a"));
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(schema.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        ParseResult result = parse(parser, "<a>ok</a>");
+        assertAccepted(result, "ok");
+    }
+
+    @Test
+    void sameDirectoryIncludeParses(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("extra.xsd"), typeSchema("extraType"));
+        Path schema = Files.writeString(dir.resolve("root.xsd"),
+                includeSchema("extra.xsd", "a", "extraType"));
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(schema.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        ParseResult result = parse(parser, "<a>ok</a>");
+        assertAccepted(result, "ok");
+    }
+
+    @Test
+    void parentSchemaIncludeIsRejected(@TempDir Path dir) throws Exception {
+        Path nested = Files.createDirectory(dir.resolve("nested"));
+        Files.writeString(dir.resolve("outside.xsd"), typeSchema("extraType"));
+        Path schema = Files.writeString(nested.resolve("root.xsd"),
+                includeSchema("../outside.xsd", "a", "extraType"));
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(schema.toUri().toURL());
+        parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+        assertRejected(parse(parser, "<a>ok</a>"));
+    }
+
+    @Test
+    void httpSchemaIncludeIsNotFetched(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(typeSchema("extraType"))) {
+            Path schema = Files.writeString(dir.resolve("root.xsd"),
+                    includeSchema(http.url("/extra.xsd"), "a", "extraType"));
+            XDKParser parser = new XDKParser();
+            parser.setXMLSchema(schema.toUri().toURL());
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            assertRejected(parse(parser, "<a>ok</a>"));
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void documentSchemaLocationIsNotFetched() throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("a"))) {
+            XDKParser parser = new XDKParser();
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
+                    + "xsi:noNamespaceSchemaLocation='" + http.url("/remote.xsd") + "'>ok</a>";
+            assertRejected(parse(parser, xml));
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void unknownElementDoesNotFetchTheDocumentSchema(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("a"))) {
+            Path schema = Files.writeString(dir.resolve("root.xsd"), elementSchema("b"));
+            XDKParser parser = new XDKParser();
+            parser.setXMLSchema(schema.toUri().toURL());
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
+                    + "xsi:noNamespaceSchemaLocation='" + http.url("/remote.xsd") + "'>ok</a>";
+            assertRejected(parse(parser, xml));
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void knownElementIgnoresARemoteSchemaLocation(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("other"))) {
+            Path schema = Files.writeString(dir.resolve("root.xsd"), elementSchema("a"));
+            XDKParser parser = new XDKParser();
+            parser.setXMLSchema(schema.toUri().toURL());
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            String xml = "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
+                    + "xsi:noNamespaceSchemaLocation='" + http.url("/remote.xsd") + "'>ok</a>";
+            assertAccepted(parse(parser, xml), "ok");
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    @Test
+    void schemaObjectDoesNotFetchADocumentLocation(@TempDir Path dir) throws Exception {
+        try (LocalHttp http = new LocalHttp(elementSchema("a"))) {
+            Path schemaFile = Files.writeString(dir.resolve("root.xsd"), elementSchema("b"));
+            Schema schema = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(schemaFile.toFile());
+            XDKParser parser = new XDKParser();
+            parser.setXMLSchema(schema);
+            parser.setValidationMode(XMLParser.SCHEMA_VALIDATION);
+            String xml = "<missing xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' "
+                    + "xsi:noNamespaceSchemaLocation='" + http.url("/remote.xsd") + "'>ok</missing>";
+            assertRejected(parse(parser, xml));
+            assertEquals(0, http.requests.get());
+        }
+    }
+
+    private static String elementSchema(String name) {
+        return "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'>"
+                + "<xs:element name='" + name + "' type='xs:string'/>"
+                + "</xs:schema>";
+    }
+
+    private static String typeSchema(String name) {
+        return "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'>"
+                + "<xs:simpleType name='" + name + "'><xs:restriction base='xs:string'/></xs:simpleType>"
+                + "</xs:schema>";
+    }
+
+    private static String includeSchema(String location, String element, String type) {
+        return "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'>"
+                + "<xs:include schemaLocation='" + location + "'/>"
+                + "<xs:element name='" + element + "' type='" + type + "'/>"
+                + "</xs:schema>";
+    }
+
+    private static ParseResult parse(XDKParser parser, String xml) {
+        ParseResult result = new ParseResult();
+        parser.setErrorHandler(new ErrorHandler() {
+            @Override
+            public void warning(SAXParseException exception) {
+            }
+
+            @Override
+            public void error(SAXParseException exception) {
+                result.errors.add(exception);
+            }
+
+            @Override
+            public void fatalError(SAXParseException exception) {
+                result.errors.add(exception);
+            }
+        });
+        try {
+            result.document = parser.parse(new InputSource(new StringReader(xml)));
+        } catch (XMLPlatformException exception) {
+            result.thrown = exception;
+        }
+        return result;
+    }
+
+    private static void assertAccepted(ParseResult result, String text) {
+        assertTrue(result.thrown == null, result.thrown == null ? "" : textOf(result.thrown));
+        assertTrue(result.errors.isEmpty(), result.errors.toString());
+        assertEquals(text, result.document.getDocumentElement().getTextContent());
+    }
+
+    private static void assertRejected(ParseResult result) {
+        assertTrue(result.thrown != null || !result.errors.isEmpty());
+    }
+
+    private static final class ParseResult {
+        private final List<SAXParseException> errors = new ArrayList<>();
+        private Document document;
+        private XMLPlatformException thrown;
     }
 
     private static String textOf(Throwable thrown) {

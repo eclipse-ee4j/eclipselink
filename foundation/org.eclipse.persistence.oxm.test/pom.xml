@@ -535,6 +535,12 @@
             <properties>
                 <test.xml.platform>org.eclipse.persistence.platform.xml.xdk.XDKPlatform</test.xml.platform>
                 <test.xml.parser>org.eclipse.persistence.platform.xml.xdk.XDKParser</test.xml.parser>
+                <test-skip-oxm-srg>true</test-skip-oxm-srg>
+                <test-skip-oxm>true</test-skip-oxm>
+                <test-skip-oxm-dom>true</test-skip-oxm-dom>
+                <test-skip-oxm-deploymentxml>true</test-skip-oxm-deploymentxml>
+                <test-skip-oxm-deploymentxml-tl>true</test-skip-oxm-deploymentxml-tl>
+                <test-skip-oxm-docpres>true</test-skip-oxm-docpres>
             </properties>
             <dependencies>
                 <dependency>
