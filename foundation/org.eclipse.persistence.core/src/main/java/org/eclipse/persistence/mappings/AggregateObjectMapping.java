@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -489,9 +490,16 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             } else {
                 aggregate = null;
             }
+        } else if (aggregate instanceof Record existing) {
+            // A record can't be filled in place, so the row needs a new one. What the row can't provide is kept:
+            // components without a mapping, and components whose columns are missing from the row. A missing cache key
+            // means the target was invalidated in the identity map, then nothing from the old state may replace a column.
+            aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) getReferenceClass(),
+                    descriptor.getMappings(), databaseRow, executionSession, sourceQuery, joinManager,
+                    cacheKey != null || containsAllAggregateFields(databaseRow) ? existing : null, cacheKey, targetIsProtected);
         }
         // A missing cache key means the target was invalidated in the identity map.
-        if (aggregate == null || cacheKey == null) {
+        if (aggregate == null || (cacheKey == null && !(aggregate instanceof Record))) {
             if (this.getReferenceClass().isRecord()) {
                 aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) this.getReferenceClass(),
                         descriptor.getMappings(), databaseRow, executionSession, sourceQuery, joinManager, cacheKey, targetIsProtected);
@@ -528,6 +536,19 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
         return aggregate;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the row has a value, which can be null, for every field of the aggregate.
+     */
+    public boolean containsAllAggregateFields(AbstractRecord databaseRow) {
+        for (DatabaseField field : getReferenceFields()) {
+            if (!databaseRow.containsKey(field)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean sharesCachedAggregate(Object workingOwner, Object aggregate, CacheKey cacheKey) {
