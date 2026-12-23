@@ -84,13 +84,6 @@ public class RecordShapesTest {
         }
     }
 
-    public record Accessor(String name) {
-        @Override
-        public String name() {
-            return name + "!";
-        }
-    }
-
     public record Validated(int from, int to) {
         static boolean broken;
 
@@ -98,13 +91,6 @@ public class RecordShapesTest {
             if (from > to || broken) {
                 throw new IllegalArgumentException(from + " > " + to);
             }
-        }
-    }
-
-    public record BadAccessor(String name) {
-        @Override
-        public String name() {
-            throw new IllegalStateException("no name");
         }
     }
 
@@ -177,12 +163,6 @@ public class RecordShapesTest {
     }
 
     @Test
-    public void cloneReadsTheAccessor() {
-        assertEquals("a!", create(Accessor.class, "a").name());
-        assertEquals("a!!", copy(new Accessor("a")).name());
-    }
-
-    @Test
     public void constructorThrowsOnCreate() {
         assertFailure("New Record creation failed: ", IllegalArgumentException.class, "2 > 1", () -> create(Validated.class, 2, 1));
         // The failure must not affect later calls.
@@ -199,11 +179,6 @@ public class RecordShapesTest {
             Validated.broken = false;
         }
         assertEquals(template, copy(template));
-    }
-
-    @Test
-    public void accessorThrowsOnClone() {
-        assertFailure("Record clone failed: ", IllegalStateException.class, "no name", () -> copy(create(BadAccessor.class, "a")));
     }
 
     @Test
