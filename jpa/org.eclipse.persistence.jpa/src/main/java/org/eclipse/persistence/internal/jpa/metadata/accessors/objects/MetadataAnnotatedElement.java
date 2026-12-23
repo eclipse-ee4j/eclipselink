@@ -783,6 +783,10 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
      * element to be processed. Otherwise, it is ignored.
      */
     protected boolean isValidPersistenceElement(boolean mustBeExplicit, String explicitType, ClassAccessor classAccessor) {
+        if (classAccessor.getJavaClass().isRecord()) {
+            return isValidRecordElement(mustBeExplicit, explicitType, classAccessor);
+        }
+
         if (mustBeExplicit) {
             MetadataAnnotation annotation = getAnnotation(JPA_ACCESS, classAccessor);
 
@@ -798,6 +802,38 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
         }
 
         return true;
+    }
+
+    /**
+     * The compiler copies the annotations of a record component to its field
+     * and to its accessor, so an Access annotation is found on both, and only
+     * one of them is meant. Without an access type on the record the default
+     * access type applies to all of its components.
+     */
+    private boolean isValidRecordElement(boolean mustBeExplicit, String explicitType, ClassAccessor classAccessor) {
+        String access = classAccessor.hasAccess() ? getExplicitAccess(classAccessor) : null;
+
+        if (access == null) {
+            return !mustBeExplicit;
+        }
+
+        if (access.equals(explicitType)) {
+            return true;
+        }
+
+        MetadataClass record = classAccessor.getJavaClass();
+        MetadataAnnotatedElement other = this instanceof MetadataField ? record.getMethodForPropertyName(getName()) : record.getField(getName(), false);
+
+        if (other == null || !access.equals(other.getExplicitAccess(classAccessor))) {
+            throw ValidationException.invalidExplicitAccessTypeSpecified(this, classAccessor.getDescriptorJavaClass(), explicitType);
+        }
+
+        return false;
+    }
+
+    private String getExplicitAccess(ClassAccessor classAccessor) {
+        MetadataAnnotation annotation = getAnnotation(JPA_ACCESS, classAccessor);
+        return annotation == null ? null : annotation.getAttributeString("value");
     }
 
     /**

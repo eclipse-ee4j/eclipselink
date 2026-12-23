@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -247,6 +248,7 @@ public class DescriptorException extends ValidationException {
     public final static int MISSING_PARTITION_POLICY = 220;
     public final static int SERIALIZED_OBJECT_POLICY_FIELD_NOT_SET = 221;
     public final static int EXCEPTION_ACCESSING_PRIMARY_KEY_INSTANCE = 222;
+    public final static int CANNOT_SET_RECORD_COMPONENT = 223;
 
     /**
      * INTERNAL:
@@ -2086,6 +2088,13 @@ public class DescriptorException extends ValidationException {
         Object[] args = { };
         DescriptorException exception = new DescriptorException(ExceptionMessageGenerator.buildMessage(DescriptorException.class, EXCEPTION_ACCESSING_PRIMARY_KEY_INSTANCE, args), descriptor, underlying);
         exception.setErrorCode(EXCEPTION_ACCESSING_PRIMARY_KEY_INSTANCE);
+        return exception;
+    }
+
+    public static DescriptorException cannotSetRecordComponent(String componentName, String recordName) {
+        Object[] args = { componentName, recordName };
+        DescriptorException exception = new DescriptorException(ExceptionMessageGenerator.buildMessage(DescriptorException.class, CANNOT_SET_RECORD_COMPONENT, args));
+        exception.setErrorCode(CANNOT_SET_RECORD_COMPONENT);
         return exception;
     }
 }

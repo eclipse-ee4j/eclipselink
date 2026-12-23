@@ -42,6 +42,7 @@ import org.eclipse.persistence.annotations.CacheKeyType;
 import org.eclipse.persistence.descriptors.CMPPolicy;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
+import org.eclipse.persistence.internal.descriptors.RecordAttributeAccessor;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.Helper;
@@ -462,6 +463,14 @@ public class CMP3Policy extends CMPPolicy {
                             }
                         }
 
+                        if (mapping.getAttributeAccessor() instanceof RecordAttributeAccessor && mapping.getDescriptor().getJavaClass() == currentKeyClass) {
+                            // The accessor method may return another value than the field. The mapping stores that one.
+                            pkAttributes[i] = new ValuesFieldAccessor(fieldName, field, mapping, currentKeyClass != keyClass);
+                            fieldToAccessorMap.put(field, pkAttributes[i]);
+                            noSuchElementException = null;
+                            break;
+                        }
+
                         try {
                             pkAttributes[i] = new FieldAccessor(this, getField(currentKeyClass, fieldName), fieldName, field, mapping, currentKeyClass != keyClass);
                             fieldToAccessorMap.put(field, pkAttributes[i]);
@@ -700,7 +709,8 @@ public class CMP3Policy extends CMPPolicy {
     // Made static final for performance reasons.
     /**
      * INTERNAL:
-     * This class will be used when the element of the keyclass is a virtual field.
+     * This class will be used when the element of the keyclass is a virtual field, or
+     * a component of a record with property access.
      */
     private static final class ValuesFieldAccessor extends CommonAccessor {
 
