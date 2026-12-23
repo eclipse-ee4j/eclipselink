@@ -14,7 +14,10 @@
 //     EclipseLink contributors - initial API and implementation
 package org.eclipse.persistence.platform.xml.xdk;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.Reader;
 import java.io.StringReader;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.xml.XMLConstants;
+import javax.xml.transform.Source;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.Schema;
@@ -44,6 +48,8 @@ import org.xml.sax.SAXParseException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -362,20 +368,58 @@ class XDKParserSecureProcessingTest {
                     + http.url("/remote.xsd") + "'>ok</a>";
             XDKParser streamParser = new XDKParser();
             streamParser.setXMLSchema(schema);
-            try {
-                streamParser.parse(new StreamSource(new StringReader(xml)));
-            } catch (XMLPlatformException rejected) {
-                // The count is the contract. A hint schema is not installed.
-            }
+            assertRejected(parseSource(streamParser, new StreamSource(new StringReader(xml))));
             XDKParser saxParser = new XDKParser();
             saxParser.setXMLSchema(schema);
-            try {
-                saxParser.parse(new SAXSource(new InputSource(new StringReader(xml))));
-            } catch (XMLPlatformException rejected) {
-                // No application XMLReader was supplied.
-            }
+            assertRejected(parseSource(saxParser, new SAXSource(new InputSource(new StringReader(xml)))));
             assertEquals(0, http.requests.get());
         }
+    }
+
+    @Test
+    void dynamicSchemaRejectsUndeclaredElementOnReader() throws Exception {
+        assertValidationMessage(parseReader(parserWithSecureDynamicSchema(), new StringReader("<undeclared/>")));
+    }
+
+    @Test
+    void dynamicSchemaRejectsUndeclaredElementOnInputStream() throws Exception {
+        byte[] bytes = "<undeclared/>".getBytes(StandardCharsets.UTF_8);
+        assertValidationMessage(parseStream(parserWithSecureDynamicSchema(), new ByteArrayInputStream(bytes)));
+    }
+
+    @Test
+    void dynamicSchemaRejectsUndeclaredElementOnInputSource() throws Exception {
+        assertValidationMessage(parse(parserWithSecureDynamicSchema(), "<undeclared/>"));
+    }
+
+    @Test
+    void dynamicSchemaFromXdkPlatformRejectsUndeclaredElement() throws Exception {
+        SchemaFactory factory = SchemaFactory.newDefaultInstance();
+        factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        XMLParser parser = new XDKPlatform().newXMLParser();
+        parser.setXMLSchema(factory.newSchema());
+        assertNotNull(parser.getXMLSchema());
+        assertValidationMessage(parse((XDKParser) parser, "<undeclared/>"));
+    }
+
+    @Test
+    void clearingSchemaStopsValidation() throws Exception {
+        XDKParser parser = parserWithSecureDynamicSchema();
+        assertRejected(parse(parser, "<undeclared/>"));
+        parser.setXMLSchema((Schema) null);
+        assertNull(parser.getXMLSchema());
+        assertAccepted(parse(parser, "<undeclared/>"), "");
+    }
+
+    @Test
+    void compiledSchemaStillValidates(@TempDir Path dir) throws Exception {
+        Path schemaFile = Files.writeString(dir.resolve("root.xsd"), elementSchema("a"));
+        Schema schema = SchemaFactory.newDefaultInstance().newSchema(schemaFile.toFile());
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(schema);
+        assertAccepted(parse(parser, "<a>ok</a>"), "ok");
+        assertRejected(parse(parser, "<undeclared/>"));
     }
 
     private static String elementSchema(String name) {
@@ -397,7 +441,33 @@ class XDKParserSecureProcessingTest {
                 + "</xs:schema>";
     }
 
+    private static XDKParser parserWithSecureDynamicSchema() throws Exception {
+        SchemaFactory factory = SchemaFactory.newDefaultInstance();
+        factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        XDKParser parser = new XDKParser();
+        parser.setXMLSchema(factory.newSchema());
+        assertNotNull(parser.getXMLSchema());
+        return parser;
+    }
+
     private static ParseResult parse(XDKParser parser, String xml) {
+        return collect(parser, () -> parser.parse(new InputSource(new StringReader(xml))));
+    }
+
+    private static ParseResult parseReader(XDKParser parser, Reader reader) {
+        return collect(parser, () -> parser.parse(reader));
+    }
+
+    private static ParseResult parseStream(XDKParser parser, InputStream stream) {
+        return collect(parser, () -> parser.parse(stream));
+    }
+
+    private static ParseResult parseSource(XDKParser parser, Source source) {
+        return collect(parser, () -> parser.parse(source));
+    }
+
+    private static ParseResult collect(XDKParser parser, ParseAction action) {
         ParseResult result = new ParseResult();
         parser.setErrorHandler(new ErrorHandler() {
             @Override
@@ -415,11 +485,16 @@ class XDKParserSecureProcessingTest {
             }
         });
         try {
-            result.document = parser.parse(new InputSource(new StringReader(xml)));
+            result.document = action.run();
         } catch (XMLPlatformException exception) {
             result.thrown = exception;
         }
         return result;
+    }
+
+    @FunctionalInterface
+    private interface ParseAction {
+        Document run();
     }
 
     private static void assertAccepted(ParseResult result, String text) {
@@ -430,6 +505,18 @@ class XDKParserSecureProcessingTest {
 
     private static void assertRejected(ParseResult result) {
         assertTrue(result.thrown != null || !result.errors.isEmpty());
+    }
+
+    private static void assertValidationMessage(ParseResult result) {
+        assertRejected(result);
+        String text = textOf(result.thrown);
+        for (SAXParseException error : result.errors) {
+            if (error.getMessage() != null) {
+                text = text + '\n' + error.getMessage();
+            }
+        }
+        assertTrue(text.contains("cvc-elt.1") || text.contains("Cannot find the declaration"),
+                text);
     }
 
     private static final class ParseResult {

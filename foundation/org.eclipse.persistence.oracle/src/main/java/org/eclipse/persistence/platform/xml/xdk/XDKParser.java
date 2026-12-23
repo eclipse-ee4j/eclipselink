@@ -30,6 +30,7 @@ import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.Schema;
+import javax.xml.validation.SchemaFactory;
 
 import org.w3c.dom.Document;
 import org.xml.sax.EntityResolver;
@@ -54,7 +55,6 @@ public class XDKParser implements XMLParser {
     private final DocumentBuilderFactory documentBuilderFactory;
     private final XdkExternalResolver externalResolver;
     private ErrorHandler errorHandler;
-    private Schema xmlSchema;
 
     public XDKParser() {
         documentBuilderFactory = new JXDocumentBuilderFactory();
@@ -293,21 +293,33 @@ public class XDKParser implements XMLParser {
 
     @Override
     public void setXMLSchema(Schema schema) {
-        this.xmlSchema = schema;
-        // newSchema() with no arguments loads xsi:schemaLocation itself and does
-        // not call this parser's entity resolver. Leave it off the builder.
-        this.documentBuilderFactory.setSchema(usesDocumentSchemaHints(schema) ? null : schema);
+        // newSchema() with no arguments resolves xsi:schemaLocation itself and
+        // does not call this parser's entity resolver. Install a secure empty
+        // schema so validation still runs and external schema access is denied.
+        if (schema != null && usesDocumentSchemaHints(schema)) {
+            documentBuilderFactory.setSchema(newSecureEmptySchema());
+            return;
+        }
+        documentBuilderFactory.setSchema(schema);
     }
 
     @Override
     public Schema getXMLSchema() {
-        return xmlSchema != null ? xmlSchema : documentBuilderFactory.getSchema();
+        return documentBuilderFactory.getSchema();
+    }
+
+    private static Schema newSecureEmptySchema() {
+        try {
+            SchemaFactory factory = SchemaFactory.newDefaultInstance();
+            factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            return factory.newSchema();
+        } catch (SAXException e) {
+            throw new IllegalStateException("Unable to create a secure empty XML Schema", e);
+        }
     }
 
     private static boolean usesDocumentSchemaHints(Schema schema) {
-        if (schema == null) {
-            return false;
-        }
         String name = schema.getClass().getName();
         if (name.endsWith(".WeakReferenceXMLSchema")) {
             return true;
