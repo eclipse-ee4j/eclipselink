@@ -220,8 +220,7 @@ public class XDKPlatform implements XMLPlatform {
         XMLSchema xmlSchema = null;
         XSDValidator validator = null;
         try {
-            Object[] args = { xmlSchemaURL };
-            xmlSchema = (XMLSchema)buildSchemaMethod.invoke(new XSDBuilder(), args);
+            xmlSchema = buildExplicitSchema(xmlSchemaURL);
             validator = new XSDValidator();
         } catch (Exception e) {
             throw XMLPlatformException.xmlPlatformErrorResolvingXMLSchema(xmlSchemaURL, e);
@@ -265,8 +264,7 @@ public class XDKPlatform implements XMLPlatform {
         XMLSchema xmlSchema;
         XSDValidator validator = null;
         try {
-            Object[] args = { schemaReference.getURL() };
-            xmlSchema = (XMLSchema)buildSchemaMethod.invoke(new XSDBuilder(), args);
+            xmlSchema = buildExplicitSchema(schemaReference.getURL());
             validator = new XSDValidator();
         } catch (Exception ex) {
             throw XMLPlatformException.xmlPlatformValidationException(ex);
@@ -309,6 +307,14 @@ public class XDKPlatform implements XMLPlatform {
         handleErrors(xmlErr, errorHandler);
 
         return true;
+    }
+
+    private XMLSchema buildExplicitSchema(URL xmlSchemaURL) throws Exception {
+        XSDBuilder builder = new XSDBuilder();
+        builder.setSecureProcessing();
+        builder.setEntityResolver(XdkExternalResolver.allowing(xmlSchemaURL));
+        Object[] args = { xmlSchemaURL };
+        return (XMLSchema) buildSchemaMethod.invoke(builder, args);
     }
 
     private void handleErrors(XMLError xmlErr, ErrorHandler errorHandler) {
