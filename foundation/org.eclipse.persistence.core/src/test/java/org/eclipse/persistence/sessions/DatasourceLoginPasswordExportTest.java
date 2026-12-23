@@ -16,10 +16,12 @@ package org.eclipse.persistence.sessions;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -27,8 +29,20 @@ import javax.naming.Context;
 
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.eis.EISLogin;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.factories.SessionsFactory;
+import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigProject_11_1_1;
+import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigWriter;
+import org.eclipse.persistence.internal.sessions.factories.model.SessionConfigs;
+import org.eclipse.persistence.internal.sessions.factories.model.login.DatabaseLoginConfig;
+import org.eclipse.persistence.internal.sessions.factories.model.rcm.RemoteCommandManagerConfig;
+import org.eclipse.persistence.internal.sessions.factories.model.session.DatabaseSessionConfig;
+import org.eclipse.persistence.internal.sessions.factories.model.transport.RMITransportManagerConfig;
+import org.eclipse.persistence.internal.sessions.factories.model.transport.naming.JNDINamingServiceConfig;
+import org.eclipse.persistence.oxm.XMLContext;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
+import org.eclipse.persistence.sessions.coordination.TransportManager;
 import org.eclipse.persistence.sessions.coordination.rmi.RMITransportManager;
 import org.eclipse.persistence.internal.codegen.NonreflectiveMethodDefinition;
 import org.eclipse.persistence.sessions.factories.ProjectClassGenerator;
@@ -172,6 +186,87 @@ public class DatasourceLoginPasswordExportTest {
     }
 
     @Test
+    public void clearSessionPasswordIsOmittedAndStaysClear() throws Exception {
+        String marker = marker();
+        DatabaseLoginConfig loginConfig = new DatabaseLoginConfig();
+        loginConfig.setPassword(marker);
+        assertFalse(sessionXml(loginConfig, null).contains(marker));
+        DatabaseLogin login = runtimeLogin(loginConfig, null);
+        assertEquals(marker, login.getPassword());
+        assertNull(login.getExportablePassword());
+    }
+
+    @Test
+    public void keySetAfterSessionPasswordDoesNotMakeItExportable() throws Exception {
+        String marker = marker();
+        DatabaseLoginConfig loginConfig = new DatabaseLoginConfig();
+        loginConfig.setPassword(marker);
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+        assertNull(loginConfig.getExportablePassword());
+        assertFalse(sessionXml(loginConfig, null).contains(marker));
+        DatabaseLogin login = runtimeLogin(loginConfig, null);
+        assertEquals(marker, login.getPassword());
+        assertNull(login.getExportablePassword());
+    }
+
+    @Test
+    public void encryptedSessionPasswordIsWrittenAndRestored() throws Exception {
+        String marker = marker();
+        String database = "session" + UUID.randomUUID().toString().replace("-", "");
+        String url = "jdbc:h2:mem:" + database;
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+        try (Connection keeper = DriverManager.getConnection(url, "sa", marker)) {
+            DatabaseLoginConfig loginConfig = new DatabaseLoginConfig();
+            loginConfig.setDriverClass("org.h2.Driver");
+            loginConfig.setConnectionURL(url);
+            loginConfig.setUsername("sa");
+            loginConfig.setPassword(marker);
+            String ciphertext = loginConfig.getExportablePassword();
+            assertNotNull(ciphertext);
+            assertFalse(ciphertext.contains(marker));
+            String xml = sessionXml(loginConfig, null);
+            assertTrue(xml.contains(ciphertext));
+            assertFalse(xml.contains(marker));
+            SessionConfigs read = (SessionConfigs) new XMLContext(new XMLSessionConfigProject_11_1_1())
+                    .createUnmarshaller().unmarshal(new StringReader(xml));
+            DatabaseLogin login = (DatabaseLogin) new SessionsFactory()
+                    .buildSessionConfigs(read, getClass().getClassLoader())
+                    .get("export").getDatasourceLogin();
+            assertEquals(ciphertext, login.getExportablePassword());
+            try (Connection connection = (Connection) login.connectToDatasource(null, null)) {
+                assertTrue(connection.isValid(2));
+            }
+            assertTrue(keeper.isValid(2));
+        }
+    }
+
+    @Test
+    public void clearJndiPasswordIsOmittedAndStaysClear() throws Exception {
+        String marker = marker();
+        JNDINamingServiceConfig naming = naming(marker);
+        assertFalse(sessionXml(new DatabaseLoginConfig(), naming).contains(marker));
+        TransportManager transport = runtimeTransport(new DatabaseLoginConfig(), naming);
+        assertEquals(marker, transport.getPassword());
+        assertTrue(passwordStoredInClear(transport));
+    }
+
+    @Test
+    public void encryptedJndiPasswordIsWrittenAndRestored() throws Exception {
+        String marker = marker();
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+        JNDINamingServiceConfig naming = naming(marker);
+        String ciphertext = naming.getExportablePassword();
+        assertNotNull(ciphertext);
+        String xml = sessionXml(new DatabaseLoginConfig(), naming);
+        assertTrue(xml.contains(ciphertext));
+        assertFalse(xml.contains(marker));
+        TransportManager transport = runtimeTransport(new DatabaseLoginConfig(), naming);
+        assertEquals(marker, transport.getPassword());
+        assertEquals(ciphertext, transport.getEncryptedPassword());
+        assertFalse(passwordStoredInClear(transport));
+    }
+
+    @Test
     public void transportTraceOmitsTheCredential() {
         assertTransportTrace(false, false);
     }
@@ -254,6 +349,61 @@ public class DatasourceLoginPasswordExportTest {
         XMLProjectWriter.write(project, writer);
         assertTrue(writer.getBuffer().length() > 0);
         return writer.toString();
+    }
+
+    private static JNDINamingServiceConfig naming(String marker) {
+        JNDINamingServiceConfig naming = new JNDINamingServiceConfig();
+        naming.setUsername("sa");
+        naming.setInitialContextFactoryName("org.example.Factory");
+        naming.setPropertyConfigs(List.of());
+        naming.setPassword(marker);
+        return naming;
+    }
+
+    private static String sessionXml(DatabaseLoginConfig loginConfig, JNDINamingServiceConfig naming) {
+        StringWriter writer = new StringWriter();
+        XMLSessionConfigWriter.write(sessionConfigs(loginConfig, naming), writer);
+        assertTrue(writer.getBuffer().length() > 0);
+        return writer.toString();
+    }
+
+    private static DatabaseLogin runtimeLogin(DatabaseLoginConfig loginConfig, JNDINamingServiceConfig naming) {
+        return (DatabaseLogin) runtimeSession(loginConfig, naming).getDatasourceLogin();
+    }
+
+    private static TransportManager runtimeTransport(DatabaseLoginConfig loginConfig, JNDINamingServiceConfig naming) {
+        return ((RemoteCommandManager) runtimeSession(loginConfig, naming).getCommandManager()).getTransportManager();
+    }
+
+    private static DatabaseSessionImpl runtimeSession(DatabaseLoginConfig loginConfig, JNDINamingServiceConfig naming) {
+        return (DatabaseSessionImpl) new SessionsFactory()
+                .buildSessionConfigs(sessionConfigs(loginConfig, naming), DatasourceLoginPasswordExportTest.class.getClassLoader())
+                .get("export");
+    }
+
+    private static SessionConfigs sessionConfigs(DatabaseLoginConfig loginConfig, JNDINamingServiceConfig naming) {
+        DatabaseSessionConfig session = new DatabaseSessionConfig();
+        session.setName("export");
+        session.setLoginConfig(loginConfig);
+        if (naming != null) {
+            RMITransportManagerConfig transport = new RMITransportManagerConfig();
+            transport.setSendMode("Synchronous");
+            transport.setOnConnectionError("KeepConnection");
+            transport.setJNDINamingServiceConfig(naming);
+            RemoteCommandManagerConfig remote = new RemoteCommandManagerConfig();
+            remote.setChannel("channel");
+            remote.setTransportManagerConfig(transport);
+            session.setRemoteCommandManagerConfig(remote);
+        }
+        SessionConfigs configs = new SessionConfigs();
+        configs.addSessionConfig(session);
+        return configs;
+    }
+
+    private static boolean passwordStoredInClear(TransportManager transport) throws Exception {
+        Field field = TransportManager.class.getDeclaredField("passwordStoredInClear");
+        field.setAccessible(true);
+        return field.getBoolean(transport);
     }
 
     private static String marker() {

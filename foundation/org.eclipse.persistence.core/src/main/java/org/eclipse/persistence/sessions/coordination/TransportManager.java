@@ -219,6 +219,24 @@ public abstract class TransportManager {
     }
 
     /**
+     * INTERNAL:
+     * Install a password that was already stored. Does not encrypt it again.
+     * {@code encrypted} is how the value was stored, not whether a key is set now.
+     */
+    public void setStoredPassword(String password, boolean encrypted) {
+        if (encrypted) {
+            setEncryptedPassword(password);
+            return;
+        }
+        passwordStoredInClear = true;
+        if (password == null) {
+            getRemoteContextProperties().remove(Context.SECURITY_CREDENTIALS);
+        } else {
+            getRemoteContextProperties().put(Context.SECURITY_CREDENTIALS, password);
+        }
+    }
+
+    /**
      * PUBLIC:
      * Return the context factory name used as the value to the INITIAL_CONTEXT_FACTORY
      * key in the cached context properties.

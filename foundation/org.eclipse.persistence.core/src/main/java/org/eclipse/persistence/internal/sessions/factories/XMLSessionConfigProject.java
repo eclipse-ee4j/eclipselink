@@ -755,7 +755,7 @@ public class XMLSessionConfigProject extends org.eclipse.persistence.sessions.Pr
 
         XMLDirectMapping passwordMapping = new XMLDirectMapping();
         passwordMapping.setAttributeName("m_encryptedPassword");
-        passwordMapping.setGetMethodName("getEncryptedPassword");
+        passwordMapping.setGetMethodName("getExportablePassword");
         passwordMapping.setSetMethodName("setEncryptedPassword");
         passwordMapping.setXPath("password/text()");
         passwordMapping.setNullValue(PASSWORD_DEFAULT);
@@ -909,7 +909,7 @@ public class XMLSessionConfigProject extends org.eclipse.persistence.sessions.Pr
 
         XMLDirectMapping passwordMapping = new XMLDirectMapping();
         passwordMapping.setAttributeName("m_password");
-        passwordMapping.setGetMethodName("getEncryptedPassword");
+        passwordMapping.setGetMethodName("getExportablePassword");
         passwordMapping.setSetMethodName("setEncryptedPassword");
         passwordMapping.setXPath("password/text()");
         descriptor.addMapping(passwordMapping);

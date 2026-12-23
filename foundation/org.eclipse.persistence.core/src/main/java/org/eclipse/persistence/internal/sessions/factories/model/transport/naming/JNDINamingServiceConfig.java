@@ -152,6 +152,25 @@ public class JNDINamingServiceConfig {
         }
     }
 
+    /**
+     * Password text that sessions XML may contain.
+     * A clear password is omitted. Ciphertext is returned as stored.
+     * The encryptor key at export time is not consulted.
+     */
+    public String getExportablePassword() {
+        if (m_passwordStoredInClear || m_encryptedPassword == null) {
+            return null;
+        }
+        return new String(m_encryptedPassword);
+    }
+
+    /**
+     * True when the stored password is clear text.
+     */
+    public boolean isPasswordStoredInClear() {
+        return m_passwordStoredInClear;
+    }
+
     public void setInitialContextFactoryName(String initialContextFactoryName) {
         m_initialContextFactoryName = initialContextFactoryName;
     }

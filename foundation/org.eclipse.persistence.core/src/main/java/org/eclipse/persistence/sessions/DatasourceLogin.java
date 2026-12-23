@@ -487,6 +487,24 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
     /**
      * Set the encrypted password.
      */
+    /**
+     * INTERNAL:
+     * Install a password that was already stored. Does not encrypt it again.
+     * {@code encrypted} is how the value was stored, not whether a key is set now.
+     */
+    public void setStoredPassword(String password, boolean encrypted) {
+        if (encrypted) {
+            setEncryptedPassword(password);
+            return;
+        }
+        setStoredPasswordEncrypted(false);
+        if (password == null) {
+            removeProperty("password");
+        } else {
+            setProperty("password", password);
+        }
+    }
+
     public void setEncryptedPassword(String password) {
         // remember that we set an encrypted password
         // flag will be needed in prepareProperties.
