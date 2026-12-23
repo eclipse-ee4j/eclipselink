@@ -711,11 +711,17 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
         if (project.hasEntity(parentCls) || project.hasEmbeddable(parentCls) || project.hasMappedSuperclass(parentCls)) {
             String qualifiedParentCanonicalName = persistenceUnit.getQualifiedCanonicalName(parentCls.getName());
-            parentCanonicalName = getName(qualifiedParentCanonicalName);
-            String parentCanonicalPackage = getPackage(qualifiedParentCanonicalName);
+            MetadataMirrorFactory factory = (MetadataMirrorFactory) accessor.getMetadataFactory();
 
-            if (! parentCanonicalPackage.equals(childCanonicalpackage)) {
-                imps.add(qualifiedParentCanonicalName);
+            // There is no canonical class for a nested parent, and there may be
+            // none for a parent which isn't compiled in this round.
+            if (factory.isRoundElement(factory.getTypeElement(parentCls.getName())) || factory.getTypeElement(qualifiedParentCanonicalName) != null) {
+                parentCanonicalName = getName(qualifiedParentCanonicalName);
+                String parentCanonicalPackage = getPackage(qualifiedParentCanonicalName);
+
+                if (! parentCanonicalPackage.equals(childCanonicalpackage)) {
+                    imps.add(qualifiedParentCanonicalName);
+                }
             }
         }
 

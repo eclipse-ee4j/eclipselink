@@ -345,15 +345,18 @@ public class MetadataMirrorFactory extends MetadataFactory {
      * us to do this.
      */
     public void setEnvironments(ProcessingEnvironment processingEnvironment, RoundEnvironment roundEnvironment) {
+        if (processingEnv != processingEnvironment) {
+            // The static factory is used for a new compilation. The classes may
+            // have changed since the last one, so build them again when they
+            // are needed. The visitor belongs to the last compilation as well.
+            getMetadataClasses().values().removeIf(cls -> ! cls.isPrimitive() && ! cls.isJDK());
+            elementVisitor = new ElementVisitor<>(processingEnvironment);
+        }
+
         processingEnv = processingEnvironment;
         roundElements.clear();
         roundMetadataClasses.clear();
         processedElements.clear();
-
-        // Initialize the element visitor if it is null.
-        if (elementVisitor == null) {
-            elementVisitor = new ElementVisitor<>(processingEnv);
-        }
 
         // Go through the root elements and gather the round elements that
         // we care about. It is crucial to not call getMetadataClass(element)

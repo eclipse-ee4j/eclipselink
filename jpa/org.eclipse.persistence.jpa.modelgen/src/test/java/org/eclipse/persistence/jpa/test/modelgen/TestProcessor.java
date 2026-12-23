@@ -289,12 +289,10 @@ public class TestProcessor {
         String pxml = PXML32.replace("sample-pu", "attributes-pu")
                 .replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/attributes.xml</mapping-file><exclude-unlisted-classes>");
 
-        File cpDir = new File(new File(System.getProperty("run.dir"), name), "cp");
         TestFO compiled = new TestFO("org.attrs.Compiled",
                 "package org.attrs; public class Compiled { int id;"
                 + " public static class Other { public int getId() { return 0; } public void setId(int id) {} } }");
-        Assert.assertTrue("Compilation failed", ToolProvider.getSystemJavaCompiler().getTask(null, null, null,
-                List.of("-proc:none", "-d", cpDir.getPath()), null, List.of(compiled)).call());
+        compileWithoutProcessor(name, compiled);
 
         TestFO outer = new TestFO("org.attrs.Outer",
                 "package org.attrs; public class Outer { public static class Nested { int id; } public static class Part { int part; } }");
@@ -315,6 +313,95 @@ public class TestProcessor {
         Assert.assertTrue(model, model.contains("SingularAttribute<User, Compiled> compiled"));
         Assert.assertTrue(model, model.contains("SingularAttribute<User, Nested> nested"));
         Assert.assertTrue(model, model.contains("SingularAttribute<User, Part> part"));
+    }
+
+    /**
+     * A metamodel class only extends the metamodel class of the parent if there is one.
+     */
+    @Test
+    public void testParentWithoutMetamodelClass() throws Exception {
+        String name = "testParentWithoutMetamodelClass";
+        addMappingFile(name, "META-INF/parents.xml", ELORM.formatted("""
+                <package>org.parents</package>
+                <mapped-superclass class="Outer$Base"><attributes><id name="id"/></attributes></mapped-superclass>
+                <mapped-superclass class="Compiled"><attributes><id name="id"/></attributes></mapped-superclass>
+                <mapped-superclass class="Known"><attributes><id name="id"/></attributes></mapped-superclass>"""));
+        String pxml = PXML32.replace("sample-pu", "parents-pu")
+                .replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/parents.xml</mapping-file><exclude-unlisted-classes>");
+        compileWithoutProcessor(name,
+                new TestFO("org.parents.Compiled", "package org.parents; public class Compiled { public int id; }"),
+                new TestFO("org.parents.Known", "package org.parents; public class Known { public int id; }"),
+                new TestFO("org.parents.Known_", "package org.parents; public class Known_ { }"));
+
+        String entity = "package org.parents; import jakarta.persistence.*; @Entity public class %s extends %s { String title; }";
+        TestFO outer = new TestFO("org.parents.Outer", """
+                package org.parents;
+                import jakarta.persistence.*;
+                public class Outer {
+                    public static class Base { public int id; }
+                    @MappedSuperclass public static class Annotated { @Id public int id; }
+                }""");
+        TestFO parent = new TestFO("org.parents.Parent",
+                "package org.parents; import jakarta.persistence.*; @MappedSuperclass public class Parent { @Id int id; }");
+
+        Result result = runProject(name, getFullJavacOptions(false), Arrays.asList(outer, parent,
+                new TestFO("org.parents.NestedChild", entity.formatted("NestedChild", "Outer.Base")),
+                new TestFO("org.parents.SecondChild", entity.formatted("SecondChild", "Outer.Base")),
+                new TestFO("org.parents.AnnotatedChild", entity.formatted("AnnotatedChild", "Outer.Annotated")),
+                new TestFO("org.parents.CompiledChild", entity.formatted("CompiledChild", "Compiled")),
+                new TestFO("org.parents.KnownChild", entity.formatted("KnownChild", "Known")),
+                new TestFO("org.parents.Child", entity.formatted("Child", "Parent"))), pxml, OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
+        Path models = result.srcOut.toPath().resolve("org/parents");
+        for (String child : List.of("NestedChild", "SecondChild", "AnnotatedChild", "CompiledChild")) {
+            String model = Files.readString(models.resolve(child + "_.java"));
+            Assert.assertTrue(model, model.contains("class " + child + "_ {"));
+            Assert.assertTrue(model, model.contains("SingularAttribute<" + child + ", String> title"));
+        }
+        String known = Files.readString(models.resolve("KnownChild_.java"));
+        Assert.assertTrue(known, known.contains("class KnownChild_ extends Known_ {"));
+        String child = Files.readString(models.resolve("Child_.java"));
+        Assert.assertTrue(child, child.contains("class Child_ extends Parent_ {"));
+    }
+
+    /**
+     * The static factory must not use nested or compiled classes from a previous compilation.
+     */
+    @Test
+    public void testChangedClassesWithStaticFactory() throws Exception {
+        compileChangedClasses("testChangedClassesWithStaticFactory1", "id", "id");
+        compileChangedClasses("testChangedClassesWithStaticFactory2", "code", "code");
+
+        // The field is gone, but the mapping file still has it.
+        RuntimeException e = Assert.assertThrows(RuntimeException.class,
+                () -> compileChangedClasses("testChangedClassesWithStaticFactory3", "id", "code"));
+        Assert.assertTrue(e.toString(), e.toString().contains("[code]"));
+    }
+
+    private void compileChangedClasses(String name, String attribute, String mapping) throws Exception {
+        String property = Character.toUpperCase(attribute.charAt(0)) + attribute.substring(1);
+        String fields = " { public int %1$s; }".formatted(attribute);
+        String methods = " { public int get%1$s() { return 0; } public void set%1$s(int i) {} }".formatted(property);
+        addMappingFile(name, "META-INF/changed.xml", ELORM.formatted("""
+                <package>org.changed</package>
+                <entity class="Outer$Nested"><attributes><id name="$ID"/></attributes></entity>
+                <entity class="Outer$Property" access="PROPERTY"><attributes><id name="$ID"/></attributes></entity>
+                <entity class="Compiled"><attributes><id name="$ID"/></attributes></entity>
+                <entity class="CompiledProperty" access="PROPERTY"><attributes><id name="$ID"/></attributes></entity>""".replace("$ID", mapping)));
+        compileWithoutProcessor(name,
+                new TestFO("org.changed.Compiled", "package org.changed; public class Compiled" + fields),
+                new TestFO("org.changed.CompiledProperty", "package org.changed; public class CompiledProperty" + methods));
+        String pxml = PXML32.replace("sample-pu", "changed-pu")
+                .replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/changed.xml</mapping-file><exclude-unlisted-classes>");
+
+        Result result = runProject(name, getFullJavacOptions(true), Arrays.asList(
+                new TestFO("org.changed.Outer", "package org.changed; public class Outer { public static class Nested" + fields
+                        + " public static class Property" + methods + " }"),
+                new TestFO("org.changed.User",
+                        "package org.changed; @jakarta.persistence.Entity public class User { @jakarta.persistence.Id int id; }")), pxml, OXML32);
+
+        Assert.assertTrue("Compilation failed", result.success);
     }
 
     /**
@@ -752,6 +839,13 @@ public class TestProcessor {
         }
         return new Result(srcOut, cpDir, result,
                 diagnostics.getDiagnostics().stream().map(d -> d.getMessage(null)).toList());
+    }
+
+    private static void compileWithoutProcessor(String testName, TestFO... sources) throws IOException {
+        Path cpDir = Files.createDirectories(Path.of(System.getProperty("run.dir"), testName, "cp"));
+        String apiPath = new File(Entity.class.getProtectionDomain().getCodeSource().getLocation().getFile()).getPath();
+        Assert.assertTrue("Compilation failed", ToolProvider.getSystemJavaCompiler().getTask(null, null, null,
+                List.of("-proc:none", "-cp", apiPath, "-d", cpDir.toString()), null, List.of(sources)).call());
     }
 
     private static void addMappingFile(String testName, String fileName, String content) throws IOException {
