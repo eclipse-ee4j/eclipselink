@@ -263,24 +263,94 @@ public class CacheIdentityMapEvictionTest {
         assertListMatchesMap(map);
     }
 
-    /** A deferred lock held by the inserting thread is evicted as before, like its other locks. */
+    /**
+     * A deferred lock held by the inserting thread is an object build in progress: the entry is
+     * not evicted, or a reference back to it would miss and build the object again (issue 3250).
+     * Once the build releases it, the next insert evicts it.
+     */
     @Test
-    public void evictionRemovesAnEntryWithTheSameThreadsDeferredLock() throws Exception {
+    public void evictionSkipsAnEntryWithTheSameThreadsDeferredLock() throws Exception {
         TestCacheIdentityMap map = new TestCacheIdentityMap(1);
         CacheKey a = map.put(id(1), "a", null, 0);
 
         call(() -> {
             a.acquireDeferredLock();
             try {
-                return map.put(id(2), "b", null, 0);
+                map.put(id(2), "b", null, 0);
+                assertTrue(map.getCacheKeys().containsKey(id(1)), "an entry being built must not be evicted");
+                assertSame(a, map.getCacheKey(id(1), false), "a reference back to it finds the same entry");
+                return null;
             } finally {
                 a.releaseDeferredLock();
             }
         });
+        assertEquals(2, map.getSize());
+        assertListMatchesMap(map);
 
-        assertFalse(map.getCacheKeys().containsKey(id(1)));
-        assertEquals(0, a.getDepth(), "the eviction released what it acquired");
+        call(() -> map.put(id(3), "c", null, 0));
+        assertFalse(map.getCacheKeys().containsKey(id(1)), "the build is complete, so the entry is evicted");
+        assertEquals(1, map.getSize());
+        assertEquals(0, a.getDepth());
         assertNull(a.getActiveThread());
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * A nested build: the outer object's entry stays locked until the outermost build is done,
+     * and so does the inner one, even after the inner build itself has released its depth.
+     */
+    @Test
+    public void evictionSkipsEntriesOfANestedBuild() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(2);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        CacheKey b = map.put(id(2), "b", null, 0);
+
+        call(() -> {
+            a.acquireDeferredLock();
+            try {
+                b.acquireDeferredLock();
+                b.releaseDeferredLock(); // inner build done, but its lock is kept until the outer one is done
+                map.put(id(3), "c", null, 0);
+                map.put(id(4), "d", null, 0);
+                assertTrue(map.getCacheKeys().containsKey(id(1)));
+                assertTrue(map.getCacheKeys().containsKey(id(2)));
+                return null;
+            } finally {
+                a.releaseDeferredLock();
+            }
+        });
+        assertListMatchesMap(map);
+        call(() -> map.put(id(5), "e", null, 0));
+        assertEquals(2, map.getSize(), "the map shrinks back once the build is complete");
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * A lock that the inserting thread took with acquire(), as a commit does for each object it
+     * merges, is not a build: the entry is evicted, so the map does not grow during a large commit.
+     * The same thread may also be building other objects at the time.
+     */
+    @Test
+    public void evictionRemovesAnEntryLockedForCommitDuringABuild() throws Exception {
+        TestCacheIdentityMap map = new TestCacheIdentityMap(2);
+        CacheKey a = map.put(id(1), "a", null, 0);
+        CacheKey b = map.put(id(2), "b", null, 0);
+
+        call(() -> {
+            b.acquireDeferredLock();
+            a.acquire();
+            try {
+                map.put(id(3), "c", null, 0);
+                return null;
+            } finally {
+                a.release();
+                b.releaseDeferredLock();
+            }
+        });
+
+        assertFalse(map.getCacheKeys().containsKey(id(1)), "the commit lock does not protect the entry");
+        assertTrue(map.getCacheKeys().containsKey(id(2)), "the build lock does");
+        assertEquals(2, map.getSize());
         assertListMatchesMap(map);
     }
 

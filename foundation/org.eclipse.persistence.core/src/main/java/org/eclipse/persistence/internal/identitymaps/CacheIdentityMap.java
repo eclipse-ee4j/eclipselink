@@ -18,6 +18,8 @@
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 
 /**
@@ -72,8 +74,11 @@ public class CacheIdentityMap extends FullIdentityMap {
      * entry's lock while it holds that monitor (issue 3166): an entry that another thread has
      * locked or is reading is in use and is skipped, and the next older entry is evicted instead.
      * If every entry is in use the map stays larger than maxSize until a later insert finds
-     * entries to evict. An entry locked by the current thread is evicted as before, because that
-     * never waits.
+     * entries to evict. An entry that the current thread is still building is skipped too: the
+     * build registered it so that references back to it resolve to the same object, and evicting
+     * it would read and build it again (issue 3250). Any other entry locked by the current thread,
+     * for example by a commit that merges many objects, is evicted as before, because that never
+     * waits and the map must still shrink.
      * @param newKey the entry just inserted, which is never evicted; may be null
      */
     protected void ensureFixedSize(CacheKey newKey) {
@@ -98,7 +103,7 @@ public class CacheIdentityMap extends FullIdentityMap {
      * @return true if the entry was evicted, false if it is in use by another thread
      */
     protected boolean evict(LinkedCacheKey key) {
-        if (!key.acquireNoWait()) {
+        if (isBeingBuiltByCurrentThread(key) || !key.acquireNoWait()) {
             return false;
         }
         try {
@@ -115,6 +120,31 @@ public class CacheIdentityMap extends FullIdentityMap {
         }
         removeLink(key);
         return true;
+    }
+
+    /**
+     * Whether the current thread holds the entry for an object build that is still in progress.
+     * A build takes a deferred lock on each entry it registers (see
+     * {@link ConcurrencyManager#acquireDeferredLock()}) and keeps it until the outermost build on
+     * the thread is complete. A lock taken with {@link ConcurrencyManager#acquire()}, as a commit
+     * does, is not a build lock.
+     */
+    private static boolean isBeingBuiltByCurrentThread(CacheKey key) {
+        Thread currentThread = Thread.currentThread();
+        if (key.getActiveThread() != currentThread) {
+            return false;
+        }
+        DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
+        if (lockManager == null) {
+            return false;
+        }
+        // CacheKey.equals compares the ids, so look for this instance.
+        for (ConcurrencyManager lock : lockManager.getActiveLocks()) {
+            if (lock == key) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
