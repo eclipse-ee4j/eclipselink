@@ -14,8 +14,13 @@
 //     Contributors to the Eclipse Foundation - omit a clear password from deployment output
 package org.eclipse.persistence.sessions;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
@@ -30,6 +35,8 @@ import javax.naming.Context;
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.eis.EISLogin;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
+import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.internal.sessions.factories.SessionsFactory;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigProject_11_1_1;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigWriter;
@@ -264,6 +271,31 @@ public class DatasourceLoginPasswordExportTest {
         assertEquals(marker, transport.getPassword());
         assertEquals(ciphertext, transport.getEncryptedPassword());
         assertFalse(passwordStoredInClear(transport));
+    }
+
+    @Test
+    public void remoteLoginOmitsThePassword() throws Exception {
+        String marker = marker();
+        DatabaseLogin login = new DatabaseLogin();
+        login.setUserName("sa");
+        login.setPassword(marker);
+        DatabaseSessionImpl session = (DatabaseSessionImpl) new Project(login).createDatabaseSession();
+        Transporter transporter = new RemoteSessionController(session).getLogin();
+        assertEquals(marker, session.getDatasourceLogin().getPassword());
+        DatabaseLogin sent = (DatabaseLogin) transporter.getObject();
+        assertNull(sent.getPassword());
+        assertEquals(login.getDatasourcePlatform().getClass(), sent.getDatasourcePlatform().getClass());
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(transporter);
+        }
+        assertFalse(new String(bytes.toByteArray(), StandardCharsets.ISO_8859_1).contains(marker));
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            Transporter read = (Transporter) in.readObject();
+            DatabaseLogin remote = (DatabaseLogin) read.getObject();
+            assertNull(remote.getPassword());
+            assertEquals(login.getDatasourcePlatform().getClass(), remote.getDatasourcePlatform().getClass());
+        }
     }
 
     @Test
