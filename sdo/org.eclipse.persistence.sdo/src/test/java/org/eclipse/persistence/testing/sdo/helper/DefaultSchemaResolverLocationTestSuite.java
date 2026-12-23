@@ -16,23 +16,22 @@ package org.eclipse.persistence.testing.sdo.helper;
 
 import java.io.InputStream;
 import java.net.InetSocketAddress;
-import java.net.JarURLConnection;
 import java.net.URI;
-import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-
-import com.sun.net.httpserver.HttpServer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import javax.xml.transform.Source;
 import javax.xml.transform.stream.StreamSource;
 
+import com.sun.net.httpserver.HttpServer;
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
+import org.junit.Assume;
 import org.junit.Test;
 import org.xml.sax.InputSource;
 
@@ -129,10 +128,22 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void jarRelativeSiblingStaysInSameJar() throws Exception {
-        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
-        Source result = resolver.resolveSchema(source(JAR_BASE), "urn:test", "sibling.xsd");
-        String expected = "jar:file:/C:/libs/schemas.jar!/types/sibling.xsd";
-        assertEquals(externalForm(new URI(expected)), systemId(result));
+        Path dir = Files.createTempDirectory("el-schema-jar-sib");
+        try {
+            Path archive = dir.resolve("schemas.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(archive))) {
+                putEntry(out, "types/main.xsd", "main");
+                putEntry(out, "types/sibling.xsd", "sibling");
+            }
+            String base = "jar:" + archive.toUri().toASCIIString() + "!/types/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            Source result = resolver.resolveSchema(source(base), "urn:test", "sibling.xsd");
+            String expected = "jar:" + archive.toUri().toASCIIString() + "!/types/sibling.xsd";
+            assertAcceptedBody(result, externalForm(new URI(expected)));
+            assertEquals("sibling", new String(((StreamSource) result).getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
@@ -229,10 +240,15 @@ public class DefaultSchemaResolverLocationTestSuite {
         assertBlocked(resolver.resolveEntity(null, "../escape.xsd"));
         assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
         assertNull(resolver.resolveEntity(null, null));
-        assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/app/other.xsd"));
 
         withHttpBase(base -> {
             DefaultSchemaResolver http = resolverWithBase(base);
+            // Controlled 404 for an in-directory sibling so the assertion does not depend on
+            // whatever an external host returns for the same path.
+            InputSource missing = http.resolveEntity(null,
+                    externalForm(new URI(base).resolve("missing-sibling.xsd")));
+            assertBlocked(missing);
+
             InputSource sibling = http.resolveEntity(null, "sibling.xsd");
             assertNotNull(sibling);
             assertNotNull(sibling.getByteStream());
@@ -246,6 +262,91 @@ public class DefaultSchemaResolverLocationTestSuite {
         assertBlocked(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
         assertBlocked(noBase.resolveEntity(null, "../escape.xsd"));
         assertBlocked(noBase.resolveEntity(null, "sibling.xsd"));
+    }
+
+    @Test
+    public void httpRequestUsesNormalizedPath() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger dotted = new AtomicInteger();
+            AtomicInteger canonical = new AtomicInteger();
+            server.createContext("/", exchange -> {
+                try (exchange) {
+                    String path = exchange.getRequestURI().getPath();
+                    byte[] body;
+                    if (path != null && path.contains("..")) {
+                        dotted.incrementAndGet();
+                        body = "<outside/>".getBytes(StandardCharsets.UTF_8);
+                    } else if ("/schemas/app/sibling.xsd".equals(path)) {
+                        canonical.incrementAndGet();
+                        body = "<ok/>".getBytes(StandardCharsets.UTF_8);
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                        return;
+                    }
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.start();
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/schemas/app/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            Source result = resolver.resolveSchema(source(base), "urn:test", "nested/../sibling.xsd");
+            assertAcceptedBody(result, externalForm(new URI(base).resolve("sibling.xsd")));
+            assertEquals("<ok/>", new String(((StreamSource) result).getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals(0, dotted.get());
+            assertEquals(1, canonical.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void repeatedHttpUrlIsFetchedOnce() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            server.createContext("/", exchange -> {
+                try (exchange) {
+                    reads.incrementAndGet();
+                    byte[] body = "<ok/>".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.start();
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/schemas/app/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            assertNotNull(resolver.resolveSchema(source(base), "urn:test", "sibling.xsd"));
+            assertNotNull(resolver.resolveSchema(source(base), "urn:test", "sibling.xsd"));
+            assertNotNull(resolver.resolveEntity(null, externalForm(new URI(base).resolve("sibling.xsd"))));
+            assertEquals(1, reads.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void jarSymlinkArchiveIsRejected() throws Exception {
+        Path dir = Files.createTempDirectory("el-schema-jar-link");
+        try {
+            Path realJar = dir.resolve("real.xsd.jar");
+            Path linkJar = dir.resolve("link.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(realJar))) {
+                putEntry(out, "types/main.xsd", "main");
+                putEntry(out, "types/sibling.xsd", "sibling");
+            }
+            try {
+                Files.createSymbolicLink(linkJar, realJar.getFileName());
+            } catch (UnsupportedOperationException | java.io.IOException denied) {
+                Assume.assumeNoException(denied);
+            }
+            String base = "jar:" + linkJar.toUri().toASCIIString() + "!/types/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            assertNull(resolver.resolveSchema(source(base), "urn:test", "sibling.xsd"));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
@@ -278,30 +379,56 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void nestedJarIncludeUsesOriginalBase() throws Exception {
-        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
-        Source child = resolver.resolveSchema(source(JAR_BASE), "urn:test", "sub/child.xsd");
-        String childId = externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/sub/child.xsd"));
-        assertEquals(childId, systemId(child));
+        Path dir = Files.createTempDirectory("el-schema-jar-nested");
+        try {
+            Path archive = dir.resolve("schemas.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(archive))) {
+                putEntry(out, "types/main.xsd", "main");
+                putEntry(out, "types/sub/child.xsd", "child");
+                putEntry(out, "types/shared.xsd", "shared");
+                putEntry(out, "types/sub/sibling.xsd", "sibling");
+                putEntry(out, "outside.xsd", "outside");
+            }
+            String jarBase = "jar:" + archive.toUri().toASCIIString() + "!/types/main.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            Source child = resolver.resolveSchema(source(jarBase), "urn:test", "sub/child.xsd");
+            String childId = externalForm(new URI("jar:" + archive.toUri().toASCIIString() + "!/types/sub/child.xsd"));
+            assertAcceptedBody(child, childId);
 
-        Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
-        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/shared.xsd")), systemId(shared));
+            Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
+            assertAcceptedBody(shared, externalForm(new URI("jar:" + archive.toUri().toASCIIString() + "!/types/shared.xsd")));
 
-        Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
-        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/sub/sibling.xsd")), systemId(sibling));
+            Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
+            assertAcceptedBody(sibling, externalForm(new URI("jar:" + archive.toUri().toASCIIString() + "!/types/sub/sibling.xsd")));
 
-        assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
-        assertNull(resolver.resolveSchema(source(JAR_BASE), "urn:test", "%2e%2e/escape.xsd"));
+            assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
+            assertNull(resolver.resolveSchema(source(jarBase), "urn:test", "%2e%2e/escape.xsd"));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
     public void jarEncodedSpaceAndHashStayEscaped() throws Exception {
-        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
-        String spaceId = systemId(resolver.resolveSchema(source(JAR_BASE), "urn:test", "order%20item.xsd"));
-        String hashId = systemId(resolver.resolveSchema(source(JAR_BASE), "urn:test", "order%23v1.xsd"));
-        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/order%20item.xsd")), spaceId);
-        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/order%23v1.xsd")), hashId);
-        assertRoundTrip(spaceId);
-        assertRoundTrip(hashId);
+        Path dir = Files.createTempDirectory("el-schema-jar-enc");
+        try {
+            Path archive = dir.resolve("schemas.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(archive))) {
+                putEntry(out, "types/main.xsd", "main");
+                putEntry(out, "types/order item.xsd", "space");
+                putEntry(out, "types/order#v1.xsd", "hash");
+            }
+            String base = "jar:" + archive.toUri().toASCIIString() + "!/types/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            String spaceId = systemId(resolver.resolveSchema(source(base), "urn:test", "order%20item.xsd"));
+            String hashId = systemId(resolver.resolveSchema(source(base), "urn:test", "order%23v1.xsd"));
+            assertEquals(externalForm(new URI("jar:" + archive.toUri().toASCIIString() + "!/types/order%20item.xsd")), spaceId);
+            assertEquals(externalForm(new URI("jar:" + archive.toUri().toASCIIString() + "!/types/order%23v1.xsd")), hashId);
+            assertRoundTrip(spaceId);
+            assertRoundTrip(hashId);
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
@@ -362,10 +489,23 @@ public class DefaultSchemaResolverLocationTestSuite {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             server.createContext("/", exchange -> {
-                byte[] body = "<ok/>".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
-                exchange.close();
+                try (exchange) {
+                    String path = exchange.getRequestURI().getPath();
+                    // Only known in-directory documents succeed. Anything else is 404 so
+                    // blocked-entity checks do not depend on an external host.
+                    if (path != null && (path.endsWith("/main.xsd")
+                            || path.endsWith("/sibling.xsd")
+                            || path.endsWith("/other.xsd")
+                            || path.endsWith("/Nested1.xsd")
+                            || path.endsWith("/Nested2.xsd")
+                            || path.endsWith("/Cyclic2.xsd"))) {
+                        byte[] body = "<ok/>".getBytes(StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(200, body.length);
+                        exchange.getResponseBody().write(body);
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                    }
+                }
             });
             server.start();
             String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/schemas/app/main.xsd";
@@ -394,17 +534,15 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     private static void assertOpenedEntry(DefaultSchemaResolver resolver, String base, String location, String body) throws Exception {
-        String id = systemId(resolver.resolveSchema(source(base), "urn:test", location));
+        Source result = resolver.resolveSchema(source(base), "urn:test", location);
+        String id = systemId(result);
         assertRoundTrip(id);
-        URI uri = new URI(id);
-        URLConnection connection = uri.toURL().openConnection();
-        if (connection instanceof JarURLConnection jarConnection) {
-            jarConnection.setUseCaches(false);
-        }
-        try (InputStream in = connection.getInputStream()) {
+        assertTrue(result instanceof StreamSource);
+        try (InputStream in = ((StreamSource) result).getInputStream()) {
+            assertNotNull(in);
             assertEquals(body, new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        assertTrue(rawJarEntry(uri).startsWith("types/"));
+        assertTrue(rawJarEntry(new URI(id)).startsWith("types/"));
     }
 
     private static String rawJarEntry(URI uri) {

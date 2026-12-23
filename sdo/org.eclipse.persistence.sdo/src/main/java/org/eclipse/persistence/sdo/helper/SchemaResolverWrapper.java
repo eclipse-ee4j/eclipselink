@@ -49,6 +49,9 @@ public class SchemaResolverWrapper {
     public SchemaResolverWrapper(SchemaResolver resolver) {
         schemaResolver = resolver;
         systemIdList = new ArrayList<>();
+        if (resolver instanceof DefaultSchemaResolver defaultResolver) {
+            defaultResolver.beginDefinition();
+        }
     }
 
     /**

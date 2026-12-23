@@ -113,6 +113,75 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
     }
 
     @Test
+    public void reusedResolverInfersBoundaryPerDefinition() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-reuse");
+        try {
+            Path first = Files.createDirectories(top.resolve("first"));
+            Path second = Files.createDirectories(top.resolve("second"));
+            Files.writeString(first.resolve("shared.xsd"), schema("FromFirst", null));
+            Files.writeString(second.resolve("shared.xsd"), schema("FromSecond", null));
+            String firstRoot = Files.writeString(first.resolve("root.xsd"), schema("Root", null)).toUri().toASCIIString();
+            String secondRoot = Files.writeString(second.resolve("root.xsd"), schema("Root", null)).toUri().toASCIIString();
+
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+
+            Set<String> firstNames = new TreeSet<>();
+            SDOXSDHelper firstHelper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+            for (Object type : firstHelper.define(new StreamSource(new StringReader(schema("Host", "shared.xsd")), firstRoot), resolver)) {
+                firstNames.add(((Type) type).getName());
+            }
+            assertEquals(Set.of("Host", "FromFirst"), firstNames);
+
+            Set<String> secondNames = new TreeSet<>();
+            SDOXSDHelper secondHelper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+            for (Object type : secondHelper.define(new StreamSource(new StringReader(schema("Host", "shared.xsd")), secondRoot), resolver)) {
+                secondNames.add(((Type) type).getName());
+            }
+            assertEquals(Set.of("Host", "FromSecond"), secondNames);
+            assertFalse(secondNames.contains("FromFirst"));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void threeIncludesOfSameHttpSchemaMakeOneRequest() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            server.createContext("/safe/shared.xsd", exchange -> {
+                try (exchange) {
+                    reads.incrementAndGet();
+                    byte[] content = schema("Shared", null).getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/xml");
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                }
+            });
+            server.start();
+            int port = server.getAddress().getPort();
+            String base = "http://127.0.0.1:" + port + "/safe/main.xsd";
+            String host = "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:review'>"
+                    + "<xs:include schemaLocation='shared.xsd'/>"
+                    + "<xs:include schemaLocation='shared.xsd'/>"
+                    + "<xs:include schemaLocation='shared.xsd'/>"
+                    + "<xs:complexType name='Host'><xs:sequence>"
+                    + "<xs:element name='value' type='xs:string'/></xs:sequence></xs:complexType></xs:schema>";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(base);
+            SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+            Set<String> names = new TreeSet<>();
+            for (Object type : helper.define(new StreamSource(new StringReader(host), base), resolver)) {
+                names.add(((Type) type).getName());
+            }
+            assertEquals(Set.of("Host", "Shared"), names);
+            assertEquals(1, reads.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     public void jarSibling() throws Exception {
         Fixture fixture = new Fixture();
         try {

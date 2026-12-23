@@ -17,10 +17,10 @@ package org.eclipse.persistence.sdo.helper;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLConnection;
@@ -29,6 +29,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import javax.xml.transform.Source;
 import javax.xml.transform.stream.StreamSource;
@@ -41,9 +46,9 @@ import org.xml.sax.InputSource;
  * <p><b>Responsibilities</b>:<ul>
  * <li> Given the source schema and namespace and schemaLocation values from an import or include return the referenced Schema
  * <li> A relative schemaLocation is resolved against baseSchemaLocation when that base is set, otherwise against the current schema system id
- * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
- * <li> Jar entries are returned in encoded form so the system id that was allowed is the one that opens
- * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. A jar location may still be returned as a system id
+ * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema of the current definition when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
+ * <li> Jar entries are read from the archive path that already passed the containment check
+ * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the normalized path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
  * </ul>
  *
  * @see org.eclipse.persistence.sdo.helper.SchemaResolver
@@ -53,10 +58,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
     private String baseSchemaLocation;
-    /** First absolute schema system id used when no base is configured. */
+    /** First absolute schema system id for the current definition when no base is configured. */
     private String trustedBase;
     /** True only while resolving the schema the caller passed to define. */
     private boolean callerSuppliedSchema;
+    /** Schema bodies opened for the current definition, keyed by the request URL. */
+    private final Map<String, byte[]> openedBodies = new HashMap<>();
 
     public DefaultSchemaResolver() {
     }
@@ -106,16 +113,17 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     /**
      * Null tells the parser to open the original system id.
-     * That is used only for a jar id, or another non-file scheme, that stays under the base,
-     * and for the caller-supplied root when that root is not file or http(s) and no base is set.
+     * That is used only for a non-file, non-http(s), non-jar id that stays under the base,
+     * and for the caller-supplied root when that root is not file, http(s), or jar and no base is set.
      * A raw fragment or query is an empty stream: the jar handler would open the text before '#',
      * and a file URL query is not the path containment checked.
-     * File and http(s) results are bytes only for a 2xx body or a file inside the real base directory.
-     * Anything else for those schemes is an empty stream with a null system id.
+     * File, http(s), and jar results are bytes only for a 2xx body, a file inside the real base
+     * directory, or a jar entry from the archive that was checked. Anything else for those schemes
+     * is an empty stream with a null system id.
      *
      * @param publicId
      * @param systemId
-     * @return an allowed source, an empty source, or null when the parser may open a jar id
+     * @return an allowed source, an empty source, or null when the parser may open the system id
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
@@ -128,14 +136,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 return emptyEntity();
             }
             boolean callerRoot = callerSuppliedSchema && getBaseSchemaLocation() == null;
-            if (callerRoot && !isFileOrHttp(location)) {
+            if (callerRoot && !isFileHttpOrJar(location)) {
                 return null;
             }
             String baseLoc = getBaseSchemaLocation();
             if (location.isAbsolute()) {
                 String boundary = baseLoc != null ? baseLoc : (callerRoot ? systemId : null);
                 if (boundary != null && (callerRoot || staysUnderBase(boundary, location))) {
-                    return entityFor(boundary, location, location.toURL().toExternalForm());
+                    return entityFor(boundary, location);
                 }
                 return emptyEntity();
             }
@@ -146,12 +154,10 @@ public class DefaultSchemaResolver implements SchemaResolver {
             if (resolved == null) {
                 return emptyEntity();
             }
-            String external = resolved.toURL().toExternalForm();
-            URI opened = new URI(external);
-            if (opened.getRawFragment() != null || opened.getRawQuery() != null || !staysUnderBase(baseLoc, opened)) {
+            if (resolved.getRawFragment() != null || resolved.getRawQuery() != null || !staysUnderBase(baseLoc, resolved)) {
                 return emptyEntity();
             }
-            return entityFor(baseLoc, opened, external);
+            return entityFor(baseLoc, resolved);
         } catch (Exception e) {
             return emptyEntity();
         }
@@ -161,9 +167,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return new InputSource(new ByteArrayInputStream(new byte[0]));
     }
 
-    private static InputSource entityFor(String boundary, URI opened, String external) {
-        Opened live = openIfRequired(boundary, opened);
-        if (live.denied || (live.body == null && isFileOrHttp(opened))) {
+    private InputSource entityFor(String boundary, URI opened) throws Exception {
+        URI request = requestUri(opened);
+        if (request == null || !staysUnderBase(boundary, request)) {
+            return emptyEntity();
+        }
+        String external = request.toURL().toExternalForm();
+        Opened live = openIfRequired(boundary, request, external);
+        if (live.denied || (live.body == null && isFileHttpOrJar(request))) {
             return emptyEntity();
         }
         if (live.body != null) {
@@ -180,17 +191,21 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * Return the schema to parse, or null when it must be skipped.
      * A fragment or query is rejected before the parser can open a different resource.
      */
-    private static Source acceptedSource(String boundary, URI resolved) throws Exception {
+    private Source acceptedSource(String boundary, URI resolved) throws Exception {
         if (resolved.getRawFragment() != null || resolved.getRawQuery() != null) {
             return null;
         }
-        String external = resolved.toURL().toExternalForm();
-        URI opened = new URI(external);
+        URI opened = new URI(resolved.toURL().toExternalForm());
         if (opened.getRawFragment() != null || opened.getRawQuery() != null || !staysUnderBase(boundary, opened)) {
             return null;
         }
-        Opened live = openIfRequired(boundary, opened);
-        if (live.denied || (live.body == null && isFileOrHttp(opened))) {
+        URI request = requestUri(opened);
+        if (request == null || !staysUnderBase(boundary, request)) {
+            return null;
+        }
+        String external = request.toURL().toExternalForm();
+        Opened live = openIfRequired(boundary, request, external);
+        if (live.denied || (live.body == null && isFileHttpOrJar(request))) {
             return null;
         }
         if (live.body != null) {
@@ -199,28 +214,71 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return new StreamSource(external);
     }
 
+    /**
+     * HTTP path checks use a decoded, normalized path. Build that path into the URI that is
+     * requested so the server is not sent a different location than the one that was allowed.
+     */
+    private static URI requestUri(URI opened) throws URISyntaxException {
+        if (opened == null) {
+            return null;
+        }
+        String scheme = opened.getScheme();
+        if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            String path = normalizeSegments(opened.getRawPath(), true);
+            if (path == null) {
+                return null;
+            }
+            return new URI(scheme, opened.getAuthority(), path, null, null);
+        }
+        if (scheme != null && "jar".equalsIgnoreCase(scheme)) {
+            JarRef ref = JarRef.parse(opened.toString());
+            if (ref == null) {
+                return null;
+            }
+            return new URI(ref.identity + encodeJarEntry(ref.entry));
+        }
+        return opened;
+    }
+
     private static boolean isFileOrHttp(URI uri) {
         String scheme = uri.getScheme();
         return scheme != null && ("file".equalsIgnoreCase(scheme)
                 || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
     }
 
+    private static boolean isFileHttpOrJar(URI uri) {
+        return isFileOrHttp(uri) || isJar(uri);
+    }
+
     /**
-     * Open a file or http(s) document that already passed the path check.
+     * Open a file, http(s), or jar document that already passed the path check.
      * The caller owns a returned body. A connection opened and then rejected is closed here.
      */
-    private static Opened openIfRequired(String boundary, URI opened) {
+    private Opened openIfRequired(String boundary, URI opened, String cacheKey) {
+        if (cacheKey != null) {
+            byte[] cached = openedBodies.get(cacheKey);
+            if (cached != null) {
+                return Opened.body(cached);
+            }
+        }
         String scheme = opened.getScheme();
         if (scheme == null) {
             return Opened.pass();
         }
+        Opened live;
         if ("file".equalsIgnoreCase(scheme)) {
-            return openFile(boundary, opened);
+            live = openFile(boundary, opened);
+        } else if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+            live = openHttp(opened);
+        } else if ("jar".equalsIgnoreCase(scheme)) {
+            live = openJar(boundary, opened);
+        } else {
+            live = Opened.pass();
         }
-        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-            return openHttp(opened);
+        if (!live.denied && live.body != null && cacheKey != null) {
+            openedBodies.put(cacheKey, live.body);
         }
-        return Opened.pass();
+        return live;
     }
 
     private static Opened openFile(String boundary, URI opened) {
@@ -319,13 +377,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
         }
         HttpURLConnection connection = null;
         try {
-            URLConnection raw = opened.toURL().openConnection(Proxy.NO_PROXY);
+            // Use the JVM default proxy selector so an application proxy still applies.
+            URLConnection raw = opened.toURL().openConnection();
             if (!(raw instanceof HttpURLConnection http)) {
                 return Opened.deny();
             }
             connection = http;
             http.setInstanceFollowRedirects(false);
-            http.setUseCaches(false);
+            http.setUseCaches(true);
             http.setConnectTimeout(5000);
             http.setReadTimeout(5000);
             int status = http.getResponseCode();
@@ -342,6 +401,101 @@ public class DefaultSchemaResolver implements SchemaResolver {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    /**
+     * Read a jar entry from the archive URI that already passed the containment check.
+     * Local archives are opened by file path. Remote archives are fetched without redirects.
+     */
+    private Opened openJar(String boundary, URI opened) {
+        JarRef resolved = JarRef.parse(opened.toString());
+        JarRef base = JarRef.parse(boundary);
+        if (resolved == null) {
+            return Opened.deny();
+        }
+        if (base != null && !base.identity.equals(resolved.identity)) {
+            return Opened.deny();
+        }
+        URI archive;
+        try {
+            archive = resolved.archiveUri();
+        } catch (URISyntaxException ex) {
+            return Opened.deny();
+        }
+        if (archive == null) {
+            return Opened.deny();
+        }
+        String scheme = archive.getScheme();
+        if (scheme != null && "file".equalsIgnoreCase(scheme)) {
+            return openLocalJar(archive, resolved.entry);
+        }
+        if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            return openRemoteJar(archive, resolved.entry);
+        }
+        return Opened.deny();
+    }
+
+    private static Opened openLocalJar(URI archive, String entryName) {
+        Path path = fileUriPath(archive);
+        if (path == null || entryName == null || entryName.isEmpty()) {
+            return Opened.deny();
+        }
+        if (Files.isSymbolicLink(path)) {
+            // The path that passed the string check was a link; refuse rather than open a different file.
+            return Opened.deny();
+        }
+        Path real;
+        try {
+            // Resolve once and open that file so a later link change cannot swap the archive.
+            real = path.toRealPath();
+        } catch (IOException ex) {
+            return Opened.deny();
+        }
+        File jarFile = real.toFile();
+        try (JarFile jar = new JarFile(jarFile, true, JarFile.OPEN_READ)) {
+            if (!real.equals(jarFile.toPath().toRealPath())) {
+                return Opened.deny();
+            }
+            ZipEntry entry = jar.getEntry(entryName);
+            if (entry == null || entry.isDirectory()) {
+                return Opened.deny();
+            }
+            try (InputStream in = jar.getInputStream(entry)) {
+                return Opened.body(in.readAllBytes());
+            }
+        } catch (IOException ex) {
+            return Opened.deny();
+        }
+    }
+
+    private Opened openRemoteJar(URI archive, String entryName) {
+        if (entryName == null || entryName.isEmpty()) {
+            return Opened.deny();
+        }
+        URI request;
+        try {
+            request = requestUri(archive);
+        } catch (URISyntaxException ex) {
+            return Opened.deny();
+        }
+        if (request == null) {
+            return Opened.deny();
+        }
+        Opened archiveBody = openHttp(request);
+        if (archiveBody.denied || archiveBody.body == null) {
+            return Opened.deny();
+        }
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archiveBody.body))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entryName.equals(entry.getName()) && !entry.isDirectory()) {
+                    return Opened.body(zip.readAllBytes());
+                }
+            }
+            return Opened.deny();
+        } catch (IOException ex) {
+            return Opened.deny();
         }
     }
 
@@ -412,6 +566,16 @@ public class DefaultSchemaResolver implements SchemaResolver {
     public void setBaseSchemaLocation(String baseSchemaLocation) {
         this.baseSchemaLocation = baseSchemaLocation;
         this.trustedBase = null;
+        this.openedBodies.clear();
+    }
+
+    /**
+     * Start a top-level define on this resolver. The inferred boundary and opened body cache
+     * apply only to the current definition so a reused resolver cannot mix directories.
+     */
+    void beginDefinition() {
+        this.trustedBase = null;
+        this.openedBodies.clear();
     }
 
     /**
@@ -469,8 +633,8 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Directory of the first absolute schema. Later documents resolve relatively against themselves
-     * but may not leave this directory.
+     * Directory of the first absolute schema for this definition. Later documents resolve
+     * relatively against themselves but may not leave this directory.
      */
     private String trustedBoundary(String currentDocument) throws URISyntaxException {
         if (trustedBase == null && currentDocument != null && new URI(currentDocument).isAbsolute()) {
@@ -740,11 +904,17 @@ public class DefaultSchemaResolver implements SchemaResolver {
         private final String identity;
         private final String entry;
         private final String directory;
+        private final String archive;
 
-        private JarRef(String identity, String entry, String directory) {
+        private JarRef(String identity, String entry, String directory, String archive) {
             this.identity = identity;
             this.entry = entry;
             this.directory = directory;
+            this.archive = archive;
+        }
+
+        private URI archiveUri() throws URISyntaxException {
+            return archive == null ? null : new URI(archive);
         }
 
         private static JarRef parse(String value) {
@@ -757,13 +927,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 return null;
             }
             try {
-                URI inner = new URI(value.substring(value.indexOf(':') + 1, bang)).normalize();
+                String archiveText = value.substring(value.indexOf(':') + 1, bang);
+                URI inner = new URI(archiveText).normalize();
                 String entry = normalizeSegments(value.substring(bang + 2), false);
                 if (entry == null) {
                     return null;
                 }
                 String identity = "jar:" + inner.toString() + "!/";
-                return new JarRef(identity, entry, directoryPrefix(entry));
+                return new JarRef(identity, entry, directoryPrefix(entry), inner.toString());
             } catch (URISyntaxException e) {
                 return null;
             }
