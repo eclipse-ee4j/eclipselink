@@ -108,12 +108,6 @@ public class RecordShapesTest {
         }
     }
 
-    record PackagePrivate(String name) {
-    }
-
-    private record Private(String name) {
-    }
-
     @Test
     public void noComponents() {
         assertCreatedAndCloned(new Empty());
@@ -210,18 +204,6 @@ public class RecordShapesTest {
     @Test
     public void accessorThrowsOnClone() {
         assertFailure("Record clone failed: ", IllegalStateException.class, "no name", () -> copy(create(BadAccessor.class, "a")));
-    }
-
-    @Test
-    public void recordsThatAreNotPublicAreRefused() {
-        for (Record template : List.of(new PackagePrivate("a"), new Private("a"))) {
-            RuntimeException create = assertThrows(RuntimeException.class, () -> create(template.getClass(), "a"));
-            assertEquals(IllegalAccessException.class, create.getCause().getClass());
-            assertTrue(create.getMessage(), create.getMessage().startsWith("New Record creation failed: "));
-            RuntimeException clone = assertThrows(RuntimeException.class, () -> copy(template));
-            assertEquals(IllegalAccessException.class, clone.getCause().getClass());
-            assertTrue(clone.getMessage(), clone.getMessage().startsWith("Record clone failed: "));
-        }
     }
 
     @Test

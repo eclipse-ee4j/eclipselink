@@ -27,6 +27,9 @@ import java.util.List;
  */
 public class RecordInstantiationPolicy<T extends Record> extends InstantiationPolicy {
 
+    // The value computed for the class before the caches were added, which didn't change the serialized form.
+    private static final long serialVersionUID = 9176727941921036769L;
+
     // Reflection returns new copies on every call, and records are created and cloned often.
     // The values must be JDK types only: they are reachable from the record class, so an EclipseLink
     // type would keep the class loader of EclipseLink alive when the record outlives it.

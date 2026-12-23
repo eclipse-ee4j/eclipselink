@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -127,6 +128,12 @@ public class RecordStructureCacheTest {
             read.setValues(List.of("b", 2));
             assertEquals(new Value("b", 2), read.buildNewInstance());
         }
+    }
+
+    /** Descriptors that were serialized before the caches were added must stay readable. */
+    @Test
+    public void serialVersionIsStable() {
+        assertEquals(9176727941921036769L, ObjectStreamClass.lookup(RecordInstantiationPolicy.class).getSerialVersionUID());
     }
 
     private static WeakReference<ClassLoader> useRecordOfAnotherLoader() throws Exception {
