@@ -17,6 +17,9 @@ package org.eclipse.persistence.internal.security;
 import example.model.FilterTypes;
 import example.outside.Outside;
 import jakarta.example.ProjectCommand;
+import jakarta.example.ProjectDataCommand;
+import jakarta.example.ProjectOnlyCommand;
+import jakarta.example.ProjectValue;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
@@ -884,6 +887,87 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
+    void columnReadAllowsArrayPastTheRemoteLimit() {
+        JavaSerializer.registerRemoteDataClass(FilterTypes.WideValue.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        FilterTypes.WideValue value = new FilterTypes.WideValue(1_000_001);
+        Object bytes = column.convertObjectValueToDataValue(value, session);
+        FilterTypes.WideValue read = assertInstanceOf(FilterTypes.WideValue.class,
+                column.convertDataValueToObjectValue(bytes, session));
+        assertEquals(1_000_001, read.bytes.length);
+        assertEquals(7, read.bytes[0]);
+
+        byte[] remote = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, session);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, remote, session));
+    }
+
+    @Test
+    void columnFilterDoesNotUseTheRemoteArrayCap() {
+        ObjectInputFilter.FilterInfo over = arrayOfLength(1_000_001L);
+        ObjectInputFilter.FilterInfo atCap = arrayOfLength(1_000_000L);
+        assertEquals(ObjectInputFilter.Status.UNDECIDED,
+                EclipseLinkSerialFilter.createForColumn(null).checkInput(over));
+        assertEquals(ObjectInputFilter.Status.REJECTED,
+                EclipseLinkSerialFilter.create(null).checkInput(over));
+        assertEquals(ObjectInputFilter.Status.UNDECIDED,
+                EclipseLinkSerialFilter.create(null).checkInput(atCap));
+    }
+
+    @Test
+    void columnReadRejectsJakartaCommandRegisteredOnlyAsCommand() {
+        ProjectOnlyCommand.ran = false;
+        JavaSerializer.registerRemoteCommandClass(ProjectOnlyCommand.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        Object bytes = column.convertObjectValueToDataValue(new ProjectOnlyCommand(), session);
+        rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+        assertFalse(ProjectOnlyCommand.ran);
+    }
+
+    @Test
+    void columnReadAllowsJakartaCommandRegisteredAsData() {
+        ProjectDataCommand.ran = false;
+        JavaSerializer.registerRemoteDataClass(ProjectDataCommand.class);
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        ProjectDataCommand value = new ProjectDataCommand();
+        value.label = "kept";
+        Object bytes = column.convertObjectValueToDataValue(value, session);
+        ProjectDataCommand read = assertInstanceOf(ProjectDataCommand.class,
+                column.convertDataValueToObjectValue(bytes, session));
+        assertEquals("kept", read.label);
+        assertFalse(ProjectDataCommand.ran);
+        rejectedCommand(session, new ProjectDataCommand());
+        assertFalse(ProjectDataCommand.ran);
+    }
+
+    @Test
+    void columnReadAllowsUnregisteredJakartaValue() {
+        DatabaseSessionImpl session = newSession();
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        ProjectValue value = new ProjectValue();
+        value.label = "plain";
+        Object bytes = column.convertObjectValueToDataValue(value, session);
+        ProjectValue read = assertInstanceOf(ProjectValue.class,
+                column.convertDataValueToObjectValue(bytes, session));
+        assertEquals("plain", read.label);
+    }
+
+    @Test
+    void columnReadAllowsNestedJakartaPlatformType() {
+        DatabaseSessionImpl session = newSession();
+        trustColumnClasses(session, FilterTypes.ModeHolder.class);
+        SerializedObjectConverter column = new SerializedObjectConverter();
+        FilterTypes.ModeHolder holder = new FilterTypes.ModeHolder();
+        holder.mode = jakarta.persistence.LockModeType.READ;
+        Object bytes = column.convertObjectValueToDataValue(holder, session);
+        FilterTypes.ModeHolder read = assertInstanceOf(FilterTypes.ModeHolder.class,
+                column.convertDataValueToObjectValue(bytes, session));
+        assertEquals(jakarta.persistence.LockModeType.READ, read.mode);
+    }
+
+    @Test
     void columnReadHonorsJvmSerialFilter() {
         installMarkedFilter();
         JavaSerializer.registerRemoteDataClass(FilterTypes.MarkedValue.class);
@@ -909,6 +993,35 @@ class EclipseLinkSerialFilterTest {
             descriptor.addMapping(mapping);
         }
         session.getProject().addDescriptor(descriptor);
+    }
+
+    private static ObjectInputFilter.FilterInfo arrayOfLength(long length) {
+        return new ObjectInputFilter.FilterInfo() {
+            @Override
+            public Class<?> serialClass() {
+                return null;
+            }
+
+            @Override
+            public long arrayLength() {
+                return length;
+            }
+
+            @Override
+            public long depth() {
+                return 1;
+            }
+
+            @Override
+            public long references() {
+                return 1;
+            }
+
+            @Override
+            public long streamBytes() {
+                return length;
+            }
+        };
     }
 
     private static void installMarkedFilter() {

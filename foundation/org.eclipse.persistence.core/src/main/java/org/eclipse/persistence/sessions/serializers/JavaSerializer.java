@@ -187,12 +187,13 @@ public class JavaSerializer extends AbstractSerializer {
     /**
      * Read bytes stored in a column. The data filter allows mapped classes, JDK types,
      * and classes passed to {@link #registerRemoteDataClass}. It is not the command-root
-     * filter. A null filter in {@link #deserialize(Object, Session, ObjectInputFilter)}
+     * filter and it does not apply the remote array-length cap.
+     * A null filter in {@link #deserialize(Object, Session, ObjectInputFilter)}
      * stays the historical unfiltered read for a direct caller.
      */
     public static Object deserializeColumn(JavaSerializer serializer, Object bytes, Session session) {
         ObjectInputFilter previous = columnFilter.get();
-        columnFilter.set(EclipseLinkSerialFilter.create(session));
+        columnFilter.set(EclipseLinkSerialFilter.createForColumn(session));
         try {
             return serializer.deserialize(bytes, session);
         } finally {

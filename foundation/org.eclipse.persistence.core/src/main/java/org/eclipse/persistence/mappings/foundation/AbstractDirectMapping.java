@@ -61,6 +61,7 @@ import org.eclipse.persistence.queries.ReadQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
@@ -289,6 +290,24 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
             }
         }
         return newAttributeValue;
+    }
+
+    /**
+     * INTERNAL:
+     * Shared-cache merge clones a mutable serialized value by writing it and
+     * reading it back. Do that read before the database transaction commits.
+     * The clone is discarded. A column-filter rejection is raised here.
+     */
+    public void prepareMutableValueForMerge(Object attributeValue, AbstractSession session) {
+        if (attributeValue == null || !isMutable()) {
+            return;
+        }
+        Converter converter = getConverter();
+        if (!(converter instanceof SerializedObjectConverter serialized)
+                || !(serialized.getSerializer() instanceof JavaSerializer)) {
+            return;
+        }
+        buildCloneValue(attributeValue, session);
     }
 
     /**

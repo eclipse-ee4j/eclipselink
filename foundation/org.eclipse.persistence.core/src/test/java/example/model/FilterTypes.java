@@ -16,6 +16,7 @@ package example.model;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import jakarta.persistence.LockModeType;
 import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.IOException;
@@ -289,6 +290,30 @@ public final class FilterTypes {
     public static class MarkedValue implements Serializable {
         private static final long serialVersionUID = 1L;
         public int n;
+    }
+
+    /**
+     * A byte array larger than the remote communication cap.
+     */
+    public static class WideValue implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public byte[] bytes;
+
+        public WideValue(int size) {
+            bytes = new byte[size];
+            if (size > 0) {
+                bytes[0] = 7;
+            }
+        }
+    }
+
+    /**
+     * Holds a platform enum from {@code jakarta.persistence}. The package prefix
+     * must still allow that nested class on a column read.
+     */
+    public static class ModeHolder implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public LockModeType mode;
     }
 
     /**
