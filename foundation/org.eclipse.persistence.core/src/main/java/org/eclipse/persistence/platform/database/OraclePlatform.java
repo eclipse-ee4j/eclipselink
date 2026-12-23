@@ -1523,6 +1523,7 @@ public class OraclePlatform extends DatabasePlatform {
     protected DataReadQuery getTableExistsQuery(final TableDefinition table) {
         final DataReadQuery query = new DataReadQuery(
                 "SELECT table_name FROM user_tables WHERE table_name='" + table.getFullName() + "'");
+        query.setAllowNativeSQLQuery(true);
         query.setMaxRows(1);
         return query;
     }

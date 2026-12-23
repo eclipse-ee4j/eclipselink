@@ -83,6 +83,12 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
      */
     protected boolean qualifierUseDelimiters = false;
 
+    /**
+     * Whether {@link #useDelimiters} was set only because the qualifier was given with delimiters. DDL then spells
+     * the table name without them. Runtime SQL still delimits both names.
+     */
+    private boolean nameWithoutDelimiters = false;
+
     protected String creationSuffix;
 
     protected String comment;
@@ -113,6 +119,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         this.tableQualifier = qualifier;
         this.useDelimiters = useDelimiters;
         this.qualifierUseDelimiters = useDelimiters;
+        this.nameWithoutDelimiters = false;
     }
 
     public void addCheckConstraint(CheckConstraint checkConstraint) {
@@ -257,6 +264,16 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         return name;
     }
 
+    /**
+     * INTERNAL:
+     * Return the table name as declared: delimited only if the name itself was given with delimiters, or delimiters were
+     * turned on for the whole table. {@link #getNameDelimited} follows runtime SQL, which also delimits the name in a
+     * delimited schema.
+     */
+    public String getNameDelimitedAsDeclared(DatasourcePlatform platform) {
+        return shouldUseDelimitersForName() ? platform.getStartDelimiter() + name + platform.getEndDelimiter() : name;
+    }
+
     public String getQualifiedName() {
         if (qualifiedName == null) {
             if (tableQualifier.isEmpty()) {
@@ -385,6 +402,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         if (name != null && (startDelimiter != null) && (endDelimiter != null) && !startDelimiter.isEmpty() && !endDelimiter.isEmpty() && name.startsWith(startDelimiter) && name.endsWith(endDelimiter)){
             this.name = name.substring(startDelimiter.length(), name.length() - endDelimiter.length());
             useDelimiters = true;
+            nameWithoutDelimiters = false;
         } else {
             this.name = name ;
         }
@@ -431,6 +449,9 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     public void setTableQualifier(String qualifier, String startDelimiter, String endDelimiter) {
         if ((startDelimiter != null) && (endDelimiter != null) && !startDelimiter.isEmpty() && !endDelimiter.isEmpty() && qualifier.startsWith(startDelimiter) && qualifier.endsWith(endDelimiter)){
             this.tableQualifier = qualifier.substring(startDelimiter.length(), qualifier.length() - endDelimiter.length());
+            if (!useDelimiters) {
+                nameWithoutDelimiters = true;
+            }
             useDelimiters = true;
             qualifierUseDelimiters = true;
         } else {
@@ -447,6 +468,7 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     public void setUseDelimiters(boolean useDelimiters) {
         this.useDelimiters = useDelimiters;
         this.qualifierUseDelimiters = useDelimiters;
+        this.nameWithoutDelimiters = false;
     }
 
     /**
@@ -455,6 +477,14 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
      */
     public boolean shouldUseDelimitersForQualifier() {
         return qualifierUseDelimiters;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the table name is delimited on its own account, see {@link #getNameDelimitedAsDeclared}.
+     */
+    public boolean shouldUseDelimitersForName() {
+        return useDelimiters && !nameWithoutDelimiters;
     }
 
     public boolean shouldUseDelimiters() {

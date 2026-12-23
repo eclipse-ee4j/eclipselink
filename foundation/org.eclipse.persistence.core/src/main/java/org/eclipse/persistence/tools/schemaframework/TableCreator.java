@@ -584,7 +584,7 @@ public class TableCreator {
                     //While SQL is case insensitive, getColumnInfo is and will not return the table info unless the name is passed in
                     //as it is stored internally.
                     String tableName = table.getTable()==null? table.getName(): table.getTable().getName();
-                    final boolean usesDelimiting = (table.getTable()!=null && table.getTable().shouldUseDelimiters());
+                    final boolean usesDelimiting = isNameDelimited(table);
                     List<AbstractRecord> columnInfo = null;
 
                     columnInfo = abstractSession.getAccessor().getColumnInfo(tableName, null, abstractSession);
@@ -680,6 +680,11 @@ public class TableCreator {
         schemaManager.createSequences();
     }
 
+    // The DDL name of a mapped table has the delimiters, if any.
+    private static boolean isNameDelimited(TableDefinition table) {
+        return table.getTable() != null && !table.getTable().getName().equals(table.getName());
+    }
+
     // The table's schema as database metadata reports it: TableDefinition.getQualifier() may be delimited.
     private static String undelimitedQualifier(TableDefinition table) {
         return table.getTable() == null ? table.getQualifier() : table.getTable().getTableQualifier();
@@ -688,7 +693,7 @@ public class TableCreator {
     // Reads column information from the database.
     private List<AbstractRecord> readColumnInfo(AbstractSession session, TableDefinition table) {
         String tableName = table.getTable() == null ? table.getName() : table.getTable().getName();
-        boolean notUsesDelimiting = table.getTable() == null || !table.getTable().shouldUseDelimiters();
+        boolean notUsesDelimiting = !isNameDelimited(table);
 
         List<AbstractRecord> columnInfo = session.getAccessor().getColumnInfo(tableName, null, session);
         if (notUsesDelimiting && (columnInfo == null || columnInfo.isEmpty()) ) {

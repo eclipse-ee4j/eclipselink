@@ -52,9 +52,12 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URL;
+import java.sql.DatabaseMetaData;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -66,6 +69,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.EclipseLinkException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sequencing.Sequencing;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -109,6 +113,8 @@ public class SchemaManager {
     protected Set<String> createdDatabaseSchemas = new HashSet<>();
     protected Set<String> createdDatabaseSchemasOnDatabase = new HashSet<>();
     protected Map<String, DatabaseObjectDefinition> dropDatabaseSchemas = new HashMap<>();
+    // Whether the sequences are being dropped and not created again, see setSequenceTable().
+    private boolean droppingSequences;
 
     public SchemaManager(DatabaseSessionImpl session) {
         this.session = session;
@@ -350,7 +356,12 @@ public class SchemaManager {
      * This will drop the database schemas if managing the database schemas.
      */
     protected void dropSequences() {
-        inOperation(() -> processSequenceDefinitions(false, false, false));
+        droppingSequences = true;
+        try {
+            inOperation(() -> processSequenceDefinitions(false, false, false));
+        } finally {
+            droppingSequences = false;
+        }
     }
 
     /**
@@ -538,13 +549,27 @@ public class SchemaManager {
         return checkTableExists(table, true);
     }
 
-    private boolean isDelimitedSequenceTable(TableSequence sequence) {
-        if (sequence.getTable() != null && sequence.getTable().shouldUseDelimiters()) {
-            return true;
+    // The SQL of a sequence ignores the delimiters of its table and schema, and prefers the default schema of the
+    // persistence unit to the one the generator declares, so it can address a table that is not the declared one.
+    // Creating and replacing follow that SQL, but replacing then doesn't drop the table as a whole. Dropping uses the
+    // names exactly as declared, so that it never deletes from, or drops, a table or schema the mapping does not name.
+    private void setSequenceTable(TableSequenceDefinition definition, TableSequence sequence, boolean declared) {
+        DatabaseTable table = sequence.getTable();
+        String name = declared ? table.getNameDelimitedAsDeclared(getSession().getPlatform()) : sequence.getTableName();
+        String qualifier = sequence.isCustomQualifier() ? null : table.getTableQualifierDelimited(getSession().getPlatform());
+        if (qualifier == null || qualifier.isEmpty()) {
+            qualifier = sequence.getQualifier();
         }
-        String qualifier = sequence.getQualifier();
-        String start = getSession().getPlatform().getStartDelimiter();
-        return qualifier != null && start != null && !start.isEmpty() && qualifier.contains(start);
+        if (droppingSequences) {
+            definition.setSequenceTableName(name);
+            definition.setSequenceTableQualifier(qualifier);
+            definition.tableDeclaredInSchema = declared;
+        } else {
+            definition.setSequenceTableName(sequence.getTableName());
+            definition.setSequenceTableQualifier(sequence.getQualifier());
+            definition.tableDeclaredInSchema = declared && name.equals(sequence.getTableName())
+                    && qualifier.equals(sequence.getQualifier());
+        }
     }
 
     protected SequenceDefinition buildSequenceDefinition(Sequence sequence) {
@@ -555,13 +580,7 @@ public class SchemaManager {
         if (sequence.isTable() || (defaultSequence != null && defaultSequence.isTable())) {
             TableSequenceDefinition definition = initSequenceDefinition(new TableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
             TableSequence ts = sequence.isTable() ? (TableSequence) sequence : (TableSequence) defaultSequence;
-            // The sequence table and its schema are used without their delimiters (as by the SQL of the
-            // sequence), so a delimited name could resolve to another table. Such a table is not dropped
-            // as a whole; only the generator's row is deleted, as before the table was declared.
-            definition.tableDeclaredInSchema = sequence.isTable() && ts.isTableDeclaredInSchema()
-                    && !isDelimitedSequenceTable(ts);
-            definition.setSequenceTableName(ts.getTableName());
-            definition.setSequenceTableQualifier(ts.getQualifier());
+            setSequenceTable(definition, ts, sequence.isTable() && ts.isTableDeclaredInSchema());
             definition.setSequenceNameFieldName(ts.getNameFieldName());
             definition.setSequenceCounterFieldName(ts.getCounterFieldName());
             definition.setSequenceTableIndexes(ts.getTableIndexes());
@@ -1074,13 +1093,38 @@ public class SchemaManager {
         }
     }
 
+    // Whether the database stores the name, written without delimiters, in the same case. Taken to be so if there is no
+    // database to ask, as when only scripts are written.
+    private boolean isStoredAsWritten(String name) {
+        if (!(getSession().getAccessor() instanceof DatabaseAccessor accessor)) {
+            return true;
+        }
+        try {
+            accessor.incrementCallCount(getSession());
+            try {
+                if (accessor.getConnection() == null) {
+                    return true;
+                }
+                DatabaseMetaData metaData = accessor.getConnectionMetaData();
+                return metaData.storesUpperCaseIdentifiers() ? name.equals(name.toUpperCase(Locale.ENGLISH))
+                        : !metaData.storesLowerCaseIdentifiers() || name.equals(name.toLowerCase(Locale.ENGLISH));
+            } finally {
+                accessor.decrementCallCount();
+            }
+        } catch (SQLException | DatabaseException unknown) {
+            return true;
+        }
+    }
+
     /**
      * Construct the default TableCreator.
      * If the default TableCreator is already created, just returns it.
      */
     protected TableCreator getDefaultTableCreator(boolean generateFKConstraints) {
         if(defaultTableCreator == null) {
-            defaultTableCreator = new DefaultTableGenerator(session.getProject(),generateFKConstraints).generateDefaultTableCreator();
+            DefaultTableGenerator generator = new DefaultTableGenerator(session.getProject(), generateFKConstraints);
+            generator.setStoredAsWritten(this::isStoredAsWritten);
+            defaultTableCreator = generator.generateDefaultTableCreator();
             defaultTableCreator.setIgnoreDatabaseException(true);
         }
         return defaultTableCreator;
@@ -1173,6 +1217,8 @@ public class SchemaManager {
     // answers null, which the callers read as "cannot tell".
     private Object queryCatalog(String sql, String schema) {
         ValueReadQuery query = new ValueReadQuery(sql);
+        // An internal query: the application's restriction on native SQL does not apply.
+        query.setAllowNativeSQLQuery(true);
         if (schema != null) {
             query.addArgument("SCHEMA_NAME");
         }
@@ -1520,6 +1566,7 @@ public class SchemaManager {
         }
         ValueReadQuery query = new ValueReadQuery("SELECT COUNT(*) FROM sys.objects"
                 + " WHERE parent_object_id = OBJECT_ID(#TABLE_NAME) AND name = #CONSTRAINT_NAME");
+        query.setAllowNativeSQLQuery(true);
         query.addArgument("TABLE_NAME");
         query.addArgument("CONSTRAINT_NAME");
         try {

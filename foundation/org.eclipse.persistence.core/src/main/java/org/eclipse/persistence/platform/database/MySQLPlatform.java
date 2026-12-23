@@ -975,6 +975,7 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     protected DataReadQuery getTableExistsQuery(final TableDefinition table) {
         final DataReadQuery query = new DataReadQuery("SHOW TABLES LIKE '" + table.getFullName() + "'");
+        query.setAllowNativeSQLQuery(true);
         query.setMaxRows(1);
         return query;
     }

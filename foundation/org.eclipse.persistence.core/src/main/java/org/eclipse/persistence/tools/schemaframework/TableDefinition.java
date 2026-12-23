@@ -1251,7 +1251,11 @@ public class TableDefinition extends DatabaseObjectDefinition {
     public void preDropObject(AbstractSession session, Writer dropSchemaWriter, boolean createSQLFiles) {
         // drop indices on table's primary and unique keys (if required)
         setCreateSQLFiles(createSQLFiles);
-        dropIndexes(session, dropSchemaWriter);
+        // The database drops the indexes together with the table. A DROP INDEX of its own could hit the index of
+        // another table, as an index name is unique in the schema (or database) and not in the table.
+        if (session.getPlatform().shouldCreateIndicesForPrimaryKeys() || session.getPlatform().shouldCreateIndicesOnUniqueKeys()) {
+            dropIndexes(session, dropSchemaWriter);
+        }
     }
 
     /**

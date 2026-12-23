@@ -293,7 +293,10 @@ public class TableSequenceDefinition extends SequenceDefinition {
             // Do not drop index when database is Symfoware. Index is required for primary keys or unique keys.
             return;
         }
-        buildTableDefinition().preDropObject(session, dropSchemaWriter, createSQLFiles);
+        // If only the row of the generator is deleted, the table and its indexes stay.
+        if (shouldDropTableDefinition()) {
+            buildTableDefinition().preDropObject(session, dropSchemaWriter, createSQLFiles);
+        }
     }
 
     public void setSequenceCounterFieldName(String sequenceCounterFieldName) {
