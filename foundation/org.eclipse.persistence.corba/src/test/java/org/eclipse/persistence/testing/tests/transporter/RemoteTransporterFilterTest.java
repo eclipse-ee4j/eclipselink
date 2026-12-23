@@ -13,8 +13,11 @@ package org.eclipse.persistence.testing.tests.transporter;
 
 import example.remote.RemotePayload;
 import example.remote.VendorSql;
+import example.remote.FailureBox;
+import example.remote.RegisteredFailure;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.sessions.remote.corba.sun.TransporterHelper;
 import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionControllerDispatcher_Tie;
@@ -106,6 +109,68 @@ public class RemoteTransporterFilterTest {
     }
 
     @Test
+    public void hostileValueTagDoesNotReadOctets() {
+        // CORBA value tag 0x7fffff02 is a positive length near 2 GiB.
+        ByteLengthStream stubIn = stream(new byte[0], true);
+        stubIn.length = 0x7fffff02;
+        try {
+            _RMIRemoteSessionController_Stub.readTransporter(stubIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(stubIn.octetsRead);
+        }
+
+        ByteLengthStream tieIn = stream(new byte[0], true);
+        tieIn.length = 0x7fffff02;
+        try {
+            _RMIRemoteSessionControllerDispatcher_Tie.readTransporter(tieIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(tieIn.octetsRead);
+        }
+
+        ByteLengthStream helperIn = stream(new byte[0], true);
+        helperIn.length = 0x7fffff02;
+        try {
+            TransporterHelper.read(helperIn);
+            fail("expected MARSHAL");
+        } catch (MARSHAL expected) {
+            assertFalse(helperIn.octetsRead);
+        }
+    }
+
+    @Test
+    public void registeredFailureKeepsItsType() {
+        JavaSerializer.registerRemoteDataClass(RegisteredFailure.class);
+        JavaSerializer.registerRemoteDataClass(FailureBox.class);
+
+        Transporter failure = new Transporter();
+        failure.setException(new RegisteredFailure("invoice already closed"));
+        ByteCapture stubOut = new ByteCapture();
+        _RMIRemoteSessionController_Stub.writeTransporter(failure, stubOut);
+        assertSameFailure(_RMIRemoteSessionController_Stub.readTransporter(stubOut.create_input_stream()).getObject());
+
+        ByteCapture tieOut = new ByteCapture();
+        _RMIRemoteSessionControllerDispatcher_Tie.writeTransporter(failure, tieOut);
+        assertSameFailure(_RMIRemoteSessionControllerDispatcher_Tie.readTransporter(tieOut.create_input_stream()).getObject());
+
+        FailureBox box = new FailureBox();
+        box.failure = new RegisteredFailure("invoice already closed");
+        Transporter boxed = new Transporter(box);
+        boxed.setObjectDescriptors(descriptors("row"));
+        boxed.setQuery(query(null));
+        boxed.wasOperationSuccessful = false;
+        ByteCapture sunOut = new ByteCapture();
+        TransporterHelper.write(sunOut, boxed);
+        Transporter sunRead = TransporterHelper.read(sunOut.create_input_stream());
+        FailureBox read = (FailureBox) sunRead.getObject();
+        assertEquals(RegisteredFailure.class, read.failure.getClass());
+        assertEquals("invoice already closed", read.failure.getMessage());
+        assertEquals("row", sunRead.getObjectDescriptors().get("key").getObject());
+        assertFalse(sunRead.wasOperationSuccessful);
+    }
+
+    @Test
     public void emptyBytesReturnNull() {
         assertNull(_RMIRemoteSessionController_Stub.readTransporter(stream(new byte[0], true)));
         assertNull(TransporterHelper.read(stream(new byte[0], true)));
@@ -132,6 +197,11 @@ public class RemoteTransporterFilterTest {
         assertVendorRewritten(sunRead.getObject());
         assertEquals("row", sunRead.getObjectDescriptors().get("key").getObject());
         assertFalse(sunRead.wasOperationSuccessful);
+    }
+
+    private static void assertSameFailure(Object value) {
+        assertEquals(RegisteredFailure.class, value.getClass());
+        assertEquals("invoice already closed", ((RegisteredFailure) value).getMessage());
     }
 
     private static void assertVendorRewritten(Object value) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -80,10 +80,10 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
                 }
             case 14:
                 if (method.equals("processCommand")) {
-                    Transporter arg0 = readTransporter(in);
+                    Transporter arg0 = Transporter.filterRemote((Transporter) in.read_value(Transporter.class));
                     Transporter result = target.processCommand(arg0);
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)reply.createReply();
-                    writeTransporter(result, out);
+                    out.write_value(Transporter.filterRemote(result), Transporter.class);
                     return out;
                 }
             case 16:
@@ -356,8 +356,8 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
-        if (length < 0) {
-            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        if (length < 0 || length > Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
         }
 
         byte[] bytes = new byte[length];

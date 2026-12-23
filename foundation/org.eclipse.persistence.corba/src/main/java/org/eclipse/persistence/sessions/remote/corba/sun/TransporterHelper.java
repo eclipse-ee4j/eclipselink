@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -69,8 +69,8 @@ abstract public class TransporterHelper {
 
     public static org.eclipse.persistence.internal.sessions.remote.Transporter read(org.omg.CORBA.portable.InputStream istream) {
         int length = istream.read_long();
-        if (length < 0) {
-            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        if (length < 0 || length > org.eclipse.persistence.internal.sessions.remote.Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
         }
 
         byte[] bytes = new byte[length];

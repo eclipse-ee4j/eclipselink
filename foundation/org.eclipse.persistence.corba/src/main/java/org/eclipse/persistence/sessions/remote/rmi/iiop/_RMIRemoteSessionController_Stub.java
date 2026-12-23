@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -52,9 +52,9 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
                 org.omg.CORBA_2_3.portable.InputStream in = null;
                 try {
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)_request("processCommand", true);
-                    writeTransporter(remoteTransporter, out);
+                    out.write_value(Transporter.filterRemote(remoteTransporter), Transporter.class);
                     in = (org.omg.CORBA_2_3.portable.InputStream)_invoke(out);
-                    return readTransporter(in);
+                    return Transporter.filterRemote((Transporter) in.read_value(Transporter.class));
                 } catch (ApplicationException ex) {
                     in = (org.omg.CORBA_2_3.portable.InputStream)ex.getInputStream();
                     String id = in.read_string();
@@ -769,8 +769,8 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
-        if (length < 0) {
-            throw new org.omg.CORBA.MARSHAL("negative transporter length");
+        if (length < 0 || length > Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
         }
 
         byte[] bytes = new byte[length];

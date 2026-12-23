@@ -24,6 +24,7 @@ import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
+import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
 
@@ -35,16 +36,28 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Limits classes read from a remote command or remote-session byte stream.
  * Column converters keep the unfiltered {@code JavaSerializer.deserialize}.
+ * Command streams reject every array longer than one million elements.
+ * A remote-session read may accept a primitive array up to the number of bytes
+ * already buffered for that read. Object arrays keep the one million element limit.
+ * A class mapped by a live project is trusted when the read has no session.
+ * A class that is not mapped still needs {@code JavaSerializer.registerRemoteDataClass}.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     private static final int MAX_DEPTH = 128;
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
+
+    /**
+     * Projects whose mapped classes may appear in a remote read that has no session.
+     * The project is not kept alive by this map.
+     */
+    private static final Map<Project, Boolean> liveProjects = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Application command classes this JVM has agreed to execute as the root.
@@ -68,10 +81,45 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private final Session session;
     private final boolean commandRoot;
     private volatile Set<Class<?>> sessionClasses;
+    private volatile Set<Class<?>> liveMapped;
+    private long primitiveArrayCap = MAX_ARRAY_LENGTH;
 
     private EclipseLinkSerialFilter(Session session, boolean commandRoot) {
         this.session = session;
         this.commandRoot = commandRoot;
+    }
+
+    /**
+     * Remember a project so a later remote read with no session can trust its mapped classes.
+     */
+    public static void noteProject(Project project) {
+        if (project != null) {
+            liveProjects.put(project, Boolean.TRUE);
+        }
+    }
+
+    /**
+     * Let a primitive array be as long as the bytes already buffered for this read.
+     * Command streams keep the one million element limit.
+     *
+     * @return the previous cap, or {@code -1} when this filter does not raise it
+     */
+    public long useBufferedBytes(int bufferedBytes) {
+        if (commandRoot || bufferedBytes < 0) {
+            return -1L;
+        }
+        long previous = primitiveArrayCap;
+        primitiveArrayCap = Math.max(MAX_ARRAY_LENGTH, bufferedBytes);
+        return previous;
+    }
+
+    /**
+     * Restore the cap from {@link #useBufferedBytes(int)}. A negative value is a no-op.
+     */
+    public void restoreBufferedBytes(long previous) {
+        if (previous >= 0) {
+            primitiveArrayCap = previous;
+        }
     }
 
     public static ObjectInputFilter create(Session session) {
@@ -136,7 +184,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (info.depth() > MAX_DEPTH) {
             return Status.REJECTED;
         }
-        if (info.arrayLength() >= 0 && info.arrayLength() > MAX_ARRAY_LENGTH) {
+        if (info.arrayLength() >= 0 && info.arrayLength() > arrayLimit(info)) {
             return Status.REJECTED;
         }
         Class<?> serialClass = info.serialClass();
@@ -201,7 +249,31 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     private boolean isTrusted(Class<?> type) {
-        return dataClasses.contains(type) || sessionClasses().contains(type);
+        if (dataClasses.contains(type)) {
+            return true;
+        }
+        if (session != null) {
+            return sessionClasses().contains(type);
+        }
+        return liveMappedClasses().contains(type);
+    }
+
+    /**
+     * Primitive arrays in a remote-session payload are bounded by the buffered bytes.
+     * Every other array, and every command stream, keeps the one million element limit.
+     */
+    private long arrayLimit(FilterInfo info) {
+        if (commandRoot) {
+            return MAX_ARRAY_LENGTH;
+        }
+        Class<?> serialClass = info.serialClass();
+        if (serialClass != null && serialClass.isArray()) {
+            Class<?> component = serialClass.getComponentType();
+            if (component != null && component.isPrimitive()) {
+                return primitiveArrayCap;
+            }
+        }
+        return MAX_ARRAY_LENGTH;
     }
 
     private static void addDataType(Class<?> type, Set<Class<?>> visiting) {
@@ -235,17 +307,42 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
             return cached;
         }
         Set<Class<?>> found = new HashSet<>();
-        if (session instanceof AbstractSession abstractSession && abstractSession.getProject() != null) {
-            Map<Class<?>, ClassDescriptor> descriptors = abstractSession.getProject().getDescriptors();
-            if (descriptors != null) {
-                Set<ClassDescriptor> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-                for (ClassDescriptor descriptor : descriptors.values()) {
-                    addDescriptorTypes(found, descriptor, visited);
-                }
-            }
+        if (session instanceof AbstractSession abstractSession) {
+            addProjectClasses(found, abstractSession.getProject());
         }
         sessionClasses = found;
         return found;
+    }
+
+    private Set<Class<?>> liveMappedClasses() {
+        Set<Class<?>> cached = liveMapped;
+        if (cached != null) {
+            return cached;
+        }
+        Project[] projects;
+        synchronized (liveProjects) {
+            projects = liveProjects.keySet().toArray(new Project[0]);
+        }
+        Set<Class<?>> found = new HashSet<>();
+        for (Project project : projects) {
+            addProjectClasses(found, project);
+        }
+        liveMapped = found;
+        return found;
+    }
+
+    private static void addProjectClasses(Set<Class<?>> found, Project project) {
+        if (project == null) {
+            return;
+        }
+        Map<Class<?>, ClassDescriptor> descriptors = project.getDescriptors();
+        if (descriptors == null) {
+            return;
+        }
+        Set<ClassDescriptor> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (ClassDescriptor descriptor : descriptors.values()) {
+            addDescriptorTypes(found, descriptor, visited);
+        }
     }
 
     private static void addDescriptorTypes(Set<Class<?>> trusted, ClassDescriptor descriptor, Set<ClassDescriptor> visited) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -323,7 +323,12 @@ public class JavaSerializer extends AbstractSerializer {
 
     private Object[] readWithFilter(Object bytes, Session session, ObjectInputFilter filter, int count) {
         ObjectInputFilter required = filter == null ? remoteFilterOrDataFilter(session) : filter;
-        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[]) bytes);
+        byte[] data = (byte[]) bytes;
+        long previousCap = -1L;
+        if (required instanceof EclipseLinkSerialFilter eclipseFilter) {
+            previousCap = eclipseFilter.useBufferedBytes(data.length);
+        }
+        ByteArrayInputStream byteIn = new ByteArrayInputStream(data);
         try (ObjectInputStream objectIn = session == null
                 ? new ObjectInputStream(byteIn)
                 : new CustomObjectInputStream(byteIn, session)) {
@@ -338,6 +343,10 @@ public class JavaSerializer extends AbstractSerializer {
             return values;
         } catch (IOException | ClassNotFoundException exception) {
             throw new RuntimeException(exception);
+        } finally {
+            if (required instanceof EclipseLinkSerialFilter eclipseFilter) {
+                eclipseFilter.restoreBufferedBytes(previousCap);
+            }
         }
     }
 
@@ -411,9 +420,10 @@ public class JavaSerializer extends AbstractSerializer {
         }
 
         private boolean isTrusted(Class<?> type) {
-            if (session == null || type == null) {
+            if (type == null) {
                 return false;
             }
+            // A null session still honors registerRemoteDataClass and mapped projects.
             if (trust == null) {
                 trust = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(session);
             }

@@ -658,6 +658,133 @@ class EclipseLinkSerialFilterTest {
         assertInstanceOf(InvalidClassException.class, cause);
     }
 
+    @Test
+    void registeredExceptionRoundTripsWhenSessionIsNull() {
+        JavaSerializer.registerRemoteDataClass(FilterTypes.FailureHolder.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.MappedFailure.class);
+        FilterTypes.FailureHolder holder = new FilterTypes.FailureHolder();
+        holder.failure = new FilterTypes.MappedFailure("kept");
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, holder, null);
+        FilterTypes.FailureHolder read = assertInstanceOf(FilterTypes.FailureHolder.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+        assertInstanceOf(FilterTypes.MappedFailure.class, read.failure);
+        assertEquals("kept", read.failure.getMessage());
+    }
+
+    @Test
+    void unregisteredExceptionIsRewrittenWhenSessionIsNull() {
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(
+                JavaSerializer.instance, new FilterTypes.ApplicationFailure("query failed"), null);
+        RuntimeException read = assertInstanceOf(RuntimeException.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+        assertEquals(RuntimeException.class, read.getClass());
+        assertEquals("query failed", read.getMessage());
+    }
+
+    @Test
+    void mappedClassRoundTripsOnASessionlessRead() {
+        DatabaseSessionImpl session = newSession();
+        addDescriptor(session, FilterTypes.Value.class, null);
+        FilterTypes.Value value = new FilterTypes.Value();
+        ObjectDescriptor row = new ObjectDescriptor();
+        row.setObject(value);
+        Transporter transporter = new Transporter(value);
+        transporter.setObjectDescriptors(Map.of(value, row));
+        byte[] iiop = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, transporter, null);
+        Transporter iiopRead = Transporter.readRemote(iiop);
+        assertInstanceOf(FilterTypes.Value.class, iiopRead.getObject());
+        assertEquals(1, iiopRead.getObjectDescriptors().size());
+
+        byte[] sun = JavaSerializer.serializeRemote(
+                JavaSerializer.instance, null, value, Map.of(value, row), null);
+        Transporter sunRead = Transporter.readRemoteValues(sun);
+        assertInstanceOf(FilterTypes.Value.class, sunRead.getObject());
+
+        DatabaseSessionImpl other = newSession();
+        byte[] payload = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, payload, other));
+    }
+
+    @Test
+    void preparedPayloadMayExceedTheCommandArrayLimit() {
+        DatabaseSessionImpl session = newSession();
+        session.setSerializer(JavaSerializer.instance);
+        assertPreparedRoundTrip(session, 900_000);
+        assertPreparedRoundTrip(session, 1_050_000);
+    }
+
+    @Test
+    void commandStreamKeepsTheArrayLimit() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        FilterTypes.ApplicationCommand command = new FilterTypes.ApplicationCommand();
+        command.nested = new byte[1_000_001];
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, command, null);
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, null));
+
+        FilterTypes.ApplicationCommand data = assertInstanceOf(FilterTypes.ApplicationCommand.class,
+                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+        assertEquals(1_000_001, ((byte[]) data.nested).length);
+    }
+
+    @Test
+    void bufferedBytesDoNotRaiseTheObjectArrayLimit() {
+        EclipseLinkSerialFilter data = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(null);
+        long previous = data.useBufferedBytes(2_000_000);
+        try {
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(Object[].class, 1_000_001)));
+            assertEquals(ObjectInputFilter.Status.ALLOWED, data.checkInput(filterInfo(byte[].class, 1_000_001)));
+            assertEquals(ObjectInputFilter.Status.REJECTED, data.checkInput(filterInfo(byte[].class, 2_000_001)));
+        } finally {
+            data.restoreBufferedBytes(previous);
+        }
+
+        EclipseLinkSerialFilter command = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.createForCommand(null);
+        assertEquals(-1L, command.useBufferedBytes(2_000_000));
+        assertEquals(ObjectInputFilter.Status.REJECTED, command.checkInput(filterInfo(byte[].class, 1_000_001)));
+    }
+
+    private static void assertPreparedRoundTrip(DatabaseSessionImpl session, int size) {
+        Transporter transporter = new Transporter("a".repeat(size));
+        transporter.prepare(session);
+        byte[] prepared = (byte[]) transporter.getObject();
+        if (size > 1_000_000) {
+            assertTrue(prepared.length > 1_000_000);
+        }
+        byte[] wrapped = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, transporter, null);
+        Transporter read = (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, wrapped, null);
+        read.expand(session);
+        assertEquals(size, ((String) read.getObject()).length());
+    }
+
+    private static ObjectInputFilter.FilterInfo filterInfo(Class<?> type, long arrayLength) {
+        return new ObjectInputFilter.FilterInfo() {
+            @Override
+            public Class<?> serialClass() {
+                return type;
+            }
+
+            @Override
+            public long arrayLength() {
+                return arrayLength;
+            }
+
+            @Override
+            public long depth() {
+                return 2;
+            }
+
+            @Override
+            public long references() {
+                return 1;
+            }
+
+            @Override
+            public long streamBytes() {
+                return arrayLength;
+            }
+        };
+    }
+
     private static void assertPlatform(Transporter transporter) {
         assertEquals("ok", transporter.getObject());
         assertEquals("row", transporter.getObjectDescriptors().get("key").getObject());

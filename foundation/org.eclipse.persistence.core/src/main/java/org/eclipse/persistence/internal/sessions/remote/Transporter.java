@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -22,8 +22,21 @@ import java.util.Map;
 
 /**
  * As the name signifies the object is responsible for carrying read objects from the server to the client.
+ * RMI/IIOP {@code processCommand} stays on the CORBA value encoding.
+ * The other remote methods use a length-prefixed Java serialization frame.
+ * A frame longer than {@link #MAX_REMOTE_FRAME_BYTES} is rejected before the buffer is allocated.
+ * A class mapped by a live session does not need
+ * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#registerRemoteDataClass}
+ * to appear in that frame. A class that is not mapped still does.
+ * The one million element limit on remote commands does not apply to a primitive array in this frame.
  */
 public class Transporter implements Serializable {
+
+    /**
+     * Largest length prefix accepted before the byte array is allocated.
+     * A CORBA value tag is a positive int near 2 GiB and must not be used as a length.
+     */
+    public static final int MAX_REMOTE_FRAME_BYTES = 64 * 1024 * 1024;
 
     /**
      * Default UID of this class before {@link #readRemote} and {@link #readRemoteValues}.
@@ -80,6 +93,21 @@ public class Transporter implements Serializable {
             this.object = org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
                     session.getSerializer(), this.object, session);
         }
+    }
+
+    /**
+     * Copy a transporter through the remote serializer.
+     * Driver exceptions are rewritten. An unregistered class is rejected.
+     * A null argument returns null.
+     */
+    public static Transporter filterRemote(Transporter value) {
+        if (value == null) {
+            return null;
+        }
+        byte[] bytes = (byte[]) org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, value, null);
+        return (Transporter) org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, bytes, null);
     }
 
     /**
