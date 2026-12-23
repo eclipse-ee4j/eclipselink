@@ -75,6 +75,7 @@ import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator.CascadeCondition;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
@@ -113,6 +114,8 @@ import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 
 import java.io.StringWriter;
+import java.lang.reflect.Array;
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -122,6 +125,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Vector;
 import java.util.function.Supplier;
@@ -6181,6 +6185,17 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                             // Case #1b, #2b and #3b from the JPA spec. The derived id is within our
                             // embedded id. We need to deal with that object and its mapping within the clone.
                             Object aggregateClone = derivedIdMapping.getRealAttributeValueFromObject(clone, this);
+                            Class<?> aggregateClass = derivedIdMapping.getReferenceDescriptor().getJavaClass();
+
+                            if (aggregateClass.isRecord()) {
+                                // The components of a record are final, a changed key needs a new record.
+                                Object derivedKey = withComponent(aggregateClass.asSubclass(Record.class), aggregateClone, derivesIdMapping.getMapsIdValue(), key);
+                                if (derivedKey != aggregateClone) {
+                                    derivedIdMapping.setRealAttributeValueInObject(clone, derivedKey);
+                                }
+                                key = derivedKey;
+                                continue;
+                            }
 
                             // If the aggregate clone is null, create one and set it on the clone.
                             if (aggregateClone == null) {
@@ -6207,6 +6222,38 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // Return the key once we have had an opportunity to update all the
         // parts of it.
         return key;
+    }
+
+    /**
+     * Return a record with the given component value and the other components of the original record, which can be null.
+     * The original record is returned if it has that value already.
+     */
+    private static <T extends Record> Object withComponent(Class<T> recordClass, Object original, String name, Object value) {
+        List<Object> values = new ArrayList<>();
+        for (RecordComponent component : recordClass.getRecordComponents()) {
+            Object current = null;
+            if (original != null) {
+                try {
+                    current = component.getAccessor().invoke(original);
+                } catch (ReflectiveOperationException e) {
+                    throw new RuntimeException("Reading record component " + component.getName() + " failed: " + e, e);
+                }
+            }
+            if (component.getName().equals(name)) {
+                if (original != null && Objects.equals(current, value)) {
+                    return original;
+                }
+                current = value;
+            }
+            if (current == null && component.getType().isPrimitive()) {
+                // The value a field of a class would have.
+                current = Array.get(Array.newInstance(component.getType(), 1), 0);
+            }
+            values.add(current);
+        }
+        RecordInstantiationPolicy<T> policy = new RecordInstantiationPolicy<>(recordClass);
+        policy.setValues(values);
+        return policy.buildNewInstance();
     }
 
     /**
