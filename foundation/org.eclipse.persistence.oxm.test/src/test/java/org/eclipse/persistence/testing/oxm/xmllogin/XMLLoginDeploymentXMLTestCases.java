@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -153,9 +154,13 @@ public class XMLLoginDeploymentXMLTestCases extends TestCase {
 
         StringReader in = new StringReader(buffer.getBuffer().toString());
 
+        boolean validate = XMLProjectReader.shouldUseSchemaValidation();
         XMLProjectReader.setShouldUseSchemaValidation(true);
-
-        return XMLProjectReader.read(in);
+        try {
+            return XMLProjectReader.read(in);
+        } finally {
+            XMLProjectReader.setShouldUseSchemaValidation(validate);
+        }
     }
 
 }

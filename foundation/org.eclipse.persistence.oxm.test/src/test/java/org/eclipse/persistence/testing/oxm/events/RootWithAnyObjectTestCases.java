@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,7 +29,7 @@ public class RootWithAnyObjectTestCases extends XMLMappingTestCases {
 
     public RootWithAnyObjectTestCases(String name) throws Exception {
         super(name);
-        if (!System.getProperties().contains("platformType")) {
+        if (!System.getProperties().containsKey("platformType")) {
             System.setProperty("platformType", "DOM");
         }
         setProject(new EmployeeProject());

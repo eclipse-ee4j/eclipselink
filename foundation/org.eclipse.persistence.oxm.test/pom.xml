@@ -213,8 +213,6 @@
                         <configuration>
                             <skipTests>${test-skip-oxm-srg}</skipTests>
                             <reportNameSuffix>test-oxm-srg</reportNameSuffix>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>org.eclipse.persistence.testing.oxm.OXMSRGTestSuite</include>
                             </includes>
@@ -232,8 +230,6 @@
                         <configuration>
                             <skipTests>${test-skip-oxm}</skipTests>
                             <reportNameSuffix>test-oxm</reportNameSuffix>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>*.ContainerAccessorTestSuite</include>
                                 <include>*.*MappingTestSuite</include>
@@ -274,8 +270,6 @@
                                 <platformType>DOM</platformType>
                                 <metadataType>JAVA</metadataType>
                             </systemPropertyVariables>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>org.eclipse.persistence.testing.oxm.**.*TestSuite</include>
                                 <include>org.eclipse.persistence.testing.oxm.**.ClassLoaderTestCases</include>
@@ -310,8 +304,6 @@
                                 <platformType>DOM</platformType>
                                 <metadataType>XML_ECLIPSELINK</metadataType>
                             </systemPropertyVariables>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>org.eclipse.persistence.testing.oxm.**.DocumentPreservationTestSuite</include>
                                 <include>org.eclipse.persistence.testing.oxm.**.RootElementTestSuite</include>
@@ -359,8 +351,6 @@
                                 <platformType>DOM</platformType>
                                 <metadataType>XML_TOPLINK</metadataType>
                             </systemPropertyVariables>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>org.eclipse.persistence.testing.oxm.**.DocumentPreservationTestSuite</include>
                                 <include>org.eclipse.persistence.testing.oxm.**.RootElementTestSuite</include>
@@ -407,8 +397,6 @@
                                 <platformType>DOC_PRES</platformType>
                                 <metadataType>JAVA</metadataType>
                             </systemPropertyVariables>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <includes>
                                 <include>org.eclipse.persistence.testing.oxm.**.*TestSuite</include>
                                 <include>org.eclipse.persistence.testing.oxm.**.ClassLoaderTestCases</include>
@@ -441,8 +429,6 @@
                         <configuration>
                             <skipTests>${test-skip-oxm}</skipTests>
                             <reportNameSuffix>test-oxm-non-default-system-properties</reportNameSuffix>
-                            <forkCount>1</forkCount>
-                            <reuseForks>false</reuseForks>
                             <systemPropertyVariables>
                                 <org.eclipse.persistence.json.type-compatibility>true</org.eclipse.persistence.json.type-compatibility>
                                 <org.eclipse.persistence.json.use-xsd-types-prefix>true</org.eclipse.persistence.json.use-xsd-types-prefix>
