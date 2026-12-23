@@ -218,6 +218,76 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
     }
 
     @Test
+    public void jarFragmentDoesNotLoadOutsideEntry() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            String id = fixture.jar + "outside.xsd#/../types/good.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(fixture.jarRoot);
+            InputSource denied = resolver.resolveEntity(null, id);
+            assertNotNull(denied);
+            assertNull(denied.getSystemId());
+            assertNotNull(denied.getByteStream());
+            assertEquals(-1, denied.getByteStream().read());
+            assertEquals(Set.of("Expected"),
+                    fixture.define(new StreamSource(fixture.jar + "types/good.xsd"), fixture.jarRoot));
+            try {
+                Set<String> loaded = fixture.define(new StreamSource(id), fixture.jarRoot);
+                assertFalse("Loaded the outside JAR entry " + loaded, loaded.contains("Outside"));
+            } catch (org.eclipse.persistence.oxm.exceptions.XMLMarshalException ex) {
+                InputSource again = resolver.resolveEntity(null, id);
+                assertNotNull(again);
+                assertNull(again.getSystemId());
+                assertEquals(-1, again.getByteStream().read());
+            }
+        } finally {
+            fixture.delete();
+        }
+    }
+
+    @Test
+    public void failedStatusThenRedirectDoesNotDefineOutside() throws Exception {
+        assertStatusThenRedirectDoesNotDefineOutside(404);
+        assertStatusThenRedirectDoesNotDefineOutside(500);
+    }
+
+    private static void assertStatusThenRedirectDoesNotDefineOutside(int firstStatus) throws Exception {
+        HttpServer allowed = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger allowedReads = new AtomicInteger();
+            AtomicInteger outsideReads = new AtomicInteger();
+            other.createContext("/other/schema.xsd", exchange -> {
+                try (exchange) {
+                    outsideReads.incrementAndGet();
+                    byte[] content = schema("Outside", null).getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                }
+            });
+            allowed.createContext("/safe/sibling.xsd", exchange -> {
+                try (exchange) {
+                    if (allowedReads.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(firstStatus, -1);
+                    } else {
+                        String next = "http://127.0.0.1:" + other.getAddress().getPort() + "/other/schema.xsd";
+                        exchange.getResponseHeaders().set("Location", next);
+                        exchange.sendResponseHeaders(302, -1);
+                    }
+                }
+            });
+            other.start();
+            allowed.start();
+            String base = "http://127.0.0.1:" + allowed.getAddress().getPort() + "/safe/main.xsd";
+            assertEquals(Set.of("Host"), includeHttp(base, "sibling.xsd"));
+            assertEquals(0, outsideReads.get());
+        } finally {
+            allowed.stop(0);
+            other.stop(0);
+        }
+    }
+
+    @Test
     public void symlinkInIntermediateDirectoryDoesNotDefineOutside() throws Exception {
         Fixture fixture = new Fixture();
         try {
@@ -257,6 +327,7 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
         private final Path top;
         private final Path safe;
         private final String root;
+        private final String jar;
         private final String jarRoot;
 
         private Fixture() throws IOException {
@@ -272,8 +343,10 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
                 entry(out, "types/good.xsd", "Expected");
                 entry(out, "types/order item.xsd", "Expected");
                 entry(out, "types/order#v1.xsd", "Expected");
+                entry(out, "outside.xsd", "Outside");
             }
-            jarRoot = "jar:" + archive.toUri().toASCIIString() + "!/types/root.xsd";
+            jar = "jar:" + archive.toUri().toASCIIString() + "!/";
+            jarRoot = jar + "types/root.xsd";
         }
 
         private Set<String> include(String base, String location) {

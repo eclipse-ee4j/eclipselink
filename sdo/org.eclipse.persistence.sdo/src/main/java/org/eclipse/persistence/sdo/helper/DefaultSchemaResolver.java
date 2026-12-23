@@ -26,6 +26,7 @@ import java.net.URISyntaxException;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 
@@ -42,7 +43,7 @@ import org.xml.sax.InputSource;
  * <li> A relative schemaLocation is resolved against baseSchemaLocation when that base is set, otherwise against the current schema system id
  * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
  * <li> Jar entries are returned in encoded form so the system id that was allowed is the one that opens
- * <li> An allowed file or http(s) document is opened here. Redirects are not followed. A file whose real path leaves the base directory is skipped. Other accepted locations are returned as a system id, or null when the referenced schema should be skipped
+ * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. A jar location may still be returned as a system id
  * </ul>
  *
  * @see org.eclipse.persistence.sdo.helper.SchemaResolver
@@ -105,35 +106,36 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     /**
      * Null tells the parser to open the original system id.
-     * That is used only for the caller-supplied root when no base is configured, and for an
-     * allowed absolute id this resolver did not need to open (a jar entry, or an http document
-     * that was not a redirect and had no body to return).
-     * A fragment is rejected before that branch: the jar handler would open the entry before '#',
-     * which is not the entry the path check saw.
-     * A redirect or a file outside the real base directory is an empty stream with a null system id.
-     * Bytes returned here are the document the parser must read, so it does not open the URI again.
+     * That is used only for a jar id, or another non-file scheme, that stays under the base,
+     * and for the caller-supplied root when that root is not file or http(s) and no base is set.
+     * A raw fragment or query is an empty stream: the jar handler would open the text before '#',
+     * and a file URL query is not the path containment checked.
+     * File and http(s) results are bytes only for a 2xx body or a file inside the real base directory.
+     * Anything else for those schemes is an empty stream with a null system id.
      *
      * @param publicId
      * @param systemId
-     * @return an allowed source, an empty source, or null when the parser may open the original id
+     * @return an allowed source, an empty source, or null when the parser may open a jar id
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
         if (systemId == null) {
             return null;
         }
-        if (callerSuppliedSchema && getBaseSchemaLocation() == null) {
-            return null;
-        }
         try {
             URI location = new URI(systemId);
-            if (location.getRawFragment() != null) {
+            if (location.getRawFragment() != null || location.getRawQuery() != null) {
                 return emptyEntity();
+            }
+            boolean callerRoot = callerSuppliedSchema && getBaseSchemaLocation() == null;
+            if (callerRoot && !isFileOrHttp(location)) {
+                return null;
             }
             String baseLoc = getBaseSchemaLocation();
             if (location.isAbsolute()) {
-                if (baseLoc != null && staysUnderBase(baseLoc, location)) {
-                    return entityFor(baseLoc, location, location.toURL().toExternalForm(), true);
+                String boundary = baseLoc != null ? baseLoc : (callerRoot ? systemId : null);
+                if (boundary != null && (callerRoot || staysUnderBase(boundary, location))) {
+                    return entityFor(boundary, location, location.toURL().toExternalForm());
                 }
                 return emptyEntity();
             }
@@ -146,10 +148,10 @@ public class DefaultSchemaResolver implements SchemaResolver {
             }
             String external = resolved.toURL().toExternalForm();
             URI opened = new URI(external);
-            if (opened.getRawFragment() != null || !staysUnderBase(baseLoc, opened)) {
+            if (opened.getRawFragment() != null || opened.getRawQuery() != null || !staysUnderBase(baseLoc, opened)) {
                 return emptyEntity();
             }
-            return entityFor(baseLoc, opened, external, false);
+            return entityFor(baseLoc, opened, external);
         } catch (Exception e) {
             return emptyEntity();
         }
@@ -159,18 +161,15 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return new InputSource(new ByteArrayInputStream(new byte[0]));
     }
 
-    private static InputSource entityFor(String boundary, URI opened, String external, boolean absolute) {
+    private static InputSource entityFor(String boundary, URI opened, String external) {
         Opened live = openIfRequired(boundary, opened);
-        if (live.denied) {
+        if (live.denied || (live.body == null && isFileOrHttp(opened))) {
             return emptyEntity();
         }
         if (live.body != null) {
             InputSource source = new InputSource(new ByteArrayInputStream(live.body));
             source.setSystemId(external);
             return source;
-        }
-        if (absolute) {
-            return null;
         }
         InputSource allowed = new InputSource();
         allowed.setSystemId(external);
@@ -179,16 +178,19 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     /**
      * Return the schema to parse, or null when it must be skipped.
-     * A fragment is rejected before the parser can open the text in front of '#'.
+     * A fragment or query is rejected before the parser can open a different resource.
      */
     private static Source acceptedSource(String boundary, URI resolved) throws Exception {
+        if (resolved.getRawFragment() != null || resolved.getRawQuery() != null) {
+            return null;
+        }
         String external = resolved.toURL().toExternalForm();
         URI opened = new URI(external);
-        if (opened.getRawFragment() != null || !staysUnderBase(boundary, opened)) {
+        if (opened.getRawFragment() != null || opened.getRawQuery() != null || !staysUnderBase(boundary, opened)) {
             return null;
         }
         Opened live = openIfRequired(boundary, opened);
-        if (live.denied) {
+        if (live.denied || (live.body == null && isFileOrHttp(opened))) {
             return null;
         }
         if (live.body != null) {
@@ -197,9 +199,15 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return new StreamSource(external);
     }
 
+    private static boolean isFileOrHttp(URI uri) {
+        String scheme = uri.getScheme();
+        return scheme != null && ("file".equalsIgnoreCase(scheme)
+                || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+    }
+
     /**
      * Open a file or http(s) document that already passed the path check.
-     * The caller owns a returned body. A stream opened and then rejected is closed here.
+     * The caller owns a returned body. A connection opened and then rejected is closed here.
      */
     private static Opened openIfRequired(String boundary, URI opened) {
         String scheme = opened.getScheme();
@@ -216,42 +224,52 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     private static Opened openFile(String boundary, URI opened) {
+        if (opened.getRawQuery() != null || opened.getRawFragment() != null) {
+            return Opened.deny();
+        }
         Path target = fileUriPath(opened);
         Path directory = baseDirectory(boundary);
         if (target == null || directory == null) {
-            return Opened.pass();
+            return Opened.deny();
         }
         Path realDirectory;
         try {
             realDirectory = directory.toRealPath();
         } catch (IOException ex) {
-            return Opened.pass();
+            return Opened.deny();
+        }
+        if (linkBetween(directory, target)) {
+            return Opened.deny();
         }
         Path realTarget;
         try {
             realTarget = target.toRealPath();
         } catch (IOException ex) {
-            // A missing file is not a link escape. A link that does not resolve is.
-            return linkBetween(directory, target) ? Opened.deny() : Opened.pass();
+            return Opened.deny();
         }
         // Name elements, not a string prefix, so a sibling such as safe-extra is outside safe.
         if (!isInsideDirectory(realDirectory, realTarget)) {
             return Opened.deny();
         }
-        try {
-            // Read the real path so a link swapped after the check is not what the parser opens.
-            return Opened.body(Files.readAllBytes(realTarget));
+        if (linkBetween(directory, target)) {
+            return Opened.deny();
+        }
+        try (InputStream in = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+            return Opened.body(in.readAllBytes());
         } catch (IOException ex) {
             return Opened.deny();
         }
     }
 
     private static Opened openHttp(URI opened) {
+        if (opened.getRawQuery() != null || opened.getRawFragment() != null) {
+            return Opened.deny();
+        }
         HttpURLConnection connection = null;
         try {
             URLConnection raw = opened.toURL().openConnection(Proxy.NO_PROXY);
             if (!(raw instanceof HttpURLConnection http)) {
-                return Opened.pass();
+                return Opened.deny();
             }
             connection = http;
             http.setInstanceFollowRedirects(false);
@@ -259,18 +277,15 @@ public class DefaultSchemaResolver implements SchemaResolver {
             http.setConnectTimeout(5000);
             http.setReadTimeout(5000);
             int status = http.getResponseCode();
-            if (status >= 300 && status < 400) {
-                // The Location is a different resource. Do not request it.
-                return Opened.deny();
-            }
             if (status >= 200 && status < 300) {
                 try (InputStream in = http.getInputStream()) {
                     return Opened.body(in.readAllBytes());
                 }
             }
-            return Opened.pass();
+            // Includes 3xx. The Location is a different resource and is not requested.
+            return Opened.deny();
         } catch (IOException ex) {
-            return Opened.pass();
+            return Opened.deny();
         } finally {
             if (connection != null) {
                 connection.disconnect();

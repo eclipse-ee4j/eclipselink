@@ -87,17 +87,20 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
     }
 
     /**
-     * Success case - relative portions of the location should be normalized
+     * Success case - relative portions of the location should be normalized.
+     * The dotted base still names the generate directory, so the resolver returns that file.
      */
     public void testBaseSchemaLocationWithRelativePath() throws Exception {
         Source xsdSource = new StreamSource(getSchemaToDefine());
         DefaultSchemaResolver schemaResolver = new DefaultSchemaResolver();
-        String base = FILE_PROTOCOL + USER_DIR + "/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/";
+        String base = FILE_PROTOCOL + USER_DIR + "/org/eclipse/persistence/testing/sdo/./helper/../helper/xsdhelper/generate/";
         schemaResolver.setBaseSchemaLocation(base);
 
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, "Cyclic2.xsd");
         assertNotNull(result);
         assertEquals(new URI(base).resolve("Cyclic2.xsd").toURL().toExternalForm(), result.getSystemId());
+        assertTrue(result instanceof StreamSource);
+        assertNotNull(((StreamSource) result).getInputStream());
     }
 
     /**

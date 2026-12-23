@@ -15,12 +15,15 @@
 package org.eclipse.persistence.testing.sdo.helper;
 
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.net.JarURLConnection;
 import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import com.sun.net.httpserver.HttpServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.JarEntry;
@@ -51,9 +54,11 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void relativeSiblingUnderBaseIsAccepted() throws Exception {
-        DefaultSchemaResolver resolver = resolverWithBase(BASE);
-        Source result = resolver.resolveSchema(source(BASE), "urn:test", "sibling.xsd");
-        assertEquals(externalForm(new URI(BASE).resolve("sibling.xsd")), systemId(result));
+        withHttpBase(base -> {
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            Source result = resolver.resolveSchema(source(base), "urn:test", "sibling.xsd");
+            assertAcceptedBody(result, externalForm(new URI(base).resolve("sibling.xsd")));
+        });
     }
 
     @Test
@@ -82,26 +87,38 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void absoluteUrlUnderBaseIsAccepted() throws Exception {
-        String location = "http://example.com/schemas/app/other.xsd";
-        DefaultSchemaResolver resolver = resolverWithBase(BASE);
-        Source result = resolver.resolveSchema(source(BASE), "urn:test", location);
-        assertEquals(externalForm(new URI(location)), systemId(result));
+        withHttpBase(base -> {
+            String location = base.substring(0, base.lastIndexOf('/') + 1) + "other.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            Source result = resolver.resolveSchema(source(base), "urn:test", location);
+            assertAcceptedBody(result, externalForm(new URI(location)));
+        });
     }
 
     @Test
     public void absoluteFileUrlUnderFileBaseIsAccepted() throws Exception {
-        String base = "file:///C:/schemas/app/main.xsd";
-        String location = "file:///C:/schemas/app/other.xsd";
-        DefaultSchemaResolver resolver = resolverWithBase(base);
-        Source result = resolver.resolveSchema(source(base), "urn:test", location);
-        assertEquals(externalForm(new URI(location)), systemId(result));
+        Path dir = Files.createTempDirectory("el-schema-file");
+        try {
+            Path app = Files.createDirectories(dir.resolve("app"));
+            Path main = Files.writeString(app.resolve("main.xsd"), "<ok/>");
+            Path other = Files.writeString(app.resolve("other.xsd"), "<ok/>");
+            String base = main.toUri().toASCIIString();
+            String location = other.toUri().toASCIIString();
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            Source result = resolver.resolveSchema(source(base), "urn:test", location);
+            assertAcceptedBody(result, externalForm(new URI(location)));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
     public void relativeResolvesAgainstSourceSystemIdWhenBaseUnset() throws Exception {
-        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
-        Source result = resolver.resolveSchema(source(BASE), "urn:test", "nested/other.xsd");
-        assertEquals(externalForm(new URI(BASE).resolve("nested/other.xsd")), systemId(result));
+        withHttpBase(base -> {
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            Source result = resolver.resolveSchema(source(base), "urn:test", "nested/other.xsd");
+            assertAcceptedBody(result, externalForm(new URI(base).resolve("nested/other.xsd")));
+        });
     }
 
     @Test
@@ -182,20 +199,25 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void nestedRelativeUsesPreviousSystemId() throws Exception {
-        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
-        Source first = resolver.resolveSchema(source(BASE), "urn:test", "nested/Nested1.xsd");
-        String firstId = externalForm(new URI(BASE).resolve("nested/Nested1.xsd"));
-        assertEquals(firstId, systemId(first));
-        Source second = resolver.resolveSchema(first, "urn:test", "Nested2.xsd");
-        assertEquals(externalForm(new URI(firstId).resolve("Nested2.xsd")), systemId(second));
+        withHttpBase(base -> {
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            Source first = resolver.resolveSchema(source(base), "urn:test", "nested/Nested1.xsd");
+            String firstId = externalForm(new URI(base).resolve("nested/Nested1.xsd"));
+            assertAcceptedBody(first, firstId);
+            Source second = resolver.resolveSchema(first, "urn:test", "Nested2.xsd");
+            assertAcceptedBody(second, externalForm(new URI(firstId).resolve("Nested2.xsd")));
+        });
     }
 
     @Test
     public void dotSegmentsInBaseStayInsideNormalizedDirectory() throws Exception {
-        String base = "http://example.com/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/";
-        DefaultSchemaResolver resolver = resolverWithBase(base);
-        Source result = resolver.resolveSchema(source(base), "urn:test", "Cyclic2.xsd");
-        assertEquals(externalForm(new URI(base).resolve("Cyclic2.xsd")), systemId(result));
+        withHttpBase(base -> {
+            String prefix = base.substring(0, base.indexOf("/schemas/"));
+            String dotted = prefix + "/./oracle/sdo/../sdo/testing/helper/xsdhelper/generate/";
+            DefaultSchemaResolver resolver = resolverWithBase(dotted);
+            Source result = resolver.resolveSchema(source(dotted), "urn:test", "Cyclic2.xsd");
+            assertAcceptedBody(result, externalForm(new URI(dotted).resolve("Cyclic2.xsd")));
+        });
     }
 
     @Test
@@ -207,12 +229,15 @@ public class DefaultSchemaResolverLocationTestSuite {
         assertBlocked(resolver.resolveEntity(null, "../escape.xsd"));
         assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
         assertNull(resolver.resolveEntity(null, null));
-        assertNull(resolver.resolveEntity(null, "http://example.com/schemas/app/other.xsd"));
+        assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/app/other.xsd"));
 
-        InputSource sibling = resolver.resolveEntity(null, "sibling.xsd");
-        assertNotNull(sibling);
-        assertNull(sibling.getByteStream());
-        assertEquals(externalForm(new URI(BASE).resolve("sibling.xsd")), sibling.getSystemId());
+        withHttpBase(base -> {
+            DefaultSchemaResolver http = resolverWithBase(base);
+            InputSource sibling = http.resolveEntity(null, "sibling.xsd");
+            assertNotNull(sibling);
+            assertNotNull(sibling.getByteStream());
+            assertEquals(externalForm(new URI(base).resolve("sibling.xsd")), sibling.getSystemId());
+        });
 
         DefaultSchemaResolver noBase = new DefaultSchemaResolver();
         assertBlocked(noBase.resolveEntity(null, "http://127.0.0.1/"));
@@ -225,19 +250,30 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     @Test
     public void nestedFileIncludeUsesOriginalBase() throws Exception {
-        String base = "file:///C:/schemas/root.xsd";
-        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
-        Source child = resolver.resolveSchema(source(base), "urn:test", "sub/child.xsd");
-        String childId = externalForm(new URI(base).resolve("sub/child.xsd"));
-        assertEquals(childId, systemId(child));
+        Path dir = Files.createTempDirectory("el-schema-nested");
+        try {
+            Path schemas = Files.createDirectories(dir.resolve("schemas"));
+            Path root = Files.writeString(schemas.resolve("root.xsd"), "<ok/>");
+            Files.writeString(schemas.resolve("shared.xsd"), "<ok/>");
+            Path sub = Files.createDirectory(schemas.resolve("sub"));
+            Files.writeString(sub.resolve("child.xsd"), "<ok/>");
+            Files.writeString(sub.resolve("sibling.xsd"), "<ok/>");
+            String base = root.toUri().toASCIIString();
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            Source child = resolver.resolveSchema(source(base), "urn:test", "sub/child.xsd");
+            String childId = externalForm(new URI(base).resolve("sub/child.xsd"));
+            assertAcceptedBody(child, childId);
 
-        Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
-        assertEquals(externalForm(new URI(childId).resolve("../shared.xsd")), systemId(shared));
+            Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
+            assertAcceptedBody(shared, externalForm(new URI(childId).resolve("../shared.xsd")));
 
-        Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
-        assertEquals(externalForm(new URI(childId).resolve("sibling.xsd")), systemId(sibling));
+            Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
+            assertAcceptedBody(sibling, externalForm(new URI(childId).resolve("sibling.xsd")));
 
-        assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
+            assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     @Test
@@ -312,10 +348,35 @@ public class DefaultSchemaResolverLocationTestSuite {
         if (!(result instanceof StreamSource stream)) {
             throw new AssertionError("expected StreamSource, got " + result.getClass().getName());
         }
-        if (stream.getInputStream() != null || stream.getReader() != null) {
-            throw new AssertionError("resolver must not open the schema URL");
-        }
         return stream.getSystemId();
+    }
+
+    /** A file or http(s) accept is the bytes the resolver opened, plus the system id. A jar id may have no body. */
+    private static void assertAcceptedBody(Source result, String expectedId) {
+        assertEquals(expectedId, systemId(result));
+        assertTrue(result instanceof StreamSource);
+        assertNotNull(((StreamSource) result).getInputStream());
+    }
+
+    private static void withHttpBase(HttpBase check) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/", exchange -> {
+                byte[] body = "<ok/>".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/schemas/app/main.xsd";
+            check.check(base);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private interface HttpBase {
+        void check(String base) throws Exception;
     }
 
     private static String externalForm(URI uri) throws Exception {
