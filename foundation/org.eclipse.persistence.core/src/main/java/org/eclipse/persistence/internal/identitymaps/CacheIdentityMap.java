@@ -15,6 +15,10 @@
 //     12/22/2026-6.0 Doug Clarke
 //       - Never wait for an entry's lock while holding the monitor of the list (issue 3166), developed with
 //         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Doug Clarke
+//       - Entries in use do not count towards the size; build locks found without scanning (issue 3166
+//         review), developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation
+//         generative AI policy.
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -37,6 +41,13 @@ public class CacheIdentityMap extends FullIdentityMap {
 
     /** The value computed for this class before issue 3166, kept so the serialized form does not change. */
     private static final long serialVersionUID = -5078765305349064537L;
+
+    /**
+     * The most entries in use that one insert walks past to find entries to evict. A build holds
+     * each entry it reads until it is complete, so without a limit each insert of a build that is
+     * larger than the cache would walk all of them, under the monitor of the list (issue 3166).
+     */
+    static final int MAX_IN_USE_WALKED = 64;
 
     /** Provide handles on the linked list */
     protected LinkedCacheKey first;
@@ -71,26 +82,52 @@ public class CacheIdentityMap extends FullIdentityMap {
      * entries first.
      * <p>
      * Every lookup in this map needs the monitor of the list, so eviction never waits for an
-     * entry's lock while it holds that monitor (issue 3166): an entry that another thread has
-     * locked or is reading is in use and is skipped, and the next older entry is evicted instead.
-     * If every entry is in use the map stays larger than maxSize until a later insert finds
-     * entries to evict. An entry that the current thread is still building is skipped too: the
-     * build registered it so that references back to it resolve to the same object, and evicting
-     * it would read and build it again (issue 3250). Any other entry locked by the current thread,
-     * for example by a commit that merges many objects, is evicted as before, because that never
-     * waits and the map must still shrink.
+     * entry's lock while it holds that monitor (issue 3166). An entry in use stays in the map and
+     * does not count towards maxSize, and no newer entry is evicted in its place: the entries
+     * that are evicted are the ones that would have been evicted had eviction waited for the
+     * entries in use, as it did before. An entry is in use if another thread has locked it or is
+     * reading it, or if the current thread is still building its object: the build registered it
+     * so that references back to it resolve to the same object, and evicting it would read and
+     * build it again (issue 3250). A build takes a deferred lock on each entry it registers (see
+     * {@link ConcurrencyManager#acquireDeferredLock()}) and keeps it among the thread's active locks
+     * until the outermost build is complete. Any other entry locked by the current thread, for
+     * example with {@link ConcurrencyManager#acquire()} by a commit that merges many objects, is
+     * evicted as before, because that never waits and the map must still shrink. Once the entries
+     * are no longer in use, a later insert evicts them. Entries in use stay where they are in the
+     * list: moved to the front, they would count again on the next insert, and a newer entry
+     * would be evicted in their place. An insert walks at most {@link #MAX_IN_USE_WALKED} entries
+     * in use, so that each insert of a large build does not walk all the entries the build holds;
+     * the cache is then larger than its size for longer, never smaller.
      * @param newKey the entry just inserted, which is never evicted; may be null
      */
     protected void ensureFixedSize(CacheKey newKey) {
-        // protect the case where someone attempts to break the cache by
-        // setting max size to 0.
         synchronized (this.first) {
+            // protect the case where someone attempts to break the cache by
+            // setting max size to 0.
+            int maxSize = getMaxSize();
+            if (maxSize <= 0) {
+                return;
+            }
+            Thread currentThread = Thread.currentThread();
+            DeferredLockManager buildLocks = null;
+            boolean buildLocksRead = false;
+            int inUse = 0;
             LinkedCacheKey candidate = this.last.getPrevious();
-            while (getMaxSize() > 0 && getSize() > getMaxSize() && candidate != this.first) {
+            while (getSize() - inUse > maxSize && candidate != this.first && inUse < MAX_IN_USE_WALKED) {
                 // Read the next candidate first, eviction unlinks this one.
                 LinkedCacheKey previous = candidate.getPrevious();
                 if (candidate != newKey) {
-                    evict(candidate);
+                    boolean building = false;
+                    if (candidate.getActiveThread() == currentThread) {
+                        if (!buildLocksRead) {
+                            buildLocks = ConcurrencyManager.getDeferredLockManager(currentThread);
+                            buildLocksRead = true;
+                        }
+                        building = buildLocks != null && buildLocks.isActiveLock(candidate);
+                    }
+                    if (building || !evict(candidate)) {
+                        inUse++;
+                    }
                 }
                 candidate = previous;
             }
@@ -103,7 +140,7 @@ public class CacheIdentityMap extends FullIdentityMap {
      * @return true if the entry was evicted, false if it is in use by another thread
      */
     protected boolean evict(LinkedCacheKey key) {
-        if (isBeingBuiltByCurrentThread(key) || !key.acquireNoWait()) {
+        if (!key.acquireNoWait()) {
             return false;
         }
         try {
@@ -120,31 +157,6 @@ public class CacheIdentityMap extends FullIdentityMap {
         }
         removeLink(key);
         return true;
-    }
-
-    /**
-     * Whether the current thread holds the entry for an object build that is still in progress.
-     * A build takes a deferred lock on each entry it registers (see
-     * {@link ConcurrencyManager#acquireDeferredLock()}) and keeps it until the outermost build on
-     * the thread is complete. A lock taken with {@link ConcurrencyManager#acquire()}, as a commit
-     * does, is not a build lock.
-     */
-    private static boolean isBeingBuiltByCurrentThread(CacheKey key) {
-        Thread currentThread = Thread.currentThread();
-        if (key.getActiveThread() != currentThread) {
-            return false;
-        }
-        DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
-        if (lockManager == null) {
-            return false;
-        }
-        // CacheKey.equals compares the ids, so look for this instance.
-        for (ConcurrencyManager lock : lockManager.getActiveLocks()) {
-            if (lock == key) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

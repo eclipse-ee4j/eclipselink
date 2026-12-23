@@ -14,6 +14,9 @@
 //     12/22/2026-6.0 Doug Clarke
 //       - initial API and implementation (issue 3166), developed with assistance from Claude Code (Anthropic), per
 //         the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Doug Clarke
+//       - Review fixes: entries in use do not count, eager weaving, large builds (issue 3166), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.identitymaps;
 
 import java.util.ArrayList;
@@ -86,10 +89,16 @@ public class CacheIdentityMapEvictionTest {
         // The reader can still use the map.
         assertNotNull(reader.call(() -> map.getCacheKey(id(3), false)));
 
-        assertEquals(2, map.getSize());
         assertTrue(map.getCacheKeys().containsKey(id(1)), "an entry that is being read must not be evicted");
-        assertFalse(map.getCacheKeys().containsKey(id(2)), "the oldest free entry is evicted instead");
+        assertTrue(map.getCacheKeys().containsKey(id(2)), "and no newer entry is evicted in its place");
         assertTrue(map.getCacheKeys().containsKey(id(3)));
+        assertEquals(3, map.getSize());
+        assertListMatchesMap(map);
+
+        // Once the entry is free, the next insert evicts the least recently used entries first.
+        reader.close();
+        call(() -> map.put(id(4), "d", null, 0));
+        assertEquals(Set.of(id(3), id(4)), map.getCacheKeys().keySet());
         assertListMatchesMap(map);
     }
 
@@ -104,9 +113,8 @@ public class CacheIdentityMapEvictionTest {
         call(() -> map.put(id(3), "c", null, 0));
         assertNotNull(owner.call(() -> map.getCacheKey(id(3), false)));
 
-        assertTrue(map.getCacheKeys().containsKey(id(1)));
-        assertFalse(map.getCacheKeys().containsKey(id(2)));
-        assertEquals(2, map.getSize());
+        assertEquals(Set.of(id(1), id(2), id(3)), map.getCacheKeys().keySet(),
+                "the locked entry stays, and no newer entry is evicted in its place");
         assertListMatchesMap(map);
     }
 
@@ -129,8 +137,7 @@ public class CacheIdentityMapEvictionTest {
             }
         });
 
-        assertTrue(map.getCacheKeys().containsKey(id(1)));
-        assertFalse(map.getCacheKeys().containsKey(id(2)));
+        assertEquals(Set.of(id(1), id(2), id(3)), map.getCacheKeys().keySet());
         assertListMatchesMap(map);
     }
 
@@ -179,7 +186,10 @@ public class CacheIdentityMapEvictionTest {
         assertListMatchesMap(map);
     }
 
-    /** Lowering the size evicts the free entries and keeps the ones in use. */
+    /**
+     * Lowering the size evicts the least recently used free entries and keeps the ones in use, which
+     * do not count towards the size.
+     */
     @Test
     public void updateMaxSizeSkipsEntriesInUse() throws Exception {
         TestCacheIdentityMap map = new TestCacheIdentityMap(4);
@@ -194,8 +204,7 @@ public class CacheIdentityMapEvictionTest {
             return null;
         });
 
-        assertTrue(map.getCacheKeys().containsKey(id(1)));
-        assertEquals(1, map.getSize(), "only the entry in use is left");
+        assertEquals(Set.of(id(1), id(4)), map.getCacheKeys().keySet(), "the entry in use and the newest free one");
         assertListMatchesMap(map);
     }
 
@@ -258,8 +267,7 @@ public class CacheIdentityMapEvictionTest {
         call(() -> map.put(id(3), "c", null, 0));
         assertNotNull(builder.call(() -> map.getCacheKey(id(3), false)));
 
-        assertTrue(map.getCacheKeys().containsKey(id(1)));
-        assertFalse(map.getCacheKeys().containsKey(id(2)));
+        assertEquals(Set.of(id(1), id(2), id(3)), map.getCacheKeys().keySet());
         assertListMatchesMap(map);
     }
 
@@ -322,6 +330,71 @@ public class CacheIdentityMapEvictionTest {
         assertListMatchesMap(map);
         call(() -> map.put(id(5), "e", null, 0));
         assertEquals(2, map.getSize(), "the map shrinks back once the build is complete");
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * A large build: every node it registers stays locked until the outermost build is done. Each
+     * insert walks past a limited number of them, and tells a build lock from other locks without
+     * scanning the thread's locks, so the build takes time in proportion to its size (issue 3166
+     * review: walking all of them and scanning the locks for each was about cubic).
+     */
+    @Test
+    public void largeBuildStaysFast() throws Exception {
+        int nodes = 20000;
+        TestCacheIdentityMap map = new TestCacheIdentityMap(10);
+        long start = System.nanoTime();
+        call(() -> {
+            List<CacheKey> building = new ArrayList<>();
+            for (int i = 1; i <= nodes; i++) {
+                CacheKey key = map.put(id(i), "x", null, 0);
+                key.acquireDeferredLock();
+                building.add(key);
+            }
+            assertEquals(nodes, map.getSize(), "nothing being built is evicted");
+            for (int i = building.size() - 1; i >= 0; i--) {
+                building.get(i).releaseDeferredLock();
+            }
+            return null;
+        });
+        long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start);
+        assertTrue(seconds < HANG_GUARD_SECONDS, "the build took " + seconds + " s");
+        call(() -> map.put(id(nodes + 1), "x", null, 0));
+        assertEquals(10, map.getSize(), "the map shrinks back once the build is complete");
+        assertListMatchesMap(map);
+    }
+
+    /**
+     * An insert walks past at most 64 entries in use. Free entries newer than those stay until the
+     * entries in use are free again: the cache is larger than its size for longer, and no entry in
+     * use is evicted.
+     */
+    @Test
+    public void evictionWalksPastALimitedNumberOfEntriesInUse() throws Exception {
+        int limit = 64;
+        TestCacheIdentityMap map = new TestCacheIdentityMap(10);
+        call(() -> {
+            List<CacheKey> building = new ArrayList<>();
+            for (int i = 1; i <= limit; i++) {
+                CacheKey key = map.put(id(i), "x", null, 0);
+                key.acquireDeferredLock();
+                building.add(key);
+            }
+            for (int i = limit + 1; i <= limit + 5; i++) {
+                map.put(id(i), "x", null, 0);
+            }
+            assertEquals(limit + 5, map.getSize(), "the free entries behind the limit are not reached");
+            for (CacheKey key : building) {
+                assertSame(key, map.getCacheKey(key.getKey(), false), "an entry in use is evicted");
+            }
+            assertListMatchesMap(map);
+            for (int i = building.size() - 1; i >= 0; i--) {
+                building.get(i).releaseDeferredLock();
+            }
+            return null;
+        });
+        call(() -> map.put(id(limit + 6), "x", null, 0));
+        assertEquals(10, map.getSize(), "the map shrinks back once the entries are free");
         assertListMatchesMap(map);
     }
 
@@ -414,7 +487,7 @@ public class CacheIdentityMapEvictionTest {
 
     /**
      * A removal waits for the entry that another thread locks, outside the list monitor; meanwhile
-     * an insert evicts other entries, and the removal completes once the lock is released.
+     * an insert can still use the map, and the removal completes once the lock is released.
      */
     @Test
     public void removeAndEvictionOfAnEntryInUse() throws Exception {
@@ -432,14 +505,13 @@ public class CacheIdentityMapEvictionTest {
         awaitWaitingInAcquire(remover, removal);
 
         call(() -> map.put(id(4), "d", null, 0));
-        assertTrue(map.getCacheKeys().containsKey(id(1)), "the eviction skipped the locked entry");
-        assertFalse(map.getCacheKeys().containsKey(id(2)), "and evicted the oldest free one");
+        assertEquals(Set.of(id(1), id(2), id(3), id(4)), map.getCacheKeys().keySet(),
+                "the eviction skipped the locked entry, which does not count towards the size");
         assertListMatchesMap(map);
 
         owner.close();
         assertEquals("a", removal.get(HANG_GUARD_SECONDS, TimeUnit.SECONDS));
-        assertFalse(map.getCacheKeys().containsKey(id(1)));
-        assertEquals(2, map.getSize());
+        assertEquals(Set.of(id(2), id(3), id(4)), map.getCacheKeys().keySet());
         assertListMatchesMap(map);
     }
 

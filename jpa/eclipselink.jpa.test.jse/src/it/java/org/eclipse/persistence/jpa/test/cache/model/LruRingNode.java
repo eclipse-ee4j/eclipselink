@@ -36,7 +36,7 @@ import org.eclipse.persistence.annotations.CacheType;
 @Entity
 @Table(name = "LRU_RING_NODE")
 @Cache(type = CacheType.CACHE, size = LruRingNode.CACHE_SIZE)
-public class LruRingNode {
+public class LruRingNode implements RingNode {
     public static final int CACHE_SIZE = 10;
     public static final String SLOW = "slow";
     public static final long SLOW_MILLIS = 1000;
@@ -84,5 +84,10 @@ public class LruRingNode {
 
     public void setNext(LruRingNode next) {
         this.next = next;
+    }
+
+    @Override
+    public RingNode nextNode() {
+        return getNext();
     }
 }
