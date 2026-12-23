@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,12 +15,15 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.jpa.advanced.concurrency;
 
+import java.util.concurrent.TimeUnit;
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.testing.framework.ThreadStates;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.advanced.ConcurrencyA;
 import org.eclipse.persistence.testing.models.jpa.advanced.ConcurrencyB;
@@ -63,17 +67,25 @@ public class ConcurrencyTest extends JUnitTestCase {
         em.close();
         try {
             Object i = new Object();
-            Thread thread1 = new Thread(new Runner1(i, dept.getId(), equip.getId(), emf));
+            Runner1 runner1 = new Runner1(i, dept.getId(), equip.getId(), emf);
+            Thread thread1 = new Thread(runner1);
             thread1.setName("Runner1");
-            Thread thread2 = new Thread(new Runner2(i, dept.getId(), equip.getId(), emf));
+            Runner2 runner2 = new Runner2(i, dept.getId(), equip.getId(), emf);
+            Thread thread2 = new Thread(runner2);
             thread2.setName("Runner2");
+            runner1.other = thread2;
+            runner1.otherWaiting = runner2.waiting;
             thread2.start();
             thread1.start();
+            // wait until Runner1 waits for the notification and Runner2 was woken and waits for Runner1, at most 8 seconds
+            long deadline = System.currentTimeMillis() + 8000;
             try {
-                Thread.sleep(8000);
+                runner2.woken.await(8000, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 e.printStackTrace();
             }
+            ThreadStates.awaitBlocked(thread1, Math.max(0, deadline - System.currentTimeMillis()));
+            ThreadStates.awaitWaitingForLock(thread2, Math.max(0, deadline - System.currentTimeMillis()));
             synchronized (i) {
                 i.notifyAll();
             }
@@ -122,7 +134,9 @@ public class ConcurrencyTest extends JUnitTestCase {
         em.getTransaction().commit();
         em.close();
         try {
-            thread1 = new Thread(new TransitionRunner1(toWaitOn, b, c, emf));
+            TransitionRunner1 runner1 = new TransitionRunner1(toWaitOn, b, c, emf);
+            runner1.other = Thread.currentThread();
+            thread1 = new Thread(runner1);
             thread1.start();
 
             em = emf.createEntityManager();
@@ -138,7 +152,10 @@ public class ConcurrencyTest extends JUnitTestCase {
 
             UnitOfWorkImpl uow = ((EntityManagerImpl) em).getActivePersistenceContext(null);
             try {
-                Thread.sleep(20000);
+                // the monitor is free once the other thread waits for the notification
+                if (!runner1.waiting.await(20, TimeUnit.SECONDS)) {
+                    fail("TransitionRunner1 did not start in time");
+                }
                 synchronized (toWaitOn) {
                     toWaitOn.notifyAll();
                     toWaitOn.wait();
@@ -147,6 +164,7 @@ public class ConcurrencyTest extends JUnitTestCase {
             }
             uow.issueSQLbeforeCompletion(true);
             uow.mergeClonesAfterCompletion();
+            runner1.merged = true;
 
             synchronized (toWaitOn) {
                 toWaitOn.notifyAll();

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -37,6 +38,8 @@ public class ConcurrentPerson implements java.io.Serializable {
     public List<ConcurrentPhoneNumber> phoneNumbers = null;
 
     public static int RUNNING_TEST;
+    /** What the setters do instead of sleeping to let another thread go, sleeping by default. */
+    public static volatile Runnable pause;
     public static final int NONE = Integer.MIN_VALUE;
     public static int ONE_TO_ONE_INHERITANCE = 1;
     public static int READ_FETCH_JOIN = 1;
@@ -159,9 +162,7 @@ public class ConcurrentPerson implements java.io.Serializable {
     public void setHobby(ConcurrentProject hobby) {
         if (ConcurrentPerson.RUNNING_TEST == ConcurrentPerson.ONE_TO_ONE_INHERITANCE) {
             if (!isForBackup) {
-                try{
-                    Thread.sleep(10000); // let the read go
-                } catch (InterruptedException ex) {}
+                pause(); // let the read go
                 isForBackup = true; //the next call to this methd will be for backup
             } else {
                 isForBackup = false;
@@ -177,15 +178,25 @@ public class ConcurrentPerson implements java.io.Serializable {
     public void setPhoneNumbers(List<ConcurrentPhoneNumber> phoneNumbers) {
         if (ConcurrentPerson.RUNNING_TEST == ConcurrentPerson.READ_FETCH_JOIN) {
             if (!isForBackup) {
-                try{
-                    Thread.sleep(10000); // let the read go
-                } catch (InterruptedException ex) {}
+                pause(); // let the read go
                 isForBackup = true; //the next call to this methd will be for backup
             } else {
                 isForBackup = false;
             }
         }
         this.phoneNumbers = phoneNumbers;
+    }
+
+    private static void pause() {
+        Runnable current = pause;
+        if (current != null) {
+            current.run();
+            return;
+        }
+        try {
+            Thread.sleep(10000);
+        } catch (InterruptedException ex) {
+        }
     }
 
     public String getName() {

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2019, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -31,46 +32,25 @@
     </parent>
 
     <properties>
-        <nightlyDir>/nightlybuild/${release.version}/${build.date}</nightlyDir>
-        <nightlyVersion>-${release.version}.v${build.date}-${buildNumber}</nightlyVersion>
+        <!--/nightlybuild/6.0.0/<date>: the folder name on the download server must not change.
+            specification.version is major.minor.micro, see the root pom.
+            One nightly a day, the last one wins. build.date is the date of the last commit, see the root pom-->
+        <nightlyDir>/nightlybuild/${specification.version}/${build.date}</nightlyDir>
+        <nightlyVersion>-${specification.version}.${build.qualifier}</nightlyVersion>
         <nightlyTestReportsDir>${project.build.directory}${nightlyDir}/Eclipse</nightlyTestReportsDir>
     </properties>
 
     <build>
         <plugins>
-            <!--Initialize build.date and build.time buildNumber properties. -->
-            <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>buildnumber-maven-plugin</artifactId>
-                <configuration>
-                    <revisionOnScmFailure>false</revisionOnScmFailure>
-                    <shortRevisionLength>10</shortRevisionLength>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>build.date</id>
-                        <phase>initialize</phase>
-                        <goals>
-                            <goal>create-timestamp</goal>
-                        </goals>
-                        <configuration>
-                            <timestampFormat>yyyyMMdd</timestampFormat>
-                            <timestampPropertyName>build.date</timestampPropertyName>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <phase>initialize</phase>
-                        <goals>
-                            <goal>create</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
+            <!--All antrun executions. In a phase, plugins run in the order they are declared and the executions
+                of one plugin in their order here: the two generate-resources executions run before the test summary
+                below, and fix-test-reports runs before generate-ResultSummary.dat, which parses the fixed reports-->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
                     <execution>
+                        <id>collect-jpa-test-reports</id>
                         <phase>generate-resources</phase>
                         <goals>
                             <goal>run</goal>
@@ -101,6 +81,45 @@
                             </target>
                         </configuration>
                     </execution>
+                    <execution>
+                        <id>prepare-nightly-build-dir-test-reports-resources</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <copy todir="${project.build.directory}${nightlyDir}/Eclipse/css/">
+                                    <fileset dir="../../foundation/eclipselink.core.test/target/${project.build.testReports.subdirectory}/css/"/>
+                                </copy>
+                                <copy todir="${project.build.directory}${nightlyDir}/Eclipse/images/">
+                                    <fileset dir="../../foundation/eclipselink.core.test/target/${project.build.testReports.subdirectory}/images/"/>
+                                </copy>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>fix-test-reports</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <!-- Fix some non-XML valid sequence in test reports -->
+                                <replace dir="${project.build.directory}${nightlyDir}/Eclipse/">
+                                    <include name="**/*.html"/>
+                                    <replacefilter>
+                                        <replacetoken><![CDATA[&&]]></replacetoken>
+                                        <replacevalue><![CDATA[&amp;&amp;]]></replacevalue>
+                                    </replacefilter>
+                                </replace>
+                                <chmod dir="${project.build.directory}${nightlyDir}/Eclipse/" perm="644">
+                                    <include name="**/*.html"/>
+                                </chmod>
+                            </target>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
             <plugin>
@@ -123,29 +142,6 @@
                             <outputDirectory>${project.build.directory}/jpa-test-reports/${project.build.testReports.subdirectory}</outputDirectory>
                             <outputName>${project.build.testReports.summaryFile}</outputName>
                             <customBundle>${project.basedir}/src/site/custom/surefire-report.properties</customBundle>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>prepare-nightly-build-dir-test-reports-resources</id>
-                        <phase>generate-resources</phase>
-                        <goals>
-                            <goal>run</goal>
-                        </goals>
-                        <configuration>
-                            <target>
-                                <copy todir="${project.build.directory}${nightlyDir}/Eclipse/css/">
-                                    <fileset dir="../../foundation/eclipselink.core.test/target/${project.build.testReports.subdirectory}/css/"/>
-                                </copy>
-                                <copy todir="${project.build.directory}${nightlyDir}/Eclipse/images/">
-                                    <fileset dir="../../foundation/eclipselink.core.test/target/${project.build.testReports.subdirectory}/images/"/>
-                                </copy>
-                            </target>
                         </configuration>
                     </execution>
                 </executions>
@@ -259,34 +255,6 @@
                                     </destinationFile>
                                 </fileSet>
                             </fileSets>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>fix-test-reports</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>run</goal>
-                        </goals>
-                        <configuration>
-                            <target>
-                                <!-- Fix some non-XML valid sequence in test reports -->
-                                <replace dir="${project.build.directory}${nightlyDir}/Eclipse/">
-                                    <include name="**/*.html"/>
-                                    <replacefilter>
-                                        <replacetoken><![CDATA[&&]]></replacetoken>
-                                        <replacevalue><![CDATA[&amp;&amp;]]></replacevalue>
-                                    </replacefilter>
-                                </replace>
-                                <chmod dir="${project.build.directory}${nightlyDir}/Eclipse/" perm="644">
-                                    <include name="**/*.html"/>
-                                </chmod>
-                            </target>
                         </configuration>
                     </execution>
                 </executions>

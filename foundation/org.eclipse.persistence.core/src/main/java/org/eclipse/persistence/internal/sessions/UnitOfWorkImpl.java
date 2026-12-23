@@ -6271,7 +6271,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         Class<? extends Record> recordClass = descriptor.getJavaClass().asSubclass(Record.class);
         List<Object> values = new ArrayList<>();
         boolean changed = original == null;
-        for (RecordComponent component : recordClass.getRecordComponents()) {
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(recordClass)) {
             Object current = null;
             if (original != null) {
                 current = UnmappedComponentAccessor.getAccessor(recordClass, component.getName(), descriptor.getMappingForAttributeName(component.getName()))

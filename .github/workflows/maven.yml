@@ -51,6 +51,8 @@ jobs:
           distribution: 'zulu'
           java-version: ${{ matrix.java_version }}
           cache: maven
+      - name: Check versions derived from the last commit
+        run: etc/check-versions.sh -ntp
       - name: Execute Tests on JDK ${{ matrix.java_version }}
         run: mvn -B -V -U -C -Pstaging,oss-release,test-lrg,mysql clean verify -Dgpg.skip=true -Dwarn.limit=15 -Dcomp.xlint=-Xlint:none -Dskip.jee.server.installation=true
 

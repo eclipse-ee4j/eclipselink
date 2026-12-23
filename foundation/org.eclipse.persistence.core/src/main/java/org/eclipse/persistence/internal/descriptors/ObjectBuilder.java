@@ -813,7 +813,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
 
         List<Object> values = new ArrayList<>();
-        for (RecordComponent component : clazz.getRecordComponents()) {
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(clazz)) {
             String name = component.getName();
             if (cachedRecord != null && !mappedValues.containsKey(name)) {
                 // Transient components still participate in the canonical constructor.
