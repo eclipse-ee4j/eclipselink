@@ -227,6 +227,47 @@ public class TestProcessor {
     }
 
     @Test
+    public void testArrayOfTypeVariable() throws Exception {
+        TestFO fields = new TestFO("org.arrays.Fields", """
+                package org.arrays;
+                import jakarta.persistence.*;
+                import java.io.Serializable;
+                import java.util.List;
+                @MappedSuperclass
+                public class Fields<T, N extends Number, V extends N, C extends Comparable<C>, S extends Number & Serializable, L extends List<String>> {
+                    T[] any; N[] number; V[] variable; C[] comparable; S[] several; L[] list; T[][] nested; String[] plain;
+                }
+                """);
+        TestFO properties = new TestFO("org.arrays.Properties", """
+                package org.arrays;
+                import jakarta.persistence.*;
+                import java.util.List;
+                @MappedSuperclass
+                @Access(AccessType.PROPERTY)
+                public class Properties<T, N extends Number> {
+                    @Transient private T[] any; @Transient private N[][] number; @Transient private List<String>[] lists;
+                    public T[] getAny() { return any; }
+                    public void setAny(T[] any) { this.any = any; }
+                    public N[][] getNumber() { return number; }
+                    public void setNumber(N[][] number) { this.number = number; }
+                    public List<String>[] getLists() { return lists; }
+                    public void setLists(List<String>[] lists) { this.lists = lists; }
+                }
+                """);
+        List<String> options = getJavacOptions("-Aeclipselink.logging.level.processor=OFF");
+        options.remove("-proc:only");
+        options.add("-proc:full");
+        Result result = runProject("arrayOfTypeVariable", options, List.of(fields, properties), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        String prefix = "public static volatile SingularAttribute";
+        Assert.assertEquals(List.of("<Fields, Comparable[]> comparable", "<Fields, List[]> list", "<Fields, Number[]> number",
+                "<Fields, Number[]> several", "<Fields, Number[]> variable", "<Fields, Object[]> any", "<Fields, Object[][]> nested",
+                "<Fields, String[]> plain"), getFields(result, "org/arrays/Fields", prefix));
+        Assert.assertEquals(List.of("<Properties, List[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
+                getFields(result, "org/arrays/Properties", prefix));
+    }
+
+    @Test
     public void testProcessorLoggingOffFromCmdLine() throws Exception {
         verifyLogging("testProcessorLoggingOffFromCmdLine", PXML30, false,
                 "-Aeclipselink.logging.level.processor=OFF");

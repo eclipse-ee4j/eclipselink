@@ -21,9 +21,11 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ErrorType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.NoType;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
@@ -111,7 +113,8 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
 
         // Set the parameters.
         for (TypeMirror parameter : executableType.getParameterTypes()) {
-            method.addParameter(factory.getMetadataClass(parameter).getType());
+            // The type of an array must be the same as for the getter, see visitArray.
+            method.addParameter(parameter.getKind() == TypeKind.ARRAY ? getName(parameter) : factory.getMetadataClass(parameter).getType());
         }
 
         // Visit the return type (will set the type and generic types).
@@ -183,7 +186,9 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
     private static String getName(TypeMirror type) {
         String name = switch (type.getKind()) {
             case ARRAY -> getName(((ArrayType) type).getComponentType()) + "[]";
-            case TYPEVAR -> ((TypeVariable) type).asElement().toString();
+            // the name of a type variable is unknown outside of its class, use its (first) bound
+            case TYPEVAR -> getName(((TypeVariable) type).getUpperBound());
+            case INTERSECTION -> getName(((IntersectionType) type).getBounds().get(0));
             case DECLARED -> ((DeclaredType) type).asElement().toString();
             default ->
                 // type.getKind().isPrimitive()
