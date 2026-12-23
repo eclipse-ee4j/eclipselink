@@ -222,14 +222,19 @@ if no customized descriptor is provided in `src/main/resources-ejb/META-INF/pers
 Edit properties file in [$REPO/etc](https://github.com/eclipse-ee4j/eclipselink/tree/master/etc) to match you environment and then:
 
 * `mvn verify -pl :org.eclipse.persistence.jpa.testapps -amd` - runs all tests against default in-memory Derby DB in Java SE environment;
-the DB is started/stopped for every testapp
+the DB is started/stopped for every testapp. All testapps use the same port, so they can't run in parallel
+
+* `mvn verify -pl :org.eclipse.persistence.jpa.testapps -amd -Pderby-inmemory -T3C` - runs all tests against embedded in-memory
+Derby DB in Java SE environment; every test JVM has its own DB, so tests can run in parallel. The same works with `-Ph2`
 
 * `mvn verify -pl :org.eclipse.persistence.jpa.testapps -amd -Pmysql` - runs all tests against MySQL DB in Java SE environment;
-the DB must be started/stopped externally. This allows running tests in parallel (ie `-T3C` maven option or using `mvnd`)
+the DB must be started/stopped externally. All testapps share the DB from the properties file. To run tests in parallel
+(ie `-T3C` maven option or using `mvnd`), add `-Dtest.db.per-module=true`: the build then creates a DB for every testapp,
+so the DB user must be allowed to do that. The same works with `-Ppgsql`
 
 * `mvn verify -pl :org.eclipse.persistence.jpa.testapps -amd -Pmysql,wildfly` - runs all tests against MySQL DB in Java SE environment
 and in Jakarta EE environment on WildFly server; the DB must be started/stopped externally. To allow running tests in parallel (ie `-T3C` maven option or using `mvnd`),
-datasources on the server need to point to different MySQL DB schemas from those used for running in the SE env.
+add `-Dtest.db.per-module=true`; datasources on the server need to point to different MySQL DB schemas from those used for running in the SE env.
 
 * `mvn verify -pl :org.eclipse.persistence.jpa.testapps -amd -Pglassfish` - runs all tests in Java SE
 environment and in Jakarta EE environment on GlassFish 9, which the build installs, starts and configures

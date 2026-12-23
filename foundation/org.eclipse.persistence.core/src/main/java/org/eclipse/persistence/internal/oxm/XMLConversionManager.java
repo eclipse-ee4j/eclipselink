@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,6 +27,7 @@ import org.eclipse.persistence.internal.oxm.conversion.Base64;
 import org.eclipse.persistence.internal.oxm.record.AbstractUnmarshalRecord;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import javax.xml.XMLConstants;
 import javax.xml.datatype.DatatypeConfigurationException;
 import javax.xml.datatype.DatatypeConstants;
 import javax.xml.datatype.DatatypeFactory;
@@ -40,6 +42,7 @@ import java.math.BigInteger;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Date;
@@ -49,6 +52,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.StringTokenizer;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -485,8 +489,12 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
     }
 
     protected String convertObjectToString(Object sourceObject, QName schemaTypeQName) throws ConversionException {
+        // dateTime unless the type says otherwise, as XML Binding requires for Calendar
         if (sourceObject instanceof Calendar) {
             return stringFromCalendar((Calendar) sourceObject, schemaTypeQName);
+        }
+        if (!definesFormat(schemaTypeQName)) {
+            return convertObjectToString(sourceObject);
         }
         if (sourceObject instanceof Character){
 
@@ -1704,22 +1712,28 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
                 if (i > 0) {
                     returnStringBuilder.append(' ');
                 }
-                returnStringBuilder.append(convertObject(next, next.getClass().getComponentType(), schemaType));
+                returnStringBuilder.append(convertListItemToString(next, schemaType));
             }
         }
         return returnStringBuilder.toString();
     }
 
     public String convertArrayToString(Object[] sourceObject, QName schemaType) throws ConversionException {
-        StringBuilder returnStringBuilder = new StringBuilder();
-        for (int i = 0, listSize = sourceObject.length; i < listSize; i++) {
-            Object next = sourceObject[i];
-            if (i > 0) {
-                returnStringBuilder.append(' ');
+        return convertListToString(Arrays.asList(sourceObject), schemaType);
+    }
+
+    // every item needs the XML form of its type, e.g. INF and not Infinity
+    private String convertListItemToString(Object item, QName schemaType) throws ConversionException {
+        Objects.requireNonNull(item, "An XML list cannot contain null");
+        if (item.getClass().isArray()) {
+            if (!(item instanceof byte[] || item instanceof Byte[])) {
+                throw ConversionException.couldNotBeConverted(item, CoreClassConstants.STRING);
             }
-            returnStringBuilder.append(convertObject(next, next.getClass().getComponentType(), schemaType));
+            if (schemaType == null) {
+                return convertObject(item, CoreClassConstants.STRING, Constants.HEX_BINARY_QNAME);
+            }
         }
-        return returnStringBuilder.toString();
+        return convertObject(item, CoreClassConstants.STRING, schemaType);
     }
 
     public static Map<QName, Class<?>> getDefaultXMLTypes() {
@@ -2007,6 +2021,15 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
             return character == 0x20;
         }
         return false;
+    }
+
+    // string, the any types and types outside XML Schema, e.g. a named list type, do not say how to write a value
+    private static boolean definesFormat(QName schemaType) {
+        return schemaType != null
+                && XMLConstants.W3C_XML_SCHEMA_NS_URI.equals(schemaType.getNamespaceURI())
+                && !Constants.STRING_QNAME.equals(schemaType)
+                && !Constants.ANY_SIMPLE_TYPE_QNAME.equals(schemaType)
+                && !Constants.ANY_TYPE_QNAME.equals(schemaType);
     }
 
     private boolean isNumericQName(QName schemaTypeQName){
