@@ -115,7 +115,7 @@ public class SchemaResolverWrapper {
             return null;
         }
         try {
-            InputSource inputSource = schemaResolver.resolveEntity(publicId, systemId);
+            InputSource inputSource = resolveCallerSource(publicId, systemId);
             if(inputSource != null) {
                 return new SAXSource(inputSource);
             }
@@ -123,6 +123,22 @@ public class SchemaResolverWrapper {
             throw SDOException.errorResolvingSchema(ex);
         }
         return null;
+    }
+
+    /**
+     * The caller passed this schema in. Later external entities still use {@link SchemaResolver#resolveEntity}
+     * directly, so a missing base must not replace the root with an empty stream.
+     */
+    private InputSource resolveCallerSource(String publicId, String systemId) throws Exception {
+        if(schemaResolver instanceof DefaultSchemaResolver defaultResolver) {
+            defaultResolver.setCallerSuppliedSchema(true);
+            try {
+                return schemaResolver.resolveEntity(publicId, systemId);
+            } finally {
+                defaultResolver.setCallerSuppliedSchema(false);
+            }
+        }
+        return schemaResolver.resolveEntity(publicId, systemId);
     }
 
     /**

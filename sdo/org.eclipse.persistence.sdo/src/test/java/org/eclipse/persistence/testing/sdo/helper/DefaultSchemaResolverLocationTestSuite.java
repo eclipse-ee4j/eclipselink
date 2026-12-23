@@ -14,7 +14,17 @@
 //     Sebastien Tardif - schemaLocation confinement for DefaultSchemaResolver
 package org.eclipse.persistence.testing.sdo.helper;
 
+import java.io.InputStream;
+import java.net.JarURLConnection;
 import java.net.URI;
+import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import javax.xml.transform.Source;
 import javax.xml.transform.stream.StreamSource;
@@ -24,13 +34,16 @@ import org.junit.Test;
 import org.xml.sax.InputSource;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
- * schemaLocation values must stay under the configured base, or under the source
- * schema system id when that base is unset. Assertions use the returned system id,
- * or null. They do not open the URL.
+ * schemaLocation values must stay under the configured base, or under the first schema
+ * system id when that base is unset. Assertions use the returned system id, or null.
+ * jarEncodedSystemIdOpensTheAuthorizedEntry opens a local jar to check that the system
+ * id that was allowed is the entry that is read.
  */
 public class DefaultSchemaResolverLocationTestSuite {
     private static final String BASE = "http://example.com/schemas/app/main.xsd";
@@ -204,9 +217,76 @@ public class DefaultSchemaResolverLocationTestSuite {
         DefaultSchemaResolver noBase = new DefaultSchemaResolver();
         assertBlocked(noBase.resolveEntity(null, "http://127.0.0.1/"));
         assertBlocked(noBase.resolveEntity(null, "file:///"));
+        assertBlocked(noBase.resolveEntity(null, "file:///C:/schemas/root.xsd"));
         assertBlocked(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
         assertBlocked(noBase.resolveEntity(null, "../escape.xsd"));
         assertBlocked(noBase.resolveEntity(null, "sibling.xsd"));
+    }
+
+    @Test
+    public void nestedFileIncludeUsesOriginalBase() throws Exception {
+        String base = "file:///C:/schemas/root.xsd";
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        Source child = resolver.resolveSchema(source(base), "urn:test", "sub/child.xsd");
+        String childId = externalForm(new URI(base).resolve("sub/child.xsd"));
+        assertEquals(childId, systemId(child));
+
+        Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
+        assertEquals(externalForm(new URI(childId).resolve("../shared.xsd")), systemId(shared));
+
+        Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
+        assertEquals(externalForm(new URI(childId).resolve("sibling.xsd")), systemId(sibling));
+
+        assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
+    }
+
+    @Test
+    public void nestedJarIncludeUsesOriginalBase() throws Exception {
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+        Source child = resolver.resolveSchema(source(JAR_BASE), "urn:test", "sub/child.xsd");
+        String childId = externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/sub/child.xsd"));
+        assertEquals(childId, systemId(child));
+
+        Source shared = resolver.resolveSchema(child, "urn:test", "../shared.xsd");
+        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/shared.xsd")), systemId(shared));
+
+        Source sibling = resolver.resolveSchema(child, "urn:test", "sibling.xsd");
+        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/sub/sibling.xsd")), systemId(sibling));
+
+        assertNull(resolver.resolveSchema(child, "urn:test", "../../outside.xsd"));
+        assertNull(resolver.resolveSchema(source(JAR_BASE), "urn:test", "%2e%2e/escape.xsd"));
+    }
+
+    @Test
+    public void jarEncodedSpaceAndHashStayEscaped() throws Exception {
+        DefaultSchemaResolver resolver = resolverWithBase(JAR_BASE);
+        String spaceId = systemId(resolver.resolveSchema(source(JAR_BASE), "urn:test", "order%20item.xsd"));
+        String hashId = systemId(resolver.resolveSchema(source(JAR_BASE), "urn:test", "order%23v1.xsd"));
+        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/order%20item.xsd")), spaceId);
+        assertEquals(externalForm(new URI("jar:file:/C:/libs/schemas.jar!/types/order%23v1.xsd")), hashId);
+        assertRoundTrip(spaceId);
+        assertRoundTrip(hashId);
+    }
+
+    @Test
+    public void jarEncodedSystemIdOpensTheAuthorizedEntry() throws Exception {
+        Path dir = Files.createTempDirectory("el-schema-resolver");
+        try {
+            Path archive = dir.resolve("schemas.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(archive))) {
+                putEntry(out, "types/main.xsd", "main");
+                putEntry(out, "types/order item.xsd", "space");
+                putEntry(out, "types/order#v1.xsd", "hash");
+            }
+            String base = "jar:" + archive.toUri().toASCIIString() + "!/types/main.xsd";
+            DefaultSchemaResolver resolver = resolverWithBase(base);
+            assertOpenedEntry(resolver, base, "order%20item.xsd", "space");
+            assertOpenedEntry(resolver, base, "order%23v1.xsd", "hash");
+            assertNull(resolver.resolveSchema(source(base), "urn:test", "../escape.xsd"));
+            assertNull(resolver.resolveSchema(source(base), "urn:test", "%2e%2e/order%20item.xsd"));
+        } finally {
+            deleteTree(dir);
+        }
     }
 
     private static void assertBlocked(InputSource source) {
@@ -240,5 +320,55 @@ public class DefaultSchemaResolverLocationTestSuite {
 
     private static String externalForm(URI uri) throws Exception {
         return uri.toURL().toExternalForm();
+    }
+
+    private static void assertRoundTrip(String systemId) throws Exception {
+        assertNotNull(systemId);
+        URI uri = new URI(systemId);
+        assertNull("fragment would open a different jar entry", uri.getFragment());
+        assertEquals(systemId, uri.toURL().toExternalForm());
+        String entry = rawJarEntry(uri);
+        assertFalse(entry.indexOf(' ') >= 0);
+        assertFalse(entry.indexOf('#') >= 0);
+    }
+
+    private static void assertOpenedEntry(DefaultSchemaResolver resolver, String base, String location, String body) throws Exception {
+        String id = systemId(resolver.resolveSchema(source(base), "urn:test", location));
+        assertRoundTrip(id);
+        URI uri = new URI(id);
+        URLConnection connection = uri.toURL().openConnection();
+        if (connection instanceof JarURLConnection jarConnection) {
+            jarConnection.setUseCaches(false);
+        }
+        try (InputStream in = connection.getInputStream()) {
+            assertEquals(body, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        assertTrue(rawJarEntry(uri).startsWith("types/"));
+    }
+
+    private static String rawJarEntry(URI uri) {
+        String ssp = uri.getRawSchemeSpecificPart();
+        int bang = ssp.indexOf("!/");
+        assertTrue(bang > 0);
+        return ssp.substring(bang + 2);
+    }
+
+    private static void putEntry(JarOutputStream out, String name, String body) throws Exception {
+        out.putNextEntry(new JarEntry(name));
+        out.write(body.getBytes(StandardCharsets.UTF_8));
+        out.closeEntry();
+    }
+
+    private static void deleteTree(Path root) throws Exception {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        List<Path> paths = new ArrayList<>();
+        try (var walk = Files.walk(root)) {
+            walk.forEach(paths::add);
+        }
+        for (int i = paths.size() - 1; i >= 0; i--) {
+            Files.deleteIfExists(paths.get(i));
+        }
     }
 }

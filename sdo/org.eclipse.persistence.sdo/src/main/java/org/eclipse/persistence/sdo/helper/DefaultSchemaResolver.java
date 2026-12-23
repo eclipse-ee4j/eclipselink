@@ -32,8 +32,9 @@ import org.xml.sax.InputSource;
  * <p><b>Purpose</b>: Default implementation of the org.eclipse.persistence.sdo.helper.SchemaResolver interface
  * <p><b>Responsibilities</b>:<ul>
  * <li> Given the source schema and namespace and schemaLocation values from an import or include return the referenced Schema
- * <li> A relative schemaLocation is resolved against baseSchemaLocation, or against the source schema system id when that base is unset
- * <li> The resolved URI is returned only when it stays under that base: same scheme, same authority, and a path that does not leave the base directory. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
+ * <li> A relative schemaLocation is resolved against baseSchemaLocation when that base is set, otherwise against the current schema system id
+ * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
+ * <li> Jar entries are returned in encoded form so the system id that was allowed is the one that opens
  * <li> This implementation does not open the URL. It returns a StreamSource whose system id is the accepted location, or null when the referenced schema should be skipped
  * </ul>
  *
@@ -41,8 +42,13 @@ import org.xml.sax.InputSource;
  */
 public class DefaultSchemaResolver implements SchemaResolver {
     private static final int MAX_PERCENT_DECODES = 3;
+    private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
     private String baseSchemaLocation;
+    /** First absolute schema system id used when no base is configured. */
+    private String trustedBase;
+    /** True only while resolving the schema the caller passed to define. */
+    private boolean callerSuppliedSchema;
 
     public DefaultSchemaResolver() {
     }
@@ -67,23 +73,22 @@ public class DefaultSchemaResolver implements SchemaResolver {
             String configuredBase = getBaseSchemaLocation();
             // Callers parse the system id, so a location outside the base is skipped.
             if (location.isAbsolute()) {
-                if (configuredBase == null || !staysUnderBase(configuredBase, location)) {
+                if (configuredBase == null) {
                     return null;
                 }
-                return new StreamSource(location.normalize().toURL().toExternalForm());
+                return acceptedSource(configuredBase, location.normalize());
             }
-            String baseLoc = configuredBase;
-            if (baseLoc == null) {
-                if (sourceXSD == null || sourceXSD.getSystemId() == null) {
-                    return null;
-                }
-                baseLoc = sourceXSD.getSystemId();
-            }
-            URI resolved = resolveRelative(baseLoc, schemaLocation);
-            if (resolved == null || !staysUnderBase(baseLoc, resolved)) {
+            if (configuredBase == null && (sourceXSD == null || sourceXSD.getSystemId() == null)) {
                 return null;
             }
-            return new StreamSource(resolved.toURL().toExternalForm());
+            // Resolve against the current document. Confine to the original base, not the nested directory.
+            String resolutionBase = configuredBase != null ? configuredBase : sourceXSD.getSystemId();
+            String boundary = configuredBase != null ? configuredBase : trustedBoundary(resolutionBase);
+            URI resolved = resolveRelative(resolutionBase, schemaLocation);
+            if (resolved == null || boundary == null) {
+                return null;
+            }
+            return acceptedSource(boundary, resolved);
         } catch (Exception e) {
             AbstractSessionLog.getLog().log(AbstractSessionLog.WARNING, "sdo_error_processing_referenced_schema", new Object[] { e.getClass().getName(), namespace, schemaLocation });
             AbstractSessionLog.getLog().logThrowable(AbstractSessionLog.FINEST, e);
@@ -92,11 +97,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Null tells the parser to open the original system id against the document base.
-     * That is returned only when the incoming id is already absolute and stays under
-     * the configured base. A relative id that stays under the base is rewritten to
-     * that absolute URI and has no byte stream. Anything else is an empty stream
-     * with a null system id, so the parser does not fetch it.
+     * Null tells the parser to open the original system id.
+     * An absolute id is left for the parser only when it stays under the configured base.
+     * A relative id that stays under the base is rewritten to that absolute URI and has no byte stream.
+     * Anything else is an empty stream with a null system id, so the parser does not fetch it.
+     * The schema the caller supplied is not a later external entity. When no base is configured,
+     * that root is left for the parser instead of being replaced with an empty stream.
      *
      * @param publicId
      * @param systemId
@@ -105,6 +111,9 @@ public class DefaultSchemaResolver implements SchemaResolver {
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
         if (systemId == null) {
+            return null;
+        }
+        if (callerSuppliedSchema && getBaseSchemaLocation() == null) {
             return null;
         }
         try {
@@ -120,11 +129,16 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 return emptyEntity();
             }
             URI resolved = resolveRelative(baseLoc, systemId);
-            if (resolved == null || !staysUnderBase(baseLoc, resolved)) {
+            if (resolved == null) {
+                return emptyEntity();
+            }
+            String external = resolved.toURL().toExternalForm();
+            URI opened = new URI(external);
+            if (opened.getFragment() != null || !staysUnderBase(baseLoc, opened)) {
                 return emptyEntity();
             }
             InputSource allowed = new InputSource();
-            allowed.setSystemId(resolved.toURL().toExternalForm());
+            allowed.setSystemId(external);
             return allowed;
         } catch (Exception e) {
             return emptyEntity();
@@ -136,6 +150,19 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
+     * Return the system id that will be opened, or null when that id leaves the boundary
+     * or a fragment would select a different resource than the one containment allowed.
+     */
+    private static Source acceptedSource(String boundary, URI resolved) throws Exception {
+        String external = resolved.toURL().toExternalForm();
+        URI opened = new URI(external);
+        if (opened.getFragment() != null || !staysUnderBase(boundary, opened)) {
+            return null;
+        }
+        return new StreamSource(external);
+    }
+
+    /**
     * Optional baseSchemaLocation can be specified
     * If set, all schemaLocations passed into the resolveSchema methods will be resolved
     * against this base location according to the java.net.URI API
@@ -144,6 +171,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
     */
     public void setBaseSchemaLocation(String baseSchemaLocation) {
         this.baseSchemaLocation = baseSchemaLocation;
+        this.trustedBase = null;
+    }
+
+    /**
+     * Marks resolution of the schema the caller passed in, as opposed to a later external entity.
+     */
+    void setCallerSuppliedSchema(boolean callerSuppliedSchema) {
+        this.callerSuppliedSchema = callerSuppliedSchema;
     }
 
     public String getBaseSchemaLocation() {
@@ -184,7 +219,60 @@ public class DefaultSchemaResolver implements SchemaResolver {
         if (entry == null) {
             return null;
         }
-        return new URI(prefix + entry);
+        // The containment check used the decoded entry. Percent-encode it again so a space or
+        // hash cannot become an illegal URI or a fragment. The opened entry is the one we allowed.
+        URI uri = new URI(prefix + encodeJarEntry(entry));
+        if (uri.getFragment() != null) {
+            return null;
+        }
+        return uri;
+    }
+
+    /**
+     * Directory of the first absolute schema. Later documents resolve relatively against themselves
+     * but may not leave this directory.
+     */
+    private String trustedBoundary(String currentDocument) throws URISyntaxException {
+        if (trustedBase == null && currentDocument != null && new URI(currentDocument).isAbsolute()) {
+            trustedBase = currentDocument;
+        }
+        return trustedBase != null ? trustedBase : currentDocument;
+    }
+
+    private static String encodeJarEntry(String decodedEntry) {
+        StringBuilder encoded = new StringBuilder(decodedEntry.length());
+        int start = 0;
+        for (int i = 0; i <= decodedEntry.length(); i++) {
+            if (i == decodedEntry.length() || decodedEntry.charAt(i) == '/') {
+                if (i > start) {
+                    encodeJarSegment(decodedEntry.substring(start, i), encoded);
+                }
+                if (i < decodedEntry.length()) {
+                    encoded.append('/');
+                }
+                start = i + 1;
+            }
+        }
+        return encoded.toString();
+    }
+
+    private static void encodeJarSegment(String segment, StringBuilder encoded) {
+        byte[] bytes = segment.getBytes(StandardCharsets.UTF_8);
+        for (byte value : bytes) {
+            int b = value & 0xff;
+            if (isUnreserved(b)) {
+                encoded.append((char) b);
+            } else {
+                encoded.append('%');
+                encoded.append(HEX[b >>> 4]);
+                encoded.append(HEX[b & 0xf]);
+            }
+        }
+    }
+
+    private static boolean isUnreserved(int b) {
+        return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+                || b == '-' || b == '.' || b == '_' || b == '~';
     }
 
     private static boolean staysUnderBase(String baseLoc, URI resolved) throws URISyntaxException {
