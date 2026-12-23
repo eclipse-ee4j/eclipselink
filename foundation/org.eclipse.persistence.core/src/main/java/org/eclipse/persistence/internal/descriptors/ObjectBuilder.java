@@ -818,11 +818,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             String name = component.getName();
             if (cachedRecord != null && !mappedValues.containsKey(name)) {
                 // Transient components still participate in the canonical constructor.
-                try {
-                    values.add(component.getAccessor().invoke(cachedRecord));
-                } catch (ReflectiveOperationException ex) {
-                    throw DescriptorException.illegalAccessWhileCloning(cachedRecord, name, this.descriptor, ex);
-                }
+                values.add(new UnmappedComponentAccessor(clazz, name).getAttributeValueFromObject(cachedRecord));
             } else if (!mappedValues.containsKey(name) && component.getType().isPrimitive()) {
                 // A transient component has the value that a transient field of a new object would have.
                 values.add(Array.get(Array.newInstance(component.getType(), 1), 0));

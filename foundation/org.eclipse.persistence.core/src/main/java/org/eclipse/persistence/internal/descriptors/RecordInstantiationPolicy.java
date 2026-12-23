@@ -45,7 +45,10 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
         protected Constructor<?> computeValue(Class<?> recordClass) {
             Class<?>[] types = Arrays.stream(getRecordComponents(recordClass)).map(RecordComponent::getType).toArray(Class<?>[]::new);
             try {
-                return recordClass.getDeclaredConstructor(types);
+                Constructor<?> canonical = recordClass.getDeclaredConstructor(types);
+                // The constructor of a record that isn't public can't be called otherwise.
+                canonical.trySetAccessible();
+                return canonical;
             } catch (NoSuchMethodException e) {
                 throw new IllegalStateException("Record without a canonical constructor: " + recordClass.getName(), e);
             }
