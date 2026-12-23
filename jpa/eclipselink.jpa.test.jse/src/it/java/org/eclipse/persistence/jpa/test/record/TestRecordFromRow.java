@@ -20,8 +20,11 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 
+import org.eclipse.persistence.annotations.Cache;
+import org.eclipse.persistence.annotations.CacheIsolationType;
 import org.eclipse.persistence.annotations.ChangeTracking;
 import org.eclipse.persistence.annotations.ChangeTrackingType;
 import org.eclipse.persistence.annotations.Customizer;
@@ -44,6 +47,7 @@ import java.util.function.Function;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 
 /**
  * A record can't be filled in place. The row must replace a record that the entity already has,
@@ -114,16 +118,71 @@ public class TestRecordFromRow {
     public record RowBalance(long balance, String unit) {
     }
 
+    @Embeddable
+    public record RowLink(String label, @ManyToOne RowPartner partner, RowExtra extra) {
+    }
+
+    /** The entity takes values from the cached one, but these components belong to the record. */
+    @Entity(name = "RowGuarded")
+    @Customizer(UseConstructor.class)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    @Cache(isolation = CacheIsolationType.PROTECTED)
+    @Table(name = "REC_ROW_GUARDED")
+    public static class RowGuarded {
+        @Id
+        private long id;
+        @Embedded
+        private RowLink link = new RowLink("initial", null, new RowExtra("initial"));
+
+        public static RowGuarded create() {
+            return new RowGuarded();
+        }
+    }
+
+    @Embeddable
+    public record RowTagged(long cents, @Transient int marker) {
+    }
+
+    @Entity(name = "RowTicket")
+    @Customizer(UseConstructor.class)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    @Table(name = "REC_ROW_TICKET")
+    public static class RowTicket {
+        @Id
+        private long id;
+        @Embedded
+        private RowTagged tagged = new RowTagged(0, 7);
+
+        public static RowTicket create() {
+            return new RowTicket();
+        }
+    }
+
+    /** Without initial values there is no record that could provide what the row doesn't. */
+    @Entity(name = "RowBare")
+    @Table(name = "REC_ROW_BARE")
+    public static class RowBare {
+        @Id
+        private long id;
+        @Embedded
+        private RowDetails details;
+        @Embedded
+        private RowTagged tagged;
+    }
+
     private static final String TABLE = "REC_ROW_ACCOUNT";
 
     @Emf(name = "recordFromRow", createTables = DDLGen.DROP_CREATE, classes = {
-            RowAccount.class, RowPartner.class, RowMoney.class, RowDetails.class, RowExtra.class, RowBalance.class})
+            RowAccount.class, RowPartner.class, RowMoney.class, RowDetails.class, RowExtra.class, RowBalance.class,
+            RowGuarded.class, RowLink.class, RowTicket.class, RowTagged.class, RowBare.class})
     private EntityManagerFactory emf;
 
     @Before
     public void insert() {
         emf.runInTransaction(em -> {
-            em.createQuery("delete from RowAccount").executeUpdate();
+            for (String entity : new String[] {"RowAccount", "RowGuarded", "RowTicket", "RowBare"}) {
+                em.createQuery("delete from " + entity).executeUpdate();
+            }
             em.createQuery("delete from RowPartner").executeUpdate();
             for (long id = 1; id <= 2; id++) {
                 RowPartner partner = new RowPartner();
@@ -234,6 +293,103 @@ public class TestRecordFromRow {
             assertNull(account.details.partner());
             assertEquals("initial", account.details.extra().extra);
         }
+    }
+
+    @Test
+    public void testNullNestedRecord() {
+        emf.runInTransaction(em -> {
+            RowBare bare = new RowBare();
+            bare.id = 1;
+            bare.details = new RowDetails("note", null, null, null);
+            em.persist(bare);
+        });
+        sql("update " + TABLE + " set AMOUNT = null, CURRENCY = null");
+        inAndOutsideOfTransaction(em -> {
+            RowAccount account = em.find(RowAccount.class, 1L);
+            RowBare bare = em.find(RowBare.class, 1L);
+            for (int i = 0; i < 2; i++) {
+                assertEquals("note", account.details.note());
+                assertNull(account.details.fee());
+                assertEquals("extra note", account.details.extra().extra);
+                assertEquals("note", bare.details.note());
+                assertNull(bare.details.fee());
+                em.refresh(account);
+                em.refresh(bare);
+            }
+        });
+    }
+
+    @Test
+    public void testRefreshAfterNestedRecordWasRemoved() {
+        inAndOutsideOfTransaction(em -> {
+            sql("update " + TABLE + " set NOTE = 'note', AMOUNT = 5, CURRENCY = 'USD'");
+            forget();
+            RowAccount account = em.find(RowAccount.class, 1L);
+            assertEquals(new RowMoney(5, "USD"), account.details.fee());
+            sql("update " + TABLE + " set NOTE = 'removed', AMOUNT = null, CURRENCY = null");
+            em.refresh(account);
+            assertEquals("removed", account.details.note());
+            assertNull(account.details.fee());
+        });
+    }
+
+    @Test
+    public void testRecordOfProtectedEntity() {
+        emf.runInTransaction(em -> {
+            RowGuarded guarded = new RowGuarded();
+            guarded.id = 1;
+            guarded.link = new RowLink("one", em.find(RowPartner.class, 1L), new RowExtra("one"));
+            em.persist(guarded);
+        });
+        inAndOutsideOfTransaction(em -> {
+            sql("update REC_ROW_GUARDED set LABEL = 'one', PARTNER_ID = 1, EXTRA = 'one'");
+            forget();
+            // The first find builds the cached entity, the second one starts from it.
+            for (int i = 0; i < 2; i++) {
+                RowGuarded guarded = em.find(RowGuarded.class, 1L);
+                assertLink("one", 1, guarded, em);
+                em.clear();
+            }
+            RowGuarded guarded = em.find(RowGuarded.class, 1L);
+            sql("update REC_ROW_GUARDED set LABEL = 'two', PARTNER_ID = 2, EXTRA = 'two'");
+            em.refresh(guarded);
+            assertLink("two", 2, guarded, em);
+            sql("update REC_ROW_GUARDED set LABEL = 'none', PARTNER_ID = null, EXTRA = null");
+            em.refresh(guarded);
+            assertEquals(new RowLink("none", null, null), guarded.link);
+        });
+    }
+
+    /** The row has no value for a transient component. */
+    @Test
+    public void testTransientComponent() {
+        emf.runInTransaction(em -> {
+            RowTicket ticket = new RowTicket();
+            ticket.id = 1;
+            ticket.tagged = new RowTagged(5, 1);
+            em.persist(ticket);
+            RowBare bare = new RowBare();
+            bare.id = 1;
+            bare.tagged = new RowTagged(5, 1);
+            em.persist(bare);
+        });
+        inAndOutsideOfTransaction(em -> {
+            sql("update REC_ROW_TICKET set CENTS = 5");
+            forget();
+            RowTicket ticket = em.find(RowTicket.class, 1L);
+            assertEquals(new RowTagged(5, 7), ticket.tagged);
+            sql("update REC_ROW_TICKET set CENTS = 6");
+            em.refresh(ticket);
+            assertEquals(new RowTagged(6, 7), ticket.tagged);
+            assertEquals(new RowTagged(5, 0), em.find(RowBare.class, 1L).tagged);
+        });
+    }
+
+    private static void assertLink(String label, long partner, RowGuarded guarded, EntityManager em) {
+        assertEquals(label, guarded.link.label());
+        assertEquals(partner, guarded.link.partner().id);
+        assertEquals(label, guarded.link.extra().extra);
+        assertSame(em.find(RowPartner.class, partner), guarded.link.partner());
     }
 
     private void inAndOutsideOfTransaction(Consumer<EntityManager> test) {

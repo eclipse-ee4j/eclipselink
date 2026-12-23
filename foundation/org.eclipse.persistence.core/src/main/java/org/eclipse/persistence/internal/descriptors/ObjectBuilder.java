@@ -127,6 +127,7 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 import java.io.Serial;
 import java.io.Serializable;
 import java.lang.ref.Reference;
+import java.lang.reflect.Array;
 import java.lang.reflect.RecordComponent;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -822,6 +823,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 } catch (ReflectiveOperationException ex) {
                     throw DescriptorException.illegalAccessWhileCloning(cachedRecord, name, this.descriptor, ex);
                 }
+            } else if (!mappedValues.containsKey(name) && component.getType().isPrimitive()) {
+                // A transient component has the value that a transient field of a new object would have.
+                values.add(Array.get(Array.newInstance(component.getType(), 1), 0));
             } else {
                 values.add(mappedValues.get(name));
             }
@@ -862,13 +866,17 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             return value;
         }
         Object original = cachedRecord == null ? null : mapping.getAttributeValueFromObject(cachedRecord);
+        // For a protected target, mappings take values from the object of the cache key. That is the entity here, which
+        // doesn't have the attributes of the record. Without a key the component is read from the row.
+        CacheKey componentKey = isTargetProtected && mapping.getDescriptor().getCachePolicy().isProtectedIsolation() ? null : cacheKey;
         if (mapping instanceof AggregateObjectMapping embedded) {
             // Prefer the mapping's initialized descriptor so AttributeOverride column renames apply.
             ClassDescriptor descriptor = embedded.getReferenceDescriptor();
             if (descriptor == null) {
                 descriptor = session.getClassDescriptor(embedded.getReferenceClass());
             }
-            if (cachedRecord != null && embedded.isNullAllowed() && isNullRecordComponent(descriptor, row, original)) {
+            if (embedded.isNullAllowed() && (cachedRecord != null || !descriptor.getAllFields().isEmpty())
+                    && isNullRecordComponent(descriptor, row, original)) {
                 return null;
             }
             ObjectBuilder builder = descriptor.getObjectBuilder();
@@ -878,7 +886,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         sourceQuery, joinManager, (Record) original, cacheKey, isTargetProtected);
             }
             if (sourceQuery != null && (original == null || embedded.containsAllAggregateFields(row))) {
-                return embedded.buildAggregateFromRow(row, null, cacheKey, joinManager, sourceQuery, false, session, isTargetProtected);
+                return embedded.buildAggregateFromRow(row, null, componentKey, joinManager, sourceQuery, false, session, isTargetProtected);
             }
             if (original != null) {
                 Object clone = builder.instantiateWorkingCopyClone(original, session);
@@ -892,7 +900,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (cachedRecord != null && !reference.getFields().isEmpty() && reference.getFields().stream().noneMatch(row::containsKey)) {
                     return original;
                 }
-                Object value = reference.valueFromRow(row, joinManager, sourceQuery, cacheKey, session, isTargetProtected, null);
+                Object value = reference.valueFromRow(row, joinManager, sourceQuery, componentKey, session, isTargetProtected, null);
                 if (value instanceof ValueHolderInterface) {
                     value = ((ValueHolderInterface<?>) value).getValue();
                 }

@@ -490,14 +490,16 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             } else {
                 aggregate = null;
             }
-        } else if (aggregate instanceof Record existing && cacheKey != null) {
-            // A record can't be filled in place, so the row needs a new one. Only what the row leaves out is kept.
+        } else if (aggregate instanceof Record existing) {
+            // A record can't be filled in place, so the row needs a new one. What the row can't provide is kept:
+            // components without a mapping, and components whose columns are missing from the row. A missing cache key
+            // means the target was invalidated in the identity map, then nothing from the old state may replace a column.
             aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) getReferenceClass(),
                     descriptor.getMappings(), databaseRow, executionSession, sourceQuery, joinManager,
-                    containsAllAggregateFields(databaseRow) ? null : existing, cacheKey, targetIsProtected);
+                    cacheKey != null || containsAllAggregateFields(databaseRow) ? existing : null, cacheKey, targetIsProtected);
         }
         // A missing cache key means the target was invalidated in the identity map.
-        if (aggregate == null || cacheKey == null) {
+        if (aggregate == null || (cacheKey == null && !(aggregate instanceof Record))) {
             if (this.getReferenceClass().isRecord()) {
                 aggregate = descriptor.getObjectBuilder().buildNewRecordInstance((Class<Record>) this.getReferenceClass(),
                         descriptor.getMappings(), databaseRow, executionSession, sourceQuery, joinManager, cacheKey, targetIsProtected);
@@ -595,8 +597,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         }
         CacheKey aggregateKey = owningCacheKey;
         Object object = owningCacheKey.getObject();
-        // The owner of an aggregate inside a record is the entity, the record doesn't exist yet.
-        if (object != null && this.descriptor.getJavaClass().isInstance(object)) {
+        if (owningCacheKey.getObject() != null) {
             Object aggregate = getAttributeValueFromObject(object);
             aggregateKey = new CacheKey(null, aggregate, null);
             aggregateKey.setProtectedForeignKeys(owningCacheKey.getProtectedForeignKeys());
