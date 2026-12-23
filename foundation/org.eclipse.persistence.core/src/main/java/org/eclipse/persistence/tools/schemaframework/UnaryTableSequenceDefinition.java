@@ -76,7 +76,7 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
     public Writer buildCreationWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
             writer.write("INSERT INTO ");
-            writer.write(getName());
+            writer.write(buildTableDefinition().getFullName());
             writer.write("(" + getSequenceCounterFieldName());
             writer.write(") values ("+ (getInitialValue() - 1) +")");
         } catch (IOException ioException) {
@@ -94,7 +94,7 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
     public Writer buildDeletionWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
             writer.write("DELETE FROM ");
-            writer.write(getName());
+            writer.write(buildTableDefinition().getFullName());
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -111,7 +111,7 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     @SuppressWarnings({"removal"})
     public boolean checkIfExist(AbstractSession session) throws DatabaseException {
-        List<?> results = session.priviledgedExecuteSelectingCall(new SQLCall("SELECT * FROM " + getName()));
+        List<?> results = session.priviledgedExecuteSelectingCall(new SQLCall("SELECT * FROM " + buildTableDefinition().getFullName()));
         return !results.isEmpty();
     }
 
@@ -121,10 +121,19 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
      */
     @Override
     public TableDefinition buildTableDefinition() {
-        TableDefinition definition = new TableDefinition();
-        definition.setName(getName());
-        definition.addField(getSequenceCounterFieldName(), BigDecimal.class);
-        return definition;
+        if (tableDefinition == null) {
+            // Use the schema supplied by the sequence, as in TableSequenceDefinition.
+            tableDefinition = new TableDefinition(getName()) {
+                @Override
+                public String getDatabaseSchema() {
+                    return getQualifier();
+                }
+            };
+            String qualifier = getSequenceTableQualifier();
+            tableDefinition.setQualifier(qualifier == null ? getQualifier() : qualifier);
+            tableDefinition.addField(getSequenceCounterFieldName(), BigDecimal.class);
+        }
+        return tableDefinition;
     }
 
     /**

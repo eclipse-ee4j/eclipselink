@@ -12,6 +12,7 @@
 // Generated with the assistance of Claude Code (Anthropic)
 package org.eclipse.persistence.tools.schemaframework;
 
+import java.io.StringWriter;
 import java.util.Set;
 
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
@@ -59,6 +60,15 @@ public class SequenceDefinitionTableTest {
         assertUnary(define(unary("OTHER", "A"), new DefaultSequence("COUNTER", 1)), "COUNTER", "A");
     }
 
+    // Without a schema of its own the sequence uses the default table qualifier of the login.
+    @Test
+    void unarySequenceInDefaultQualifier() {
+        platform.setTableQualifier("A");
+        assertUnary(define(null, unary("COUNTER", "")), "COUNTER", "A");
+        assertUnary(define(unary("OTHER", ""), new DefaultSequence("COUNTER", 1)), "COUNTER", "A");
+        assertUnary(define(null, unary("COUNTER", "B")), "COUNTER", "B");
+    }
+
     @Test
     void tableSequences() {
         TableSequence table = new TableSequence("COUNTER", 1, "SEQ");
@@ -83,6 +93,9 @@ public class SequenceDefinitionTableTest {
         assertInstanceOf(UnaryTableSequenceDefinition.class, definition);
         assertEquals("CNT", ((TableSequenceDefinition) definition).getSequenceCounterFieldName());
         assertTable(definition, table, schema);
+        String fullName = schema.isEmpty() ? table : schema + "." + table;
+        assertEquals("INSERT INTO " + fullName + "(CNT) values (0)", insert(definition));
+        assertEquals("DELETE FROM " + fullName, delete(definition));
     }
 
     private void assertTable(SequenceDefinition definition, String table, String schema) {
@@ -90,6 +103,9 @@ public class SequenceDefinitionTableTest {
         assertEquals("COUNTER", sequenceTable.getName());
         assertEquals(table, sequenceTable.getSequenceTableName());
         assertEquals(schema, sequenceTable.getSequenceTableQualifier());
+        // The table that is created, dropped and probed
+        assertEquals(schema.isEmpty() ? table : schema + "." + table, definition.buildTableDefinition().getFullName());
+        assertEquals(schema, definition.buildTableDefinition().getDatabaseSchema());
 
         Set<SequenceDefinition> sequences = Set.of(definition);
         assertTrue(schemaManager.mayBeSequenceTable(mapped(table, schema), sequences));
@@ -97,6 +113,16 @@ public class SequenceDefinitionTableTest {
         assertFalse(schemaManager.mayBeSequenceTable(mapped("OTHER", schema), sequences));
         // Without a schema on either side the name alone decides
         assertEquals(schema.isEmpty(), schemaManager.mayBeSequenceTable(mapped(table, "Z"), sequences));
+    }
+
+    @SuppressWarnings("removal")
+    private static String insert(SequenceDefinition definition) {
+        return definition.buildCreationWriter(null, new StringWriter()).toString();
+    }
+
+    @SuppressWarnings("removal")
+    private static String delete(SequenceDefinition definition) {
+        return definition.buildDeletionWriter(null, new StringWriter()).toString();
     }
 
     private SequenceDefinition define(Sequence defaultSequence, Sequence sequence) {
