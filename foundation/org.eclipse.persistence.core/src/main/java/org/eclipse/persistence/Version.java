@@ -52,8 +52,8 @@ public final class Version {
     }
 
     /**
-     * Returns version {@link String} containing the version, the build qualifier
-     * and the build revision, i.e. 6.0.0-SNAPSHOT.v202612220339-&lt;commit id&gt;.
+     * Returns version {@link String} containing the version and the build qualifier,
+     * i.e. 6.0.0-SNAPSHOT.v20261222033945-&lt;commit id&gt;.
      *
      * @return Version {@link String}.
      */
@@ -62,8 +62,6 @@ public final class Version {
         sb.append(getVersion());
         sb.append(SEPARATOR);
         sb.append(getQualifier());
-        sb.append('-');
-        sb.append(getBuildRevision());
         return sb.toString();
     }
 
@@ -81,7 +79,7 @@ public final class Version {
     }
 
     //private static final String version = "@VERSION@";
-    // v<yyyyMMddHHmm>, the time of the last commit (UTC)
+    // v<yyyyMMddHHmmss>-<commit id>, the time (UTC) and the first 10 characters of the id of the last commit
     public static String getQualifier() {
         return getProperty("qualifier");
     }

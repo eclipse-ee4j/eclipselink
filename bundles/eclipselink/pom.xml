@@ -526,7 +526,7 @@
                             <Specification-Version>${specification.version}</Specification-Version>
                             <Implementation-Title>${manifest.implementation.title}</Implementation-Title>
                             <Implementation-Vendor>${manifest.implementation.vendor}</Implementation-Vendor>
-                            <Implementation-Version>${project.version}.${build.qualifier}-${git.commit.id.full}</Implementation-Version>
+                            <Implementation-Version>${project.version}.${build.qualifier}</Implementation-Version>
                             <Premain-Class>${manifest.premain.class}</Premain-Class>
                             <Multi-Release>true</Multi-Release>
                         </manifestEntries>
@@ -567,7 +567,7 @@
                             <Specification-Version>${specification.version}</Specification-Version>
                             <Implementation-Title>${manifest.implementation.title}</Implementation-Title>
                             <Implementation-Vendor>${manifest.implementation.vendor}</Implementation-Vendor>
-                            <Implementation-Version>${project.version}.${build.qualifier}-${git.commit.id.full}</Implementation-Version>
+                            <Implementation-Version>${project.version}.${build.qualifier}</Implementation-Version>
                         </manifestEntries>
                     </archive>
                 </configuration>

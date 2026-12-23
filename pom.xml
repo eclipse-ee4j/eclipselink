@@ -107,11 +107,12 @@ mvn clean install -Ptest1 \
         <dependency-check.failonerror>false</dependency-check.failonerror>
 
         <!-- PROJECT Properties -->
-        <!--Qualifier from the time of the last commit (UTC), not of the build: rebuilding the same commit
-            gives the same versions. git.commit.time is set by git-commit-id-maven-plugin.
+        <!--Qualifier from the time (UTC) and id of the last commit, not from the time of the build: rebuilding the
+            same commit gives the same versions, and the id tells commits of the same second apart.
+            git.commit.time and git.commit.id.abbrev are set by git-commit-id-maven-plugin.
             bundle.version (OSGi version of bundles and source bundles), build.date, build.time, release.date,
             release.version, specification.version and build.type are set in the validate phase-->
-        <build.qualifier>v${git.commit.time}</build.qualifier>
+        <build.qualifier>v${git.commit.time}-${git.commit.id.abbrev}</build.qualifier>
         <project.build.testReports.settings>test-report-settings/surefire-report.properties</project.build.testReports.settings>
         <project.build.testReports.subdirectory>test-reports</project.build.testReports.subdirectory>
         <project.build.testReports.summaryFile>test-summary</project.build.testReports.summaryFile>
@@ -513,7 +514,11 @@ mvn clean install -Ptest1 \
 
         <plugins>
             <!--validate: git.commit.time, the time of the last commit, for build.qualifier and the dates,
-                git.commit.id.full (version.properties, eclipselink.jar) and git.commit.id.abbrev (nightly)-->
+                git.commit.id.abbrev for build.qualifier and git.commit.id.full for version.properties.
+                The plugin formats the time with the default locale, and some locales have other digits or another
+                calendar. So .mvn/jvm.config sets the locale of Maven. A locale in MAVEN_OPTS still wins: then the
+                expressions below, which only take years 20xx, fail the build with "No match to regex" and a date in
+                other digits or with another year-->
             <plugin>
                 <groupId>io.github.git-commit-id</groupId>
                 <artifactId>git-commit-id-maven-plugin</artifactId>
@@ -529,7 +534,7 @@ mvn clean install -Ptest1 \
                 <configuration>
                     <!--native git: JGit reads the HEAD of the main checkout in a git worktree-->
                     <useNativeGit>true</useNativeGit>
-                    <dateFormat>yyyyMMddHHmm</dateFormat>
+                    <dateFormat>yyyyMMddHHmmss</dateFormat>
                     <dateFormatTimeZone>UTC</dateFormatTimeZone>
                     <commitIdGenerationMode>full</commitIdGenerationMode>
                     <abbrevLength>10</abbrevLength>
@@ -565,13 +570,13 @@ mvn clean install -Ptest1 \
                                 <regexPropertySetting>
                                     <name>build.date</name>
                                     <value>${git.commit.time}</value>
-                                    <regex>^(\d{8})\d{4}$</regex>
+                                    <regex>^(20\d{6})\d{6}$</regex>
                                     <replacement>$1</replacement>
                                 </regexPropertySetting>
                                 <regexPropertySetting>
                                     <name>build.time</name>
                                     <value>${git.commit.time}</value>
-                                    <regex>^\d{8}(\d{4})$</regex>
+                                    <regex>^20\d{6}(\d{4})\d{2}$</regex>
                                     <replacement>$1</replacement>
                                 </regexPropertySetting>
                                 <!--time of the entries in jars and zips (reproducible builds), instead of the fixed
@@ -580,13 +585,13 @@ mvn clean install -Ptest1 \
                                 <regexPropertySetting>
                                     <name>project.build.outputTimestamp</name>
                                     <value>${git.commit.time}</value>
-                                    <regex>^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$</regex>
-                                    <replacement>$1-$2-$3T$4:$5:00Z</replacement>
+                                    <regex>^(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$</regex>
+                                    <replacement>$1-$2-$3T$4:$5:$6Z</replacement>
                                 </regexPropertySetting>
                                 <regexPropertySetting>
                                     <name>release.date</name>
                                     <value>${git.commit.time}</value>
-                                    <regex>^(\d{4})(\d{2})(\d{2})\d{4}$</regex>
+                                    <regex>^(20\d{2})(\d{2})(\d{2})\d{6}$</regex>
                                     <replacement>$1-$2-$3</replacement>
                                 </regexPropertySetting>
                                 <!--major.minor, for readme.html and about.html-->
@@ -611,7 +616,9 @@ mvn clean install -Ptest1 \
                                     <regex>^\S*-(SNAPSHOT) RELEASE$|^\S* (RELEASE)$</regex>
                                     <replacement>$1$2</replacement>
                                 </regexPropertySetting>
-                                <!--OSGi version: 6.0.0.v<timestamp>, and for a milestone or RC 6.0.0.M1v<timestamp>.
+                                <!--OSGi version: 6.0.0.v<timestamp>-<commit id>, and for a milestone or RC
+                                    6.0.0.M1v<timestamp>-<commit id>.
+                                    The p2 features have the same qualifier (buildQualifier in bundles/eclipse).
                                     6.0.0-M1.v<timestamp> is no OSGi version: maven-bundle-plugin would repair it for the
                                     bundles, but maven-source-plugin copies it as is into the source bundles.
                                     A version that has no such form, like 6.1-M1, 6.0.0-beta-1 or 6.0.0-RC1.1, fails the build.

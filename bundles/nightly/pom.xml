@@ -36,7 +36,7 @@
             specification.version is major.minor.micro, see the root pom.
             One nightly a day, the last one wins. build.date is the date of the last commit, see the root pom-->
         <nightlyDir>/nightlybuild/${specification.version}/${build.date}</nightlyDir>
-        <nightlyVersion>-${specification.version}.${build.qualifier}-${git.commit.id.abbrev}</nightlyVersion>
+        <nightlyVersion>-${specification.version}.${build.qualifier}</nightlyVersion>
         <nightlyTestReportsDir>${project.build.directory}${nightlyDir}/Eclipse</nightlyTestReportsDir>
     </properties>
 
