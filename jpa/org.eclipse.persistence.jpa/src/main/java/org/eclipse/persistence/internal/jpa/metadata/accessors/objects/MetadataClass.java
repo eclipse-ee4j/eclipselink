@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -240,6 +241,16 @@ public class MetadataClass extends MetadataAnnotatedElement {
     public String getCanonicalName() {
         return m_enclosingClassName == null ? getName()
                 : m_factory.getMetadataClass(m_enclosingClassName, true).getCanonicalName() + "." + m_memberClassName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the class name without its package and enclosing classes, i.e.
+     * Inner for a nested class org.example.Outer.Inner. A $ that is a part of
+     * the declared name is kept.
+     */
+    public String getUnqualifiedName() {
+        return m_memberClassName == null ? Helper.getShortClassName(getName()) : m_memberClassName;
     }
 
     /**
