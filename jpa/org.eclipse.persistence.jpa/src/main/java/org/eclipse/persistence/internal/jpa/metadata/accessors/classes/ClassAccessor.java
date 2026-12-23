@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -446,6 +447,24 @@ public abstract class ClassAccessor extends MetadataAccessor {
         // for those accessors that have an Access(PROPERTY) setting.
         if (hasAccess() && ! processingInverse) {
             addAccessorMethods(true);
+        }
+
+        if (! processingInverse) {
+            validateFieldAccess();
+        }
+    }
+
+    /**
+     * An Access(PROPERTY) annotation belongs on the getter method. A field with
+     * it can't be mapped, unless the getter is mapped or XML sets another access.
+     */
+    private void validateFieldAccess() {
+        for (MetadataField metadataField : getJavaClass().getFields().values()) {
+            MappingAccessor accessor = getDescriptor().getMappingAccessor(metadataField.getAttributeName());
+
+            if (accessor != null && accessor.getAccessibleObject() == metadataField && accessor.hasAccess() && accessor.usesPropertyAccess() && ! accessor.hasAccessMethods()) {
+                throw ValidationException.invalidExplicitAccessTypeSpecified(metadataField, getJavaClass(), JPA_ACCESS_FIELD);
+            }
         }
     }
 

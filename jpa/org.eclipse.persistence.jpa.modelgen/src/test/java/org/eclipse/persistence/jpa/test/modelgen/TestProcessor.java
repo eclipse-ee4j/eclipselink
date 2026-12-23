@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -269,6 +270,23 @@ public class TestProcessor {
         final String pu = buildPU("testProcessorLoggingFinestFromPU",
                 new Property("eclipselink.logging.level.processor", "FINEST"));
         verifyLogging("testProcessorLoggingFinestFromPU", pu, true);
+    }
+
+    @Test
+    public void testPropertyAccessOnField() {
+        TestFO entity = new TestFO("org.access.Misplaced", """
+                package org.access;
+                import jakarta.persistence.*;
+                @Entity public class Misplaced {
+                    @Id int id;
+                    @Access(AccessType.PROPERTY) String name;
+                    public String getName() { return name; }
+                    public void setName(String name) { this.name = name; }
+                }
+                """);
+        RuntimeException exception = Assert.assertThrows(RuntimeException.class, () -> runProject("propertyAccessOnField",
+                getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(entity), PXML32, OXML32));
+        Assert.assertTrue(exception.toString(), exception.getMessage().contains("EclipseLink-7306"));
     }
 
     @Test
