@@ -160,7 +160,7 @@ public class TableCreatorClassGenerator {
 
         String exportPassword = login.getExportablePassword();
         if (exportPassword != null) {
-            method.addLine("login.setPassword(\"" + exportPassword + "\");");
+            method.addLine("login.setEncryptedPassword(\"" + exportPassword + "\");");
         }
 
         method.addLine("");

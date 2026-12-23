@@ -410,29 +410,35 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
         if (password != null) {
             // PERF: Do not encrypt empty string.
             if (password.isEmpty()) {
+                setStoredPasswordEncrypted(false);
                 setProperty("password", "");
             } else {
                 // The first call initializes the securable object. A missing encryption class must still throw.
                 Securable securable = getSecurableObjectHolder().getSecurableObject();
                 if (securable instanceof JCEEncryptor && !JCEEncryptor.externalAesKeyIsSet()) {
-                    // A String stays clear text. A char[] is the encrypted form.
+                    // A String stays clear text. A char[] is not ciphertext unless encryption stored it.
+                    setStoredPasswordEncrypted(false);
                     setProperty("password", password);
                 } else {
                     // Bug 4117441 - Secure programming practices, store password in char[]
                     String encryptedPassword = securable.encryptPassword(password);
+                    setStoredPasswordEncrypted(true);
                     setProperty("password", encryptedPassword.toCharArray());
                 }
             }
         } else {
             // is null so remove the property
+            setStoredPasswordEncrypted(false);
             removeProperty("password");
         }
     }
 
     /**
-     * Return the stored password.
+     * Return the stored password without decrypting it.
      * A clear string from {@link #setPassword(String)} is returned unchanged.
-     * A char array is returned as that stored ciphertext, not as the decrypted password.
+     * A char array is returned as stored. It is ciphertext only when encryption or
+     * {@link #setEncryptedPassword(String)} stored it. {@code EISLogin.setPassword}
+     * stores a clear password as a char array.
      */
     @Override
     public String getPassword() {
@@ -452,16 +458,25 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
 
     /**
      * Password text that deployment output may contain.
-     * A clear string is omitted. Ciphertext is returned for {@code setEncryptedPassword}.
+     * Clear text is omitted, including an EIS password stored as a char array.
+     * A char array is returned only when encryption or {@link #setEncryptedPassword(String)} stored it.
      * The encryptor key at export time is not consulted: a value stored before the key
      * was set is still clear.
      */
     public String getExportablePassword() {
         Object password = properties.get("password");
-        if (password instanceof char[]) {
+        if (isEncryptedPasswordSet && password instanceof char[]) {
             return new String((char[]) password);
         }
         return null;
+    }
+
+    /**
+     * Records whether the stored char array is ciphertext.
+     * EIS logins store a clear password as a char array and must pass false.
+     */
+    protected void setStoredPasswordEncrypted(boolean encrypted) {
+        isEncryptedPasswordSet = encrypted;
     }
 
     /**

@@ -29,7 +29,9 @@ import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.coordination.rmi.RMITransportManager;
+import org.eclipse.persistence.internal.codegen.NonreflectiveMethodDefinition;
 import org.eclipse.persistence.sessions.factories.ProjectClassGenerator;
+import org.eclipse.persistence.sessions.factories.TableCreatorClassGenerator;
 import org.eclipse.persistence.sessions.factories.XMLProjectReader;
 import org.eclipse.persistence.sessions.factories.XMLProjectWriter;
 import org.junit.jupiter.api.AfterEach;
@@ -39,6 +41,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class DatasourceLoginPasswordExportTest {
@@ -67,12 +71,60 @@ public class DatasourceLoginPasswordExportTest {
     }
 
     @Test
-    public void keySetAfterPasswordDoesNotMakeTheStoredValueExportable() {
+    public void keySetAfterPasswordDoesNotMakeTheStoredValueExportable() throws Exception {
         String marker = marker();
-        Project project = project(marker);
+        String database = "late" + UUID.randomUUID().toString().replace("-", "");
+        String url = "jdbc:h2:mem:" + database;
+        try (Connection keeper = DriverManager.getConnection(url, "sa", marker)) {
+            DatabaseLogin login = new DatabaseLogin();
+            login.setConnector(new DefaultConnector("org.h2.Driver", "jdbc:h2:mem:", database));
+            login.setUserName("sa");
+            login.setPassword(marker);
+            Project project = new Project(login);
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+            assertNull(login.getExportablePassword());
+            String java = javaText(project);
+            String xml = xmlText(project);
+            assertFalse(java.contains("setEncryptedPassword"));
+            assertFalse(xml.contains("password"));
+            Project restored = XMLProjectReader.read(new StringReader(xml), getClass().getClassLoader());
+            DatabaseLogin imported = (DatabaseLogin) restored.getDatasourceLogin();
+            assertThrows(RuntimeException.class, () -> imported.connectToDatasource(null, null));
+            assertTrue(keeper.isValid(2));
+        }
+    }
+
+    @Test
+    public void tableCreatorExportsCiphertextThatStillAuthenticates() throws Exception {
+        String marker = marker();
+        String database = "creator" + UUID.randomUUID().toString().replace("-", "");
+        String url = "jdbc:h2:mem:" + database;
         System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
-        assertFalse(javaText(project).contains(marker));
-        assertFalse(xmlText(project).contains(marker));
+        try (Connection keeper = DriverManager.getConnection(url, "sa", marker)) {
+            DatabaseLogin login = new DatabaseLogin();
+            login.setConnector(new DefaultConnector("org.h2.Driver", "jdbc:h2:mem:", database));
+            login.setUserName("sa");
+            login.useNativeSequencing();
+            login.setPassword(marker);
+            String ciphertext = login.getExportablePassword();
+            assertNotNull(ciphertext);
+            String source = new TableCreatorClassGenerator() {
+                String render(DatabaseLogin value) {
+                    NonreflectiveMethodDefinition method = buildLoginMethod(value);
+                    return method.toString();
+                }
+            }.render(login);
+            assertTrue(source.contains("setEncryptedPassword(\"" + ciphertext + "\")"));
+            assertFalse(source.contains("setPassword("));
+            DatabaseLogin restored = new DatabaseLogin();
+            restored.setConnector(new DefaultConnector("org.h2.Driver", "jdbc:h2:mem:", database));
+            restored.setUserName("sa");
+            restored.setEncryptedPassword(ciphertext);
+            try (Connection connection = (Connection) restored.connectToDatasource(null, null)) {
+                assertTrue(connection.isValid(2));
+            }
+            assertTrue(keeper.isValid(2));
+        }
     }
 
     @Test

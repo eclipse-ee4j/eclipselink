@@ -471,7 +471,7 @@ public abstract class TransportManager {
         if (remoteHostURL != null) {
             remoteProperties.put(Context.PROVIDER_URL, remoteHostURL);
         }
-        // The cloned table holds the naming credential. Log a fixed event instead.
+        // The cloned table holds the naming credential.
         rcm.logDebug("context_props_for_remote_lookup", null);
 
         if (hasPassword()) {
