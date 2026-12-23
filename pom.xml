@@ -107,11 +107,12 @@ mvn clean install -Ptest1 \
         <dependency-check.failonerror>false</dependency-check.failonerror>
 
         <!-- PROJECT Properties -->
-        <build.type>SNAPSHOT</build.type>
-        <maven.build.timestamp.format>yyyyMMddHHmm</maven.build.timestamp.format>
-        <build.qualifier>v${maven.build.timestamp}</build.qualifier>
-
-        <bundle.version>${release.version}.${build.qualifier}</bundle.version>
+        <!--Qualifier from the time (UTC) and id of the last commit, not from the time of the build: rebuilding the
+            same commit gives the same versions, and the id tells commits of the same second apart.
+            git.commit.time and git.commit.id.abbrev are set by git-commit-id-maven-plugin.
+            bundle.version (OSGi version of bundles and source bundles), build.date, build.time, release.date,
+            release.version, specification.version and build.type are set in the validate phase-->
+        <build.qualifier>v${git.commit.time}-${git.commit.id.abbrev}</build.qualifier>
         <project.build.testReports.settings>test-report-settings/surefire-report.properties</project.build.testReports.settings>
         <project.build.testReports.subdirectory>test-reports</project.build.testReports.subdirectory>
         <project.build.testReports.summaryFile>test-summary</project.build.testReports.summaryFile>
@@ -125,6 +126,17 @@ mvn clean install -Ptest1 \
         <integration.test.resources.directory>${integration.test.directory}/resources/</integration.test.resources.directory>
         <integration.test.skip.verify>false</integration.test.skip.verify>
 
+        <!--mysql and pgsql profiles: true gives each module that uses a database its own one, <name>_<module>, where
+            <name> is the database in db.url, so modules can run in parallel (mvn -T). The account must be allowed
+            to create databases. By default all modules share the database in db.url, don't combine that with -T.
+            mysql-start and pgsql-start profiles set it to true for the containers they start.
+            A db.url given on the command line is always used as it is. Modules with a driver of the database
+            whose tests don't use it set test.db.unused to true.-->
+        <test.db.per-module>false</test.db.per-module>
+        <!--INTERNAL - Phase of the script that sets db.url and other test.db properties of the module. Don't define
+            those here: Maven would use the values from here in the plugin configuration, not the ones from the script.-->
+        <test.db.phase>none</test.db.phase>
+
         <!--Default location for JEE servers binaries-->
         <test.directory>${user.home}/.eclipselinktests</test.directory>
         <installation.url>https://github.com/wildfly/wildfly/releases/download/41.0.1.Final/wildfly-41.0.1.Final.zip</installation.url>
@@ -137,6 +149,7 @@ mvn clean install -Ptest1 \
         <test.oracle.properties.file>el-test.oracle.properties</test.oracle.properties.file>
         <test.mongodb.properties.file>el-test.mongodb.properties</test.mongodb.properties.file>
         <test.derby.properties.file>el-test.derby.properties</test.derby.properties.file>
+        <test.derby-inmemory.properties.file>el-test.derby-inmemory.properties</test.derby-inmemory.properties.file>
         <test.db2.properties.file>el-test.db2.properties</test.db2.properties.file>
         <test.mssql.properties.file>el-test.mssql.properties</test.mssql.properties.file>
         <test.pgsql.properties.file>el-test.pgsql.properties</test.pgsql.properties.file>
@@ -177,7 +190,7 @@ mvn clean install -Ptest1 \
         <docs.status>DRAFT</docs.status>
 
         <!--Javadoc properties-->
-        <javadoc.prefixTitle>EclipseLink ${release.version}</javadoc.prefixTitle>
+        <javadoc.prefixTitle>EclipseLink ${project.version}</javadoc.prefixTitle>
         <javadoc.postfixTitle>API Reference</javadoc.postfixTitle>
 
         <checkstyle.version>14.5.0</checkstyle.version>
@@ -255,6 +268,14 @@ mvn clean install -Ptest1 \
                     <configuration>
                         <useModulePath>false</useModulePath>
                         <forkNode implementation="org.apache.maven.plugin.surefire.extensions.SurefireForkNodeFactory"/>
+                        <systemPropertyVariables>
+                            <!--Tests read db.url as a system property before the test properties file,
+                                so the one of the module (see test.db.per-module) wins over the file value-->
+                            <db.url>${db.url}</db.url>
+                            <!--Embedded Derby writes its log to the working directory by default,
+                                keep it out of the source tree-->
+                            <derby.stream.error.file>${project.build.directory}/derby.log</derby.stream.error.file>
+                        </systemPropertyVariables>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -286,7 +307,7 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-source-plugin</artifactId>
-                    <version>3.4.0</version>
+                    <version>3.5.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
@@ -295,6 +316,14 @@ mvn clean install -Ptest1 \
                     <configuration>
                         <useModulePath>false</useModulePath>
                         <forkNode implementation="org.apache.maven.plugin.surefire.extensions.SurefireForkNodeFactory"/>
+                        <systemPropertyVariables>
+                            <!--Tests read db.url as a system property before the test properties file,
+                                so the one of the module (see test.db.per-module) wins over the file value-->
+                            <db.url>${db.url}</db.url>
+                            <!--Embedded Derby writes its log to the working directory by default,
+                                keep it out of the source tree-->
+                            <derby.stream.error.file>${project.build.directory}/derby.log</derby.stream.error.file>
+                        </systemPropertyVariables>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -345,9 +374,9 @@ mvn clean install -Ptest1 \
                     <version>3.9.0</version>
                 </plugin>
                 <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>buildnumber-maven-plugin</artifactId>
-                    <version>3.4.1</version>
+                    <groupId>io.github.git-commit-id</groupId>
+                    <artifactId>git-commit-id-maven-plugin</artifactId>
+                    <version>10.1.1</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
@@ -512,6 +541,41 @@ mvn clean install -Ptest1 \
         </pluginManagement>
 
         <plugins>
+            <!--validate: git.commit.time, the time of the last commit, for build.qualifier and the dates,
+                git.commit.id.abbrev for build.qualifier and git.commit.id.full for version.properties.
+                The plugin formats the time with the default locale, and some locales have other digits or another
+                calendar. So .mvn/jvm.config sets the locale of Maven. A locale in MAVEN_OPTS still wins: then the
+                expressions below, which only take years 20xx, fail the build with "No match to regex" and a date in
+                other digits or with another year-->
+            <plugin>
+                <groupId>io.github.git-commit-id</groupId>
+                <artifactId>git-commit-id-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>commit-time</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>revision</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <!--native git: JGit reads the HEAD of the main checkout in a git worktree-->
+                    <useNativeGit>true</useNativeGit>
+                    <dateFormat>yyyyMMddHHmmss</dateFormat>
+                    <dateFormatTimeZone>UTC</dateFormatTimeZone>
+                    <commitIdGenerationMode>full</commitIdGenerationMode>
+                    <abbrevLength>10</abbrevLength>
+                    <includeOnlyProperties>
+                        <includeOnlyProperty>^git.commit.time$</includeOnlyProperty>
+                        <includeOnlyProperty>^git.commit.id.full$</includeOnlyProperty>
+                        <includeOnlyProperty>^git.commit.id.abbrev$</includeOnlyProperty>
+                    </includeOnlyProperties>
+                    <!--a system property would win over the project property in a later build in the same JVM-->
+                    <injectIntoSysProperties>false</injectIntoSysProperties>
+                    <skipPoms>false</skipPoms>
+                </configuration>
+            </plugin>
             <!--validate: derive version and date properties.
                 generate-resources, generate-test-sources, generate-test-resources:
                 register the legal and integration test sources/resources-->
@@ -520,35 +584,81 @@ mvn clean install -Ptest1 \
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <executions>
                     <execution>
+                        <!--All values are resolved before the execution starts, so no setting here can use
+                            a property set by another one: each starts from project.version or git.commit.time-->
+                        <id>version-properties</id>
                         <phase>validate</phase>
-                        <id>parse-project-version</id>
                         <goals>
-                            <goal>parse-version</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <phase>validate</phase>
-                        <id>set-current-date</id>
-                        <goals>
-                            <goal>timestamp-property</goal>
+                            <goal>regex-properties</goal>
                         </goals>
                         <configuration>
-                            <locale>en_US</locale>
-                            <name>release.date</name>
-                            <pattern>MMMM dd, YYYY</pattern>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>release.version-property</id>
-                        <goals>
-                            <goal>regex-property</goal>
-                        </goals>
-                        <configuration>
-                            <name>release.version</name>
-                            <value>${project.version}</value>
-                            <regex>-SNAPSHOT</regex>
-                            <replacement></replacement>
-                            <failIfNoMatch>false</failIfNoMatch>
+                            <regexPropertySettings>
+                                <!--build.date and build.time (version.properties) and release.date (readme.html,
+                                    about.html) from the commit time, like build.qualifier-->
+                                <regexPropertySetting>
+                                    <name>build.date</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(20\d{6})\d{6}$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <regexPropertySetting>
+                                    <name>build.time</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^20\d{6}(\d{4})\d{2}$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--time of the entries in jars and zips (reproducible builds), instead of the fixed
+                                    2020-12-19T17:24:00Z of the EE4J parent. Plugins read it when they run, so the
+                                    value set here wins-->
+                                <regexPropertySetting>
+                                    <name>project.build.outputTimestamp</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$</regex>
+                                    <replacement>$1-$2-$3T$4:$5:$6Z</replacement>
+                                </regexPropertySetting>
+                                <regexPropertySetting>
+                                    <name>release.date</name>
+                                    <value>${git.commit.time}</value>
+                                    <regex>^(20\d{2})(\d{2})(\d{2})\d{6}$</regex>
+                                    <replacement>$1-$2-$3</replacement>
+                                </regexPropertySetting>
+                                <!--major.minor, for readme.html and about.html-->
+                                <regexPropertySetting>
+                                    <name>release.version</name>
+                                    <value>${project.version}</value>
+                                    <regex>^(\d+\.\d+)\..*$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--major.minor.micro (6.0.0, also for -SNAPSHOT and -M1), for Specification-Version,
+                                    which allows digits and dots only, and the nightly folder and file names (bundles/nightly)-->
+                                <regexPropertySetting>
+                                    <name>specification.version</name>
+                                    <value>${project.version}</value>
+                                    <regex>^(\d+\.\d+\.\d+).*$</regex>
+                                    <replacement>$1</replacement>
+                                </regexPropertySetting>
+                                <!--version.properties: SNAPSHOT for a -SNAPSHOT version, else RELEASE-->
+                                <regexPropertySetting>
+                                    <name>build.type</name>
+                                    <value>${project.version} RELEASE</value>
+                                    <regex>^\S*-(SNAPSHOT) RELEASE$|^\S* (RELEASE)$</regex>
+                                    <replacement>$1$2</replacement>
+                                </regexPropertySetting>
+                                <!--OSGi version: 6.0.0.v<timestamp>-<commit id>, and for a milestone or RC
+                                    6.0.0.M1v<timestamp>-<commit id>.
+                                    The p2 features have the same qualifier (buildQualifier in bundles/eclipse).
+                                    6.0.0-M1.v<timestamp> is no OSGi version: maven-bundle-plugin would repair it for the
+                                    bundles, but maven-source-plugin copies it as is into the source bundles.
+                                    A version that has no such form, like 6.1-M1, 6.0.0-beta-1 or 6.0.0-RC1.1, fails the build.
+                                    Not a model property, so the value set here is what the plugins see-->
+                                <regexPropertySetting>
+                                    <name>bundle.version</name>
+                                    <value>${project.version}.${build.qualifier}</value>
+                                    <regex>^(\d+\.\d+\.\d+)(?:-(?!SNAPSHOT\.)([0-9A-Za-z_]+))?(?:-SNAPSHOT)?\.([0-9A-Za-z_-]+)$</regex>
+                                    <replacement>$1.$2$3</replacement>
+                                    <failIfNoMatch>true</failIfNoMatch>
+                                </regexPropertySetting>
+                            </regexPropertySettings>
                         </configuration>
                     </execution>
                     <execution>
@@ -747,6 +857,65 @@ mvn clean install -Ptest1 \
                 </executions>
             </plugin>
 
+            <!--mysql and pgsql profiles: database of the module, see test.db.per-module.
+                Runs in the phase after initialize, where db.url is read from the test properties file.-->
+            <plugin>
+                <groupId>org.codehaus.gmaven</groupId>
+                <artifactId>groovy-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>test-db-per-module</id>
+                        <phase>${test.db.phase}</phase>
+                        <goals>
+                            <goal>execute</goal>
+                        </goals>
+                        <configuration>
+                            <source><![CDATA[
+                                def props = project.properties
+                                def get = { key -> session.userProperties.getProperty(key, props.getProperty(key)) }
+                                def url = String.valueOf(get('db.url'))
+                                def matcher = url =~ '(jdbc:(?:mysql|postgresql)://[^/?]+/)([^/?]+)(\\?.*)?'
+                                def parsed = matcher.matches()
+                                def perModule = get('test.db.per-module') == 'true' && get('test.db.unused') != 'true' &&
+                                        !session.userProperties.containsKey('db.url')
+                                def skipCreate = true
+                                if (parsed) {
+                                    // the database created by mysql-start and pgsql-start
+                                    props.setProperty('test.db.name', matcher.group(2))
+                                }
+                                if (perModule) {
+                                    if (!parsed) {
+                                        throw new IllegalArgumentException('test.db.per-module=true needs db.url like' +
+                                                ' jdbc:mysql://host[:port]/database or jdbc:postgresql://host[:port]/database, but it is ' +
+                                                url.replaceFirst('\\?.*', ''))
+                                    }
+                                    def module = project.artifactId.replaceFirst('^org\\.eclipse\\.persistence\\.', '')
+                                    def name = matcher.group(2) + '_' + module.replaceAll('[^A-Za-z0-9_]', '_')
+                                    // MySQL allows 64 characters, PostgreSQL 63
+                                    if (name.length() > 63) {
+                                        throw new IllegalArgumentException('Database name ' + name +
+                                                ' is longer than 63 characters, use a shorter one in db.url')
+                                    }
+                                    def hasTests = ['src/test', 'src/it'].any { new File(project.basedir, it).exists() }
+                                    def usesDb = project.dependencies.any { it.artifactId == get('db.driver.artifactId') }
+                                    skipCreate = !usesDb || !hasTests || project.packaging == 'pom' ||
+                                            get('skipTests') == 'true' || get('maven.test.skip') == 'true'
+                                    def moduleUrl = matcher.group(1) + name + (matcher.group(3) ?: '')
+                                    // db.url and its aliases used in filtered files, like dbURL, are resolved already
+                                    props.stringPropertyNames().findAll { props.getProperty(it) == url }.each {
+                                        props.setProperty(it, moduleUrl)
+                                    }
+                                    props.setProperty('test.db.module.name', name)
+                                }
+                                // the module database is created over a connection to the original one
+                                props.setProperty('test.db.admin.url', url)
+                                props.setProperty('test.db.create.skip', String.valueOf(skipCreate))
+                            ]]></source>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!--initialize: load maven test properties from file-->
             <plugin><!--This plugin (g:org.kuali.maven.plugins) is used instead typical org.codehaus.mojo:properties-maven-plugin:1.0.0
                     due bug: "Circular property definition" if expression like this is used in the Maven pom
@@ -826,8 +995,8 @@ mvn clean install -Ptest1 \
                         <HK2-Bundle-Name>${project.groupId}:${project.artifactId}</HK2-Bundle-Name>
                         <Bundle-Version>${bundle.version}</Bundle-Version>
                         <Extension-Name>${project.artifactId}</Extension-Name>
-                        <Specification-Version>${release.version}</Specification-Version>
-                        <Implementation-Version>${bundle.version}</Implementation-Version>
+                        <Specification-Version>${specification.version}</Specification-Version>
+                        <Implementation-Version>${project.version}.${build.qualifier}</Implementation-Version>
                     </instructions>
                 </configuration>
                 <executions>
@@ -1014,6 +1183,23 @@ mvn clean install -Ptest1 \
                 <db.driver.groupId>org.apache.derby</db.driver.groupId>
                 <db.driver.artifactId>derbyclient</db.driver.artifactId>
                 <db.driver.version>${derby.version}</db.driver.version>
+            </properties>
+        </profile>
+
+        <!--Embedded in-memory Derby: no server, each test JVM gets its own database,
+            so test modules don't share a port or a schema and can run in parallel (mvn -T).
+            The default derby profile shares one network server, don't combine it with -T.-->
+        <profile>
+            <id>derby-inmemory</id>
+            <properties>
+                <test.properties.file>${user.home}/${test.derby-inmemory.properties.file}</test.properties.file>
+                <test.properties.fileName>${test.derby-inmemory.properties.file}</test.properties.fileName>
+                <test.database>derby</test.database>
+                <!--Used by sql-maven-plugin-->
+                <db.driver.groupId>org.apache.derby</db.driver.groupId>
+                <db.driver.artifactId>derby</db.driver.artifactId>
+                <db.driver.version>${derby.version}</db.driver.version>
+                <test.skip.in-memory.db>true</test.skip.in-memory.db>
             </properties>
         </profile>
 
@@ -1237,10 +1423,38 @@ mvn clean install -Ptest1 \
                 <db.driver.artifactId>mysql-connector-j</db.driver.artifactId>
                 <db.driver.version>${mysql.version}</db.driver.version>
                 <test.skip.in-memory.db>true</test.skip.in-memory.db>
+                <test.db.phase>generate-sources</test.db.phase>
             </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>sql-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>mysql-create-module-db</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>execute</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${test.db.create.skip}</skip>
+                                    <url>${test.db.admin.url}</url>
+                                    <sqlCommand>CREATE DATABASE IF NOT EXISTS `${test.db.module.name}`</sqlCommand>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
         <profile>
             <id>mysql-start</id>
+            <properties>
+                <!--Host port, has to match db.url in the test properties file-->
+                <mysql.port>3306</mysql.port>
+                <test.db.per-module>true</test.db.per-module>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -1259,16 +1473,25 @@ mvn clean install -Ptest1 \
 
                                         <env>
                                             <MYSQL_ROOT_PASSWORD>${db.pwd}</MYSQL_ROOT_PASSWORD>
-                                            <MYSQL_DATABASE>ecltests</MYSQL_DATABASE>
+                                            <!--from db.url--><MYSQL_DATABASE>${test.db.name}</MYSQL_DATABASE>
                                         </env>
 
                                         <ports>
-                                            <port>3306:3306</port>
+                                            <port>${mysql.port}:3306</port>
                                         </ports>
+
+                                        <!--Test data is thrown away, keep it in memory and skip durability work-->
+                                        <tmpfs>
+                                            <mount>/var/lib/mysql:rw,size=4g</mount>
+                                        </tmpfs>
 
                                         <cmd>
                                             <exec>
                                                 <arg>--log-bin-trust-function-creators=1</arg>
+                                                <arg>--skip-log-bin</arg>
+                                                <arg>--innodb-flush-log-at-trx-commit=0</arg>
+                                                <arg>--innodb-doublewrite=OFF</arg>
+                                                <arg>--max-connections=1000</arg>
                                             </exec>
                                         </cmd>
 
@@ -1284,11 +1507,25 @@ mvn clean install -Ptest1 \
 
                         <executions>
                             <execution>
+                                <!--The root module is built first, so the container is up before the others need it-->
                                 <id>start-mysql</id>
-                                <phase>pre-integration-test</phase>
+                                <phase>process-test-classes</phase>
                                 <goals>
                                     <goal>start</goal>
                                 </goals>
+                            </execution>
+                            <execution>
+                                <!--Only registers the removal of the container, which happens when Maven exits,
+                                    after all modules. In the phase of the start, so the container is removed
+                                    even if the build ends there. Keep it by -Ddocker.keepRunning=true-->
+                                <id>stop-mysql</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>stop</goal>
+                                </goals>
+                                <configuration>
+                                    <executeStopOnVMShutdown>true</executeStopOnVMShutdown>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>
@@ -1332,11 +1569,68 @@ mvn clean install -Ptest1 \
                 <db.driver.artifactId>postgresql</db.driver.artifactId>
                 <db.driver.version>${pgsql.version}</db.driver.version>
                 <test.skip.in-memory.db>true</test.skip.in-memory.db>
+                <test.db.phase>generate-sources</test.db.phase>
             </properties>
+            <build>
+                <plugins>
+                    <!--PostgreSQL has no CREATE DATABASE IF NOT EXISTS, and sql-maven-plugin can't tell
+                        an existing database from other errors-->
+                    <plugin>
+                        <groupId>org.codehaus.gmaven</groupId>
+                        <artifactId>groovy-maven-plugin</artifactId>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.postgresql</groupId>
+                                <artifactId>postgresql</artifactId>
+                                <version>${pgsql.version}</version>
+                            </dependency>
+                        </dependencies>
+                        <executions>
+                            <execution>
+                                <id>pgsql-create-module-db</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>execute</goal>
+                                </goals>
+                                <configuration>
+                                    <source><![CDATA[
+                                        def props = project.properties
+                                        if (props.getProperty('test.db.create.skip') != 'false') {
+                                            return
+                                        }
+                                        def name = props.getProperty('test.db.module.name')
+                                        def info = new Properties()
+                                        info.setProperty('user', session.userProperties.getProperty('db.user', props.getProperty('db.user')))
+                                        info.setProperty('password', session.userProperties.getProperty('db.pwd', props.getProperty('db.pwd')))
+                                        def connection = new org.postgresql.Driver().connect(props.getProperty('test.db.admin.url'), info)
+                                        try {
+                                            connection.createStatement().execute('CREATE DATABASE "' + name + '"')
+                                            log.info('Created database ' + name)
+                                        } catch (java.sql.SQLException e) {
+                                            // 42P04: the database is there from the previous build
+                                            if (e.getSQLState() != '42P04') {
+                                                throw e
+                                            }
+                                            log.info('Using existing database ' + name)
+                                        } finally {
+                                            connection.close()
+                                        }
+                                    ]]></source>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
 
         <profile>
             <id>pgsql-start</id>
+            <properties>
+                <!--Host port, has to match db.url in the test properties file-->
+                <pgsql.port>5432</pgsql.port>
+                <test.db.per-module>true</test.db.per-module>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -1356,25 +1650,39 @@ mvn clean install -Ptest1 \
                                         <env>
                                             <POSTGRES_USER>${db.user}</POSTGRES_USER>
                                             <POSTGRES_PASSWORD>${db.pwd}</POSTGRES_PASSWORD>
-                                            <POSTGRES_DB>${db.name}</POSTGRES_DB>
+                                            <!--from db.url--><POSTGRES_DB>${test.db.name}</POSTGRES_DB>
                                         </env>
 
                                         <ports>
-                                            <port>5432:5432</port>
+                                            <port>${pgsql.port}:5432</port>
                                         </ports>
+
+                                        <!--Test data is thrown away, keep it in memory and skip durability work-->
+                                        <tmpfs>
+                                            <mount>/var/lib/postgresql/data:rw,size=4g</mount>
+                                        </tmpfs>
+
+                                        <cmd>
+                                            <exec>
+                                                <arg>postgres</arg>
+                                                <arg>-c</arg>
+                                                <arg>fsync=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>synchronous_commit=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>full_page_writes=off</arg>
+                                                <arg>-c</arg>
+                                                <arg>max_connections=1000</arg>
+                                            </exec>
+                                        </cmd>
 
                                         <!-- Wait until PostgreSQL is really up.
                                              The image logs "ready to accept connections" once while
                                              initdb is still running and the server listens on the
-                                             unix socket only, so the port check is what proves it
-                                             can be reached over TCP. -->
+                                             unix socket only, so wait for the one that follows
+                                             listening on TCP. -->
                                         <wait>
-                                            <log><![CDATA[database system is ready to accept connections]]></log>
-                                            <tcp>
-                                                <ports>
-                                                    <port>5432</port>
-                                                </ports>
-                                            </tcp>
+                                            <log><![CDATA[(?s)listening on IPv4 address.*ready to accept connections]]></log>
                                             <time>600000</time>
                                         </wait>
                                     </run>
@@ -1384,11 +1692,25 @@ mvn clean install -Ptest1 \
 
                         <executions>
                             <execution>
+                                <!--The root module is built first, so the container is up before the others need it-->
                                 <id>start-postgres</id>
-                                <phase>pre-integration-test</phase>
+                                <phase>process-test-classes</phase>
                                 <goals>
                                     <goal>start</goal>
                                 </goals>
+                            </execution>
+                            <execution>
+                                <!--Only registers the removal of the container, which happens when Maven exits,
+                                    after all modules. In the phase of the start, so the container is removed
+                                    even if the build ends there. Keep it by -Ddocker.keepRunning=true-->
+                                <id>stop-postgres</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>stop</goal>
+                                </goals>
+                                <configuration>
+                                    <executeStopOnVMShutdown>true</executeStopOnVMShutdown>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>

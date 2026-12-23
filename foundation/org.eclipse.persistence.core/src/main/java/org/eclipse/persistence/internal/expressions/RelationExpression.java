@@ -534,6 +534,38 @@ public class RelationExpression extends CompoundExpression {
     }
 
     /**
+     * INTERNAL:
+     * Copy a CASE, COALESCE or NULLIF operand that is compared with an attribute and wire the copy
+     * to the conversion of that attribute, so the value arguments of the function convert like the
+     * attribute it is compared with. The copy is made when the query normalizes and not while the
+     * comparison is built (review of PR #2850): a Criteria expression can still be completed after
+     * the comparison is built, and the node the application shares with its other uses must keep
+     * its own conversion. Normalizing the query again makes another copy; the value arguments are
+     * already wired to the same attribute, so the copy carries the same conversion.
+     */
+    private void deferConversionCopies() {
+        Expression conversionBase = FunctionExpression.conversionBase(this.secondChild);
+        if (this.firstChild instanceof FunctionExpression first && first.returnsArgument() && conversionBase != null) {
+            setFirstChild(copyForConversion(first, conversionBase));
+        }
+        conversionBase = FunctionExpression.conversionBase(this.firstChild);
+        if (this.secondChild instanceof FunctionExpression second && second.returnsArgument() && conversionBase != null) {
+            setSecondChild(copyForConversion(second, conversionBase));
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return a copy of the function whose value arguments convert through the given attribute: the
+     * conversion belongs to this comparison, the copy carries it (review of PR #2850).
+     */
+    private static Expression copyForConversion(Expression function, Expression conversionBase) {
+        Expression copy = FunctionExpression.copyForConversion(function);
+        copy.setLocalBase(conversionBase);
+        return copy;
+    }
+
+    /**
      * PERF: Optimize out unnecessary joins.
      * Check for relation based on foreign keys, i.e. emp.address.id = :id, and avoid join.
      * @return null if cannot be optimized, otherwise the optimized normalized expression.
@@ -577,6 +609,7 @@ public class RelationExpression extends CompoundExpression {
      */
     @Override
     public Expression normalize(ExpressionNormalizer normalizer) {
+        deferConversionCopies();
         // PERF: Optimize out unnecessary joins.
         Expression optimizedExpression = checkForeignKeyJoinOptimization(this.firstChild, this.secondChild, normalizer);
         if (optimizedExpression == null) {

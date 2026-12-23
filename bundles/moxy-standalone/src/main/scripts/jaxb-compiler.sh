@@ -1,5 +1,6 @@
 #!/bin/sh
 #
+# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
 # Copyright (c) 2020, 2021 Oracle and/or its affiliates. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
@@ -24,4 +25,4 @@ MODULEPATH=`dirname $0`/../jlib
 MAIN_CLASS=org.eclipse.persistence.jaxb.xjc.MOXyXJC
 JAVA_ARGS="$@"
 
-${JAVA_HOME}/bin/java ${JVM_ARGS} -p "${MODULEPATH}" -m org.eclipse.persistence.moxy.xjc ${JAVA_ARGS}
+${JAVA_HOME}/bin/java ${JVM_ARGS} --add-modules org.objectweb.asm,org.objectweb.asm.commons -p "${MODULEPATH}" -m org.eclipse.persistence.moxy.xjc ${JAVA_ARGS}

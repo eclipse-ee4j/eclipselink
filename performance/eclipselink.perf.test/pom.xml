@@ -32,7 +32,6 @@
 
     <properties>
         <project.name>EclipseLink Performance Tests</project.name>
-        <release.version>${project.version}</release.version>
         <componentId>performance.test</componentId>
         <testId>org.eclipse.persistence.${componentId}.test</testId>
 

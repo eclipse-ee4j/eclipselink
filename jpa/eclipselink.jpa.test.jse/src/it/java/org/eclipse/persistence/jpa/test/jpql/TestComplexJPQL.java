@@ -61,7 +61,7 @@ public class TestComplexJPQL {
     public void testINWithSubquery() {
         DatabasePlatform platform = getPlatform(inEMF);
         Assume.assumeFalse("Test will not run on " + platform + ". " + platform + " does "
-                + "not support multiple IN clause for prepared statements.", platform instanceof DerbyPlatform);
+                + "not support row values in an IN clause, such as (a, b) IN (SELECT ...).", platform instanceof DerbyPlatform);
 
         EntityManager em = inEMF.createEntityManager();
         try {

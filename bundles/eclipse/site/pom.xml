@@ -32,6 +32,23 @@ Tycho's fix-artifacts-metadata goal, which fails in every module that has no ass
     <packaging>eclipse-repository</packaging>
     <name>EclipseLink Update Site</name>
 
+    <build>
+        <plugins>
+            <!--This goal rejects milestones and RCs: 6.0.0-RC2 is no OSGi version. The site only needs buildQualifier
+                from it, which the parent pom sets-->
+            <plugin>
+                <groupId>org.eclipse.tycho</groupId>
+                <artifactId>tycho-packaging-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-build-qualifier-aggregator</id>
+                        <phase>none</phase>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
     <profiles>
         <!--Signs the plugins and features in the update site, for example: mvn verify -Psign
             The signing service is only available from Eclipse Foundation Jenkins servers, see

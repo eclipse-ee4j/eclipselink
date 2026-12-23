@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
@@ -75,6 +76,8 @@ import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator.CascadeCondition;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
+import org.eclipse.persistence.internal.descriptors.UnmappedComponentAccessor;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
@@ -112,7 +115,10 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 
+import java.io.Serial;
 import java.io.StringWriter;
+import java.lang.reflect.Array;
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -122,6 +128,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Vector;
 import java.util.function.Supplier;
@@ -156,6 +163,10 @@ import java.util.stream.Collectors;
  *
  */
 public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persistence.sessions.UnitOfWork {
+
+    // The value computed for the class before updateDerivedIdsForInsert was added, which didn't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = 3647232808825719727L;
 
     //These constants and variables are used in extended thread logging to compare UnitOfWork creation thread and thread which registering object in UnitOfWork
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
@@ -6154,6 +6165,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      */
     protected Object updateDerivedIds(Object clone, ClassDescriptor descriptor) {
         Object key = null;
+        // The components of a record are final, so a changed embedded id needs a new record. Collect all derived
+        // components first, because the constructor of the record can reject an incomplete id.
+        DatabaseMapping recordIdMapping = null;
+        Map<String, Object> derivedComponents = null;
+        boolean parentIdMissing = false;
 
         if (descriptor.hasDerivedId()) {
             for (DatabaseMapping derivesIdMapping : descriptor.getDerivesIdMappinps()) {
@@ -6173,6 +6189,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                         // it out and pass it to its sub-dependents (keeping it the same)
                         if (parentDescriptor.hasDerivedId()) {
                             key = updateDerivedIds(parentClone, parentDescriptor);
+                            if (key == null && !isIdPending(parentClone, parentDescriptor)) {
+                                // The relationship is the id of the parent (@Id), so there was nothing to update.
+                                key = parentDescriptor.getCMPPolicy().createPrimaryKeyInstance(parentClone, this);
+                            }
                         } else {
                             key = parentDescriptor.getCMPPolicy().createPrimaryKeyInstance(parentClone, this);
                         }
@@ -6180,6 +6200,16 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                         if (derivesIdMapping.hasMapsIdValue()) {
                             // Case #1b, #2b and #3b from the JPA spec. The derived id is within our
                             // embedded id. We need to deal with that object and its mapping within the clone.
+                            if (derivedIdMapping.getReferenceDescriptor().getJavaClass().isRecord()) {
+                                if (derivedComponents == null) {
+                                    derivedComponents = new HashMap<>();
+                                }
+                                derivedComponents.put(derivesIdMapping.getMapsIdValue(), key);
+                                parentIdMissing |= isIdPending(parentClone, parentDescriptor);
+                                recordIdMapping = derivedIdMapping;
+                                continue;
+                            }
+
                             Object aggregateClone = derivedIdMapping.getRealAttributeValueFromObject(clone, this);
 
                             // If the aggregate clone is null, create one and set it on the clone.
@@ -6204,9 +6234,90 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
         }
 
+        if (recordIdMapping != null) {
+            Object original = recordIdMapping.getRealAttributeValueFromObject(clone, this);
+            // If the database generates the id of a parent, the record is created when all parents are inserted.
+            key = parentIdMissing ? original : withComponents(recordIdMapping.getReferenceDescriptor(), original, derivedComponents);
+            if (key != original) {
+                recordIdMapping.setRealAttributeValueInObject(clone, key);
+            }
+        }
+
         // Return the key once we have had an opportunity to update all the
         // parts of it.
         return key;
+    }
+
+    /**
+     * Return whether the id of the object, or an id that it is derived from, isn't known yet. The derived id has to be
+     * checked as well, because a composite id with 0 for a primitive parent id looks complete.
+     */
+    private boolean isIdPending(Object object, ClassDescriptor descriptor) {
+        if (descriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true) == null) {
+            return true;
+        }
+        if (descriptor.hasDerivedId()) {
+            for (DatabaseMapping derivesIdMapping : descriptor.getDerivesIdMappinps()) {
+                Object parent = derivesIdMapping.getRealAttributeValueFromObject(object, this);
+                if (parent != null && isIdPending(parent, derivesIdMapping.getReferenceDescriptor())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Update the derived ids of a new object right before it is inserted. The database generates an IDENTITY value when
+     * the parent is inserted, which is after the changes were calculated.
+     */
+    public void updateDerivedIdsForInsert(Object object, ClassDescriptor descriptor, ObjectChangeSet changeSet) {
+        if (!descriptor.hasDerivedId()) {
+            return;
+        }
+        updateDerivedIds(object, descriptor);
+        if (changeSet == null && getUnitOfWorkChangeSet() != null) {
+            changeSet = (ObjectChangeSet) getUnitOfWorkChangeSet().getObjectChangeSetForClone(object);
+        }
+        if (changeSet != null && descriptor.shouldUseFullChangeSetsForNewObjects()) {
+            for (DatabaseMapping derivesIdMapping : descriptor.getDerivesIdMappinps()) {
+                DatabaseMapping derivedIdMapping = derivesIdMapping.getDerivedIdMapping();
+                if (derivedIdMapping != null) {
+                    changeSet.addChange(derivedIdMapping.compareForChange(object, null, changeSet, this));
+                }
+            }
+        }
+    }
+
+    /**
+     * Return a record with the given component values and the other components of the original record, which can be null.
+     * The original record is returned if it has these values already.
+     */
+    private static Object withComponents(ClassDescriptor descriptor, Object original, Map<String, Object> newValues) {
+        Class<? extends Record> recordClass = descriptor.getJavaClass().asSubclass(Record.class);
+        List<Object> values = new ArrayList<>();
+        boolean changed = original == null;
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(recordClass)) {
+            Object current = null;
+            if (original != null) {
+                current = UnmappedComponentAccessor.getAccessor(recordClass, component.getName(), descriptor.getMappingForAttributeName(component.getName()))
+                        .getAttributeValueFromObject(original);
+            }
+            Object value = newValues.containsKey(component.getName()) ? newValues.get(component.getName()) : current;
+            if (value == null && component.getType().isPrimitive()) {
+                // The value a field of a class would have.
+                value = Array.get(Array.newInstance(component.getType(), 1), 0);
+            }
+            changed |= !Objects.equals(current, value);
+            values.add(value);
+        }
+        if (!changed) {
+            return original;
+        }
+        RecordInstantiationPolicy<?> policy = new RecordInstantiationPolicy<>(recordClass);
+        policy.setValues(values);
+        return policy.buildNewInstance();
     }
 
     /**

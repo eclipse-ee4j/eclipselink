@@ -44,6 +44,10 @@ import java.util.Map;
  * Used for parameterized expressions, such as expression defined in mapping queries.
  */
 public class ParameterExpression extends BaseExpression {
+    private static final long serialVersionUID = -6262940270307460884L;
+
+    /** Only a function's inferred conversion may be bypassed for numeric promotion. */
+    private boolean inferredFunctionBase;
 
     /** An explicitly converted argument must not pass through its mapped converter again. */
     public record ConvertedValue(Object value) implements java.io.Serializable {
@@ -410,7 +414,8 @@ public class ParameterExpression extends BaseExpression {
         }
 
         // Convert the value to the correct type, i.e. object type mappings.
-        if (this.localBase != null) {
+        if (this.localBase != null && (!inferredFunctionBase
+                || FunctionExpression.convertsFaithfully(this.localBase, value))) {
             value = this.localBase.getFieldValue(value, session);
         }
 
@@ -527,7 +532,7 @@ public class ParameterExpression extends BaseExpression {
     protected void postCopyIn(Map<Expression, Expression> alreadyDone) {
         super.postCopyIn(alreadyDone);
         if (getLocalBase() != null) {
-            setLocalBase(getLocalBase().copiedVersionFrom(alreadyDone));
+            localBase = getLocalBase().copiedVersionFrom(alreadyDone);
         }
     }
 
@@ -573,7 +578,7 @@ public class ParameterExpression extends BaseExpression {
     @Override
     public Expression rebuildOn(Expression newBase) {
         ParameterExpression result = (ParameterExpression)clone();
-        result.setLocalBase(localBase.rebuildOn(newBase));
+        result.localBase = localBase.rebuildOn(newBase);
         return result;
     }
 
@@ -612,6 +617,12 @@ public class ParameterExpression extends BaseExpression {
     @Override
     public void setLocalBase(Expression localBase) {
         this.localBase = localBase;
+        inferredFunctionBase = false;
+    }
+
+    void setInferredFunctionBase(Expression localBase) {
+        setLocalBase(localBase);
+        inferredFunctionBase = true;
     }
 
     /**

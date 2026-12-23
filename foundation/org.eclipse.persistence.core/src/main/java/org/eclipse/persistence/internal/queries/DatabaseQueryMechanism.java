@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
@@ -473,6 +474,9 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
             isFKUpdate = true; // Bug 319276
             updateForeignKeyFieldAfterInsert();
         } else {
+            if (session.isUnitOfWork()) {
+                ((UnitOfWorkImpl) session).updateDerivedIdsForInsert(object, descriptor, changeSet);
+            }
             AbstractRecord modifyRow = writeQuery.getModifyRow();
             if (modifyRow == null) {// Maybe have been passed in as in aggregate collection.
                 if (writeQuery.shouldCascadeParts()) {

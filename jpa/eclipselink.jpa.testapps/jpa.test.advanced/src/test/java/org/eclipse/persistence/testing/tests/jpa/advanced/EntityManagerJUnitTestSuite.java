@@ -2257,9 +2257,8 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
                 Thread t2 = new Thread(runnable);
                 t2.start();
 
-                Thread.sleep(3000);
-
-                // t2 should have failed to get a lock with NOWAIT and hence should have finished by now
+                // t2 should fail to get a lock with NOWAIT and hence finish within 3 seconds
+                t2.join(3000);
                 boolean hanging = t2.isAlive();
 
                 if (hanging) {

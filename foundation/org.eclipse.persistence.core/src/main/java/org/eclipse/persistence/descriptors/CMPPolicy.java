@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2023 IBM Corporation. All rights reserved.
  *
@@ -523,7 +524,7 @@ public class CMPPolicy implements java.io.Serializable, Cloneable {
      */
     private Object createRecordInstance(Class<?> recordClass, Map<String, Object> valuesByName) {
         List<Object> values = new ArrayList<>(valuesByName.size());
-        for (RecordComponent component : recordClass.getRecordComponents()) {
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(recordClass)) {
             values.add(valuesByName.get(component.getName()));
         }
         RecordInstantiationPolicy policy = new RecordInstantiationPolicy(recordClass);

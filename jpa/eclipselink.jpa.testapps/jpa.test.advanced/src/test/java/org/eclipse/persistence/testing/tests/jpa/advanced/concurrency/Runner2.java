@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,8 @@
 
 package org.eclipse.persistence.testing.tests.jpa.advanced.concurrency;
 
+import java.util.concurrent.CountDownLatch;
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
@@ -21,6 +24,10 @@ import org.eclipse.persistence.testing.models.jpa.advanced.Equipment;
 
 public class Runner2 implements Runnable {
     protected Object waitOn;
+    /** Counted down when this thread is woken by {@link Runner1}. */
+    protected final CountDownLatch woken = new CountDownLatch(1);
+    /** Counted down when this thread waits for {@link Runner1}. */
+    protected final CountDownLatch waiting = new CountDownLatch(1);
     protected Object equipPK;
     protected Object deptPK;
     protected EntityManagerFactory emf;
@@ -44,10 +51,12 @@ public class Runner2 implements Runnable {
             UnitOfWorkImpl uow = ((EntityManagerImpl) em).getActivePersistenceContext(null);
             synchronized (this.waitOn) {
                 try {
+                    waiting.countDown();
                     this.waitOn.wait();
                 } catch (InterruptedException e) {
                 }
             }
+            woken.countDown();
 
             uow.issueSQLbeforeCompletion(true);
             uow.mergeClonesAfterCompletion();

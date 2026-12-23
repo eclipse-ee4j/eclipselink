@@ -51,6 +51,7 @@ import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.LiteralExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
@@ -74,6 +75,7 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -1028,6 +1030,140 @@ public class DB2Platform extends DatabasePlatform {
      * With binding enabled, Derby will throw an error:
      * <pre>ERROR 42X87: At least one result expression (THEN or ELSE) of the CASE expression must have a known type.</pre>
      */
+    // The longest VARCHAR DB2 accepts in a CAST; the page size of the table space can lower
+    // it, a longer value keeps its uncast printing then, which matches how it is stored anyway.
+    private static final int MAX_VARCHAR_CAST_SIZE = 32672;
+
+    private static String caseVarcharType(ExpressionSQLPrinter printer, int size) {
+        // Sizes are in bytes even when Db2 LUW defaults to CODEUNITS32.
+        // Derby and the mainframe platforms inherit these printers.
+        String units = printer.getPlatform().getClass() == DB2Platform.class ? " OCTETS" : "";
+        return "VARCHAR(" + size + units + ")";
+    }
+
+    /**
+     * INTERNAL:
+     * DB2 unifies the string literals of the result arguments of a CASE to a fixed CHAR of
+     * the longest branch and pads the shorter values: assigned to a VARCHAR column, the
+     * stored value keeps trailing blanks the conversion of the attribute cannot read back
+     * (review of PR #2850). A constant or parameter converted through an attribute is
+     * therefore printed cast to VARCHAR, on a copy of the list so the tree of the query is
+     * not changed. A parameter is printed cast around its marker: with the binding disabled
+     * for the result arguments of a CASE, the translation of the call replaces the marker
+     * with the inlined value, so CAST(? AS VARCHAR(n)) becomes CAST('DONE' AS VARCHAR(n)).
+     */
+    private static List<Expression> castTypedStringResultArguments(List<Expression> items, int[] indices, boolean[] argumentBinding) {
+        List<Expression> casted = null;
+        for (int j = 0; j < items.size(); j++) {
+            final int index = indices[j];
+            if (argumentBinding[index]) {
+                continue;
+            }
+            final Expression item = items.get(index);
+            if (item instanceof ConstantExpression constant && constant.getValue() != null
+                    && constant.getLocalBase() instanceof QueryKeyExpression queryKey) {
+                if (casted == null) {
+                    casted = new ArrayList<>(items);
+                }
+                casted.set(index, new ConstantExpression() {
+                    @Override
+                    public void printSQL(ExpressionSQLPrinter sqlPrinter) {
+                        Object converted = queryKey.getFieldValue(constant.getValue(), queryKey.getBuilder().getSession());
+                        if (!(converted instanceof String value)) {
+                            constant.printSQL(sqlPrinter);
+                            return;
+                        }
+                        int size = varcharCastSize(value, queryKey.getField());
+                        if (size < 0) {
+                            constant.printSQL(sqlPrinter);
+                            return;
+                        }
+                        sqlPrinter.printString("CAST('" + value.replace("'", "''") + "' AS " + caseVarcharType(sqlPrinter, size) + ")");
+                    }
+                });
+            } else if (item instanceof ParameterExpression parameter
+                    && parameter.getLocalBase() instanceof QueryKeyExpression queryKey) {
+                if (casted == null) {
+                    casted = new ArrayList<>(items);
+                }
+                casted.set(index, new ConstantExpression() {
+                    @Override
+                    public void printSQL(ExpressionSQLPrinter sqlPrinter) {
+                        // The parameter is not bound when the SQL is prepared, so the mapped
+                        // relational type decides, as the CASE_VALUE handling of the platform does.
+                        int size = varcharCastSizeForMapping(queryKey, sqlPrinter.getPlatform());
+                        if (size < 0) {
+                            parameter.printSQL(sqlPrinter);
+                            return;
+                        }
+                        sqlPrinter.printString("CAST(");
+                        parameter.printSQL(sqlPrinter);
+                        sqlPrinter.printString(" AS " + caseVarcharType(sqlPrinter, size) + ")");
+                    }
+                });
+            }
+        }
+        return casted == null ? items : casted;
+    }
+
+    /**
+     * INTERNAL:
+     * Length for the VARCHAR cast of a parameter result argument: the value is not bound when the
+     * SQL is prepared, so the mapped relational type decides whether a cast is needed at all - only
+     * a character mapping has blank padding to correct - and the length is the one the platform
+     * casts a String parameter to, as its CASE_VALUE handling does. The length of the column must
+     * not be used: it would truncate a longer parameter before the comparison or the assignment
+     * sees it, where the database enforces the column length itself (review of PR #2850).
+     */
+    private static int varcharCastSizeForMapping(QueryKeyExpression queryKey, org.eclipse.persistence.internal.databaseaccess.DatabasePlatform platform) {
+        DatabaseMapping mapping = queryKey.getMapping();
+        if (mapping == null) {
+            return -1;
+        }
+        if (!isCharacterMapping(mapping, queryKey.getField(), platform)) {
+            return -1;
+        }
+        int size = platform.getCastSizeForVarcharParameter();
+        return size <= MAX_VARCHAR_CAST_SIZE ? Math.max(size, 1) : -1;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the attribute is stored in a character column, the only one DB2 pads with blanks when
+     * it unifies the result arguments of a CASE to a fixed CHAR.
+     */
+    private static boolean isCharacterMapping(DatabaseMapping mapping, DatabaseField field, org.eclipse.persistence.internal.databaseaccess.DatabasePlatform platform) {
+        Class<?> classification = mapping.getFieldClassification(field);
+        if (classification != null && (CharSequence.class.isAssignableFrom(classification)
+                || Character.class.equals(classification) || char.class == classification)) {
+            return true;
+        }
+        if (field == null) {
+            return false;
+        }
+        if (field.getType() != null) {
+            return CharSequence.class.isAssignableFrom(field.getType());
+        }
+        return switch (platform.getJDBCType(field)) {
+            case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR, Types.CLOB, Types.NCLOB -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * Length for the VARCHAR cast of a converted value: its UTF-8 byte size, DB2 measuring
+     * VARCHAR lengths in bytes while Java counts characters, or the length of the column
+     * when it is longer; -1 when no VARCHAR of the maximum length can hold the value.
+     */
+    private static int varcharCastSize(String value, DatabaseField field) {
+        int size = value.getBytes(StandardCharsets.UTF_8).length;
+        if (field != null && field.getLength() > size) {
+            size = field.getLength();
+        }
+        return size <= MAX_VARCHAR_CAST_SIZE ? Math.max(size, 1) : -1;
+    }
+
     protected ExpressionOperator caseOperator() {
         ListExpressionOperator operator = new ListExpressionOperator() {
             @Override
@@ -1074,7 +1210,7 @@ public class DB2Platform extends DatabasePlatform {
                         ((ConstantExpression) item).setCanBind(argumentBinding[index]);
                     }
                 }
-                super.printCollection(items, printer);
+                super.printCollection(castTypedStringResultArguments(items, indices, argumentBinding), printer);
             }
 
             @Override
@@ -1189,7 +1325,7 @@ public class DB2Platform extends DatabasePlatform {
                         ((ConstantExpression) item).setCanBind(argumentBinding[index]);
                     }
                 }
-                super.printCollection(items, printer);
+                super.printCollection(castTypedStringResultArguments(items, indices, argumentBinding), printer);
             }
 
             @Override
