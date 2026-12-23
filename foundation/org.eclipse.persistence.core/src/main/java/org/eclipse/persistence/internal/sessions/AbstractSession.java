@@ -63,6 +63,8 @@ import org.eclipse.persistence.history.AsOfClause;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.core.sessions.CoreAbstractSession;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
@@ -2104,10 +2106,20 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                 result = query.getAccessor().executeCall(call, translationRow, this);
             } else {
                 RuntimeException exception = null;
+                Accessor firstAccessor = query.getAccessor();
                 // Replication or partitioning may require execution on multiple connections.
                 for (Accessor accessor : query.getAccessors()) {
                     Object object = null;
                     try {
+                        if (accessor != firstAccessor && call instanceof DatabaseCall databaseCall
+                                && databaseCall.shouldReturnGeneratedKeys()) {
+                            // The object gets the key from the first connection. The call holds the open statement
+                            // and keys of that connection, so execute a copy.
+                            DatabaseCall copy = (DatabaseCall) databaseCall.clone();
+                            accessor.executeCall(copy, translationRow, this);
+                            ((DatabaseAccessor) accessor).releaseGeneratedKeys(copy, this);
+                            continue;
+                        }
                         object = accessor.executeCall(call, translationRow, this);
                     } catch (RuntimeException failed) {
                         // Catch any exceptions to allow execution on each connections.
@@ -2149,6 +2161,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                     }
                 }
                 if (exception != null) {
+                    if (result instanceof DatabaseCall databaseCall && databaseCall.shouldReturnGeneratedKeys()) {
+                        ((DatabaseAccessor) firstAccessor).releaseGeneratedKeys(databaseCall, this);
+                    }
                     throw exception;
                 }
             }

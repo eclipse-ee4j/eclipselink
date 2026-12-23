@@ -853,10 +853,6 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 insertStatement.setReturnFields(getDescriptor().getReturnFieldsToGenerateInsert());
             }
         }
-        if (getQuery().shouldReturnGeneratedKeys() && insertStatement.getReturnFields() == null
-                && table.equals(descriptor.getSequenceNumberField().getTable())) {
-            insertStatement.setGeneratedKeyField(descriptor.getSequenceNumberField());
-        }
         insertStatement.setHintString(getQuery().getHintString());
         return insertStatement;
     }

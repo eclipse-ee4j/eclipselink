@@ -82,6 +82,16 @@ public class H2Platform extends DatabasePlatform {
     }
 
     /**
+     * INTERNAL:
+     * Return only the IDENTITY column. Without a name H2 returns each column that has a generated or default value,
+     * in table order. It looks for the exact name first, and then in any case.
+     */
+    @Override
+    public String getGeneratedKeyColumnName(DatabaseField field) {
+        return field.shouldUseDelimiters() ? field.getName() : field.getName().toUpperCase(Locale.ROOT);
+    }
+
+    /**
      * Print the pagination SQL using H2 syntax " LIMIT {@literal <max> OFFSET <first>}".
      */
     @Override

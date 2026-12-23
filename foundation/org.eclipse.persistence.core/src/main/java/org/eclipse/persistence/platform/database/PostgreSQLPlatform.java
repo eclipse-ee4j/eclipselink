@@ -420,7 +420,7 @@ public class PostgreSQLPlatform extends DatabasePlatform {
      * the platform supportsIdentity then (at least) one of
      * buildSelectQueryForIdentity methods should return non-null query.
      * <p>
-     * The value normally comes from the INSERT itself, see {@link #writeGeneratedKeyClause}. This query is used
+     * The value normally comes from the INSERT itself, see {@link #getGeneratedKeyColumnName}. This query is used
      * when the INSERT can't return it: custom insert SQL, a ReturningPolicy, or {@code supportsReturnGeneratedKeys}
      * set to false. {@code lastval()} is wrong if an insert trigger used another sequence.
      */
@@ -433,13 +433,13 @@ public class PostgreSQLPlatform extends DatabasePlatform {
 
     /**
      * INTERNAL:
-     * Return only the IDENTITY column. Without an explicit clause the driver adds {@code RETURNING *}, which
-     * reads back the whole row and makes the first column of the table the generated key.
+     * Return only the IDENTITY column. Without a name the driver adds {@code RETURNING *}, which reads back the
+     * whole row and makes the first column of the table the generated key. The driver quotes the name, so it has
+     * to be in lower case unless the column was created with a quoted name.
      */
     @Override
-    public void writeGeneratedKeyClause(Writer writer, DatabaseField field) throws IOException {
-        writer.write(" RETURNING ");
-        writer.write(field.getNameDelimited(this));
+    public String getGeneratedKeyColumnName(DatabaseField field) {
+        return field.shouldUseDelimiters() ? field.getName() : field.getName().toLowerCase(Locale.ROOT);
     }
 
     /**

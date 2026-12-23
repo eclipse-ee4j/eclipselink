@@ -463,11 +463,12 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
 
     /**
      * INTERNAL:
-     * Append to an INSERT statement the clause that names the generated key to return, if the platform needs
-     * one for {@link java.sql.Statement#getGeneratedKeys()}. By default, nothing is appended.
+     * Return the name to ask the JDBC driver for, to get the value of an IDENTITY column from
+     * {@link java.sql.Statement#getGeneratedKeys()}. By default this is null: the driver finds the column by itself.
+     * A platform returns the name, as the database stores it, if its driver otherwise returns other columns too.
      */
-    public void writeGeneratedKeyClause(Writer writer, DatabaseField field) throws IOException {
-        // the driver finds the generated key by itself
+    public String getGeneratedKeyColumnName(DatabaseField field) {
+        return null;
     }
 
     /**

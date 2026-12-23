@@ -15,8 +15,6 @@ package org.eclipse.persistence.platform.database;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.io.StringWriter;
 import java.sql.Types;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -71,17 +69,12 @@ class PostgreSQLPlatformTest {
 
     @ParameterizedTest
     @MethodSource("platforms")
-    void generatedKeyClauseNamesTheColumnAsInTheInsert(PostgreSQLPlatform platform) throws IOException {
+    void generatedKeyColumnIsNamedAsInTheDatabase(PostgreSQLPlatform platform) {
         assertTrue(platform.supportsReturnGeneratedKeys());
-
-        StringWriter writer = new StringWriter();
-        platform.writeGeneratedKeyClause(writer, new DatabaseField("COFFEE.ID"));
-        assertEquals(" RETURNING ID", writer.toString());
+        assertEquals("id", platform.getGeneratedKeyColumnName(new DatabaseField("COFFEE.ID")));
 
         DatabaseField delimited = new DatabaseField("Id");
         delimited.setUseDelimiters(true);
-        writer = new StringWriter();
-        platform.writeGeneratedKeyClause(writer, delimited);
-        assertEquals(" RETURNING \"Id\"", writer.toString());
+        assertEquals("Id", platform.getGeneratedKeyColumnName(delimited));
     }
 }
