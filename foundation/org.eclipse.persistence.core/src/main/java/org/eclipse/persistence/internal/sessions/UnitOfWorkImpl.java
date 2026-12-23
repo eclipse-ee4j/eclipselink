@@ -115,6 +115,7 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 
+import java.io.Serial;
 import java.io.StringWriter;
 import java.lang.reflect.Array;
 import java.lang.reflect.RecordComponent;
@@ -162,6 +163,10 @@ import java.util.stream.Collectors;
  *
  */
 public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persistence.sessions.UnitOfWork {
+
+    // The value computed for the class before updateDerivedIdsForInsert was added, which didn't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = 3647232808825719727L;
 
     //These constants and variables are used in extended thread logging to compare UnitOfWork creation thread and thread which registering object in UnitOfWork
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
@@ -6164,6 +6169,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // components first, because the constructor of the record can reject an incomplete id.
         DatabaseMapping recordIdMapping = null;
         Map<String, Object> derivedComponents = null;
+        boolean parentIdMissing = false;
 
         if (descriptor.hasDerivedId()) {
             for (DatabaseMapping derivesIdMapping : descriptor.getDerivesIdMappinps()) {
@@ -6199,6 +6205,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                                     derivedComponents = new HashMap<>();
                                 }
                                 derivedComponents.put(derivesIdMapping.getMapsIdValue(), key);
+                                parentIdMissing |= parentDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(parentClone, this, true) == null;
                                 recordIdMapping = derivedIdMapping;
                                 continue;
                             }
@@ -6229,7 +6236,8 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
         if (recordIdMapping != null) {
             Object original = recordIdMapping.getRealAttributeValueFromObject(clone, this);
-            key = withComponents(recordIdMapping.getReferenceDescriptor(), original, derivedComponents);
+            // If the database generates the id of a parent, the record is created when all parents are inserted.
+            key = parentIdMissing ? original : withComponents(recordIdMapping.getReferenceDescriptor(), original, derivedComponents);
             if (key != original) {
                 recordIdMapping.setRealAttributeValueInObject(clone, key);
             }
