@@ -309,8 +309,11 @@ public class TestBasicPersistence {
 
         // Set up the DriverWrapper/ConnectionWrapper so we can emulate database connection failure
         // cache the original driver name and connection string.
+        // The broken connections are retried: do not wait the default 5 seconds before each attempt.
+        final int delayBetweenConnectionAttempts = ss.getLogin().getDelayBetweenConnectionAttempts();
         try {
             setupDriverWrapper(ss);
+            ss.getLogin().setDelayBetweenConnectionAttempts(10);
 
             // Clone the connection policy and set the pool name to null to emulate using non-pooled connections
             final ConnectionPolicy connectionPolicy = (ConnectionPolicy)ss.getDefaultConnectionPolicy().clone();
@@ -380,6 +383,7 @@ public class TestBasicPersistence {
                 em.close();
             }
         } finally {
+            ss.getLogin().setDelayBetweenConnectionAttempts(delayBetweenConnectionAttempts);
             DriverWrapper.repairAll();
             System.out.println("*END testNonpooledConnectionWithErrorOnAcquireConnection()");
         }

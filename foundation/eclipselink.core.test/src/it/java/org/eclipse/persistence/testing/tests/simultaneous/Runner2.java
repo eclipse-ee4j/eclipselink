@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,11 +19,17 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.testing.models.employee.domain.Employee;
 import org.eclipse.persistence.testing.models.employee.domain.SmallProject;
 
+import java.util.concurrent.CountDownLatch;
+
 public class Runner2 implements Runnable {
     protected Object waitOn;
     protected Object projPK;
     protected Object empPK;
     protected Session session;
+    /** Counted down when this thread is woken by {@link Runner1}. */
+    protected final CountDownLatch woken = new CountDownLatch(1);
+    /** Counted down when this thread waits for {@link Runner1}. */
+    protected final CountDownLatch waiting = new CountDownLatch(1);
 
     public Runner2(Object waitOn, Object empPK, Object projPK, Session session) {
         this.waitOn = waitOn;
@@ -46,10 +53,12 @@ public class Runner2 implements Runnable {
             emp.setFirstName("Name Change As Well");
             synchronized (this.waitOn) {
                 try {
+                    waiting.countDown();
                     this.waitOn.wait();
                 } catch (InterruptedException e) {
                 }
             }
+            woken.countDown();
 
             uow.issueSQLbeforeCompletion(true);
             uow.mergeClonesAfterCompletion();
