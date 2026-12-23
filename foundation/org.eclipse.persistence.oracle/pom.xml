@@ -99,6 +99,10 @@
                     <compilerArgs>
                         <arg>--add-reads</arg>
                         <arg>org.eclipse.persistence.oracle=ALL-UNNAMED</arg>
+                        <arg>--add-modules</arg>
+                        <arg>jdk.httpserver</arg>
+                        <arg>--add-reads</arg>
+                        <arg>org.eclipse.persistence.oracle=jdk.httpserver</arg>
                     </compilerArgs>
                 </configuration>
             </plugin>
