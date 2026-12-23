@@ -6189,7 +6189,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                         // it out and pass it to its sub-dependents (keeping it the same)
                         if (parentDescriptor.hasDerivedId()) {
                             key = updateDerivedIds(parentClone, parentDescriptor);
-                            if (key == null && parentDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(parentClone, this, true) != null) {
+                            if (key == null && !isIdPending(parentClone, parentDescriptor)) {
                                 // The relationship is the id of the parent (@Id), so there was nothing to update.
                                 key = parentDescriptor.getCMPPolicy().createPrimaryKeyInstance(parentClone, this);
                             }
@@ -6205,7 +6205,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                                     derivedComponents = new HashMap<>();
                                 }
                                 derivedComponents.put(derivesIdMapping.getMapsIdValue(), key);
-                                parentIdMissing |= parentDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(parentClone, this, true) == null;
+                                parentIdMissing |= isIdPending(parentClone, parentDescriptor);
                                 recordIdMapping = derivedIdMapping;
                                 continue;
                             }
@@ -6246,6 +6246,25 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // Return the key once we have had an opportunity to update all the
         // parts of it.
         return key;
+    }
+
+    /**
+     * Return whether the id of the object, or an id that it is derived from, isn't known yet. The derived id has to be
+     * checked as well, because a composite id with 0 for a primitive parent id looks complete.
+     */
+    private boolean isIdPending(Object object, ClassDescriptor descriptor) {
+        if (descriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true) == null) {
+            return true;
+        }
+        if (descriptor.hasDerivedId()) {
+            for (DatabaseMapping derivesIdMapping : descriptor.getDerivesIdMappinps()) {
+                Object parent = derivesIdMapping.getRealAttributeValueFromObject(object, this);
+                if (parent != null && isIdPending(parent, derivesIdMapping.getReferenceDescriptor())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

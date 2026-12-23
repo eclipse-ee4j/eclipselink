@@ -479,8 +479,7 @@ public class TestRecordMapsId {
             for (int existing = 0; existing < 4; existing++) {
                 IdentityPair pair = pair(existing);
                 emf.runInTransaction(em -> {
-                    pair.first = pair.first.id == 0 ? pair.first : em.find(IdentityOwner.class, pair.first.id);
-                    pair.second = pair.second.id == null ? pair.second : em.find(IdentityWrapperOwner.class, pair.second.id);
+                    findParents(em, pair);
                     em.persist(pair);
                     if (flush) {
                         em.flush();
@@ -496,13 +495,30 @@ public class TestRecordMapsId {
 
     @Test
     public void testParentWithIdentityOfTwoParents() {
-        IdentityNote note = new IdentityNote();
-        note.pair = pair(0);
-        emf.runInTransaction(em -> em.persist(note));
-        assertPair(note.pair);
-        assertEquals(new NoteKey(note.pair.id, 0), note.id);
-        emf.getCache().evictAll();
-        emf.runInTransaction(em -> assertEquals(note.pair.id, em.find(IdentityNote.class, note.id).pair.id));
+        for (boolean flush : new boolean[] {true, false}) {
+            for (int existing = 0; existing < 4; existing++) {
+                IdentityNote note = new IdentityNote();
+                note.pair = pair(existing);
+                emf.runInTransaction(em -> {
+                    findParents(em, note.pair);
+                    em.persist(note);
+                    if (flush) {
+                        em.flush();
+                        assertEquals(new NoteKey(new PairKey(note.pair.first.id, note.pair.second.id), 0), note.id);
+                        em.flush();
+                    }
+                });
+                assertPair(note.pair);
+                assertEquals(new NoteKey(note.pair.id, 0), note.id);
+                emf.getCache().evictAll();
+                emf.runInTransaction(em -> assertEquals(note.pair.id, em.find(IdentityNote.class, note.id).pair.id));
+            }
+        }
+    }
+
+    private static void findParents(EntityManager em, IdentityPair pair) {
+        pair.first = pair.first.id == 0 ? pair.first : em.find(IdentityOwner.class, pair.first.id);
+        pair.second = pair.second.id == null ? pair.second : em.find(IdentityWrapperOwner.class, pair.second.id);
     }
 
     /** Create a pair whose first (1) and second (2) parent is in the database already. */
