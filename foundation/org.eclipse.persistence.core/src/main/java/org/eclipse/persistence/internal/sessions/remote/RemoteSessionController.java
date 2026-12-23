@@ -474,7 +474,8 @@ public class RemoteSessionController {
     }
 
     /**
-     * A copy of the login for a remote client. The platform stays. The password does not.
+     * A copy of the login for a remote client. The platform stays.
+     * A clear password is removed. Ciphertext is kept so the client can still connect.
      * The server login is left unchanged.
      */
     static Object loginForRemoteClient(Login source) {
@@ -482,7 +483,9 @@ public class RemoteSessionController {
             return source;
         }
         DatasourceLogin copy = login.clone();
-        copy.setStoredPassword(null, false);
+        if (login.getExportablePassword() == null) {
+            copy.setStoredPassword(null, false);
+        }
         return copy;
     }
 

@@ -299,6 +299,20 @@ public class DatasourceLoginPasswordExportTest {
     }
 
     @Test
+    public void remoteLoginKeepsCiphertext() throws Exception {
+        String token = "cipher-token";
+        DatabaseLogin login = new DatabaseLogin();
+        login.setUserName("sa");
+        login.setEncryptedPassword(token);
+        DatabaseSessionImpl session = (DatabaseSessionImpl) new Project(login).createDatabaseSession();
+        Transporter transporter = new RemoteSessionController(session).getLogin();
+        assertEquals(token, session.getDatasourceLogin().getPassword());
+        DatabaseLogin sent = (DatabaseLogin) transporter.getObject();
+        assertEquals(token, sent.getPassword());
+        assertEquals(login.getDatasourcePlatform().getClass(), sent.getDatasourcePlatform().getClass());
+    }
+
+    @Test
     public void transportTraceOmitsTheCredential() {
         assertTransportTrace(false, false);
     }
