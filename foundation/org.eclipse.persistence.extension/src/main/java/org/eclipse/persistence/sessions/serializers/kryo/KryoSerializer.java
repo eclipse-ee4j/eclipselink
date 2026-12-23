@@ -24,12 +24,16 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.sessions.Session;
@@ -46,32 +50,68 @@ import org.eclipse.persistence.sessions.serializers.AbstractSerializer;
  * Kryo with the same id. There is not a separate command list: a class on
  * the list can be written as a value. {@link #initialize(Class, String, Session)}
  * registers a mapped class. Cache coordination passes {@link UnitOfWorkChangeSet},
- * which registers the command types that a remote command manager writes.
- * A non-null change set still contains nested classes; register those explicitly.
+ * which registers the command and change-set types that a remote command manager
+ * writes. When {@code serializeClass} is null and a session is provided (remote
+ * session setup), each descriptor Java class on that session is registered.
+ * <p>
+ * Primitive array types are registered automatically. Other nested application
+ * types inside a mapped value are not. Register those with {@link #register(Class)}
+ * or {@link #register(Class, int)} on the same serializer instance used by the
+ * mapping or session. {@code @Convert(Convert.KRYO)} only registers the mapped
+ * attribute type.
+ * <p>
+ * Each deserialize uses a fresh Kryo with the same registrations so class-name
+ * resolution state cannot leak between independent inputs when registration is
+ * required (Kryo {@code reset()} skips that state in that mode).
  *
  * @author James Sutherland
  */
 public class KryoSerializer extends AbstractSerializer {
 
+    /**
+     * UID from master before trusted registration fields existed.
+     * SerializedObjectConverter may persist this serializer.
+     */
     @Serial
     private static final long serialVersionUID = 6538902324232789378L;
 
     /**
      * Kryo 4 assigns 0 through 9 to primitives, their wrappers, String, and void.
      * Ids chosen here start above that range and stay fixed for a class.
-     * Do not insert into {@link #CACHE_COORDINATION_TYPES}: stored bytes use these ids.
+     * Do not insert into {@link #AUTO_REGISTERED_TYPES} or
+     * {@link #CACHE_COORDINATION_TYPES}: stored bytes use these ids.
      */
     public static final int FIRST_REGISTRATION_ID = 10;
 
     /**
+     * Common nested types for mapped values. Registered on every serializer
+     * before application or cache-coordination types so ids stay stable.
+     */
+    private static final Class<?>[] AUTO_REGISTERED_TYPES = {
+        boolean[].class,
+        byte[].class,
+        char[].class,
+        short[].class,
+        int[].class,
+        long[].class,
+        float[].class,
+        double[].class,
+        ArrayList.class,
+        HashMap.class,
+        IdentityHashMap.class
+    };
+
+    /**
      * {@code RemoteCommandManager} initializes this serializer with
-     * {@link UnitOfWorkChangeSet}, then writes a command. Append a new command
-     * type at the end so ids already written stay the same.
+     * {@link UnitOfWorkChangeSet}, then writes a command. Append a new type
+     * at the end so ids already written stay the same.
      */
     private static final Class<?>[] CACHE_COORDINATION_TYPES = {
         ServiceId.class,
         MergeChangeSetCommand.class,
-        ConnectToHostCommand.class
+        ConnectToHostCommand.class,
+        UnitOfWorkChangeSet.class,
+        ObjectChangeSet.class
     };
 
     /** Kryo is not thread safe, so need thread local. */
@@ -86,19 +126,28 @@ public class KryoSerializer extends AbstractSerializer {
     transient Method registrationIdMethod;
     transient Method registrationTypeMethod;
     transient Method getRegistrationByIdMethod;
+    transient Method getRegistrationByClassMethod;
     transient Method inputCloseMethod;
     transient Method outputCloseMethod;
 
     /** One registration list. The id does not come from a single Kryo instance. */
-    private final Map<Class<?>, Integer> registrations = new LinkedHashMap<>();
-    private final Object registrationLock = new Object();
+    private Map<Class<?>, Integer> registrations;
+    private transient Object registrationLock;
     private int nextRegistrationId = FIRST_REGISTRATION_ID;
     private transient List<WeakReference<Object>> kryoInstances;
+    private transient boolean reflectiveInitialized;
 
     /**
      * Default constructor.
      */
     public KryoSerializer() {
+        initReflectiveAccess();
+        this.registrationLock = new Object();
+        this.registrations = new LinkedHashMap<>();
+        registerAutoTypes();
+    }
+
+    private void initReflectiveAccess() {
         try {
             Class<?> kryoClass = Class.forName("com.esotericsoftware.kryo.Kryo");
             this.kryoConstructor = kryoClass.getConstructor();
@@ -111,14 +160,49 @@ public class KryoSerializer extends AbstractSerializer {
             this.setRegistrationRequiredMethod = kryoClass.getMethod("setRegistrationRequired", boolean.class);
             this.registerMethod = kryoClass.getMethod("register", Class.class, int.class);
             this.getRegistrationByIdMethod = kryoClass.getMethod("getRegistration", int.class);
+            this.getRegistrationByClassMethod = kryoClass.getMethod("getRegistration", Class.class);
             Class<?> registrationClass = Class.forName("com.esotericsoftware.kryo.Registration");
             this.registrationIdMethod = registrationClass.getMethod("getId");
             this.registrationTypeMethod = registrationClass.getMethod("getType");
             this.inputCloseMethod = inputClass.getMethod("close");
             this.outputCloseMethod = outputClass.getMethod("close");
             this.kryo = new ThreadLocal<>();
+            this.reflectiveInitialized = true;
         } catch (Exception exception) {
             throw ValidationException.reflectiveExceptionWhileCreatingClassInstance("com.esotericsoftware.kryo.Kryo", exception);
+        }
+    }
+
+    /** Ensure reflective Kryo access exists after Java deserialization. */
+    private void ensureReflectiveAccess() {
+        if (!this.reflectiveInitialized || this.kryoConstructor == null) {
+            initReflectiveAccess();
+        }
+        if (this.registrationLock == null) {
+            this.registrationLock = new Object();
+        }
+        if (this.registrations == null) {
+            this.registrations = new LinkedHashMap<>();
+            this.nextRegistrationId = FIRST_REGISTRATION_ID;
+            registerAutoTypes();
+        }
+    }
+
+    private Object registrationLock() {
+        Object lock = this.registrationLock;
+        if (lock == null) {
+            ensureReflectiveAccess();
+            lock = this.registrationLock;
+        }
+        return lock;
+    }
+
+    private void registerAutoTypes() {
+        for (Class<?> type : AUTO_REGISTERED_TYPES) {
+            if (!this.registrations.containsKey(type)) {
+                int id = this.nextRegistrationId++;
+                this.registrations.put(type, id);
+            }
         }
     }
 
@@ -130,6 +214,8 @@ public class KryoSerializer extends AbstractSerializer {
     /**
      * Register {@code type} with the next stable id on every thread-local Kryo.
      * Registering a class that is already on the list does not change its id.
+     * A class Kryo already registered as a built-in (for example {@link String})
+     * is left on that built-in id and is not given a new id.
      *
      * @param type trusted application or cache-coordination class
      */
@@ -137,8 +223,12 @@ public class KryoSerializer extends AbstractSerializer {
         if (type == null) {
             throw new IllegalArgumentException("type cannot be null.");
         }
-        synchronized (this.registrationLock) {
+        ensureReflectiveAccess();
+        synchronized (registrationLock()) {
             if (this.registrations.containsKey(type)) {
+                return;
+            }
+            if (kryoHasRegistration(ensureKryo(), type) != null) {
                 return;
             }
             remember(type, this.nextRegistrationId);
@@ -162,13 +252,21 @@ public class KryoSerializer extends AbstractSerializer {
         if (id < 0) {
             throw new IllegalArgumentException("id must be >= 0: " + id);
         }
-        synchronized (this.registrationLock) {
+        ensureReflectiveAccess();
+        synchronized (registrationLock()) {
             Integer existing = this.registrations.get(type);
             if (existing != null) {
                 if (existing.intValue() == id) {
                     return;
                 }
                 throw new IllegalArgumentException("Class is already registered with id " + existing + ": " + type.getName());
+            }
+            Integer kryoId = kryoHasRegistration(ensureKryo(), type);
+            if (kryoId != null) {
+                if (kryoId.intValue() == id) {
+                    return;
+                }
+                throw new IllegalArgumentException("Class is already registered with id " + kryoId + ": " + type.getName());
             }
             for (Map.Entry<Class<?>, Integer> entry : this.registrations.entrySet()) {
                 if (entry.getValue().intValue() == id) {
@@ -181,13 +279,19 @@ public class KryoSerializer extends AbstractSerializer {
     }
 
     /**
-     * Register the mapped class, or the cache-coordination commands when
-     * {@code serializeClass} is {@link UnitOfWorkChangeSet}.
+     * Register the mapped class, the cache-coordination types when
+     * {@code serializeClass} is {@link UnitOfWorkChangeSet}, or every
+     * descriptor Java class on {@code session} when {@code serializeClass} is
+     * null (remote-session serializer setup).
      */
     @Override
     public void initialize(Class<?> serializeClass, String serializePackage, Session session) {
         super.initialize(serializeClass, serializePackage, session);
+        ensureReflectiveAccess();
         if (serializeClass == null) {
+            if (session != null) {
+                registerSessionTypes(session);
+            }
             return;
         }
         if (serializeClass == UnitOfWorkChangeSet.class) {
@@ -200,6 +304,27 @@ public class KryoSerializer extends AbstractSerializer {
     }
 
     /**
+     * Trust each mapped Java class on the session for remote-session values.
+     * Does not scan the classpath or register nested application types beyond
+     * the descriptor Java class and the automatic primitive-array set.
+     */
+    private void registerSessionTypes(Session session) {
+        Map<Class<?>, ClassDescriptor> descriptors = session.getDescriptors();
+        if (descriptors == null || descriptors.isEmpty()) {
+            return;
+        }
+        for (ClassDescriptor descriptor : descriptors.values()) {
+            if (descriptor == null) {
+                continue;
+            }
+            Class<?> javaClass = descriptor.getJavaClass();
+            if (javaClass != null) {
+                register(javaClass);
+            }
+        }
+    }
+
+    /**
      * Return an instance of {@code com.esotericsoftware.kryo.Kryo}.
      * Registration is required, and every class on this serializer's list is
      * registered with the same id used on the other threads.
@@ -207,17 +332,19 @@ public class KryoSerializer extends AbstractSerializer {
      * @return the instance of {@code com.esotericsoftware.kryo.Kryo}
      */
     public Object getKryo() {
+        ensureReflectiveAccess();
         Object value = this.kryo.get();
         if (value != null) {
             return value;
         }
-        synchronized (this.registrationLock) {
+        synchronized (registrationLock()) {
             return ensureKryo();
         }
     }
 
     @Override
     public Object serialize(Object object, Session session) {
+        ensureReflectiveAccess();
         try {
             ByteArrayOutputStream stream = new ByteArrayOutputStream();
             Object output = this.outputConstructor.newInstance(stream);
@@ -229,12 +356,21 @@ public class KryoSerializer extends AbstractSerializer {
         }
     }
 
+    /**
+     * Read one independent value. Uses a fresh Kryo so DefaultClassResolver
+     * name-id state from a prior input (or a failed read) cannot affect this one.
+     */
     @Override
     public Object deserialize(Object bytes, Session session) {
+        ensureReflectiveAccess();
         try {
-            ByteArrayInputStream stream = new ByteArrayInputStream((byte[])bytes);
+            ByteArrayInputStream stream = new ByteArrayInputStream((byte[]) bytes);
             Object input = this.inputConstructor.newInstance(stream);
-            Object result = this.readMethod.invoke(getKryo(), input);
+            Object reader;
+            synchronized (registrationLock()) {
+                reader = newKryo();
+            }
+            Object result = this.readMethod.invoke(reader, input);
             this.inputCloseMethod.invoke(input);
             return result;
         } catch (Exception exception) {
@@ -278,27 +414,27 @@ public class KryoSerializer extends AbstractSerializer {
         List<Object> live = new ArrayList<>();
         Iterator<WeakReference<Object>> instances = kryoInstances().iterator();
         while (instances.hasNext()) {
-            Object kryo = instances.next().get();
-            if (kryo == null) {
+            Object kryoInstance = instances.next().get();
+            if (kryoInstance == null) {
                 instances.remove();
                 continue;
             }
-            assertIdAvailable(kryo, type, id);
-            live.add(kryo);
+            assertIdAvailable(kryoInstance, type, id);
+            live.add(kryoInstance);
         }
         this.registrations.put(type, id);
         if (this.nextRegistrationId <= id) {
             this.nextRegistrationId = id + 1;
         }
-        for (Object kryo : live) {
-            registerOn(kryo, type, id);
+        for (Object kryoInstance : live) {
+            registerOn(kryoInstance, type, id);
         }
     }
 
-    private void registerOn(Object kryo, Class<?> type, int id) {
+    private void registerOn(Object kryoInstance, Class<?> type, int id) {
         try {
-            assertIdAvailable(kryo, type, id);
-            Object registration = this.registerMethod.invoke(kryo, type, id);
+            assertIdAvailable(kryoInstance, type, id);
+            Object registration = this.registerMethod.invoke(kryoInstance, type, id);
             int actual = (Integer) this.registrationIdMethod.invoke(registration);
             if (actual != id) {
                 throw new IllegalArgumentException("Class is already registered with id " + actual + ": " + type.getName());
@@ -316,9 +452,9 @@ public class KryoSerializer extends AbstractSerializer {
         }
     }
 
-    private void assertIdAvailable(Object kryo, Class<?> type, int id) {
+    private void assertIdAvailable(Object kryoInstance, Class<?> type, int id) {
         try {
-            Object existing = this.getRegistrationByIdMethod.invoke(kryo, id);
+            Object existing = this.getRegistrationByIdMethod.invoke(kryoInstance, id);
             if (existing == null) {
                 return;
             }
@@ -330,6 +466,30 @@ public class KryoSerializer extends AbstractSerializer {
             throw exception;
         } catch (InvocationTargetException exception) {
             Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new RuntimeException(exception);
+        } catch (Exception exception) {
+            throw new RuntimeException(exception);
+        }
+    }
+
+    /**
+     * @return existing Kryo registration id, or null when the class is not registered
+     */
+    private Integer kryoHasRegistration(Object kryoInstance, Class<?> type) {
+        try {
+            Object existing = this.getRegistrationByClassMethod.invoke(kryoInstance, type);
+            if (existing == null) {
+                return null;
+            }
+            return (Integer) this.registrationIdMethod.invoke(existing);
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof IllegalArgumentException) {
+                return null;
+            }
             if (cause instanceof RuntimeException runtime) {
                 throw runtime;
             }

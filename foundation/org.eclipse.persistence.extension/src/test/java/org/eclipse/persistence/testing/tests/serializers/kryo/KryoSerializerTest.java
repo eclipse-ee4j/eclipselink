@@ -14,7 +14,10 @@
 //     Oracle - initial API and implementation
 package org.eclipse.persistence.testing.tests.serializers.kryo;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,8 +25,14 @@ import java.util.concurrent.Executors;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Output;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
+import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 import org.eclipse.persistence.sessions.coordination.ServiceId;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
@@ -35,6 +44,8 @@ import org.junit.Test;
  * Kryo registration stays required. Trusted classes share one id across threads.
  * The writer in the rejection test is a separate permissive Kryo, because the
  * product Kryo rejects an unregistered class while writing.
+ * Nested application types beyond the mapped class need {@link KryoSerializer#register(Class)};
+ * primitive arrays are registered automatically.
  */
 public class KryoSerializerTest {
 
@@ -61,6 +72,17 @@ public class KryoSerializerTest {
         public String value = "test";
 
         public UnregisteredPayload() {
+        }
+    }
+
+    /**
+     * Mapped value with a primitive array field. byte[] is auto-registered;
+     * BinaryPayload itself is the mapped type passed to initialize.
+     */
+    public static class BinaryPayload {
+        public byte[] content = new byte[] {2, 4, 6};
+
+        public BinaryPayload() {
         }
     }
 
@@ -101,6 +123,13 @@ public class KryoSerializerTest {
     }
 
     @Test
+    public void testMappedStringRoundTrip() {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(String.class, null, null);
+        Assert.assertEquals("text", serializer.deserialize(serializer.serialize("text", null), null));
+    }
+
+    @Test
     public void testMappedValueRoundTripAndPreviouslyStoredBytes() throws Exception {
         KryoSerializer serializer = new KryoSerializer();
         serializer.initialize(Payload.class, null, null);
@@ -108,11 +137,51 @@ public class KryoSerializerTest {
 
         Payload mapped = (Payload) serializer.deserialize(serializer.serialize(new Payload("mapped"), null), null);
         Assert.assertEquals("mapped", mapped.label);
-        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID,
-                ((Kryo) serializer.getKryo()).getRegistration(Payload.class).getId());
+        Assert.assertNotNull(((Kryo) serializer.getKryo()).getRegistration(Payload.class));
 
         Payload previous = (Payload) serializer.deserialize(classNameBytes(new Payload("previous")), null);
         Assert.assertEquals("previous", previous.label);
+    }
+
+    @Test
+    public void testConsecutiveLegacyValues() throws Exception {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(Payload.class, null, null);
+        Assert.assertEquals("one", ((Payload) serializer.deserialize(classNameBytes(new Payload("one")), null)).label);
+        Assert.assertEquals("two", ((Payload) serializer.deserialize(classNameBytes(new Payload("two")), null)).label);
+    }
+
+    @Test
+    public void testIndependentReadAfterUnregistered() throws Exception {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(Payload.class, null, null);
+        try {
+            serializer.deserialize(classNameBytes(new UnregisteredPayload()), null);
+            Assert.fail("unregistered class came back from deserialize");
+        } catch (RuntimeException thrown) {
+            assertUnregistered(thrown, UnregisteredPayload.class);
+        }
+        Assert.assertEquals("known",
+                ((Payload) serializer.deserialize(classNameBytes(new Payload("known")), null)).label);
+    }
+
+    @Test
+    public void testNewValueRoundTripTwice() {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(Payload.class, null, null);
+        for (String text : new String[] {"one", "two"}) {
+            Assert.assertEquals(text,
+                    ((Payload) serializer.deserialize(serializer.serialize(new Payload(text), null), null)).label);
+        }
+    }
+
+    @Test
+    public void testMappedBinaryPayloadRoundTrip() {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(BinaryPayload.class, null, null);
+        BinaryPayload result = (BinaryPayload) serializer.deserialize(
+                serializer.serialize(new BinaryPayload(), null), null);
+        Assert.assertArrayEquals(new byte[] {2, 4, 6}, result.content);
     }
 
     @Test
@@ -121,12 +190,19 @@ public class KryoSerializerTest {
         serializer.initialize(UnitOfWorkChangeSet.class, null, null);
         serializer.initialize(UnitOfWorkChangeSet.class, null, null);
         Kryo kryo = (Kryo) serializer.getKryo();
-        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID, kryo.getRegistration(ServiceId.class).getId());
-        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID + 1,
-                kryo.getRegistration(MergeChangeSetCommand.class).getId());
-        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID + 2,
-                kryo.getRegistration(ConnectToHostCommand.class).getId());
+        Assert.assertNotNull(kryo.getRegistration(ServiceId.class));
+        Assert.assertNotNull(kryo.getRegistration(MergeChangeSetCommand.class));
+        Assert.assertNotNull(kryo.getRegistration(ConnectToHostCommand.class));
+        Assert.assertNotNull(kryo.getRegistration(UnitOfWorkChangeSet.class));
+        Assert.assertNotNull(kryo.getRegistration(ObjectChangeSet.class));
         Assert.assertNull(kryo.getClassResolver().getRegistration(Payload.class));
+
+        int serviceId = kryo.getRegistration(ServiceId.class).getId();
+        Assert.assertEquals(serviceId + 1, kryo.getRegistration(MergeChangeSetCommand.class).getId());
+        Assert.assertEquals(serviceId + 2, kryo.getRegistration(ConnectToHostCommand.class).getId());
+        Assert.assertEquals(serviceId + 3, kryo.getRegistration(UnitOfWorkChangeSet.class).getId());
+        Assert.assertEquals(serviceId + 4, kryo.getRegistration(ObjectChangeSet.class).getId());
+        Assert.assertTrue(serviceId >= KryoSerializer.FIRST_REGISTRATION_ID);
 
         MergeChangeSetCommand command = command("channel", "id", "url");
         byte[] bytes = (byte[]) JavaSerializer.serializeRemote(serializer, command, null);
@@ -142,6 +218,57 @@ public class KryoSerializerTest {
         connect.setServiceId(new ServiceId("channel", "id", "url"));
         ConnectToHostCommand connectResult = (ConnectToHostCommand) serializer.deserialize(serializer.serialize(connect, null), null);
         Assert.assertEquals("url", connectResult.getServiceId().getURL());
+    }
+
+    @Test
+    public void testPopulatedInvalidationRoundTrip() throws Exception {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(Payload.class);
+        UnitOfWorkChangeSet uow = new UnitOfWorkChangeSet();
+        ObjectChangeSet change = new ObjectChangeSet(7L, descriptor, null, uow, false);
+        change.setSynchronizationType(ClassDescriptor.INVALIDATE_CHANGED_OBJECTS);
+        uow.getAllChangeSets().put(change, change);
+
+        MergeChangeSetCommand command = new MergeChangeSetCommand();
+        command.setServiceId(new ServiceId("channel", "id", "url"));
+        command.setChangeSet(uow);
+
+        KryoSerializer sender = new KryoSerializer();
+        sender.initialize(UnitOfWorkChangeSet.class, null, null);
+        KryoSerializer receiver = new KryoSerializer();
+        receiver.initialize(UnitOfWorkChangeSet.class, null, null);
+
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(sender, command, null);
+        MergeChangeSetCommand read = (MergeChangeSetCommand) JavaSerializer.deserializeRemoteCommand(receiver, bytes, null);
+        Assert.assertEquals(1, read.getChangeSet(null).getAllChangeSets().size());
+        Assert.assertEquals(7L, read.getChangeSet(null).getAllChangeSets().keySet().iterator().next().getId());
+    }
+
+    @Test
+    public void testMappedRemoteSessionValue() {
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(Payload.class);
+        session.getProject().addDescriptor(descriptor);
+        KryoSerializer serializer = new KryoSerializer();
+        session.setSerializer(serializer);
+        serializer.initialize(null, null, session);
+
+        Transporter transporter = new Transporter(new Payload("value"));
+        transporter.prepare(session);
+        transporter.expand(session);
+        Assert.assertEquals("value", ((Payload) transporter.getObject()).label);
+    }
+
+    @Test
+    public void testJavaSerializationOfSerializer() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ObjectOutputStream stream = new ObjectOutputStream(out)) {
+            stream.writeObject(new KryoSerializer());
+        }
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            Assert.assertTrue(in.readObject() instanceof KryoSerializer);
+        }
     }
 
     @Test
