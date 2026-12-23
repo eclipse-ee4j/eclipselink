@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.naming.Context;
 
 import org.eclipse.persistence.config.SystemProperties;
+import org.eclipse.persistence.eis.EISLogin;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.coordination.rmi.RMITransportManager;
@@ -92,6 +93,18 @@ public class DatasourceLoginPasswordExportTest {
             assertThrows(RuntimeException.class, () -> imported.connectToDatasource(null, null));
             assertTrue(keeper.isValid(2));
         }
+    }
+
+    @Test
+    public void clearEisPasswordIsNotExportable() {
+        String marker = marker();
+        EISLogin login = new EISLogin();
+        login.setPassword(marker);
+        assertNull(login.getExportablePassword());
+        assertEquals(marker, login.getPassword());
+        Project project = new Project(login);
+        assertFalse(javaText(project).contains(marker));
+        assertFalse(xmlText(project).contains(marker));
     }
 
     @Test
