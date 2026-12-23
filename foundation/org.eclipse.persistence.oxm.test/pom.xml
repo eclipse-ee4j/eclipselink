@@ -159,6 +159,9 @@
                 <configuration>
                     <workingDirectory>${project.build.directory}/test-run</workingDirectory>
                     <systemPropertyVariables>
+                        <!--Tests write files with fixed names to the temporary directory,
+                            keep them in the build directory, so builds running at the same time don't share them-->
+                        <java.io.tmpdir>${project.build.directory}/test-run</java.io.tmpdir>
                         <eclipselink.xml.platform>${test.xml.platform}</eclipselink.xml.platform>
                         <parser>${test.xml.parser}</parser>
                     </systemPropertyVariables>
