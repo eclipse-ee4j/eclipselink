@@ -352,7 +352,9 @@ public abstract class ClassAccessor extends MetadataAccessor {
                 // process themselves correctly.
                 accessor.initXMLMappingAccessor(this);
 
-                if (! accessor.hasAccess() && ! accessor.usesVirtualAccess() && hasExplicitInverseAccess(accessor.getName())) {
+                // XML overrides the mapping of an attribute, but the access
+                // type from its annotations remains, unless XML sets it too.
+                if (! accessor.hasAccess() && ! accessor.hasAccessMethods() && ! accessor.usesVirtualAccess() && hasExplicitInverseAccess(accessor.getName())) {
                     accessor.setAccess(usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY);
                 }
 
@@ -440,8 +442,8 @@ public abstract class ClassAccessor extends MetadataAccessor {
                     // Access type is property and we processed the access
                     // methods for this field, however the field has been tagged
                     // as access field. We must therefore overwrite the previous
-                    // accessor with this explicit one.
-                    if (! getDescriptor().hasMappingAccessor(metadataField.getAttributeName()) || (processingInverse && ! isRecordComponentMappedInXML(metadataField.getAttributeName()))) {
+                    // accessor with this explicit one, unless it is from XML.
+                    if (! getDescriptor().hasMappingAccessor(metadataField.getAttributeName()) || (processingInverse && ! isMappedInXML(metadataField.getAttributeName()))) {
                         addAccessor(buildAccessor(metadataField));
                     }
                 }
@@ -475,8 +477,9 @@ public abstract class ClassAccessor extends MetadataAccessor {
                     // or because of an explicit access type setting. E.G.
                     // Access type is field however the user indicated the we
                     // should use its access methods. We must therefore
-                    // overwrite the previous accessor with this explicit one.
-                    if (! getDescriptor().hasMappingAccessor(metadataMethod.getAttributeName()) || (processingInverse && ! isRecordComponentMappedInXML(metadataMethod.getAttributeName()))) {
+                    // overwrite the previous accessor with this explicit one,
+                    // unless it is from XML.
+                    if (! getDescriptor().hasMappingAccessor(metadataMethod.getAttributeName()) || (processingInverse && ! isMappedInXML(metadataMethod.getAttributeName()))) {
                         addAccessor(buildAccessor(metadataMethod));
                     }
                 }
@@ -491,27 +494,46 @@ public abstract class ClassAccessor extends MetadataAccessor {
     }
 
     /**
-     * Return true if this is a record with an access type, and the annotations
-     * of the component set the other access type. XML may override the mapping
-     * of the component without an access type of its own.
+     * Return true if the annotations of the attribute set the access type which
+     * is the inverse of the one of this class. As in the processing of the
+     * annotations, they count only if the class which declares the attribute
+     * has an explicit access type.
      */
-    private boolean hasExplicitInverseAccess(String componentName) {
-        if (! getJavaClass().isRecord() || ! hasAccess()) {
+    private boolean hasExplicitInverseAccess(String attributeName) {
+        MetadataAnnotatedElement inverse;
+        MetadataClass declaringClass;
+
+        if (usesPropertyAccess()) {
+            MetadataField field = getJavaClass().getField(attributeName);
+            inverse = field;
+            declaringClass = field == null ? null : field.getDeclaringClass();
+        } else {
+            MetadataMethod method = getJavaClass().getMethodForPropertyName(attributeName);
+            inverse = method;
+            declaringClass = method == null ? null : method.getMetadataClass();
+        }
+
+        if (inverse == null || inverse.isAnnotationPresent(JPA_TRANSIENT, this)) {
             return false;
         }
 
-        MetadataAnnotatedElement element = usesPropertyAccess() ? getJavaClass().getField(componentName, false) : getJavaClass().getMethodForPropertyName(componentName);
-        MetadataAnnotation access = element == null || element.isAnnotationPresent(JPA_TRANSIENT, this) ? null : element.getAnnotation(JPA_ACCESS, this);
+        // The attribute may be inherited from a mapped superclass.
+        if (declaringClass == getJavaClass() ? ! hasAccess() : ! declaringClass.isAnnotationPresent(JPA_ACCESS)) {
+            return false;
+        }
+
+        MetadataAnnotation access = inverse.getAnnotation(JPA_ACCESS, this);
         return access != null && access.getAttributeString("value").equals(usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY);
     }
 
     /**
-     * Return true if this is a record and XML maps the component or makes it
-     * transient. The annotations of the component must not replace that.
+     * Return true if XML maps the attribute of this class or makes it transient.
+     * An attribute with the same name of an embeddable or of a parent entity
+     * doesn't count, it belongs to another descriptor.
      */
-    private boolean isRecordComponentMappedInXML(String componentName) {
-        MappingAccessor accessor = getDescriptor().getMappingAccessor(componentName);
-        return getJavaClass().isRecord() && accessor != null && accessor.loadedFromXML();
+    private boolean isMappedInXML(String attributeName) {
+        MappingAccessor accessor = getDescriptor().getMappingAccessor(attributeName);
+        return accessor != null && accessor.loadedFromXML() && accessor.getDescriptor() == getDescriptor();
     }
 
     /**

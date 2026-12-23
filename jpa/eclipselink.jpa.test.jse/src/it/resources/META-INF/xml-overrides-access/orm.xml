@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+    <package>org.eclipse.persistence.jpa.test.access</package>
+    <mapped-superclass class="TestXmlOverridesAccess$Base">
+        <attributes>
+            <basic name="baseCode">
+                <column name="XML_BASE_CODE"/>
+            </basic>
+            <transient name="baseSecret"/>
+        </attributes>
+    </mapped-superclass>
+    <entity class="TestXmlOverridesAccess$FieldEntity" name="XoaField">
+        <table name="XOA_FIELD"/>
+        <attributes>
+            <id name="id">
+                <column name="XML_ID"/>
+            </id>
+            <basic name="code">
+                <column name="XML_CODE"/>
+            </basic>
+            <basic name="raw" access="FIELD">
+                <column name="XML_RAW"/>
+            </basic>
+            <basic name="label">
+                <column name="XML_LABEL"/>
+            </basic>
+            <basic name="inherited">
+                <column name="XML_INHERITED"/>
+            </basic>
+            <many-to-one name="other">
+                <join-column name="XML_OTHER"/>
+            </many-to-one>
+            <transient name="secret"/>
+            <transient name="computed"/>
+        </attributes>
+    </entity>
+    <entity class="TestXmlOverridesAccess$PropertyEntity" name="XoaProperty">
+        <table name="XOA_PROPERTY"/>
+        <attributes>
+            <basic name="code">
+                <column name="XML_CODE"/>
+            </basic>
+            <basic name="shown" access="PROPERTY">
+                <column name="XML_SHOWN"/>
+            </basic>
+            <transient name="secret"/>
+        </attributes>
+    </entity>
+    <embeddable class="TestXmlOverridesAccess$Part">
+        <attributes>
+            <basic name="partCode">
+                <column name="XML_PART_CODE"/>
+            </basic>
+            <basic name="kept">
+                <column name="XML_PART_KEPT"/>
+            </basic>
+            <transient name="partSecret"/>
+        </attributes>
+    </embeddable>
+</entity-mappings>
