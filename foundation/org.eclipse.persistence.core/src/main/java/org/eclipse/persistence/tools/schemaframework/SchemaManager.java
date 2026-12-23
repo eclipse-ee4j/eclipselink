@@ -1843,7 +1843,11 @@ public class SchemaManager {
     }
 
     /**
-     * Truncate all tables in the default table schema for the project this session is associated with.
+     * Empty all tables that the project this session is associated with maps, each in its mapped schema.
+     * <p>
+     * Tables that do not exist are skipped. A table that holds, or may hold, the counters of a table generator in
+     * use is not emptied, even if a descriptor also maps it. If the database refuses {@code TRUNCATE TABLE},
+     * {@code DELETE FROM} is used instead.
      *
      * @param generateFKConstraints attempt to create fk constraints when {@code true}
      */
