@@ -17,6 +17,7 @@
 package org.eclipse.persistence.internal.jpa.modelgen.visitors;
 
 import java.util.regex.Pattern;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ErrorType;
@@ -58,7 +59,7 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
      */
     @Override
     public MetadataAnnotatedElement visitArray(ArrayType arrayType, MetadataAnnotatedElement annotatedElement) {
-        annotatedElement.setType(getName(arrayType.getComponentType()) + "[]");
+        annotatedElement.setType(getName(arrayType));
         return annotatedElement;
     }
 
@@ -200,7 +201,10 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
             return bound.getKind() == TypeKind.ERROR ? GENERIC_TYPE : (isUpper ? "? extends " : "? super ") + getName(bound);
         }
         String name = switch (type.getKind()) {
-            case ARRAY -> getName(((ArrayType) type).getComponentType()) + "[]";
+            case ARRAY -> {
+                TypeMirror component = ((ArrayType) type).getComponentType();
+                yield (component.getKind() == TypeKind.ERROR ? getSourceName((ErrorType) component) : getName(component)) + "[]";
+            }
             // the name of a type variable is unknown outside of its class, use its (first) bound
             case TYPEVAR -> getName(((TypeVariable) type).getUpperBound());
             case INTERSECTION -> getName(((IntersectionType) type).getBounds().get(0));
@@ -220,6 +224,16 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
         String[] items = PATTERN.split(name);
         // variable name we're looking for is always the last item in the array
         return items[items.length - 1];
+    }
+
+    /**
+     * Return the name of an unknown class. Depending on the compiler it is the one from the source or the qualified one.
+     * Another processor may generate the class later, the name is resolved when the metamodel class is written.
+     */
+    private static String getSourceName(ErrorType type) {
+        String name = type.asElement().toString();
+        // On JDK 21 the name of a class with type arguments is not known. The metamodel class must not depend on the JDK.
+        return type.getTypeArguments().isEmpty() && SourceVersion.isName(name) ? name : "java.lang.Object";
     }
 
 }

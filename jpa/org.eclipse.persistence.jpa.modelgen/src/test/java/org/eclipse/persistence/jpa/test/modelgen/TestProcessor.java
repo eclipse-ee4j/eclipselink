@@ -857,10 +857,10 @@ public class TestProcessor {
         TestFO entity = getEntityWithMissingTypeArguments();
         Result result = runProject("unresolvedTypeArguments", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
         Assert.assertFalse("The class is missing", result.success);
-        // One error for each use, and none in the metamodel class.
-        Assert.assertEquals(String.join("\n", result.messages), 10, result.messages.size());
-        Assert.assertTrue(String.join("\n", result.messages), result.messages.stream()
-                .allMatch(message -> message.contains("Missing") && !message.contains("Bounds_")));
+        // One error for each use, then the ones for the two attributes with the class in the metamodel class.
+        Assert.assertEquals(String.join("\n", result.messages), 12, result.messages.size());
+        Assert.assertTrue(String.join("\n", result.messages), result.messages.stream().allMatch(message -> message.contains("Missing")));
+        Assert.assertTrue(String.join("\n", result.messages), result.messages.stream().limit(10).noneMatch(message -> message.contains("Bounds_")));
         verifyMissingTypeArguments(result);
 
         result = runProject("typeArgumentsGeneratedInLaterRound", getFullJavacOptions(), List.of(entity), PXML32, OXML32,
@@ -894,8 +894,8 @@ public class TestProcessor {
         Assert.assertEquals(List.of("EntityType<Bounds> class_", "ListAttribute<Bounds, ? extends Object> list",
                 "ListAttribute<Bounds, ? extends Object> lower", "ListAttribute<Bounds, ? extends Object> raw",
                 "ListAttribute<Bounds, ? extends Object> upper", "ListAttribute<Bounds, ? extends Object[]> arrays",
-                "ListAttribute<Bounds, Object[]> listOfArrays", "ListAttribute<Bounds, Object[]> listOfRawArrays", "MapAttribute<Bounds, ? extends Object, String> map",
-                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Object[]> array", "SingularAttribute<Bounds, Object[]> rawArray"),
+                "ListAttribute<Bounds, Missing[]> listOfRawArrays", "ListAttribute<Bounds, Object[]> listOfArrays", "MapAttribute<Bounds, ? extends Object, String> map",
+                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Missing[]> rawArray", "SingularAttribute<Bounds, Object[]> array"),
                 getFields(result, "org/unresolved/Bounds", "public static volatile "));
     }
 
@@ -904,24 +904,71 @@ public class TestProcessor {
      */
     @Test
     public void testArrayOfClassGeneratedInOtherPackage() throws Exception {
+        String fields = "Missing[] array; @ElementCollection List<Missing[]> list; @ElementCollection List<? extends Missing[]> wildcard;";
+        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, ? extends Missing[]> wildcard",
+                "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array");
+        // The compiler ignores the imports in the comments.
+        verifyArrays("arrayImport", "/* import org.other.Missing; */ // import org.other.Missing;\nimport org.generated . Missing;", fields,
+                "org.generated.Missing", PXML32, expected);
+        verifyArrays("arrayImportOnDemand", "import org.generated.*;", fields, "org.generated.Missing", PXML32, expected);
+        verifyArrays("arrayQualified", "", fields.replace("Missing", "org.generated.Missing"), "org.generated.Missing", PXML32,
+                expected.stream().map(field -> field.replace("Missing", "org.generated.Missing")).toList());
+        verifyArrays("arrayNestedImport", "import org.generated.Missing;", fields.replace("Missing", "Missing.Inner"), "org.generated.Missing", PXML32,
+                expected.stream().map(field -> field.replace("Missing", "Missing.Inner")).toList());
+    }
+
+    /**
+     * The attributes keep the type which a caller of the criteria API uses.
+     */
+    @Test
+    public void testArrayOfClassGeneratedInSamePackage() throws Exception {
+        String fields = "Missing[] array; Missing[][] matrix; Missing.Inner[] nested; @ElementCollection List<Missing[]> list;";
+        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id",
+                "SingularAttribute<Arrays, Missing.Inner[]> nested", "SingularAttribute<Arrays, Missing[]> array", "SingularAttribute<Arrays, Missing[][]> matrix");
+        verifyArrays("arraySamePackage", "", fields, "org.unresolved.Missing", PXML32, expected);
+        // The class of the same package has precedence.
+        verifyArrays("arraySamePackageOnDemand", "import java.lang.annotation.*;", fields, "org.unresolved.Missing", PXML32, expected);
+    }
+
+    /**
+     * Two classes of the entity have the same simple name, only one of them can be imported.
+     */
+    @Test
+    public void testArrayOfGeneratedClassWithNameClash() throws Exception {
+        verifyArrays("arrayNameClash", "", "java.sql.Date a; Date[] b;", "org.unresolved.Date", PXML32,
+                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> b"));
+        verifyArrays("arrayNameClash2", "", "Date[] a; java.sql.Date b;", "org.unresolved.Date", PXML32,
+                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date[]> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, java.sql.Date> b"));
+    }
+
+    /**
+     * A class of the package of the entity may not be accessible from the package of the metamodel class.
+     */
+    @Test
+    public void testArrayOfGeneratedClassWithOtherCanonicalPackage() throws Exception {
+        String pxml = PXML32.replace("<properties>", "<properties><property name=\"eclipselink.canonicalmodel.subpackage\" value=\"sub\"/>");
+        Assert.assertNotEquals(PXML32, pxml);
+        verifyArrays("arraySubpackage", "", "Missing[] array;", "org.unresolved.Missing", pxml,
+                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"));
+        verifyArrays("arraySubpackageImport", "import org.generated.Missing;", "Missing[] array;", "org.generated.Missing", pxml,
+                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array"));
+    }
+
+    private void verifyArrays(String name, String imports, String fields, String generatedClass, String pxml, List<String> expected) throws Exception {
         TestFO entity = new TestFO("org.unresolved.Arrays", """
                 package org.unresolved;
                 import jakarta.persistence.*;
-                import java.util.*;
-                import org.generated.Missing;
-                @Entity public class Arrays {
-                    @Id int id;
-                    Missing[] array;
-                    @ElementCollection List<Missing[]> list;
-                    @ElementCollection List<? extends Missing[]> wildcard;
-                }
-                """);
-        Result result = runProject("arrayOfClassGeneratedInOtherPackage", getFullJavacOptions(), List.of(entity), PXML32, OXML32,
-                new ClassGenerator("org.generated.Missing", "package org.generated; public class Missing { }"));
-        Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Assert.assertEquals(List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, ? extends Object[]> wildcard",
-                "ListAttribute<Arrays, Object[]> list", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"),
-                getFields(result, "org/unresolved/Arrays", "public static volatile "));
+                import java.util.List;
+                %s
+                @Entity public class Arrays { @Id int id; %s }
+                """.formatted(imports, fields));
+        int dot = generatedClass.lastIndexOf('.');
+        String code = "package %s; public class %s implements java.io.Serializable { public static class Inner implements java.io.Serializable { } }"
+                .formatted(generatedClass.substring(0, dot), generatedClass.substring(dot + 1));
+        Result result = runProject(name, getFullJavacOptions(), List.of(entity), pxml, OXML32, new ClassGenerator(generatedClass, code));
+        Assert.assertTrue(name + "\n" + String.join("\n", result.messages), result.success);
+        String metamodel = pxml.equals(PXML32) ? "org/unresolved/Arrays" : "org/unresolved/sub/Arrays";
+        Assert.assertEquals(name, expected, getFields(result, metamodel, "public static volatile "));
     }
 
     /**
