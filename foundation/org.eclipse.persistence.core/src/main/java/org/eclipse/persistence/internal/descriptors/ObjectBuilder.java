@@ -34,6 +34,8 @@
 //     12/20/2026-6.0 Doug Clarke
 //       - Use an object that replaced the built one in the cache (reported by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Sebastien Tardif
+//       - Release the deferred lock when an object build gives up (issue 2962)
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -47,6 +49,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
@@ -62,10 +65,12 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencySemaphore;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
@@ -1342,7 +1347,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (shouldMaintainCache && (!shouldRetrieveBypassCache || !shouldStoreBypassCache)) {
                 if (preFetchedCacheKey == null){
                     cacheKey = session.retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                }else{
+                } else if (query.requiresDeferredLocks()) {
+                    acquireDeferredPrefetch(preFetchedCacheKey, query);
+                    cacheKey = preFetchedCacheKey;
+                } else {
                     cacheKey = preFetchedCacheKey;
                     cacheKey.acquireLock(query);
                 }
@@ -1518,6 +1526,33 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
     }
 
+    private static boolean isRestoredBuildGiveUp(Throwable failure) {
+        return failure instanceof ConcurrencyException thrown
+                && thrown.getErrorCode() == ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT;
+    }
+
+    private static int deferredLockDepth() {
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        return manager == null ? 0 : manager.getThreadDepth();
+    }
+
+    /**
+     * A nested cache lookup during logging can also throw error 2009.
+     * Release this acquisition only when it still adds to the thread depth.
+     * An isolated key is not tracked by the deferred lock manager.
+     */
+    private static void acquireDeferredPrefetch(CacheKey key, ObjectBuildingQuery query) {
+        int depthBefore = deferredLockDepth();
+        try {
+            key.acquireLock(query);
+        } catch (RuntimeException | Error failure) {
+            if (key.isIsolated() || deferredLockDepth() > depthBefore) {
+                key.releaseDeferredLock();
+            }
+            throw failure;
+        }
+    }
+
     /**
      * Return the object to use after {@code buildObject} returned the cache key. This is the object the key holds now,
      * because user code, such as a postBuild listener, may have replaced the built object in the identity map. The
@@ -1589,14 +1624,35 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
                     if (preFetchedCacheKey == null){
                         sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                    }else{
+                    } else if (query.requiresDeferredLocks()) {
+                        cacheKey.acquireLock(query);
+                        // Leave sharedCacheKey null until the prefetch build returns.
+                        // releaseDeferredLock is not per key, and a give-up already restored.
+                    } else {
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    cachedObject = sharedCacheKey.getObject();
+                    if (sharedCacheKey == null) {
+                        cachedObject = preFetchedCacheKey.getObject();
+                    } else {
+                        cachedObject = sharedCacheKey.getObject();
+                    }
+                    boolean releaseSharedOnFailure = query.requiresDeferredLocks()
+                            && preFetchedCacheKey != null
+                            && !preFetchedCacheKey.isIsolated()
+                            && sharedCacheKey == null;
                     if (cachedObject == null){
-                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        try {
+                            sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        } catch (RuntimeException | Error failure) {
+                            if (releaseSharedOnFailure && !isRestoredBuildGiveUp(failure)) {
+                                preFetchedCacheKey.releaseDeferredLock();
+                            }
+                            throw failure;
+                        }
                         cachedObject = getCachedObject(sharedCacheKey, sharedObject);
+                    } else if (sharedCacheKey == null) {
+                        sharedCacheKey = preFetchedCacheKey;
                     }
                 }
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
