@@ -73,6 +73,10 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
     @Emf(name = "UnarySchemaInline", classes = SequencedRecord.class, createTables = DDLGen.NONE)
     private EntityManagerFactory inline;
 
+    // As above, and nothing else is in the schema.
+    @Emf(name = "UnarySchemaInlineOnly", classes = SequencedRecord.class, createTables = DDLGen.NONE)
+    private EntityManagerFactory inlineOnly;
+
     private EntityManagerFactory used;
 
     @Override
@@ -86,8 +90,10 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
                 login.addSequence(new UnaryTableSequence(TABLE, 1, COUNTER));
                 return;
             }
-            descriptor.setTableQualifier(SCHEMA);
-            if ("UnarySchemaInline".equals(puName)) {
+            if (!"UnarySchemaInlineOnly".equals(puName)) {
+                descriptor.setTableQualifier(SCHEMA);
+            }
+            if (puName.startsWith("UnarySchemaInline")) {
                 descriptor.setSequenceNumberName(COUNTER_TABLE);
                 login.addSequence(new UnaryTableSequence(COUNTER_TABLE, 1, COUNTER));
                 return;
@@ -122,7 +128,7 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
             return;
         }
         // drop() empties the counter table but keeps it, and with it the schema. The entity table is left after a failure.
-        for (String table : List.of(COUNTER_TABLE, SCHEMA + ".SM_TSEQ_USER")) {
+        for (String table : List.of(COUNTER_TABLE, SCHEMA + ".SM_TSEQ_USER", "SM_TSEQ_USER")) {
             if (exists(used, table)) {
                 execute(used, "DROP TABLE " + table);
             }
@@ -158,6 +164,12 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
     @Test
     public void sequenceNamedWithSchema() {
         assertUsesOwnSchema(inline, List.of(UNRELATED));
+    }
+
+    // create(true) must create the schema that only the sequence name mentions.
+    @Test
+    public void onlySequenceNamedWithSchema() {
+        assertUsesOwnSchema(inlineOnly, List.of(UNRELATED));
     }
 
     private void assertUsesOwnSchema(EntityManagerFactory factory, List<Long> unrelated) {

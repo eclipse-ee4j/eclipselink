@@ -116,6 +116,15 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
     }
 
     /**
+     * Return the schema of the table. It can be part of the sequence name, which is the name of the table.
+     */
+    @Override
+    public String getDatabaseSchema() {
+        String qualifier = getSequenceTableQualifier() == null ? getQualifier() : getSequenceTableQualifier();
+        return qualifier == null || qualifier.isEmpty() ? SchemaManager.schemaOf(getName()) : qualifier;
+    }
+
+    /**
      * INTERNAL:
      * Return a TableDefinition specifying a unary sequence table.
      */
@@ -126,7 +135,7 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
             tableDefinition = new TableDefinition(getName()) {
                 @Override
                 public String getDatabaseSchema() {
-                    return getQualifier();
+                    return UnaryTableSequenceDefinition.this.getDatabaseSchema();
                 }
             };
             String qualifier = getSequenceTableQualifier();

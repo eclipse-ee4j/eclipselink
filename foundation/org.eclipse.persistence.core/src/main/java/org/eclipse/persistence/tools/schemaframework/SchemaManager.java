@@ -564,14 +564,30 @@ public class SchemaManager {
      * delimited identifier does not separate. Delimited identifiers are returned with the platform's delimiters.
      */
     private List<String> identifiers(String qualifier, String name) {
-        String sqlName = qualifier == null || qualifier.isEmpty() ? name : qualifier + "." + name;
+        List<String> identifiers = splitName(qualifier == null || qualifier.isEmpty() ? name : qualifier + "." + name);
+        identifiers.replaceAll(this::withPlatformDelimiters);
+        return identifiers;
+    }
+
+    /**
+     * The part of a table name, as it is written in SQL, that names its schema, with the catalog if it has one.
+     * Empty if the name has no schema.
+     */
+    static String schemaOf(String sqlName) {
+        List<String> identifiers = splitName(sqlName);
+        int schemaEnd = identifiers.size() - 1;
+        return schemaEnd == 0 || identifiers.get(schemaEnd - 1).isEmpty()
+                ? "" : String.join(".", identifiers.subList(0, schemaEnd));
+    }
+
+    private static List<String> splitName(String sqlName) {
         List<String> identifiers = new ArrayList<>();
         int start = 0;
         char end = 0;
         for (int i = 0; i <= sqlName.length(); i++) {
             char c = i < sqlName.length() ? sqlName.charAt(i) : '.';
             if (i == sqlName.length() || (end == 0 && c == '.')) {
-                identifiers.add(withPlatformDelimiters(sqlName.substring(start, i).trim()));
+                identifiers.add(sqlName.substring(start, i).trim());
                 start = i + 1;
             } else if (end != 0) {
                 // A doubled delimiter closes and opens again, which has the same effect
@@ -1335,6 +1351,12 @@ public class SchemaManager {
         return sqlServerTransactionOpen;
     }
 
+    // SQL Server rolls back the whole transaction when it refuses TRUNCATE TABLE, whatever XACT_ABORT is, so in a
+    // transaction the table is emptied with DELETE from the start.
+    boolean refusedTruncateEndsTransaction() {
+        return getSession().getPlatform().isSQLServer() && isSQLServerTransactionOpen();
+    }
+
     private boolean isOne(String sql, String schema) {
         return queryCatalog(sql, schema) instanceof Number number && number.longValue() == 1;
     }
@@ -1570,7 +1592,7 @@ public class SchemaManager {
         return exists;
     }
 
-    private void executeGuarded(String sql) {
+    void executeGuarded(String sql) {
         guarded(() -> getSession().priviledgedExecuteNonSelectingCall(new SQLCall(sql)));
     }
 

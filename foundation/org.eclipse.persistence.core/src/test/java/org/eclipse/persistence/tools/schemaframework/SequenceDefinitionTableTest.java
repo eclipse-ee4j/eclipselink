@@ -68,6 +68,8 @@ public class SequenceDefinitionTableTest {
                 define(null, unary("SALES.COUNTER", "")),
                 define(unary("OTHER", ""), new DefaultSequence("SALES.COUNTER", 1)))) {
             assertEquals("SALES.COUNTER", counter.buildTableDefinition().getFullName());
+            assertEquals("SALES", counter.buildTableDefinition().getDatabaseSchema());
+            assertEquals("SALES", counter.getDatabaseSchema());
             assertSequenceTable(counter, true, "COUNTER", "SALES");
             assertSequenceTable(counter, true, "counter", "sales");
             assertSequenceTable(counter, true, "COUNTER", "");
@@ -82,6 +84,16 @@ public class SequenceDefinitionTableTest {
         SequenceDefinition counter = define(null, new TableSequence("COUNTER", 1, "SALES.SEQ"));
         assertSequenceTable(counter, true, "SEQ", "SALES");
         assertSequenceTable(counter, false, "SEQ", "OTHER");
+    }
+
+    @Test
+    void schemaOfName() {
+        assertEquals("", SchemaManager.schemaOf("COUNTER"));
+        assertEquals("", SchemaManager.schemaOf("\"Sales.Counter\""));
+        assertEquals("", SchemaManager.schemaOf("CAT..COUNTER"));
+        assertEquals("SALES", SchemaManager.schemaOf("SALES.COUNTER"));
+        assertEquals("CAT.SALES", SchemaManager.schemaOf("CAT.SALES.COUNTER"));
+        assertEquals("\"My.Sales\"", SchemaManager.schemaOf("\"My.Sales\".\"Counter\""));
     }
 
     // The catalog can be given on one side only, and is then the connection's.

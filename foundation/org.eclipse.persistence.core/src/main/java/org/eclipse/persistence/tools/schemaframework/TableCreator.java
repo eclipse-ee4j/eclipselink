@@ -44,7 +44,6 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
-import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
@@ -384,9 +383,8 @@ public class TableCreator {
                 try {
                     Writer stmtWriter = new StringWriter();
                     session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
-                    ((AbstractSession) session)
-                            .priviledgedExecuteNonSelectingCall(
-                                    new SQLCall(stmtWriter.toString()));
+                    schemaManager.executeGuarded(schemaManager.refusedTruncateEndsTransaction()
+                            ? "DELETE FROM " + table.getFullName() : stmtWriter.toString());
                 } catch (DatabaseException ex) {
                     // Many databases refuse TRUNCATE TABLE on a table whose primary key is
                     // referenced by a foreign key (Derby XCL48, Oracle ORA-02266, SQL Server
@@ -394,11 +392,10 @@ public class TableCreator {
                     // constraints dropped above are only the ones this persistence unit maps,
                     // so a reference from any other table in the schema makes TRUNCATE
                     // permanently unusable. DELETE has no such restriction and empties the
-                    // table just the same, so fall back to it before giving up.
+                    // table just the same, so fall back to it before giving up. Each statement is
+                    // guarded, so that a refused TRUNCATE does not abort a caller's transaction.
                     try {
-                        ((AbstractSession) session)
-                                .priviledgedExecuteNonSelectingCall(
-                                        new SQLCall("DELETE FROM " + table.getFullName()));
+                        schemaManager.executeGuarded("DELETE FROM " + table.getFullName());
                     } catch (DatabaseException deleteEx) {
                         if (!shouldIgnoreDatabaseException()) {
                             throw deleteEx;
