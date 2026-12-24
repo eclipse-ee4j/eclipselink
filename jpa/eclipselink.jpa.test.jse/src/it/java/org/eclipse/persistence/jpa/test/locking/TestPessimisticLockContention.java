@@ -17,9 +17,14 @@
 //     11/30/2026-5.0 Doug Clarke
 //       - #3052: count only identified lock timeouts as a held lock, propagate any other failure of the
 //         competing update, developed with assistance from Claude Code (Anthropic).
+//     12/24/2026-5.0 Doug Clarke
+//       - #3255: paging shapes (max results only, first result only), rows outside the page stay free,
+//         NOWAIT on a paginated query, developed with assistance from Claude Code (Anthropic),
+//         per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +85,8 @@ public class TestPessimisticLockContention {
     private static ExecutorService executor;
 
     private int targetId;
+    /** The ids of the five rows, in ascending order; the target is the third. */
+    private List<Integer> ids;
 
     @BeforeClass
     public static void beforeClass() {
@@ -97,16 +104,19 @@ public class TestPessimisticLockContention {
         try {
             em.getTransaction().begin();
             em.createQuery("DELETE FROM LockingDog").executeUpdate();
-            LockingDog target = null;
+            List<LockingDog> dogs = new ArrayList<>();
             for (int i = 0; i < 5; i++) {
                 LockingDog dog = new LockingDog();
                 em.persist(dog);
-                if (i == 2) {
-                    target = dog;
-                }
+                dogs.add(dog);
             }
             em.getTransaction().commit();
-            targetId = target.getId();
+            ids = new ArrayList<>();
+            for (LockingDog dog : dogs) {
+                ids.add(dog.getId());
+            }
+            ids.sort(null);
+            targetId = ids.get(2);
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -139,11 +149,30 @@ public class TestPessimisticLockContention {
 
     /** A paginated top-level query for the target row, locked or not. */
     private List<LockingDog> runPaginated(EntityManager em, boolean lock) {
+        return runPage(em, targetId, 0, 1, lock ? LockModeType.PESSIMISTIC_WRITE : null, null);
+    }
+
+    /**
+     * {@code SELECT d FROM LockingDog d WHERE d.id >= :fromId ORDER BY d.id} with the given first result
+     * and max results (a negative value leaves the setting out), lock mode and lock timeout hint (null
+     * leaves them out).
+     */
+    private List<LockingDog> runPage(EntityManager em, int fromId, int firstResult, int maxResults,
+                                     LockModeType lockMode, Integer lockTimeout) {
         TypedQuery<LockingDog> query = em.createQuery(
                 "SELECT d FROM LockingDog d WHERE d.id >= :id ORDER BY d.id", LockingDog.class)
-                .setParameter("id", targetId).setFirstResult(0).setMaxResults(1);
-        if (lock) {
-            query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
+                .setParameter("id", fromId);
+        if (firstResult >= 0) {
+            query.setFirstResult(firstResult);
+        }
+        if (maxResults >= 0) {
+            query.setMaxResults(maxResults);
+        }
+        if (lockMode != null) {
+            query.setLockMode(lockMode);
+        }
+        if (lockTimeout != null) {
+            query.setHint("jakarta.persistence.lock.timeout", lockTimeout);
         }
         return query.getResultList();
     }
@@ -161,6 +190,14 @@ public class TestPessimisticLockContention {
      * exactly one row or have ended with a lock timeout.
      */
     private boolean isTargetRowLockedBy(Reader reader) throws Exception {
+        return isRowLockedBy(targetId, reader, List.of(targetId));
+    }
+
+    /**
+     * As {@link #isTargetRowLockedBy(Reader)}, for the row {@code rowId}, with {@code reader} expected to
+     * return the rows {@code expectedIds} in that order.
+     */
+    private boolean isRowLockedBy(int rowId, Reader reader, List<Integer> expectedIds) throws Exception {
         EntityManager em = emf.createEntityManager();
         Future<Integer> competingUpdate = null;
         boolean locked;
@@ -172,10 +209,13 @@ public class TestPessimisticLockContention {
             // the auto-commit read connection, whatever SQL was printed.
             em.unwrap(UnitOfWork.class).beginEarlyTransaction();
             List<?> result = reader.read(em);
-            Assert.assertEquals("query result", 1, result.size());
-            Assert.assertEquals("query result", targetId, ((LockingDog) result.get(0)).getId());
+            List<Integer> resultIds = new ArrayList<>();
+            for (Object dog : result) {
+                resultIds.add(((LockingDog) dog).getId());
+            }
+            Assert.assertEquals("query result", expectedIds, resultIds);
 
-            competingUpdate = executor.submit(this::updateTargetRow);
+            competingUpdate = executor.submit(() -> updateRow(rowId));
             try {
                 Assert.assertEquals("competing update count", 1,
                         competingUpdate.get(BLOCK_WAIT_MS, TimeUnit.MILLISECONDS).intValue());
@@ -209,13 +249,13 @@ public class TestPessimisticLockContention {
         return locked;
     }
 
-    /** Updates the target row in its own transaction and returns the update count. */
-    private int updateTargetRow() {
+    /** Updates the row {@code rowId} in its own transaction and returns the update count. */
+    private int updateRow(int rowId) {
         EntityManager em2 = emf.createEntityManager();
         try {
             em2.getTransaction().begin();
             int count = em2.createQuery("UPDATE LockingDog d SET d.name = 'changed' WHERE d.id = :id")
-                    .setParameter("id", targetId).executeUpdate();
+                    .setParameter("id", rowId).executeUpdate();
             em2.getTransaction().commit();
             return count;
         } finally {
@@ -309,5 +349,113 @@ public class TestPessimisticLockContention {
     public void testPaginatedUnlockedQueryDoesNotLock() throws Exception {
         Assert.assertFalse("a paginated query without a lock mode must not lock the row",
                 isTargetRowLockedBy(em -> runPaginated(em, false)));
+    }
+
+    /** Oracle does not support pessimistic locking with row limits; Derby does not hold a paginated row. */
+    private void assumePaginatedLockingHoldsRows() {
+        Platform platform = getPlatform();
+        Assume.assumeFalse("Platform " + platform + " is not supported for this test",
+                platform.isOracle() || platform.isDerby());
+    }
+
+    /** Only setMaxResults: H2 prints {@code LIMIT ? OFFSET ?} too, and the lock must still follow it. */
+    @Test
+    public void testMaxResultsOnlyLockingQueryHoldsLock() throws Exception {
+        assumePaginatedLockingHoldsRows();
+        Assert.assertTrue("a PESSIMISTIC_WRITE query with max results must lock the row it returns",
+                isRowLockedBy(targetId, em -> runPage(em, targetId, -1, 1, LockModeType.PESSIMISTIC_WRITE, null),
+                        List.of(targetId)));
+    }
+
+    /**
+     * Only setFirstResult: the page starts one row before the target and ends at the last row. H2Platform
+     * prints LIMIT/OFFSET only when max results is set, so this is the shape that keeps the locking clause
+     * in its usual place and skips the first rows in JDBC.
+     */
+    @Test
+    public void testFirstResultOnlyLockingQueryHoldsLock() throws Exception {
+        assumePaginatedLockingHoldsRows();
+        Assert.assertTrue("a PESSIMISTIC_WRITE query with a first result must lock the rows it returns",
+                isRowLockedBy(targetId, em -> runPage(em, ids.get(1), 1, -1, LockModeType.PESSIMISTIC_WRITE, null),
+                        ids.subList(2, 5)));
+    }
+
+    /** A page in the middle of the rows: first result and max results both set, two rows returned. */
+    @Test
+    public void testMiddlePageLockingQueryHoldsEveryRowOfThePage() throws Exception {
+        assumePaginatedLockingHoldsRows();
+        Reader page = em -> runPage(em, ids.get(0), 2, 2, LockModeType.PESSIMISTIC_WRITE, null);
+        List<Integer> pageIds = ids.subList(2, 4);
+        Assert.assertTrue("the first row of the page must be locked", isRowLockedBy(ids.get(2), page, pageIds));
+        Assert.assertTrue("the last row of the page must be locked", isRowLockedBy(ids.get(3), page, pageIds));
+    }
+
+    /**
+     * The rows before and after the page stay free. Checked on H2, the platform whose clause order
+     * #3052 changed, and on PostgreSQL. Other databases may lock the rows a query scans (for example
+     * InnoDB next-key locks), so the check does not apply there.
+     */
+    @Test
+    public void testPaginatedLockingQueryLeavesRowsOutsideThePageFree() throws Exception {
+        Platform platform = getPlatform();
+        Assume.assumeTrue("rows outside the page are only checked on H2 and PostgreSQL, not on " + platform,
+                platform.isH2() || platform.isPostgreSQL());
+        Reader page = em -> runPage(em, ids.get(0), 2, 1, LockModeType.PESSIMISTIC_WRITE, null);
+        List<Integer> pageIds = List.of(targetId);
+        Assert.assertTrue("the row of the page must be locked", isRowLockedBy(targetId, page, pageIds));
+        Assert.assertFalse("the row before the page must stay free", isRowLockedBy(ids.get(1), page, pageIds));
+        Assert.assertFalse("the row after the page must stay free", isRowLockedBy(ids.get(3), page, pageIds));
+    }
+
+    /**
+     * A paginated query with a lock timeout of 0 (FOR UPDATE NOWAIT where the platform supports it) must
+     * lock its row, and a second NOWAIT query for that row must fail with a lock error instead of waiting.
+     */
+    @Test
+    public void testPaginatedNoWaitLockingQueryHoldsLockAndFailsFast() throws Exception {
+        assumePaginatedLockingHoldsRows();
+        Reader noWaitPage = em -> runPage(em, targetId, 0, 1, LockModeType.PESSIMISTIC_WRITE, 0);
+        Assert.assertTrue("a paginated NOWAIT query must lock the row it returns",
+                isRowLockedBy(targetId, noWaitPage, List.of(targetId)));
+
+        Platform platform = getPlatform();
+        Assume.assumeTrue("the competing NOWAIT read is only checked on H2 and PostgreSQL, not on " + platform,
+                platform.isH2() || platform.isPostgreSQL());
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            Assert.assertEquals(List.of(targetId), toIds(runPage(em, targetId, 0, 1, LockModeType.PESSIMISTIC_WRITE, 0)));
+            Future<List<LockingDog>> competingRead = executor.submit(() -> {
+                EntityManager em2 = emf.createEntityManager();
+                try {
+                    em2.getTransaction().begin();
+                    return runPage(em2, targetId, 0, 1, LockModeType.PESSIMISTIC_WRITE, 0);
+                } finally {
+                    if (em2.getTransaction().isActive()) {
+                        em2.getTransaction().rollback();
+                    }
+                    em2.close();
+                }
+            });
+            try {
+                List<LockingDog> read = competingRead.get(FREE_WAIT_MS, TimeUnit.MILLISECONDS);
+                Assert.fail("the competing NOWAIT read returned " + toIds(read) + " while the row was locked");
+            } catch (ExecutionException failure) {
+                requireLockTimeout(failure);
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private static List<Integer> toIds(List<LockingDog> dogs) {
+        List<Integer> result = new ArrayList<>();
+        for (LockingDog dog : dogs) {
+            result.add(dog.getId());
+        }
+        return result;
     }
 }

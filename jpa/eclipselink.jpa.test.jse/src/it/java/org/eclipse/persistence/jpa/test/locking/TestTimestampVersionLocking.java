@@ -14,15 +14,22 @@
 // Contributors:
 //     09/28/2015 - Will Dazey
 //       - 478331 : Added support for defining local or server as the default locale for obtaining timestamps
+//     12/24/2026-5.0 Doug Clarke
+//       - #3255: a version read from the server time is current, advances and detects a stale update,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Query;
+import jakarta.persistence.RollbackException;
+import jakarta.persistence.OptimisticLockException;
 
 import java.sql.Timestamp;
 
 import org.eclipse.persistence.descriptors.TimestampLockingPolicy;
+import org.eclipse.persistence.internal.databaseaccess.Platform;
+import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -400,6 +407,74 @@ public class TestTimestampVersionLocking {
             if(em.isOpen()) {
                 em.clear();
                 em.close();
+            }
+        }
+    }
+
+    /**
+     * The version of a timestamp locked entity read from the server time (#3052: H2 read it with
+     * CURRENT_TIMESTAMP(), a value with a time zone that could not be converted to java.sql.Timestamp).
+     * The version must be set, advance on an update and make a stale update fail. On H2 it must also
+     * be the current time of the JVM's time zone: the database runs in the same JVM, so a shift by the
+     * zone offset would show here.
+     */
+    @Test
+    public void testServerTimestampVersionAdvancesAndDetectsStaleUpdate() throws Exception {
+        Platform platform = emfFalse.unwrap(JpaEntityManagerFactory.class).getDatabaseSession().getPlatform();
+        int id;
+        Timestamp first;
+        EntityManager em = emfFalse.createEntityManager();
+        try {
+            long before = System.currentTimeMillis();
+            em.getTransaction().begin();
+            TimestampDog dog = new TimestampDog();
+            em.persist(dog);
+            em.getTransaction().commit();
+            long after = System.currentTimeMillis();
+            id = dog.getId();
+            first = dog.getVersion();
+            Assert.assertNotNull("version read from the server time", first);
+            if (platform.isH2()) {
+                // A minute either way allows for timestamp rounding and a slow test machine, but not for a time zone shift.
+                Assert.assertTrue("server time " + first + " is not the current local time (" + new Timestamp(before) + ")",
+                        first.getTime() >= before - 60_000 && first.getTime() <= after + 60_000);
+            }
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+
+        EntityManager stale = emfFalse.createEntityManager();
+        EntityManager current = emfFalse.createEntityManager();
+        try {
+            TimestampDog staleDog = stale.find(TimestampDog.class, id);
+            Assert.assertEquals("version read back", first, staleDog.getVersion());
+
+            Thread.sleep(20);
+            current.getTransaction().begin();
+            TimestampDog currentDog = current.find(TimestampDog.class, id);
+            currentDog.setName("current");
+            current.getTransaction().commit();
+            Assert.assertTrue("the version must advance: " + first + " -> " + currentDog.getVersion(),
+                    currentDog.getVersion().after(first));
+
+            stale.getTransaction().begin();
+            staleDog.setName("stale");
+            try {
+                stale.getTransaction().commit();
+                Assert.fail("an update with the version " + first + " must fail after the version changed");
+            } catch (RollbackException expected) {
+                Assert.assertTrue("cause of the failed commit: " + expected.getCause(),
+                        expected.getCause() instanceof OptimisticLockException);
+            }
+        } finally {
+            for (EntityManager e : new EntityManager[] { stale, current }) {
+                if (e.getTransaction().isActive()) {
+                    e.getTransaction().rollback();
+                }
+                e.close();
             }
         }
     }

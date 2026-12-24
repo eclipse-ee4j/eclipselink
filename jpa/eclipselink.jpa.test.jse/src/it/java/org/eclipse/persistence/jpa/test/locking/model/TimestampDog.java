@@ -14,6 +14,9 @@
 // Contributors:
 //     09/28/2015 - Will Dazey
 //       - 478331 : Added support for defining local or server as the default locale for obtaining timestamps
+//     12/24/2026-5.0 Doug Clarke
+//       - #3255: version getter and name setter for the server time test,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking.model;
 
 import java.sql.Timestamp;
@@ -37,5 +40,13 @@ public class TimestampDog {
 
     public int getId() {
         return id;
+    }
+
+    public Timestamp getVersion() {
+        return version;
+    }
+
+    public void setName(String name) {
+        this.name = name;
     }
 }
