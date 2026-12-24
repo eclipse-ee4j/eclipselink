@@ -5355,7 +5355,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                }
                if (counter == 1000) {
                    Thread owner = cacheKey.getActiveThread();
-                   // Isolated keys never get here. Do not restore a manager they did not change.
+                   // An isolated key can still get here without a deferred-lock manager change.
+                   // UnitOfWorkIdentityMap.acquireDeferredLock returns it at depth 0, so
+                   // getActiveThread() is null and this loop runs. Do not restore.
                    if (!cacheKey.isIsolated()) {
                        before.restore();
                    }

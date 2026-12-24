@@ -269,13 +269,16 @@ public class DeferredLockMaxTriesTest {
             manager.getDeferredLocks().add(baseline);
             DeferredBuildRetry.Snapshot snapshot = DeferredBuildRetry.capture();
             int depthAtCapture = manager.getThreadDepth();
+            // Captured baseline count is 1. Trimming that instance to zero would drop it.
+            manager.getDeferredLocks().add(baseline);
+            manager.getDeferredLocks().add(baseline);
             manager.getDeferredLocks().add(victim);
             manager.getDeferredLocks().add(victim);
             manager.incrementDepth();
             snapshot.restore();
             manager = currentManager();
-            assertFalse(containsIdentity(manager.getDeferredLocks(), victim));
-            assertTrue(containsIdentity(manager.getDeferredLocks(), baseline));
+            assertEquals(0, identityCount(manager.getDeferredLocks(), victim));
+            assertEquals(1, identityCount(manager.getDeferredLocks(), baseline));
             assertEquals(depthAtCapture, manager.getThreadDepth());
             assertSame(Thread.currentThread(), outer.getActiveThread());
         } finally {
@@ -302,12 +305,17 @@ public class DeferredLockMaxTriesTest {
     }
 
     private static boolean containsIdentity(Vector<ConcurrencyManager> locks, CacheKey key) {
+        return identityCount(locks, key) > 0;
+    }
+
+    private static int identityCount(Vector<ConcurrencyManager> locks, CacheKey key) {
+        int count = 0;
         for (int index = 0; index < locks.size(); index++) {
             if (locks.get(index) == key) {
-                return true;
+                count++;
             }
         }
-        return false;
+        return count;
     }
 
     private static DeferredLockManager currentManager() {

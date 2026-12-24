@@ -1596,15 +1596,22 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                         sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
                     } else if (query.requiresDeferredLocks()) {
                         cacheKey.acquireLock(query);
-                        sharedCacheKey = preFetchedCacheKey;
+                        // Leave sharedCacheKey null until the prefetch build returns.
+                        // releaseDeferredLock is not per key, and a give-up already restored.
                     } else {
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    cachedObject = sharedCacheKey.getObject();
+                    if (sharedCacheKey == null) {
+                        cachedObject = preFetchedCacheKey.getObject();
+                    } else {
+                        cachedObject = sharedCacheKey.getObject();
+                    }
                     if (cachedObject == null){
                         sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
                         cachedObject = getCachedObject(sharedCacheKey, sharedObject);
+                    } else if (sharedCacheKey == null) {
+                        sharedCacheKey = preFetchedCacheKey;
                     }
                 }
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
