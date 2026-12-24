@@ -16,7 +16,6 @@ package org.eclipse.persistence.internal.security;
 
 import example.model.FilterTypes;
 import example.outside.Outside;
-import example.remote.ReadObjectProbe;
 import jakarta.example.ProjectCommand;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -764,24 +763,6 @@ class EclipseLinkSerialFilterTest {
         } finally {
             data.restoreBufferedBytes(previous);
         }
-    }
-
-    @Test
-    void readValueRemoteRejectsBeforeReadObject() {
-        ReadObjectProbe.callbacks = 0;
-        Transporter transporter = new Transporter(new ReadObjectProbe());
-        transporter.setObjectDescriptors(platformDescriptors());
-        transporter.setQuery(platformQuery());
-        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, transporter, null);
-        // Stand-in for CORBA read_value: builds an ObjectInputStream like the ORB ValueHandler.
-        rejected(() -> Transporter.readValueRemote(() -> {
-            try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(bytes))) {
-                return (Transporter) in.readObject();
-            } catch (IOException | ClassNotFoundException exception) {
-                throw new RuntimeException(exception);
-            }
-        }));
-        assertEquals(0, ReadObjectProbe.callbacks);
     }
 
     private static void assertPreparedRoundTrip(DatabaseSessionImpl session, int size) {

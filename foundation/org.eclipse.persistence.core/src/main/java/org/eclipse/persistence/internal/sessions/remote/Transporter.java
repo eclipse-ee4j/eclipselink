@@ -16,17 +16,14 @@ package org.eclipse.persistence.internal.sessions.remote;
 
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DatabaseQuery;
-import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 
 import java.io.Serializable;
 import java.util.Map;
-import java.util.function.Supplier;
 
 /**
  * As the name signifies the object is responsible for carrying read objects from the server to the client.
- * RMI/IIOP {@code processCommand} stays on the CORBA value encoding and installs the remote
- * filter before {@code read_value} so rejection happens during the initial graph read.
+ * RMI/IIOP {@code processCommand} stays on the CORBA value encoding.
  * The other remote methods use a length-prefixed Java serialization frame.
  * A frame longer than {@link #MAX_REMOTE_FRAME_BYTES} is rejected before the buffer is allocated.
  * A class mapped by the read's session does not need
@@ -111,22 +108,6 @@ public class Transporter implements Serializable {
         }
         byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
         return (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
-    }
-
-    /**
-     * Read a transporter from CORBA {@code read_value}.
-     * The remote filter is installed before {@code read} runs so rejection
-     * happens during the initial graph construction, not after {@code readObject}.
-     */
-    public static Transporter readValueRemote(Supplier<Transporter> read) {
-        return JavaSerializer.withRemoteFilter(read);
-    }
-
-    /**
-     * Read a transporter from CORBA {@code read_value} with a session for mapped classes.
-     */
-    public static Transporter readValueRemote(Session session, Supplier<Transporter> read) {
-        return JavaSerializer.withRemoteFilter(session, read);
     }
 
     /**

@@ -11,7 +11,6 @@
  */
 package org.eclipse.persistence.testing.tests.transporter;
 
-import example.remote.ReadObjectProbe;
 import example.remote.RemotePayload;
 import example.remote.VendorSql;
 import example.remote.FailureBox;
@@ -43,31 +42,11 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Drives the CORBA readers. Core tests cannot depend on this module.
- * processCommand calls these readers. Invoking it needs an ORB.
+ * Drives the length-prefixed readers on the stub, tie, and Sun helper.
+ * Core tests cannot depend on this module.
+ * processCommand uses CORBA read_value. These tests do not cover that path.
  */
 public class RemoteTransporterFilterTest {
-
-    @Test
-    public void processCommandPathRejectsBeforeReadObject() {
-        ReadObjectProbe.callbacks = 0;
-        byte[] bytes = write(transporter(new ReadObjectProbe()));
-        // Same call path as the stub and tie: read_value then product filter install.
-        // Stand-in ObjectInputStream mirrors the ORB ValueHandler stream.
-        assertRejected(() -> Transporter.readValueRemote(() -> {
-            try {
-                java.io.ObjectInputStream in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes));
-                try {
-                    return (Transporter) in.readObject();
-                } finally {
-                    in.close();
-                }
-            } catch (IOException | ClassNotFoundException exception) {
-                throw new RuntimeException(exception);
-            }
-        }));
-        assertEquals(0, ReadObjectProbe.callbacks);
-    }
 
     @Test
     public void stubRejectsUnregisteredClass() {
