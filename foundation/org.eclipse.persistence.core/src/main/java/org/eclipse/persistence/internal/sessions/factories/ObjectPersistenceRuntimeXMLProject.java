@@ -201,6 +201,7 @@ import javax.xml.namespace.QName;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -985,14 +986,14 @@ public class ObjectPersistenceRuntimeXMLProject extends NamespaceResolvableProje
         descriptor.setJavaClass(DailyCacheInvalidationPolicy.class);
         descriptor.getInheritancePolicy().setParentClass(CacheInvalidationPolicy.class);
 
-        XMLDirectMapping expiryMinuteMapping = new XMLDirectMapping();
-        expiryMinuteMapping.setAttributeName("expiryTime");
-        expiryMinuteMapping.setGetMethodName("getExpiryTime");
-        expiryMinuteMapping.setSetMethodName("setExpiryTime");
+        XMLDirectMapping expiryTimeMapping = new XMLDirectMapping();
+        expiryTimeMapping.setAttributeName("expiryTime");
+        expiryTimeMapping.setAttributeClassification(Calendar.class);
+        expiryTimeMapping.setAttributeAccessor(new DailyCacheExpiryCalendarAccessor());
         XMLField expiryTimeField = new XMLField(getPrimaryNamespaceXPath() + "expiry-time/text()");
         expiryTimeField.setIsTypedTextField(true);
-        expiryMinuteMapping.setField(expiryTimeField);
-        descriptor.addMapping(expiryMinuteMapping);
+        expiryTimeMapping.setField(expiryTimeField);
+        descriptor.addMapping(expiryTimeMapping);
 
         return descriptor;
     }
