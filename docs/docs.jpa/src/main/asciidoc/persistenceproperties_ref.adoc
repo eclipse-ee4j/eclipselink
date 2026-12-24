@@ -3910,6 +3910,56 @@ system property `INTERACT_WITH_DB` and set its value to `false`.
 
 `DDL_GENERATION` must be set in order for this property to take effect.
 
+*Database schemas*
+
+When database schemas are created and dropped on the database (the
+`eclipselink.create-database-schemas` property, or the Jakarta
+Persistence `SchemaManager.create(true)` and `drop(true)`):
+
+* A schema is only dropped when it is empty. A schema that still holds
+objects the persistence unit does not map is kept.
+* A table generator that names a schema but no table keeps its counter in
+that schema's default sequence table, which other applications may share.
+Only the generator's own row is deleted, and the table is kept. A
+generator table that the persistence unit names is dropped.
+* On MySQL and MariaDB a schema is a whole database, which
+`DROP SCHEMA` drops with everything in it. EclipseLink never drops one:
+it drops the persistence unit's tables and sequences, and logs that the
+database was kept. Drop scripts do not contain `DROP SCHEMA`.
+* On SQL Server a refused `DROP SCHEMA` rolls back the whole transaction
+it runs in. Inside a transaction (the session's own, an external JTA
+one, or one opened directly on the connection), EclipseLink therefore
+does not drop the schema, and logs at INFO level that it was kept. Drop
+it outside a transaction if it is no longer needed.
+
+*Schema operations and transactions*
+
+Run schema generation, and the Jakarta Persistence `SchemaManager`
+operations, outside an active transaction where possible. Schema
+generation routinely issues statements that may fail, such as a check
+that a table exists or a drop of an object that is not there, and
+databases differ in what a failed or successful DDL statement does to an
+open transaction.
+
+When they run inside a transaction:
+
+* On H2, MySQL, MariaDB and Oracle, DDL statements commit implicitly.
+The caller's earlier work in the transaction is committed by the first
+DDL statement and can no longer be rolled back.
+* On Derby and Db2, a failed DDL statement is rolled back on its own, and
+the transaction goes on.
+* On PostgreSQL a failed statement aborts the whole transaction, and on
+SQL Server it can roll the whole transaction back. When the statements
+run on the connection of the session's own transaction, EclipseLink
+isolates or avoids the statements that routinely fail: table and schema
+existence checks, `CREATE SCHEMA` and `DROP SCHEMA`, creating and
+dropping tables and sequences, and dropping constraints. The caller's
+earlier work is then kept. Where the statements may run on other
+connections, for example from a server session in a JTA transaction or
+with external connection pooling, EclipseLink runs them as issued and
+the database's behaviour applies.
+* On other databases the behaviour depends on the database.
+
 [[sthref891]]
 
 *Examples*

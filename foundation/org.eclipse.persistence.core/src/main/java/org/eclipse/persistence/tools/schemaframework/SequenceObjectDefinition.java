@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,11 +18,15 @@
 //                         cause an infinite loop when ddl generation updates fail on a JTA DS
 //     09/14/2011-2.3.1 Guy Pelletier
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
+//     12/03/2026: Doug Clarke
+//       - #3076: report the sequence's schema so it is created and dropped with database schemas
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.util.Set;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.EclipseLinkException;
@@ -36,6 +41,10 @@ import org.eclipse.persistence.sequencing.Sequence;
  * </p>
  */
 public class SequenceObjectDefinition extends SequenceDefinition {
+
+    // Pinned to the value computed for this class before #3076 changed its members, so that
+    // serialized definitions stay compatible across versions.
+    private static final long serialVersionUID = 6361633164274572439L;
 
     /**
      * INTERNAL:
@@ -54,6 +63,71 @@ public class SequenceObjectDefinition extends SequenceDefinition {
 
     public SequenceObjectDefinition(String name) {
         super(name);
+    }
+
+    /**
+     * Return the schema of the sequence object, so that it is created and dropped
+     * with the database schemas of the tables.
+     */
+    @Override
+    public String getDatabaseSchema() {
+        return getQualifier();
+    }
+
+    @Override
+    public boolean shouldCreateDatabaseSchema(Set<String> createdDatabaseSchemas) {
+        return hasDatabaseSchema() && !createdDatabaseSchemas.contains(getDatabaseSchema());
+    }
+
+    /**
+     * INTERNAL:
+     * Write the create schema DDL.
+     */
+    @Override
+    @Deprecated(forRemoval = true, since = "4.0.9")
+    public void createDatabaseSchema(AbstractSession session, Writer writer, Set<String> createdDatabaseSchemas) throws EclipseLinkException {
+        write(writer, session.getPlatform().getCreateDatabaseSchemaString(getDatabaseSchema()));
+        createdDatabaseSchemas.add(getDatabaseSchema());
+    }
+
+    /**
+     * INTERNAL:
+     * Execute the create schema DDL.
+     */
+    @Override
+    @Deprecated(forRemoval = true, since = "4.0.9")
+    public void createDatabaseSchemaOnDatabase(AbstractSession session, Set<String> createdDatabaseSchemas) throws EclipseLinkException {
+        // Tag the schema first: like a table's, it is only attempted once.
+        createdDatabaseSchemas.add(getDatabaseSchema());
+        session.priviledgedExecuteNonSelectingCall(new SQLCall(session.getPlatform().getCreateDatabaseSchemaString(getDatabaseSchema())));
+    }
+
+    /**
+     * INTERNAL:
+     * Write the drop schema DDL.
+     */
+    @Override
+    @Deprecated(forRemoval = true, since = "4.0.9")
+    public void dropDatabaseSchema(AbstractSession session, Writer writer) throws EclipseLinkException {
+        write(writer, session.getPlatform().getDropDatabaseSchemaString(getDatabaseSchema()));
+    }
+
+    /**
+     * INTERNAL:
+     * Execute the drop schema DDL.
+     */
+    @Override
+    @Deprecated(forRemoval = true, since = "4.0.9")
+    public void dropDatabaseSchemaOnDatabase(AbstractSession session) throws EclipseLinkException {
+        session.priviledgedExecuteNonSelectingCall(new SQLCall(session.getPlatform().getDropDatabaseSchemaString(getDatabaseSchema())));
+    }
+
+    private static void write(Writer writer, String ddl) {
+        try {
+            writer.write(ddl);
+        } catch (IOException ioException) {
+            throw ValidationException.fileError(ioException);
+        }
     }
 
     /**

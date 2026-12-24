@@ -3450,6 +3450,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     protected DataReadQuery getTableExistsQuery(final TableDefinition table) {
         final String sql = "SELECT 1 FROM " + table.getFullName();
         final DataReadQuery query = new DataReadQuery(sql);
+        query.setAllowNativeSQLQuery(true);
         query.setMaxRows(1);
         return query;
     }
