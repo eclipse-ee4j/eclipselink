@@ -48,7 +48,9 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.expressions.CollectionExpression;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
@@ -80,7 +82,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Types;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -134,16 +138,45 @@ public class MySQLPlatform extends DatabasePlatform {
     }
 
     /**
-     * Return true if the given exception reports a row lock that was not obtained:
+     * Return true if the given exception reports a row lock that was not obtained, and the transaction can go on:
      * 1205 (ER_LOCK_WAIT_TIMEOUT) when {@code innodb_lock_wait_timeout} expires, or
-     * 3572 (ER_LOCK_NOWAIT) when {@code FOR UPDATE NOWAIT} finds the row locked.
-     * By default, both roll back only the statement and leave the transaction active. MariaDB reports 1205
-     * for both.
+     * 3572 (ER_LOCK_NOWAIT) when {@code FOR UPDATE NOWAIT} finds the row locked. MariaDB reports 1205 for both.
+     * It isn't a lock timeout if going on could lose data:
+     * <ul>
+     * <li>With {@code innodb_rollback_on_timeout=ON}, 1205 rolls back the whole transaction, not only the statement.</li>
+     * <li>If the failed statement isn't a query, it is a pending batch, which runs before the query. Its changes were
+     * lost.</li>
+     * <li>If the query of a relationship failed, the entity that was locked is only partly built.</li>
+     * </ul>
      */
     @Override
     public boolean isLockTimeoutException(DatabaseException e) {
-        return e.getInternalException() instanceof SQLException exception
-                && (exception.getErrorCode() == 1205 || exception.getErrorCode() == 3572);
+        if (!(e.getInternalException() instanceof SQLException exception)
+                || exception.getErrorCode() != 1205 && exception.getErrorCode() != 3572) {
+            return false;
+        }
+        boolean select = e.getCall() instanceof DatasourceCall call && !call.isNothingReturned();
+        if (!select || e.getQuery() != null && e.getQuery().getSourceMapping() != null) {
+            return false;
+        }
+        return exception.getErrorCode() == 3572 || !isRolledBackOnLockTimeout(e.getAccessor());
+    }
+
+    /**
+     * Read {@code innodb_rollback_on_timeout} on the connection that failed. Other connections can use a server with
+     * another value. If it can't be read, assume that the transaction was rolled back.
+     */
+    private static boolean isRolledBackOnLockTimeout(Accessor accessor) {
+        Connection connection = accessor == null ? null : accessor.getConnection();
+        if (connection == null) {
+            return true;
+        }
+        try (Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT @@innodb_rollback_on_timeout")) {
+            return !result.next() || result.getInt(1) != 0;
+        } catch (SQLException failure) {
+            return true;
+        }
     }
 
     @Override
