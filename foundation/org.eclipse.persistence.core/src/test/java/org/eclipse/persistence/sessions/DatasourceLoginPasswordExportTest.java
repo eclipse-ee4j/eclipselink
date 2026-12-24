@@ -34,6 +34,7 @@ import javax.naming.Context;
 
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.eis.EISLogin;
+import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
@@ -214,6 +215,57 @@ public class DatasourceLoginPasswordExportTest {
         DatabaseLogin login = runtimeLogin(loginConfig, null);
         assertEquals(marker, login.getPassword());
         assertNull(login.getExportablePassword());
+    }
+
+    @Test
+    public void failedLoginPasswordUpdateKeepsPreviousValueOutOfSessionsXml() {
+        String previous = marker();
+        DatabaseLoginConfig login = new DatabaseLoginConfig();
+        login.setPassword(previous);
+        withRejectedKey(() -> {
+            assertThrows(ValidationException.class, () -> login.setPassword(marker()));
+            assertFalse(sessionXml(login, null).contains(previous));
+            assertTrue(login.isPasswordStoredInClear());
+            assertEquals(previous, login.getPassword());
+        });
+    }
+
+    @Test
+    public void failedNamingPasswordUpdateKeepsPreviousValueOutOfSessionsXml() {
+        String previous = marker();
+        JNDINamingServiceConfig config = naming(previous);
+        withRejectedKey(() -> {
+            assertThrows(ValidationException.class, () -> config.setPassword(marker()));
+            assertFalse(sessionXml(new DatabaseLoginConfig(), config).contains(previous));
+            assertTrue(config.isPasswordStoredInClear());
+            assertEquals(previous, config.getPassword());
+        });
+    }
+
+    @Test
+    public void failedTransportPasswordUpdateKeepsPreviousCredentialUsable() throws Exception {
+        String previous = UUID.randomUUID().toString().replace("-", "");
+        TransportManager transport = new RMITransportManager(null);
+        transport.setPassword(previous);
+        withRejectedKey(() -> assertThrows(ValidationException.class, () -> transport.setPassword(marker())));
+        assertEquals(previous, transport.getPassword());
+        assertTrue(passwordStoredInClear(transport));
+    }
+
+    @Test
+    public void failedLoginUpdateStillAllowsALaterEncryptedPassword() {
+        String previous = marker();
+        DatabaseLoginConfig login = new DatabaseLoginConfig();
+        login.setPassword(previous);
+        withRejectedKey(() -> assertThrows(ValidationException.class, () -> login.setPassword(marker())));
+        String replacement = marker();
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+        login.setPassword(replacement);
+        assertFalse(login.isPasswordStoredInClear());
+        String xml = sessionXml(login, null);
+        assertFalse(xml.contains(previous));
+        assertFalse(xml.contains(replacement));
+        assertEquals(replacement, login.getPassword());
     }
 
     @Test
@@ -450,6 +502,20 @@ public class DatasourceLoginPasswordExportTest {
         Field field = TransportManager.class.getDeclaredField("passwordStoredInClear");
         field.setAccessible(true);
         return field.getBoolean(transport);
+    }
+
+    private static void withRejectedKey(Runnable check) {
+        String previous = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, "invalid");
+        try {
+            check.run();
+        } finally {
+            if (previous == null) {
+                System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            } else {
+                System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previous);
+            }
+        }
     }
 
     private static String marker() {

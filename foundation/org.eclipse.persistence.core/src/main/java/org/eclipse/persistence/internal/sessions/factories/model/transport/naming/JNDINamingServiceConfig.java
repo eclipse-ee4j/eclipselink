@@ -120,8 +120,8 @@ public class JNDINamingServiceConfig {
             m_encryptedPassword = password.toCharArray();
             return;
         }
-        m_passwordStoredInClear = false;
         m_encryptedPassword = securable.encryptPassword(password).toCharArray();
+        m_passwordStoredInClear = false;
     }
 
     /**

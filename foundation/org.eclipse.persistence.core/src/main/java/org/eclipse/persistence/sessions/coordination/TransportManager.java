@@ -464,8 +464,9 @@ public abstract class TransportManager {
             passwordStoredInClear = true;
             return pwd;
         }
+        String encrypted = securable.encryptPassword(pwd);
         passwordStoredInClear = false;
-        return securable.encryptPassword(pwd);
+        return encrypted;
     }
 
     /**
