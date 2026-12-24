@@ -62,6 +62,8 @@
                     <complianceLevel>${maven.compiler.release}</complianceLevel>
                     <source>${maven.compiler.release}</source>
                     <target>${maven.compiler.release}</target>
+                    <!--keep builddef.lst (absolute paths) out of target/classes and so out of the jars-->
+                    <argumentFileDirectory>${project.build.directory}</argumentFileDirectory>
                 </configuration>
                 <executions>
                     <execution>

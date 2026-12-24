@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -39,6 +40,9 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.persistence.internal.helper.Helper;
+
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ACCESS;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_TRANSIENT;
 
 /**
  * INTERNAL:
@@ -244,6 +248,16 @@ public class MetadataClass extends MetadataAnnotatedElement {
 
     /**
      * INTERNAL:
+     * Return the class name without its package and enclosing classes, i.e.
+     * Inner for a nested class org.example.Outer.Inner. A $ that is a part of
+     * the declared name is kept.
+     */
+    public String getUnqualifiedName() {
+        return m_memberClassName == null ? Helper.getShortClassName(getName()) : m_memberClassName;
+    }
+
+    /**
+     * INTERNAL:
      * Return the list of classes defined within this metadata class. E.g.
      * enums and inner classes.
      */
@@ -368,6 +382,11 @@ public class MetadataClass extends MetadataAnnotatedElement {
     public MetadataMethod getMethodForPropertyName(String propertyName) {
         MetadataMethod method;
 
+        if (isRecord()) {
+            method = getMethod(propertyName, List.of(), false);
+            return method != null && method.isRecordAccessor() ? method : null;
+        }
+
         String leadingChar = String.valueOf(propertyName.charAt(0)).toUpperCase(Locale.ROOT);
         String restOfName = propertyName.substring(1);
 
@@ -384,6 +403,50 @@ public class MetadataClass extends MetadataAnnotatedElement {
         }
 
         return method;
+    }
+
+    /**
+     * INTERNAL:
+     * Java copies the annotations of a record component to its field and to the
+     * generated accessor, but not to an accessor which is written by hand. Add
+     * them there too, so that both kinds of accessors have the same metadata.
+     * An annotation declared on the accessor itself is kept, so nothing is added
+     * if only one of the two is transient by its own annotations. A metadata
+     * factory calls this once all members of the class are known.
+     */
+    public void addComponentAnnotationsToAccessors() {
+        if (!isRecord()) {
+            return;
+        }
+        for (MetadataMethod method : getPropertyMethods()) {
+            if (method.isRecordAccessor()) {
+                MetadataField field = getField(method.getName(), false);
+                boolean mappedByAccessorOnly = field.isAnnotationPresent(JPA_TRANSIENT)
+                        && (method.isAnnotationPresent(JPA_ACCESS) || !method.areAnnotationsCompatibleWithTransient(null));
+                if (!method.isAnnotationPresent(JPA_TRANSIENT) && !mappedByAccessorOnly) {
+                    field.getAnnotations().forEach(method.getAnnotations()::putIfAbsent);
+                }
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the methods which may be a persistent property. A record often has
+     * methods with the same name as the accessor of a component, so for a
+     * record all of them are returned.
+     */
+    public Collection<MetadataMethod> getPropertyMethods() {
+        if (!isRecord()) {
+            return getMethods().values();
+        }
+        List<MetadataMethod> methods = new ArrayList<>();
+        for (MetadataMethod method : getMethods().values()) {
+            for (MetadataMethod next = method; next != null; next = next.getNext()) {
+                methods.add(next);
+            }
+        }
+        return methods;
     }
 
     /**
@@ -493,6 +556,14 @@ public class MetadataClass extends MetadataAnnotatedElement {
      */
     public boolean isEnum() {
         return extendsClass(Enum.class);
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this class is a record.
+     */
+    public boolean isRecord() {
+        return "java.lang.Record".equals(getSuperclassName());
     }
 
     /**

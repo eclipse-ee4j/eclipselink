@@ -1,4 +1,5 @@
 @REM
+@REM Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
 @REM Copyright (c) 2020, 2021 Oracle and/or its affiliates. All rights reserved.
 @REM
 @REM This program and the accompanying materials are made available under the
@@ -29,7 +30,7 @@ set MODULEPATH=%THIS%..\jlib
 set MAIN_CLASS=org.eclipse.persistence.jaxb.xjc.MOXyXJC
 set JAVA_ARGS=%*
 
-%JAVA_HOME%\bin\java.exe %JVM_ARGS% -p "%MODULEPATH%" -m org.eclipse.persistence.moxy.xjc %JAVA_ARGS%
+%JAVA_HOME%\bin\java.exe %JVM_ARGS% --add-modules org.objectweb.asm,org.objectweb.asm.commons -p "%MODULEPATH%" -m org.eclipse.persistence.moxy.xjc %JAVA_ARGS%
 
 @endlocal
 goto :EOF

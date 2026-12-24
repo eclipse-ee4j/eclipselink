@@ -39,18 +39,19 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Limits classes read from a remote command or remote-session byte stream.
- * Column converters keep the unfiltered {@code JavaSerializer.deserialize}.
- * Command streams reject every array longer than one million elements.
+ * Limits classes read from a remote command, a remote session, or a serialized column.
+ * A column uses {@link #createForColumn}. That read keeps the class rules and
+ * {@code jdk.serialFilter}, and does not apply the remote array-length cap.
+ * The command-root filter is {@link #createForCommand}.
  * A remote-session read may accept a {@code byte[]} up to the number of bytes
  * already buffered for that read. Other arrays keep the one million element limit.
  * A sessionless remote read trusts only registered data classes and platform types.
  * Mapping a class in one project does not authorize an unrelated remote read.
- * A class that is not mapped still needs {@code JavaSerializer.registerRemoteDataClass}.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     private static final int MAX_DEPTH = 128;
+    /** Remote communication only. A serialized column does not use this cap. */
     private static final long MAX_ARRAY_LENGTH = 1_000_000L;
 
     /**
@@ -62,7 +63,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     /**
      * Classes named while reading a registered command, including its application
-     * superclasses. Membership here does not authorize that class as the root.
+     * superclasses. Membership here does not authorize that class as the root,
+     * and it does not authorize a column or other data stream.
      */
     private static final Set<Class<?>> streamCommandClasses = ConcurrentHashMap.newKeySet();
 
@@ -74,12 +76,19 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
     private final Session session;
     private final boolean commandRoot;
+    /**
+     * A mapped column. Package prefixes still allow nested platform classes.
+     * An application {@link Command} in one of those packages is not column data
+     * unless it was mapped or registered with {@link #registerDataClass}.
+     */
+    private final boolean columnRead;
     private volatile Set<Class<?>> sessionClasses;
     private long byteArrayCap = MAX_ARRAY_LENGTH;
 
-    private EclipseLinkSerialFilter(Session session, boolean commandRoot) {
+    private EclipseLinkSerialFilter(Session session, boolean commandRoot, boolean columnRead) {
         this.session = session;
         this.commandRoot = commandRoot;
+        this.columnRead = columnRead;
     }
 
     /**
@@ -106,8 +115,11 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         }
     }
 
+    /**
+     * Remote session bytes. Applies the remote array-length cap.
+     */
     public static ObjectInputFilter create(Session session) {
-        return new EclipseLinkSerialFilter(session, false);
+        return new EclipseLinkSerialFilter(session, false, false);
     }
 
     /**
@@ -116,13 +128,22 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * appear inside that command.
      */
     public static ObjectInputFilter createForCommand(Session session) {
-        return new EclipseLinkSerialFilter(session, true);
+        return new EclipseLinkSerialFilter(session, true, false);
+    }
+
+    /**
+     * Bytes stored in a column. No remote array-length cap. Class filtering and
+     * {@code jdk.serialFilter} still apply.
+     */
+    public static ObjectInputFilter createForColumn(Session session) {
+        return new EclipseLinkSerialFilter(session, false, true);
     }
 
     /**
      * Trust one application command class on this JVM.
-     * The stream also names application superclasses, so those names stay readable.
-     * Only {@code type} itself may arrive as the root command.
+     * The stream also names application superclasses, so those names stay readable
+     * on a command stream. Only {@code type} itself may arrive as the root command.
+     * A column still needs a mapping or {@link #registerDataClass}.
      * An unregistered subclass is not trusted.
      */
     public static void registerCommandClass(Class<?> type) {
@@ -168,7 +189,10 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         if (info.depth() > MAX_DEPTH) {
             return Status.REJECTED;
         }
-        if (info.arrayLength() >= 0 && info.arrayLength() > arrayLimit(info)) {
+        // The cap is for remote communication. A column keeps whatever limit
+        // jdk.serialFilter already configured, including no limit.
+        // A remote byte[] may use the buffered size. Other arrays stay at one million.
+        if (!columnRead && info.arrayLength() >= 0 && info.arrayLength() > arrayLimit(info)) {
             return Status.REJECTED;
         }
         Class<?> serialClass = info.serialClass();
@@ -184,8 +208,9 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         }
         Class<?> type = serialClass;
         while (type != null) {
-            if (type.isPrimitive() || isPlatformType(type) || isCalendarSupport(type)
-                    || isTrusted(type) || isRegisteredCommand(type)) {
+            // Command registration is not trust for a column or other data stream.
+            if (type.isPrimitive() || allowsByPackage(type) || isCalendarSupport(type)
+                    || isTrusted(type) || (!columnRead && isRegisteredCommand(type))) {
                 return Status.ALLOWED;
             }
             if (!type.isArray()) {
@@ -228,6 +253,37 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
                 || name.startsWith("jakarta.");
     }
 
+    /**
+     * Nested platform classes stay allowed. An application command whose package
+     * starts with {@code jakarta.} is not platform data on a column read.
+     */
+    private boolean allowsByPackage(Class<?> type) {
+        if (!isPlatformType(type)) {
+            return false;
+        }
+        return !(columnRead && isApplicationCommand(type));
+    }
+
+    /**
+     * A {@link Command} that is not shipped by EclipseLink. Registration or a
+     * mapping can still name it as column data. The package prefix must not.
+     */
+    private static boolean isApplicationCommand(Class<?> type) {
+        if (type.isInterface() || type.isArray() || type.isPrimitive()
+                || !Command.class.isAssignableFrom(type)) {
+            return false;
+        }
+        return !type.getName().startsWith("org.eclipse.persistence.");
+    }
+
+    /**
+     * Stop walking at a real platform type. An application command in a platform
+     * package is still a class the caller asked to trust.
+     */
+    private static boolean stopsAtPlatform(Class<?> type) {
+        return type.isPrimitive() || (isPlatformType(type) && !isApplicationCommand(type));
+    }
+
     private static boolean isRegisteredCommand(Class<?> type) {
         return streamCommandClasses.contains(type);
     }
@@ -259,7 +315,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static void addDataType(Class<?> type, Set<Class<?>> visiting) {
         Class<?> current = type;
         while (current != null && current != Object.class) {
-            if (current.isPrimitive() || isPlatformType(current)) {
+            if (stopsAtPlatform(current)) {
                 return;
             }
             if (!visiting.add(current)) {
@@ -358,7 +414,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     private static void addTrustedType(Set<Class<?>> trusted, Class<?> type) {
         Class<?> current = type;
         while (current != null && current != Object.class) {
-            if (current.isPrimitive() || isPlatformType(current)) {
+            if (stopsAtPlatform(current)) {
                 break;
             }
             if (!trusted.add(current)) {

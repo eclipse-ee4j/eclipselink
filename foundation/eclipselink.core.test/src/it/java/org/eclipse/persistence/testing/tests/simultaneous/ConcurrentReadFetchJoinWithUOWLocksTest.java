@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2010, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +20,7 @@ import org.eclipse.persistence.sessions.UnitOfWork;
 import org.eclipse.persistence.sessions.server.Server;
 import org.eclipse.persistence.testing.framework.AutoVerifyTestCase;
 import org.eclipse.persistence.testing.framework.TestErrorException;
+import org.eclipse.persistence.testing.framework.ThreadStates;
 import org.eclipse.persistence.testing.tests.unitofwork.ConcurrentAddress;
 import org.eclipse.persistence.testing.tests.unitofwork.ConcurrentLargeProject;
 import org.eclipse.persistence.testing.tests.unitofwork.ConcurrentPerson;
@@ -41,6 +43,8 @@ public class ConcurrentReadFetchJoinWithUOWLocksTest extends AutoVerifyTestCase 
     protected ConcurrentLargeProject project;
 
     protected boolean deadlockDetected = false;
+    protected Thread thread1;
+    protected Thread thread2;
 
     @Override
     public void setup(){
@@ -71,19 +75,19 @@ public class ConcurrentReadFetchJoinWithUOWLocksTest extends AutoVerifyTestCase 
         clonedPerson.setHobby(clonedProject);
         uow.writeChanges();
 
-        Thread thread1 = new Thread(new ProjectReader(server.acquireClientSession(), project.getId()), "Test Thread 1");
+        thread1 = new Thread(new ProjectReader(server.acquireClientSession(), project.getId()), "Test Thread 1");
+        thread2 = new Thread(new UOWCommit(uow), "Test Thread 2");
+        // thread1 pauses with the deferred lock on Project until the merge of thread2 waits for it
+        ConcurrentProject.pause = () -> ThreadStates.pause(5000, thread2);
         ConcurrentProject.RUNNING_TEST = ConcurrentProject.READ_WITH_UOW_LOCKS_TESTS;
         //start reading Project, and have the thread wait while building DTF mappings
         thread1.start();
 
-        try {
-            thread1.join(1000);//wait a token amount to be sure that thread1 isn't starved before getting deferred lock on Project.
-        } catch (InterruptedException ex) {
-        }
+        //wait until thread1 has the deferred lock on Project and pauses, at most a token amount
+        ThreadStates.awaitWaitingForLock(thread1, 1000);
 
         //start uow commit, which will get locks on Person+Address, commit, then merge.
         //merge should get a deferred lock on Project.
-        Thread thread2 = new Thread(new UOWCommit(uow), "Test Thread 2");
         thread2.start();
 
         //while waiting, thread1 should wake and try to get a lock on Address.  It will deadlock if it
@@ -113,7 +117,13 @@ public class ConcurrentReadFetchJoinWithUOWLocksTest extends AutoVerifyTestCase 
     @Override
     public void reset() throws InterruptedException {
         //To give threads from the test() chance to finish
-        Thread.sleep(1000);
+        if (thread1 != null) {
+            thread1.join(5000);
+        }
+        if (thread2 != null) {
+            thread2.join(5000);
+        }
+        ConcurrentProject.pause = null;
         ConcurrentProject.RUNNING_TEST = ConcurrentProject.NONE;
         UnitOfWork uow = getSession().acquireUnitOfWork();
 

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,8 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
+import org.eclipse.persistence.internal.descriptors.UnmappedComponentAccessor;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -31,9 +34,7 @@ import org.eclipse.persistence.mappings.OneToManyMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.sessions.Session;
 
-import java.lang.reflect.Constructor;
 import java.lang.reflect.RecordComponent;
-import java.util.ArrayList;
 
 /**
  * <p><b>Purpose</b>: This is the copy policy for {@code java.lang.Record}.
@@ -98,14 +99,17 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences,
             ClassDescriptor nestedDescriptor) {
         try {
-            ArrayList<Class<?>> types = new ArrayList<>();
-            ArrayList<Object> values = new ArrayList<>();
+            @SuppressWarnings("unchecked")
+            Class<R> recordClass = (Class<R>) template.getClass();
+            RecordComponent[] components = RecordInstantiationPolicy.getRecordComponents(recordClass);
+            Object[] values = new Object[components.length];
             ClassDescriptor descriptor = nestedDescriptor != null ? nestedDescriptor : descriptorFor(template, session);
-            for (RecordComponent component : template.getClass().getRecordComponents()) {
-                types.add(component.getType());
-                Object value = component.getAccessor().invoke(template);
+            for (int i = 0; i < components.length; i++) {
+                RecordComponent component = components[i];
                 DatabaseMapping mapping = descriptor != null
                         ? descriptor.getMappingForAttributeName(component.getName()) : null;
+                Object value = UnmappedComponentAccessor.getAccessor(recordClass, component.getName(), mapping)
+                        .getAttributeValueFromObject(template);
                 if (value instanceof Record nested) {
                     ClassDescriptor childDescriptor = null;
                     if (mapping != null && mapping.isAggregateObjectMapping()) {
@@ -117,12 +121,9 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                             ? wrapCollection(value, mapping, session)
                             : cloneMappedValue(value, mapping, session);
                 }
-                values.add(value);
+                values[i] = value;
             }
-            Constructor<? extends Record> canonical = template.getClass().getDeclaredConstructor(types.toArray(Class[]::new));
-            @SuppressWarnings("unchecked")
-            var result = (R) canonical.newInstance(values.toArray(Object[]::new));
-            return result;
+            return RecordInstantiationPolicy.getCanonicalConstructor(recordClass).newInstance(values);
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException("Record clone failed: " + e, e);
         }

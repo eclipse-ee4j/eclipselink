@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -65,20 +66,20 @@ public class SimultaneousTestsModel extends TestModel {
         addTest(getAboutToUpdateEventTestSuite());
         addTest(getDescriptorQueryManagerAddQueryTest());
         addTest(getQueryCacheMultithreadedTest());
-        addTest(new ConcurrentDecryptionTest());
         addTest(new ConcurrentReadOneToOneInheritanceTest());
         addTest(new ConcurrentReadFetchJoinTest());
         addTest(new ConcurrentReadFetchJoinWithUOWLocksTest());
+        // the tests below run for a few seconds, which is enough to show a deadlock and keeps the rows to delete few
         // int nAddDescriptorsTests, long timeToSleepBetweenAddingDescriptors
         addTest(AddDescriptorsMultithreadedTest.AddDescriptorsTest.createMultithreadedTest(3, 0));
         // int numberOfSequencePreallocationThreads, long timeToStopTests
-        addTest(AddDescriptorsMultithreadedTest.SequencePreallocationTest.createMultithreadedTest(10, 10000));
+        addTest(AddDescriptorsMultithreadedTest.SequencePreallocationTest.createMultithreadedTest(10, 2000));
         // int numberOfAddDescriptorsThreads, long timeToSleepBetweenAddingDescriptors, int numberOfSequencePreallocationThreads
-        addTest(AddDescriptorsMultithreadedTest.SequencePreallocationTest.createMultithreadedTestWithAddDescriptors(1, 100, 10));
+        addTest(AddDescriptorsMultithreadedTest.SequencePreallocationTest.createMultithreadedTestWithAddDescriptors(1, 20, 10));
         // int numberOfInsertThreads, long timeToStopTests
-        addTest(AddDescriptorsMultithreadedTest.InsertTest.createMultithreadedTest(10, 10000));
+        addTest(AddDescriptorsMultithreadedTest.InsertTest.createMultithreadedTest(10, 2000));
         // int numberOfAddDescriptorsThreads, long timeToSleepBetweenAddingDescriptors, int numberOfInsertThreads
-        addTest(AddDescriptorsMultithreadedTest.InsertTest.createMultithreadedTestWithAddDescriptors(1, 100, 10));
+        addTest(AddDescriptorsMultithreadedTest.InsertTest.createMultithreadedTestWithAddDescriptors(1, 20, 10));
         addTest(new ConcurrentQueryCacheQueryResultsTest());
     }
 

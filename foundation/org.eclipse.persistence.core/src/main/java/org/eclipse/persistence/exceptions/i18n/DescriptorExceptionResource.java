@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation and/or its affiliates. All rights reserved.
  *
@@ -238,7 +239,8 @@ public final class DescriptorExceptionResource extends ListResourceBundle {
                                            { "219", "The additional criteria from [{1}] is not allowed within an inheritance hierarchy using views."},
                                            { "220", "Missing partitioning policy for name [{0}]."},
                                            { "221", "SerializedObjectPolicy field is not set."},
-                                           { "222", "An exception was thrown when trying to get a primary key class instance."}
+                                           { "222", "An exception was thrown when trying to get a primary key class instance."},
+                                           { "223", "The component [{0}] of the record [{1}] cannot be set. A record is immutable and has no setters, create a new record instead."}
 
     };
 

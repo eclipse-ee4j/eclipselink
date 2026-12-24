@@ -29,10 +29,10 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.sessions.Session;
 import org.junit.After;
 import org.junit.Assert;
-import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -406,6 +406,16 @@ public class TestMathFunctions {
         }
     }
 
+    // Derby has no POWER: its emulation uses EXP and LN, so its result can differ from Math.pow in the last digits.
+    private void assertPower(final double expected, final Double result) {
+        Assert.assertNotNull(result);
+        if (emf.unwrap(Session.class).getPlatform().isDerby()) {
+            Assert.assertEquals(expected, result, Math.abs(expected) * 1e-12);
+        } else {
+            Assert.assertEquals(Double.valueOf(expected), result);
+        }
+    }
+
     // Call SELECT POWER(n.$field, :exponent) FROM NumberEntity n WHERE n.id = :id using JPQL
     // Matches Expression<Double> power(Expression<? extends Number> x, Number y) prototype
     private static Double callPower(final EntityManager em, final int exponent, final int id, final String field) {
@@ -419,12 +429,9 @@ public class TestMathFunctions {
     // Call POWER(n.longValue, 2) on long n=0.
     @Test
     public void testPower2MethodWithZeroBase() {
-        // org.apache.derby.client.am.SqlException: The resulting value is outside the range for the data type DOUBLE.
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callPower(em, 2, 0, "longValue");
-            Assert.assertEquals(
-                    Double.valueOf(Math.pow(NUMBER[0].getLongValue(), 2)), result);
+            assertPower(Math.pow(NUMBER[0].getLongValue(), 2), result);
         }
     }
 
@@ -456,26 +463,22 @@ public class TestMathFunctions {
     // Call POWER(n.longValue, 2) on long n<0.
     @Test
     public void testPower2MethodWithNegativeLongBase() {
-        // org.apache.derby.client.am.SqlException: The resulting value is outside the range for the data type DOUBLE.
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callPower(em, 2, 4, "longValue");
-            assertEquals(Double.valueOf(Math.pow(NUMBER[4].getLongValue(), 2)), result);
+            assertPower(Math.pow(NUMBER[4].getLongValue(), 2), result);
         }
     }
 
     // Call POWER(n.doubleValue, 2) on double n<0.
     @Test
     public void testPower2MethodWithNegativeDoubleBase() {
-        // org.apache.derby.client.am.SqlException: The resulting value is outside the range for the data type DOUBLE.
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callPower(em, 2, 4, "doubleValue");
             // Oracle DB result is less accurate
             if (emf.unwrap(Session.class).getPlatform().isOracle()) {
                 assertTrue((float) (Math.pow(NUMBER[4].getDoubleValue(), 2) - result) < 0.0001F);
             } else {
-                assertEquals(Double.valueOf(Math.pow(NUMBER[4].getDoubleValue(), 2)), result);
+                assertPower(Math.pow(NUMBER[4].getDoubleValue(), 2), result);
             }
         }
     }
@@ -483,28 +486,46 @@ public class TestMathFunctions {
     // Call POWER(n.longValue, 3) on long n<0.
     @Test
     public void testPower3MethodWithNegativeLongBase() {
-        // org.apache.derby.client.am.SqlException: The resulting value is outside the range for the data type DOUBLE.
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callPower(em, 3, 4, "longValue");
-            assertEquals(Double.valueOf(Math.pow(NUMBER[4].getLongValue(), 3)), result);
+            assertPower(Math.pow(NUMBER[4].getLongValue(), 3), result);
         }
     }
 
     // Call POWER(n.doubleValue, 3) on double n<0.
     @Test
     public void testPower3MethodWithNegativeDoubleBase() {
-        // org.apache.derby.client.am.SqlException: The resulting value is outside the range for the data type DOUBLE.
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callPower(em, 3, 4, "doubleValue");
             // Oracle DB result is less accurate
             if (emf.unwrap(Session.class).getPlatform().isOracle()) {
                 assertTrue(Math.pow(NUMBER[4].getDoubleValue(), 3) - result < 0.0000001d);
             } else {
-                Assert.assertEquals(
-                        Double.valueOf(Math.pow(NUMBER[4].getDoubleValue(), 3)), result);
+                assertPower(Math.pow(NUMBER[4].getDoubleValue(), 3), result);
             }
+        }
+    }
+
+    // Call POWER(n.longValue, 0): any base raised to 0 is 1.
+    @Test
+    public void testPower0MethodWithZeroAndNegativeBase() {
+        try (final EntityManager em = emf.createEntityManager()) {
+            // Db2 returns NaN for 0 to the power of 0
+            final DatabasePlatform platform = (DatabasePlatform) emf.unwrap(Session.class).getPlatform();
+            if (!platform.isDB2() || platform.isDerby()) {
+                assertPower(1D, callPower(em, 0, 0, "longValue"));
+            }
+            assertPower(1D, callPower(em, 0, 4, "longValue"));
+        }
+    }
+
+    // Call POWER(n.doubleValue, -1) on double n<0: a negative odd exponent keeps the sign.
+    @Test
+    public void testPowerMinus1MethodWithNegativeDoubleBase() {
+        try (final EntityManager em = emf.createEntityManager()) {
+            Double result = callPower(em, -1, 4, "doubleValue");
+            Assert.assertNotNull(result);
+            Assert.assertEquals(1D / NUMBER[4].getDoubleValue(), result, 1e-12);
         }
     }
 
@@ -647,10 +668,8 @@ public class TestMathFunctions {
     }
 
     // Call ROUND(n.doubleValue, :round) with :round = 6 on n>0.
-    // Derby emulation does not support 2nd ROUND argument as query parameter
     @Test
     public void testRoundDoubleMethodWithPositiveDigitsAsParam() {
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callRoundDoubleDigitsAsParam(em, 6,8);
             // Oracle DB result is less accurate
@@ -663,10 +682,8 @@ public class TestMathFunctions {
     }
 
     // Call ROUND(n.floatValue, :round) with :round = 6 on n>0.
-    // Derby emulation does not support 2nd ROUND argument as query parameter
     @Test
     public void testRoundFloatMethodWithPositiveDigitsAsParam() {
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Float result = callRoundFloatDigitsAsParam(em, 6,8);
             // Oracle DB result is less accurate
@@ -679,10 +696,8 @@ public class TestMathFunctions {
     }
 
     // Call ROUND(n.doubleValue, :round) with :round = 6 on n<0.
-    // Derby emulation does not support 2nd ROUND argument as query parameter
     @Test
     public void testRoundDoubleMethodWithNegativeDigitsAsParam() {
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Double result = callRoundDoubleDigitsAsParam(em, 6, 9);
             // Oracle DB result is less accurate
@@ -695,10 +710,8 @@ public class TestMathFunctions {
     }
 
     // Call ROUND(n.floatValue, :round) with :round = 6 on n<0.
-    // Derby emulation does not support 2nd ROUND argument as query parameter
     @Test
     public void testRoundFloatMethodWithNegativeDigitsAsParam() {
-        Assume.assumeFalse(emf.unwrap(Session.class).getPlatform().isDerby());
         try (final EntityManager em = emf.createEntityManager()) {
             Float result = callRoundFloatDigitsAsParam(em, 6, 9);
             // Oracle DB result is less accurate

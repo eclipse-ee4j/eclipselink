@@ -30,6 +30,7 @@ import dbws.testing.keymappings.KeyMappingsTestSuite;
 import dbws.testing.relationships.RelationshipsTestSuite;
 import dbws.testing.xrdynamicentity.XRDynamicEntityTestSuite;
 import dbws.testing.xrservicefactory.XRServiceFactorySecureXmlTestSuite;
+import static dbws.testing.DBWSTestHelper.DATABASE_DRIVER_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_PASSWORD_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_URL_KEY;
 import static dbws.testing.DBWSTestHelper.DATABASE_USERNAME_KEY;
@@ -55,33 +56,40 @@ public class AllTests {
     public static final String DELIM = "|";
 
     /**
-     * Build a MYSQL database connection to use when executing create and
+     * Build a database connection (MYSQL by default) to use when executing create and
      * drop DDL statements.
      */
     public static Connection buildConnection() throws ClassNotFoundException, SQLException {
         String username = System.getProperty(DATABASE_USERNAME_KEY, DEFAULT_DATABASE_USERNAME);
         String password = System.getProperty(DATABASE_PASSWORD_KEY, DEFAULT_DATABASE_PASSWORD);
         String url = System.getProperty(DATABASE_URL_KEY, DEFAULT_DATABASE_URL);
-        Class.forName(DEFAULT_DATABASE_DRIVER);
+        Class.forName(System.getProperty(DATABASE_DRIVER_KEY, DEFAULT_DATABASE_DRIVER));
         return DriverManager.getConnection(url, username, password);
     }
 
     /**
      * Execute the given DDL string.  If more than one statement is contained within the
-     * given string, it is expected that the statements are separated by '|'.
+     * given string, it is expected that the statements are separated by '|'.  All statements
+     * are executed, then the first failure is thrown with the other ones suppressed in it.
      */
-    public static void runDdl(String ddl, boolean printStackTrace) throws ClassNotFoundException, SQLException {
-        try {
-            Statement stmt = buildConnection().createStatement();
+    public static void runDdl(String ddl) throws ClassNotFoundException, SQLException {
+        SQLException failure = null;
+        try (Connection connection = buildConnection(); Statement stmt = connection.createStatement()) {
             StringTokenizer stok = new StringTokenizer(ddl, DELIM);
             while (stok.hasMoreTokens()) {
-                stmt.addBatch(stok.nextToken());
+                try {
+                    stmt.execute(stok.nextToken());
+                } catch (SQLException e) {
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
             }
-            stmt.executeBatch();
-        } catch (SQLException e) {
-            if (printStackTrace) {
-                e.printStackTrace();
-            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 }

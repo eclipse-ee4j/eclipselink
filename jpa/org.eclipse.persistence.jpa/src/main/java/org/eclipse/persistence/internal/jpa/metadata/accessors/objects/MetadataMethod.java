@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,6 +29,7 @@
 //       - 331234: xml-mapping-metadata-complete overriden by metadata-complete specification
 package org.eclipse.persistence.internal.jpa.metadata.accessors.objects;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -126,6 +128,15 @@ public class MetadataMethod extends MetadataAnnotatedElement {
 
     /**
      * INTERNAL:
+     * The accessor of a record component has the name of the component.
+     */
+    @Override
+    public String getAttributeName() {
+        return isRecordAccessor() ? getName() : super.getAttributeName();
+    }
+
+    /**
+     * INTERNAL:
      */
     public MetadataClass getMetadataClass() {
         return m_metadataClass;
@@ -180,13 +191,17 @@ public class MetadataMethod extends MetadataAnnotatedElement {
     public MetadataMethod getSetMethod(MetadataClass cls) {
         String getMethodName = getName();
         List<String> params = Arrays.asList(getReturnType());
-        MetadataMethod setMethod;
+        MetadataMethod setMethod = null;
+
+        if (cls.isRecord()) {
+            // The components of a record are set by its constructor only.
+            return null;
+        }
 
         if (getMethodName.startsWith(Helper.GET_PROPERTY_METHOD_PREFIX)) {
             // Replace 'get' with 'set'.
             setMethod = cls.getMethod(Helper.SET_PROPERTY_METHOD_PREFIX + getMethodName.substring(3), params);
-        } else {
-            // methodName.startsWith(IS_PROPERTY_METHOD_PREFIX)
+        } else if (getMethodName.startsWith(Helper.IS_PROPERTY_METHOD_PREFIX)) {
             // Check for a setXyz method first, if it exists use it.
             setMethod = cls.getMethod(Helper.SET_PROPERTY_METHOD_PREFIX + getMethodName.substring(2), params);
 
@@ -201,9 +216,10 @@ public class MetadataMethod extends MetadataAnnotatedElement {
 
     /**
      * INTERNAL:
+     * Return null for the accessor of a record component.
      */
     public String getSetMethodName() {
-        return getSetMethod().getName();
+        return isRecordAccessor() ? null : getSetMethod().getName();
     }
 
     /**
@@ -249,10 +265,26 @@ public class MetadataMethod extends MetadataAnnotatedElement {
      * INTERNAL:
      * Return true if it has a valid name (starts with 'get' or 'is') and has a
      * property name (get'Xyz' or is'Xyz') and does not have parameters and has
-     * an associated set method.
+     * an associated set method. In a record it is the accessor of a component.
      */
     protected boolean isValidPersistenceMethod() {
+        if (getMetadataClass() != null && getMetadataClass().isRecord()) {
+            return isRecordAccessor();
+        }
         return isValidPersistenceMethodName() && ! hasParameters() && hasSetMethod();
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if this method is the accessor of a record component.
+     */
+    public boolean isRecordAccessor() {
+        if (getMetadataClass() == null || !getMetadataClass().isRecord() || hasParameters()) {
+            return false;
+        }
+        // The components are the only instance fields a record can have.
+        MetadataField field = getMetadataClass().getField(getName(), false);
+        return field != null && !Modifier.isStatic(field.getModifiers());
     }
 
     /**

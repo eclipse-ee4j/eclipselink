@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -120,6 +121,7 @@ import org.eclipse.persistence.annotations.Property;
 import org.eclipse.persistence.annotations.ReturnInsert;
 import org.eclipse.persistence.annotations.ReturnUpdate;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.descriptors.RecordAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.VirtualAttributeAccessor;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -1222,6 +1224,18 @@ public abstract class MappingAccessor extends MetadataAccessor {
 
     /**
      * INTERNAL:
+     * The access type of a single record component counts only if the record
+     * has an access type of its own, otherwise the default one applies.
+     */
+    @Override
+    public void initAccess() {
+        if (m_classAccessor.hasAccess() || !m_classAccessor.getJavaClass().isRecord()) {
+            super.initAccess();
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Return true if this accessor represents a basic mapping.
      */
     public boolean isBasic() {
@@ -2155,6 +2169,8 @@ public abstract class MappingAccessor extends MetadataAccessor {
         if (usesPropertyAccess() || usesVirtualAccess()) {
             if (usesVirtualAccess()) {
                 mapping.setAttributeAccessor(new VirtualAttributeAccessor());
+            } else if (getClassAccessor().getJavaClass().isRecord()) {
+                mapping.setAttributeAccessor(new RecordAttributeAccessor());
             }
 
             mapping.setGetMethodName(getGetMethodName());

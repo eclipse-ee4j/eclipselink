@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +22,7 @@ import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.sessions.factories.MissingDescriptorListener;
 import org.eclipse.persistence.internal.sessions.factories.ObjectPersistenceRuntimeXMLProject_11_1_1;
+import org.eclipse.persistence.internal.sessions.factories.ObjectPersistenceWorkbenchXMLProject;
 import org.eclipse.persistence.oxm.XMLContext;
 import org.eclipse.persistence.oxm.XMLLogin;
 import org.eclipse.persistence.oxm.XMLMarshaller;
@@ -30,7 +32,6 @@ import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.factories.SessionManager;
 import org.eclipse.persistence.sessions.factories.XMLProjectReader;
-import org.eclipse.persistence.sessions.factories.XMLProjectWriter;
 import org.w3c.dom.Document;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -46,10 +47,6 @@ import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
 import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -177,25 +174,12 @@ public abstract class OXTestCase extends XMLTestCase {
                 break;
             default:
                 try {
-                    // Write the deployment XML file to deploymentXML-file.xml
-                    String fileName = "deploymentXML-file.xml";
-                    FileWriter fWriter = new FileWriter(fileName);
-                    write(originalProject, fWriter);
-                    fWriter.close();
-                    // Also write the deployment XML file to a stringwriter for logging
-                    if (useLogging) {
-                        StringWriter stringWriter = new StringWriter();
-                        write(originalProject, stringWriter);
-                        log("DEPLOYMENT XML " + stringWriter);
-                    }
-                    // Read the deploymentXML-file.xml back in with XMLProjectReader
-                    FileInputStream inStream = new FileInputStream(fileName);
-                    FileReader fileReader = new FileReader(fileName);
-                    newProject = XMLProjectReader.read(fileReader, classLoader);
-                    inStream.close();
-                    fileReader.close();
-                    File f = new File(fileName);
-                    f.delete();
+                    // Write the deployment XML
+                    StringWriter deploymentXML = new StringWriter();
+                    write(originalProject, deploymentXML);
+                    log("DEPLOYMENT XML " + deploymentXML);
+                    // Read the deployment XML back in with XMLProjectReader
+                    newProject = XMLProjectReader.read(new StringReader(deploymentXML.toString()), classLoader);
                 } catch (Exception e) {
                     e.printStackTrace();
                     StringWriter stringWriter = new StringWriter();
@@ -357,11 +341,23 @@ public abstract class OXTestCase extends XMLTestCase {
         return Metadata.XML_TOPLINK;
     }
 
+    // Context used to write EclipseLink deployment XML, created on first use
+    private static final class DeploymentXMLContext {
+        private static final XMLContext INSTANCE = create();
+
+        private static XMLContext create() {
+            XMLContext context = new XMLContext(new ObjectPersistenceWorkbenchXMLProject());
+            context.getSession(Project.class).getEventManager().addListener(new MissingDescriptorListener());
+            return context;
+        }
+    }
+
     // Write out deployment XML
     public void write(Project project, Writer writer) {
         // Write out EclipseLink deployment XML
         if (metadata == Metadata.XML_ECLIPSELINK) {
-            XMLProjectWriter.write(project, writer);
+            // Same as XMLProjectWriter.write, but with a shared context, because creating it for each test is slow
+            DeploymentXMLContext.INSTANCE.createMarshaller().marshal(project, writer);
             return;
         }
         // Write out TL deployment XML

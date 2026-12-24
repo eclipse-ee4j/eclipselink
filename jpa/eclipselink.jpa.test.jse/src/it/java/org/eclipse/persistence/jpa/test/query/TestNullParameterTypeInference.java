@@ -13,22 +13,38 @@
 
 package org.eclipse.persistence.jpa.test.query;
 
+import java.util.List;
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.Query;
+import jakarta.persistence.TypedQuery;
 
-import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.QuerySyntaxEntity;
-import org.eclipse.persistence.platform.database.DatabasePlatform;
-import org.junit.Assume;
+import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+/**
+ * A parameter that is used in {@code :value IS NULL} and in a comparison must work
+ * in either order inside an {@code OR}, whether it is bound to null or not.
+ */
 @RunWith(EmfRunner.class)
 public class TestNullParameterTypeInference {
+
+    private static final String COMPARISON_FIRST = """
+            SELECT s
+            FROM QuerySyntaxEntity s
+            WHERE (s.intVal1 = :value OR (:value IS NULL AND s.intVal1 IS NULL))
+            """;
+
+    private static final String IS_NULL_FIRST = """
+            SELECT s
+            FROM QuerySyntaxEntity s
+            WHERE ((:value IS NULL AND s.intVal1 IS NULL) OR s.intVal1 = :value)
+            """;
 
     @Emf(name = "defaultEMF",
          createTables = DDLGen.DROP_CREATE,
@@ -41,35 +57,39 @@ public class TestNullParameterTypeInference {
             return;
         }
 
-        DatabasePlatform platform = emf.unwrap(EntityManagerFactoryImpl.class)
-                .getDatabaseSession()
-                .getPlatform();
-        Assume.assumeTrue("PostgreSQL only", platform.isPostgreSQL());
+        populate();
 
-        //this pass
-        runQuery("""
-                SELECT s
-                FROM QuerySyntaxEntity s
-                WHERE (s.intVal1 = :value OR (:value IS NULL AND s.intVal1 IS NULL))
-                """, emf.createEntityManager());
-
-        //this fails
-        runQuery("""
-                SELECT s
-                FROM QuerySyntaxEntity s
-                WHERE ((:value IS NULL AND s.intVal1 IS NULL) OR s.intVal1 = :value)
-                """, emf.createEntityManager());
+        Assert.assertEquals(List.of(1L), findIds(COMPARISON_FIRST, null));
+        Assert.assertEquals(List.of(1L), findIds(IS_NULL_FIRST, null));
+        Assert.assertEquals(List.of(2L), findIds(COMPARISON_FIRST, 7));
+        Assert.assertEquals(List.of(2L), findIds(IS_NULL_FIRST, 7));
     }
 
-    private void runQuery(String query, EntityManager em) {
+    private void populate() {
+        EntityManager em = emf.createEntityManager();
         try {
-            Query q = em.createQuery(query);
-            q.setParameter("value", null);
-            q.getResultList();
+            em.getTransaction().begin();
+            em.persist(new QuerySyntaxEntity(1L));
+            QuerySyntaxEntity seven = new QuerySyntaxEntity(2L);
+            seven.setIntVal1(7);
+            em.persist(seven);
+            em.getTransaction().commit();
         } finally {
-            if (em.isOpen()) {
-                em.close();
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
             }
+            em.close();
+        }
+    }
+
+    private List<Long> findIds(String jpql, Integer value) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            TypedQuery<QuerySyntaxEntity> q = em.createQuery(jpql, QuerySyntaxEntity.class);
+            q.setParameter("value", value);
+            return q.getResultList().stream().map(QuerySyntaxEntity::getId).sorted().toList();
+        } finally {
+            em.close();
         }
     }
 }

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -156,11 +157,11 @@ public class EntityManagerTest extends AbstractPokemonSuite {
                 em.lock(pokemon, LockModeType.PESSIMISTIC_WRITE, Timeout.s(60));
                 thread.start();
                 try {
-                    Thread.sleep(3000);
+                    // Thread should fail to get a lock with NOWAIT and hence finish within 3 seconds
+                    thread.join(3000);
                 } catch (InterruptedException e) {
                     throw new RuntimeException(e);
                 }
-                // Thread should have failed to get a lock with NOWAIT and hence should have finished by now
                 hanging.set(thread.isAlive());
                 if (hanging.get()) {
                     thread.interrupt();

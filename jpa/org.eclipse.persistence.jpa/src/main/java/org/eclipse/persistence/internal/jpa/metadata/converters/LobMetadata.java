@@ -24,6 +24,7 @@ package org.eclipse.persistence.internal.jpa.metadata.converters;
 import java.io.Serializable;
 
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
 import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
 
@@ -131,6 +132,11 @@ public class LobMetadata extends MetadataConverter {
         } else if (referenceClass.extendsInterface(Serializable.class)) {
             setFieldClassification(mapping, java.sql.Blob.class, isForMapKey);
             setConverter(mapping, new SerializedObjectConverter(mapping), isForMapKey);
+            // @Lob stores the field as Blob. A direct collection would then report
+            // Blob as the attribute classification and drop the element type.
+            if (!isForMapKey && mapping.isDirectCollectionMapping()) {
+                ((DirectCollectionMapping) mapping).setAttributeClassificationName(getJavaClassName(referenceClass));
+            }
         } else {
             // The referenceClass is neither a valid BLOB or CLOB attribute.
             throw ValidationException.invalidTypeForLOBAttribute(mapping.getAttributeName(), referenceClass, accessor.getJavaClass());

@@ -18,9 +18,15 @@
 //     12/20/2026-6.0 Doug Clarke
 //       - Record that a thread waits for the builds of other threads, developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Doug Clarke
+//       - Tell in constant time whether a lock is one of the active locks (issue 3166), developed with
+//         assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.Set;
 import java.util.Vector;
 import java.util.function.BooleanSupplier;
 
@@ -46,6 +52,11 @@ public class DeferredLockManager {
     private boolean waitingForBuilds;
     /** The thread that restored an interrupt consumed by a cache-key wait in this scope, or null. */
     private Thread interruptRestoredOn;
+    /** The active locks by identity, built on demand by {@link #isActiveLock(ConcurrencyManager)}. */
+    private Set<ConcurrencyManager> activeLockIndex;
+    /** The list that {@link #activeLockIndex} indexes, and how many of its locks it holds. */
+    private Vector<ConcurrencyManager> indexedActiveLocks;
+    private int indexedActiveLockCount;
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -65,6 +76,27 @@ public class DeferredLockManager {
      */
     public void addActiveLock(Object manager) {
         getActiveLocks().add((ConcurrencyManager) manager);
+    }
+
+    /**
+     * Whether the lock is one of the active locks, by identity: {@link org.eclipse.persistence.internal.identitymaps.CacheKey#equals(Object)} compares the
+     * ids. Only the thread of this manager may call this. Active locks are only ever added, so the index is
+     * brought up to date with the locks added since the last call, and a large build that asks for each lock
+     * it adds costs time in proportion to its locks, not to their square (issue 3166).
+     */
+    public boolean isActiveLock(ConcurrencyManager lock) {
+        Vector<ConcurrencyManager> locks = getActiveLocks();
+        int count = locks.size();
+        if (this.activeLockIndex == null || this.indexedActiveLocks != locks || count < this.indexedActiveLockCount) {
+            this.activeLockIndex = Collections.newSetFromMap(new IdentityHashMap<>());
+            this.indexedActiveLocks = locks;
+            this.indexedActiveLockCount = 0;
+        }
+        for (int index = this.indexedActiveLockCount; index < count; index++) {
+            this.activeLockIndex.add(locks.get(index));
+        }
+        this.indexedActiveLockCount = count;
+        return this.activeLockIndex.contains(lock);
     }
 
     /**
