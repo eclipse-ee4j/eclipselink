@@ -345,6 +345,45 @@ public class JCEEncryptorExternalKeyTest {
     }
 
     @Test
+    public void commandEncryptsClearHexArguments() throws Exception {
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            for (int bytes : new int[] {16, 32}) {
+                String plain = randomHex(bytes);
+                assertCommandRoundTrip(plain, captureCommand(new String[] {"-ip", plain}));
+            }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    @Test
+    public void commandEncryptsClearHexFromEnvironment() throws Exception {
+        String key = randomAesKey();
+        String previous = replaceEncryptorKey(key);
+        try {
+            for (int bytes : new int[] {16, 32}) {
+                String plain = randomHex(bytes);
+                ProbeResult result = runProbe(null, "probe-env", Map.of(
+                        JCEEncryptorCmd.PASSWORD_ENVIRONMENT, plain,
+                        SystemProperties.SECURITY_ENCRYPTOR_AES_KEY_ENV, key));
+                Assert.assertEquals(0, result.exitCode);
+                Assert.assertFalse(result.output.contains(key));
+                assertCommandRoundTrip(plain, result.output);
+            }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
+
+    private static void assertCommandRoundTrip(String plain, String output) throws Exception {
+        Assert.assertFalse(output.contains(plain));
+        String cipher = output.substring(output.lastIndexOf(':') + 1).trim();
+        Assert.assertTrue("The command must preserve the original password",
+                plain.equals(new JCEEncryptor().decryptPassword(cipher)));
+    }
+
+    @Test
     public void environmentSuppliesPasswordAndKey() throws Exception {
         String plain = "hello world";
         String key = randomAesKey();

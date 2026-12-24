@@ -31,6 +31,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertTrue;
 
 //EclipseLink imports
+import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigProject_11_1_1;
 import org.eclipse.persistence.internal.sessions.factories.model.SessionConfigs;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -185,6 +186,9 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
     }
 
     static String buildSessionsXML() {
+        // XMLComparer ignores the password value but still compares the child count.
+        boolean passwordExported = JCEEncryptor.externalAesKeyIsSet()
+                && builder.getPassword() != null && !builder.getPassword().isEmpty();
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
         "<sessions xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" version=\""+VERSION+"\">" +
             "<session xsi:type=\"database-session\">" +
@@ -193,6 +197,7 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
                 "<login xsi:type=\"database-login\">" +
                     "<platform-class>org.eclipse.persistence.platform.database.MySQLPlatform</platform-class>" +
                     "<user-name>"+username+"</user-name>" +
+                    (passwordExported ? "<password/>" : "") +
                     "<driver-class>"+DATABASE_DRIVER+"</driver-class>" +
                     "<connection-url>"+url+"</connection-url>" +
                     "<byte-array-binding>false</byte-array-binding>" +

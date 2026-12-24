@@ -52,7 +52,7 @@ public final class JCEEncryptorCmd {
             return;
         }
         // Print only the new ciphertext. Do not print the clear password or the key.
-        String encrypted = jceEncryptor.encryptPassword(decryptPassword(password));
+        String encrypted = jceEncryptor.encryptPassword(password);
         System.out.println(LoggingLocalization.buildMessage("encryptor_script_output", new Object[] {encrypted}));
     }
 
