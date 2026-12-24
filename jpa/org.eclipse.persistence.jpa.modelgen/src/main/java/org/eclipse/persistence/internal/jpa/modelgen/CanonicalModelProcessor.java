@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -103,6 +104,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private static final String ATTRIBUTE_TYPE_TEMPLATE = "    public static volatile %s<%s> %s;%n";
     private static final String REFERENCE_TEMPLATE = "    public static volatile %s<%s> _%s_;%n";
     private static final String GRAPH_TEMPLATE = "    public static volatile %s<%s> _%s;%n";
+    // The package and the imports at the beginning of a source file. Group 1 is there for an import only.
+    private static final Pattern IMPORT = Pattern.compile("\\G(?:[\\s;]++|//.*|/\\*(?s:.*?)\\*/)*+(?:package|(import)(?:\\s+static)?)\\s+([^;]+);");
 
     private static final Set<String> SUPPORTED_ANNOTATIONS = Collections.unmodifiableSet(new HashSet<>() {{
         if (SourceVersion.latest().compareTo(SourceVersion.RELEASE_8) > 0) {
@@ -649,7 +652,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      * replaced by a wildcard. This method also trims the type from leading and
      * trailing white spaces.
      */
-    protected String getUnqualifiedType(String type, Map<String, String> imports, String canonicalpackage) {
+    protected String getUnqualifiedType(String type, Map<String, String> imports, String canonicalpackage, Element element) {
         // Remove any leading and trailing white spaces.
         type = type.trim();
 
@@ -657,35 +660,92 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             // This case hits when the user defines something like:
             // @BasicCollection public Collection responsibilities;
             return TypeVisitor.GENERIC_TYPE;
+        } else if (type.indexOf('<') > -1) {
+            // Type arguments are not used, they may be nested.
+            return getUnqualifiedType(type.replaceAll("<[^<>]*>", ""), imports, canonicalpackage, element);
+        } else if (type.startsWith("? ")) {
+            // Only the bound is imported.
+            String bound = type.substring(type.indexOf(' ', 2) + 1);
+            String unqualifiedBound = getUnqualifiedType(bound, imports, canonicalpackage, element);
+            return unqualifiedBound.startsWith("?") ? TypeVisitor.GENERIC_TYPE : type.substring(0, type.length() - bound.length()) + unqualifiedBound;
         } else if (type.endsWith("[]")) {
             // Only the component type is imported.
-            return getUnqualifiedType(type.substring(0, type.length() - 2), imports, canonicalpackage) + "[]";
+            String component = type.substring(0, type.length() - 2);
+            return (isUnknown(component) ? getUnknownType(component, imports, canonicalpackage, element)
+                    : getUnqualifiedType(component, imports, canonicalpackage, element)) + "[]";
         } else {
-            if (type.indexOf('<') > -1) {
-                String raw = type.substring(0, type.indexOf('>'));
-                String generic = type.substring(type.indexOf('<') + 1, type.length() - 1);
-
-                if (raw.contains("Map")) {
-                    String key = generic.substring(0, generic.indexOf(','));
-                    String value = generic.substring(generic.indexOf(',') + 1);
-                    return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(key, imports, canonicalpackage) + ", " + getUnqualifiedType(value, imports, canonicalpackage) + ">";
-                }
-
-                return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(generic, imports, canonicalpackage) + ">";
-            }
-
-            TypeElement element = processingEnv.getElementUtils().getTypeElement(type);
-            if (element == null) {
+            TypeElement typeElement = processingEnv.getElementUtils().getTypeElement(type);
+            if (typeElement == null) {
                 // Convert any $ (enums, inner classes to valid dot notation for import statement)
                 // org.eclipse.persistence.testing.models.jpa.xml.advanced.ShovelSections$MaterialType
                 // It is a part of the name if there is such a class.
                 type = type.replace("$", ".");
-                element = processingEnv.getElementUtils().getTypeElement(type);
+                typeElement = processingEnv.getElementUtils().getTypeElement(type);
             }
-            if (element != null && !isAccessible(element, canonicalpackage)) {
+            if (typeElement != null && !isAccessible(typeElement, canonicalpackage)) {
                 return TypeVisitor.GENERIC_TYPE;
             }
             return type.indexOf('.') > -1 ? importType(type, imports) : type;
+        }
+    }
+
+    /**
+     * Return true if there is no such class, at least not yet.
+     */
+    private boolean isUnknown(String type) {
+        // The name of a primitive type is a keyword.
+        return SourceVersion.isName(type) && processingEnv.getElementUtils().getTypeElement(type) == null
+                && processingEnv.getElementUtils().getTypeElement(type.replace("$", ".")) == null;
+    }
+
+    /**
+     * Return the name to use for a class which is not known, another processor may generate it later. The compiler
+     * may only know the name from the source of the model class, so it must have the same meaning in the metamodel class.
+     */
+    private String getUnknownType(String type, Map<String, String> imports, String canonicalpackage, Element element) {
+        List<String> sourceImports = getSourceImports(element);
+        if (sourceImports == null) {
+            return "Object";
+        }
+        String firstName = type.indexOf('.') > -1 ? type.substring(0, type.indexOf('.')) : type;
+        for (String sourceImport : sourceImports) {
+            if (type.equals(sourceImport) || type.startsWith(sourceImport + ".")) {
+                return importType(sourceImport, imports) + type.substring(sourceImport.length());
+            } else if (firstName.equals(getName(sourceImport))) {
+                return importType(sourceImport, imports) + type.substring(firstName.length());
+            }
+        }
+        if (firstName.equals(type) && !canonicalpackage.equals(processingEnv.getElementUtils().getPackageOf(element).getQualifiedName().toString())) {
+            // It may not be accessible from the package of the metamodel class.
+            return "Object";
+        }
+        // The name is reserved, so that no other class is imported with it. A class of the same package is not imported.
+        String reserved = canonicalpackage.isEmpty() ? firstName : canonicalpackage + "." + firstName;
+        String other = imports.putIfAbsent(firstName, reserved);
+        if (other != null && !other.equals(reserved)) {
+            return "Object";
+        }
+        // The class may be in one of these packages instead.
+        sourceImports.stream().filter(name -> name.endsWith(".*")).forEach(name -> imports.put(name, name));
+        return type;
+    }
+
+    /**
+     * Return the imports from the source of the class, or null if it has no source.
+     */
+    private List<String> getSourceImports(Element element) {
+        try {
+            JavaFileObject source = processingEnv.getElementUtils().getFileObjectOf(element);
+            if (source == null || source.getKind() != JavaFileObject.Kind.SOURCE) {
+                return null;
+            }
+            return IMPORT.matcher(source.getCharContent(true)).results()
+                    .filter(result -> result.group(1) != null)
+                    .map(result -> result.group(2).replaceAll("\\s", ""))
+                    .toList();
+        } catch (IOException | UnsupportedOperationException e) {
+            log(SessionLog.FINE, "No source for the class: {0}", element);
+            return null;
         }
     }
 
@@ -724,7 +784,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 String types = className;
 
                 if (mappingAccessor.isBasic()) {
-                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage);
+                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element);
                     attributeType = AttributeType.SingularAttribute.name();
                 } else {
                     if (rawClass.isList()) {
@@ -742,7 +802,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     if (mappingAccessor.isMapAccessor()) {
                         if (mappingAccessor.isMappedKeyMapAccessor()) {
                             MetadataClass mapKeyClass = ((MappedKeyMapAccessor) mappingAccessor).getMapKeyClass();
-                            types = types + ", " + getUnqualifiedType(mapKeyClass.getName(), imports, canonicalpackage) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
+                            types = types + ", " + getUnqualifiedType(mapKeyClass.getName(), imports, canonicalpackage, element) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage, element);
                         } else {
                             String mapKeyType;
                             if (annotatedElement.isGenericCollectionType()) {
@@ -759,10 +819,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                                 }
                             }
 
-                            types = types + ", " + getUnqualifiedType(mapKeyType, imports, canonicalpackage) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
+                            types = types + ", " + getUnqualifiedType(mapKeyType, imports, canonicalpackage, element) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage, element);
                         }
                     } else {
-                        types = types + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
+                        types = types + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage, element);
                     }
                 }
 
@@ -809,7 +869,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             if (!namedQueryMetadata.getResultClass().isVoid()) {
                 MetadataClass resultClass = namedQueryMetadata.getResultClass();
                 refAttributes.add(REFERENCE_TEMPLATE.formatted(importType("jakarta.persistence.TypedQueryReference", imports),
-                        getUnqualifiedType(resultClass.getName(), imports, canonicalpackage), toJavaIdentifier(namedQueryMetadata.getName())));
+                        getUnqualifiedType(resultClass.getName(), imports, canonicalpackage, element), toJavaIdentifier(namedQueryMetadata.getName())));
             }
         }
         attributes.addAll(refAttributes);

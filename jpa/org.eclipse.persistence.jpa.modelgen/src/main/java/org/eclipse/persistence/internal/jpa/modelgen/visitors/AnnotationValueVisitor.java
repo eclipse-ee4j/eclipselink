@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,7 +24,10 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.AbstractAnnotationValueVisitor14;
 import javax.lang.model.util.Elements;
@@ -62,7 +66,8 @@ public class AnnotationValueVisitor<R, P> extends AbstractAnnotationValueVisitor
         for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry : elementUtils.getElementValuesWithDefaults(annotationMirror).entrySet()) {
             String attribute = entry.getKey().getSimpleName().toString();
             AnnotationValue annotationValue = entry.getValue();
-            Object attributeValue = annotationValue.accept(this, arg1);
+            // The declared type tells if a value could be resolved, see visitString.
+            Object attributeValue = annotationValue.accept(this, entry.getKey().getReturnType());
             annotation.addAttribute(attribute, attributeValue);
         }
 
@@ -81,7 +86,11 @@ public class AnnotationValueVisitor<R, P> extends AbstractAnnotationValueVisitor
         ArrayList<Object> values = new ArrayList<>();
 
         for (AnnotationValue annotationValue : annotationValues) {
-            values.add(annotationValue.accept(this, arg1));
+            Object value = annotationValue.accept(this, arg1);
+            // The value is null if it could not be resolved, see visitString.
+            if (value != null) {
+                values.add(value);
+            }
         }
 
         return values.toArray();
@@ -171,10 +180,22 @@ public class AnnotationValueVisitor<R, P> extends AbstractAnnotationValueVisitor
     /**
      * INTERNAL:
      * e.g. name="findAllSQLEmployees"
+     * <p>
+     * The compiler also passes a value it can not resolve as a string, whatever
+     * the type of the attribute is. It reports the error itself, unless another
+     * processor generates the missing class. An unknown class gets the same type
+     * as in {@link TypeVisitor#visitError}, any other value is left out.
      */
     @Override
-    public Object visitString(String str, Object arg1) {
-        return str;
+    public Object visitString(String str, Object attributeType) {
+        TypeMirror type = attributeType instanceof ArrayType arrayType ? arrayType.getComponentType() : (TypeMirror) attributeType;
+        String typeName = type instanceof DeclaredType declaredType
+                ? ((TypeElement) declaredType.asElement()).getQualifiedName().toString() : "";
+        return switch (typeName) {
+            case "java.lang.String" -> str;
+            case "java.lang.Class" -> TypeVisitor.GENERIC_TYPE;
+            default -> null;
+        };
     }
 
     /**
