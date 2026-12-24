@@ -18,6 +18,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,10 +31,14 @@ import com.esotericsoftware.kryo.io.Output;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.DirectToFieldChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
+import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 import org.eclipse.persistence.sessions.coordination.ServiceId;
@@ -46,6 +53,10 @@ import org.junit.Test;
  * product Kryo rejects an unregistered class while writing.
  * Nested application types beyond the mapped class need {@link KryoSerializer#register(Class)};
  * primitive arrays are registered automatically.
+ * Remote sessions register descriptor classes by class name, so order in the
+ * descriptor map cannot swap two types. Cache coordination includes a
+ * direct-to-field change, and a remote read-all query can round-trip with
+ * its vector result.
  */
 public class KryoSerializerTest {
 
@@ -83,6 +94,30 @@ public class KryoSerializerTest {
         public byte[] content = new byte[] {2, 4, 6};
 
         public BinaryPayload() {
+        }
+    }
+
+    /**
+     * Same fields as {@link Supplier}. Opposite registration order must still
+     * come back as this class.
+     */
+    public static class Customer {
+        public int id;
+        public String name;
+
+        public Customer() {
+        }
+    }
+
+    /**
+     * Same fields as {@link Customer}. A swapped Kryo id would decode a
+     * customer value as this class.
+     */
+    public static class Supplier {
+        public int id;
+        public String name;
+
+        public Supplier() {
         }
     }
 
@@ -195,6 +230,7 @@ public class KryoSerializerTest {
         Assert.assertNotNull(kryo.getRegistration(ConnectToHostCommand.class));
         Assert.assertNotNull(kryo.getRegistration(UnitOfWorkChangeSet.class));
         Assert.assertNotNull(kryo.getRegistration(ObjectChangeSet.class));
+        Assert.assertNotNull(kryo.getRegistration(DirectToFieldChangeRecord.class));
         Assert.assertNull(kryo.getClassResolver().getRegistration(Payload.class));
 
         int serviceId = kryo.getRegistration(ServiceId.class).getId();
@@ -202,6 +238,7 @@ public class KryoSerializerTest {
         Assert.assertEquals(serviceId + 2, kryo.getRegistration(ConnectToHostCommand.class).getId());
         Assert.assertEquals(serviceId + 3, kryo.getRegistration(UnitOfWorkChangeSet.class).getId());
         Assert.assertEquals(serviceId + 4, kryo.getRegistration(ObjectChangeSet.class).getId());
+        Assert.assertEquals(serviceId + 5, kryo.getRegistration(DirectToFieldChangeRecord.class).getId());
         Assert.assertTrue(serviceId >= KryoSerializer.FIRST_REGISTRATION_ID);
 
         MergeChangeSetCommand command = command("channel", "id", "url");
@@ -258,6 +295,82 @@ public class KryoSerializerTest {
         transporter.prepare(session);
         transporter.expand(session);
         Assert.assertEquals("value", ((Payload) transporter.getObject()).label);
+    }
+
+    @Test
+    public void reverseDescriptorOrder() {
+        Customer value = new Customer();
+        value.name = "Ann";
+        DatabaseSessionImpl sender = remoteSession(Customer.class, Supplier.class);
+        DatabaseSessionImpl receiver = remoteSession(Supplier.class, Customer.class);
+        Assert.assertEquals(registrationId(sender, Customer.class), registrationId(receiver, Customer.class));
+        Assert.assertEquals(registrationId(sender, Supplier.class), registrationId(receiver, Supplier.class));
+        Object result = transport(sender, receiver, value);
+        Assert.assertEquals(Customer.class, result.getClass());
+        Assert.assertEquals("Ann", ((Customer) result).name);
+    }
+
+    @Test
+    public void matchingDescriptorOrder() {
+        Customer value = new Customer();
+        value.name = "Ann";
+        Object result = transport(remoteSession(Customer.class, Supplier.class),
+                remoteSession(Customer.class, Supplier.class), value);
+        Assert.assertEquals(Customer.class, result.getClass());
+        Assert.assertEquals("Ann", ((Customer) result).name);
+    }
+
+    @Test
+    public void remoteQuery() {
+        Object result = transport(remoteSession(Customer.class, Supplier.class),
+                remoteSession(Customer.class, Supplier.class), new ReadAllQuery(Customer.class));
+        Assert.assertEquals(Customer.class, ((ReadAllQuery) result).getReferenceClass());
+    }
+
+    @Test
+    public void remoteResults() {
+        DatabaseSessionImpl session = openDatabase();
+        try {
+            Object results = session.executeQuery(new ReadAllQuery(Customer.class));
+            Transporter transporter = new Transporter(results);
+            transporter.prepare(session);
+            transporter.expand(session);
+            List<?> received = (List<?>) transporter.getObject();
+            Assert.assertEquals(1, received.size());
+            Assert.assertEquals("Ann", ((Customer) received.get(0)).name);
+        } finally {
+            session.logout();
+        }
+    }
+
+    @Test
+    public void scalarChange() {
+        DatabaseSessionImpl session = openDatabase();
+        try {
+            Assert.assertEquals(ClassDescriptor.SEND_OBJECT_CHANGES,
+                    session.getDescriptor(Customer.class).getCacheSynchronizationType());
+            UnitOfWorkImpl unitOfWork = session.acquireUnitOfWork();
+            try {
+                Customer customer = (Customer) unitOfWork.readObject(Customer.class);
+                customer.name = "Updated";
+                UnitOfWorkChangeSet changes = (UnitOfWorkChangeSet) unitOfWork.getCurrentChanges();
+                MergeChangeSetCommand command = new MergeChangeSetCommand();
+                command.setServiceId(new ServiceId("channel", "id", "url"));
+                command.setChangeSet(changes.buildCacheCoordinationMergeChangeSet(session));
+                byte[] bytes = (byte[]) JavaSerializer.serializeRemote(coordination(), command, session);
+                MergeChangeSetCommand result = (MergeChangeSetCommand) JavaSerializer.deserializeRemoteCommand(
+                        coordination(), bytes, session);
+                ObjectChangeSet received = result.getChangeSet(session).getAllChangeSets().values().iterator().next();
+                Assert.assertEquals(Integer.valueOf(7), received.getId());
+                DirectToFieldChangeRecord record = (DirectToFieldChangeRecord) received.getChanges().get(0);
+                Assert.assertEquals("name", record.getAttribute());
+                Assert.assertEquals("Updated", record.getNewValue());
+            } finally {
+                unitOfWork.release();
+            }
+        } finally {
+            session.logout();
+        }
     }
 
     @Test
@@ -380,6 +493,65 @@ public class KryoSerializerTest {
         } catch (RuntimeException thrown) {
             assertUnregistered(thrown, Payload.class);
         }
+    }
+
+    private static RelationalDescriptor descriptor(Class<?> type) {
+        RelationalDescriptor mapped = new RelationalDescriptor();
+        mapped.setJavaClass(type);
+        mapped.setTableName(type.getSimpleName());
+        mapped.addPrimaryKeyFieldName("ID");
+        mapped.addDirectMapping("id", "ID");
+        mapped.addDirectMapping("name", "NAME");
+        return mapped;
+    }
+
+    /**
+     * Descriptor insertion order is fixed here. Product registration must not
+     * follow that order, or the reversed session would assign different ids.
+     */
+    private static DatabaseSessionImpl remoteSession(Class<?>... types) {
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        Map<Class<?>, ClassDescriptor> descriptors = new LinkedHashMap<>();
+        for (Class<?> type : types) {
+            descriptors.put(type, descriptor(type));
+        }
+        session.getProject().setDescriptors(descriptors);
+        KryoSerializer serializer = new KryoSerializer();
+        session.setSerializer(serializer);
+        serializer.initialize(null, null, session);
+        return session;
+    }
+
+    private static Object transport(DatabaseSessionImpl sender, DatabaseSessionImpl receiver, Object value) {
+        Transporter transporter = new Transporter(value);
+        transporter.prepare(sender);
+        transporter.expand(receiver);
+        return transporter.getObject();
+    }
+
+    private static int registrationId(DatabaseSessionImpl session, Class<?> type) {
+        KryoSerializer serializer = (KryoSerializer) session.getSerializer();
+        return ((Kryo) serializer.getKryo()).getRegistration(type).getId();
+    }
+
+    private static DatabaseSessionImpl openDatabase() {
+        DatabaseLogin login = new DatabaseLogin(new H2Platform());
+        login.setDriverClassName("org.h2.Driver");
+        login.setConnectionString("jdbc:h2:mem:");
+        DatabaseSessionImpl session = new DatabaseSessionImpl(login);
+        session.getProject().addDescriptor(descriptor(Customer.class));
+        session.getProject().addDescriptor(descriptor(Supplier.class));
+        session.setSerializer(new KryoSerializer());
+        session.login();
+        session.executeNonSelectingSQL("CREATE TABLE CUSTOMER (ID INT PRIMARY KEY, NAME VARCHAR(40))");
+        session.executeNonSelectingSQL("INSERT INTO CUSTOMER VALUES (7, 'Ann')");
+        return session;
+    }
+
+    private static KryoSerializer coordination() {
+        KryoSerializer serializer = new KryoSerializer();
+        serializer.initialize(UnitOfWorkChangeSet.class, null, null);
+        return serializer;
     }
 
     private static MergeChangeSetCommand command(String channel, String id, String url) {

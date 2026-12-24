@@ -24,18 +24,24 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Vector;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.queries.VectorContainerPolicy;
+import org.eclipse.persistence.internal.sessions.DirectToFieldChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 import org.eclipse.persistence.sessions.coordination.ServiceId;
@@ -51,8 +57,11 @@ import org.eclipse.persistence.sessions.serializers.AbstractSerializer;
  * the list can be written as a value. {@link #initialize(Class, String, Session)}
  * registers a mapped class. Cache coordination passes {@link UnitOfWorkChangeSet},
  * which registers the command and change-set types that a remote command manager
- * writes. When {@code serializeClass} is null and a session is provided (remote
- * session setup), each descriptor Java class on that session is registered.
+ * writes, including a direct-to-field change record. When {@code serializeClass}
+ * is null and a session is provided (remote session setup), descriptor Java
+ * classes are registered in {@link Class#getName()} order, after the fixed
+ * types a remote {@link ReadAllQuery} and its {@link Vector} result use.
+ * Classes are not taken from the input stream.
  * <p>
  * Primitive array types are registered automatically. Other nested application
  * types inside a mapped value are not. Register those with {@link #register(Class)}
@@ -111,7 +120,23 @@ public class KryoSerializer extends AbstractSerializer {
         MergeChangeSetCommand.class,
         ConnectToHostCommand.class,
         UnitOfWorkChangeSet.class,
-        ObjectChangeSet.class
+        ObjectChangeSet.class,
+        DirectToFieldChangeRecord.class
+    };
+
+    /**
+     * Types a remote session writes for a {@link ReadAllQuery} and its result
+     * container. These are not application classes. Append a new type at the
+     * end so ids already written stay the same. Descriptor classes are
+     * registered after this list, sorted by {@link Class#getName()}.
+     */
+    private static final Class<?>[] REMOTE_SESSION_TYPES = {
+        ReadAllQuery.class,
+        Vector.class,
+        VectorContainerPolicy.class,
+        Class.class,
+        ReadAllQuery.Direction.class,
+        TimeUnit.class
     };
 
     /** Kryo is not thread safe, so need thread local. */
@@ -216,6 +241,10 @@ public class KryoSerializer extends AbstractSerializer {
      * Registering a class that is already on the list does not change its id.
      * A class Kryo already registered as a built-in (for example {@link String})
      * is left on that built-in id and is not given a new id.
+     * <p>
+     * Call this method or {@link #register(Class, int)}. Do not call
+     * {@code register} on the Kryo from {@link #getKryo()}. That Kryo does not
+     * update the shared id list, so another thread would not see the class.
      *
      * @param type trusted application or cache-coordination class
      */
@@ -241,6 +270,8 @@ public class KryoSerializer extends AbstractSerializer {
      * class, or the same id for another class, is rejected. Kryo keeps the
      * first id when {@code register(Class, int)} is called again, so this
      * method rejects the conflict instead of leaving threads on different ids.
+     * Do not call {@code register} on {@link #getKryo()} instead of this
+     * method. That does not update the shared id list.
      *
      * @param type trusted application or cache-coordination class
      * @param id stable registration id, {@code >= 0}
@@ -280,9 +311,10 @@ public class KryoSerializer extends AbstractSerializer {
 
     /**
      * Register the mapped class, the cache-coordination types when
-     * {@code serializeClass} is {@link UnitOfWorkChangeSet}, or every
-     * descriptor Java class on {@code session} when {@code serializeClass} is
-     * null (remote-session serializer setup).
+     * {@code serializeClass} is {@link UnitOfWorkChangeSet}, or, when
+     * {@code serializeClass} is null and {@code session} is set, the fixed
+     * remote query types plus each descriptor Java class sorted by
+     * {@link Class#getName()}.
      */
     @Override
     public void initialize(Class<?> serializeClass, String serializePackage, Session session) {
@@ -305,22 +337,34 @@ public class KryoSerializer extends AbstractSerializer {
 
     /**
      * Trust each mapped Java class on the session for remote-session values.
-     * Does not scan the classpath or register nested application types beyond
-     * the descriptor Java class and the automatic primitive-array set.
+     * Ids follow {@link Class#getName()} so two sessions with the same classes
+     * agree even when the descriptor map iterates in different orders.
+     * Also registers {@link #REMOTE_SESSION_TYPES}. Does not scan the
+     * classpath, register classes found in an input stream, or register
+     * nested application types beyond the descriptor Java class and the
+     * automatic primitive-array set.
      */
     private void registerSessionTypes(Session session) {
+        for (Class<?> type : REMOTE_SESSION_TYPES) {
+            register(type);
+        }
         Map<Class<?>, ClassDescriptor> descriptors = session.getDescriptors();
         if (descriptors == null || descriptors.isEmpty()) {
             return;
         }
+        List<Class<?>> javaClasses = new ArrayList<>();
         for (ClassDescriptor descriptor : descriptors.values()) {
             if (descriptor == null) {
                 continue;
             }
             Class<?> javaClass = descriptor.getJavaClass();
             if (javaClass != null) {
-                register(javaClass);
+                javaClasses.add(javaClass);
             }
+        }
+        javaClasses.sort(Comparator.comparing(Class::getName));
+        for (Class<?> javaClass : javaClasses) {
+            register(javaClass);
         }
     }
 
@@ -328,6 +372,10 @@ public class KryoSerializer extends AbstractSerializer {
      * Return an instance of {@code com.esotericsoftware.kryo.Kryo}.
      * Registration is required, and every class on this serializer's list is
      * registered with the same id used on the other threads.
+     * <p>
+     * Do not register classes on the returned Kryo. {@code getKryo()} does not
+     * update the shared id list. Use {@link #register(Class)} or
+     * {@link #register(Class, int)} so every thread keeps the same id.
      *
      * @return the instance of {@code com.esotericsoftware.kryo.Kryo}
      */
