@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -49,9 +51,9 @@ public class DailyCacheInvalidationPolicyTest {
                 "no local time at least 10 minutes ahead and 10 minutes before midnight");
         DailyCacheInvalidationPolicy policy = policyAt(slot);
         ZonedDateTime expected = ZonedDateTime.of(slot.date, slot.time, slot.zone);
-        if (expected.toLocalTime().equals(slot.time)) {
-            assertEquals(expected.toInstant().toEpochMilli(), policy.getExpiryTimeInMillis(new CacheKey(1)));
-        }
+        assertEquals(slot.time, expected.toLocalTime(), "chosen local time must exist");
+        assertFalse(expected.toInstant().isBefore(Instant.now()), "chosen instant must still be ahead");
+        assertEquals(expected.toInstant().toEpochMilli(), policy.getExpiryTimeInMillis(new CacheKey(1)));
         assertTimeFields(policy, slot.time);
         assertNotSame(policy.getExpiryTime(), policy.getExpiryTime());
     }
@@ -62,6 +64,8 @@ public class DailyCacheInvalidationPolicyTest {
         Assumptions.assumeTrue(slot != null,
                 "no local time at least 10 minutes ago and 10 minutes after midnight");
         DailyCacheInvalidationPolicy policy = policyAt(slot);
+        ZonedDateTime todayAtTime = ZonedDateTime.of(slot.date, slot.time, slot.zone);
+        assertFalse(todayAtTime.toInstant().isAfter(Instant.now()), "chosen instant must already have passed");
         ZonedDateTime expected = ZonedDateTime.of(slot.date.plusDays(1), slot.time, slot.zone);
         if (expected.toLocalTime().equals(slot.time)) {
             assertEquals(expected.toInstant().toEpochMilli(), policy.getExpiryTimeInMillis(new CacheKey(1)));
@@ -318,10 +322,29 @@ public class DailyCacheInvalidationPolicyTest {
             return null;
         }
         ZonedDateTime chosen = ahead ? earliest : latest;
-        if (!chosen.toLocalDate().equals(today)) {
-            return null;
+        for (int step = 0; step < 24 * 60; step++) {
+            if (ahead && chosen.isAfter(latest)) {
+                return null;
+            }
+            if (!ahead && chosen.isBefore(earliest)) {
+                return null;
+            }
+            if (chosen.toLocalDate().equals(today)) {
+                LocalTime time = chosen.toLocalTime();
+                LocalDateTime local = LocalDateTime.of(today, time);
+                if (!zone.getRules().getValidOffsets(local).isEmpty()) {
+                    ZonedDateTime rebuilt = ZonedDateTime.of(local, zone);
+                    boolean onIntendedSide = ahead
+                            ? !rebuilt.toInstant().isBefore(earliest.toInstant())
+                            : !rebuilt.toInstant().isAfter(latest.toInstant());
+                    if (onIntendedSide && rebuilt.toLocalDate().equals(today) && rebuilt.toLocalTime().equals(time)) {
+                        return new LocalSlot(today, time, zone);
+                    }
+                }
+            }
+            chosen = ahead ? chosen.plusMinutes(1) : chosen.minusMinutes(1);
         }
-        return new LocalSlot(today, chosen.toLocalTime(), zone);
+        return null;
     }
 
     private static void assertTimeFields(DailyCacheInvalidationPolicy policy, LocalTime time) {

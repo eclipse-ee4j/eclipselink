@@ -16,6 +16,7 @@ package org.eclipse.persistence.descriptors.invalidation;
 
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -23,6 +24,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
+import java.util.GregorianCalendar;
 import java.util.Objects;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,6 +34,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * A {@linkplain CacheInvalidationPolicy} that allows objects to expire every day at a specific time.
  * A daily cache invalidation policy is created with an hour, minute, second and millisecond
  * when objects will expire. Objects will expire in the cache every day at that time.
+ * The time zone is the one {@link Calendar#getInstance()} would use at configuration:
+ * a FORMAT locale {@code tz} extension when present, otherwise {@link TimeZone#getDefault()},
+ * including a custom zone java.time does not know.
+ * <p>
+ * 6.0 keeps {@link #expiryTime} and {@link #previousExpiry} so a subclass compiled
+ * against an earlier release still links. Cache checks do not read those fields.
  * @see CacheInvalidationPolicy
  */
 public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
@@ -54,6 +62,20 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     private AtomicReference<Expiry> expiry = new AtomicReference<>();
 
     /**
+     * @deprecated Since 6.0. Cache checks do not read this field.
+     * Kept so a subclass compiled against an earlier release still links.
+     * Replaced, not mutated, when a window is published. Mutating it does not change expiry.
+     */
+    @Deprecated(since = "6.0")
+    protected Calendar expiryTime;
+
+    /**
+     * @deprecated Since 6.0. See {@link #expiryTime}.
+     */
+    @Deprecated(since = "6.0")
+    protected Calendar previousExpiry;
+
+    /**
      * INTERNAL:
      * Default constructor for Project XML
      * if setters are not called to set expiry times, expiry time will be the time of
@@ -61,12 +83,29 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      */
     public DailyCacheInvalidationPolicy() {
         long now = System.currentTimeMillis();
-        ZoneId zone = ZoneId.systemDefault();
+        TimeZone timeZone = configuredTimeZone();
+        ZoneId zone = standardZoneId(timeZone);
+        if (zone == null) {
+            Calendar calendar = new GregorianCalendar(timeZone);
+            calendar.setTimeInMillis(now);
+            Calendar previous = (Calendar) calendar.clone();
+            previous.add(Calendar.DAY_OF_YEAR, -1);
+            publish(new Expiry(
+                    calendar.get(Calendar.HOUR_OF_DAY),
+                    calendar.get(Calendar.MINUTE),
+                    calendar.get(Calendar.SECOND),
+                    calendar.get(Calendar.MILLISECOND),
+                    null,
+                    timeZone,
+                    previous.getTimeInMillis(),
+                    now));
+            return;
+        }
         ZonedDateTime current = Instant.ofEpochMilli(now).atZone(zone);
         LocalTime localTime = current.toLocalTime();
         int millisecond = localTime.getNano() / 1_000_000;
         long previousMillis = localMillis(current.toLocalDate().minusDays(1), localTime, zone);
-        expiry.set(new Expiry(localTime.getHour(), localTime.getMinute(), localTime.getSecond(),
+        publish(new Expiry(localTime.getHour(), localTime.getMinute(), localTime.getSecond(),
                 millisecond, zone, previousMillis, now));
     }
 
@@ -107,7 +146,8 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      * Return a new calendar whose hour, minute, second and millisecond are the
      * stored time of day. Used for deployment XML and project source generation.
      * This is not the cache expiry instant when that instant was adjusted across
-     * a daylight-saving gap.
+     * a daylight-saving gap. The calendar is Gregorian, matching the chronology
+     * of the calculated fields.
      * {@link #getExpiryTimeInMillis(CacheKey)} is the cache expiry.
      *
      * @deprecated Since 6.0, for removal no earlier than 7.0.
@@ -178,6 +218,7 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         Expiry advanced = advance(current, now);
         while (true) {
             if (compareAndSetExpiry(current, advanced)) {
+                publishBoundaries(advanced);
                 return;
             }
             current = expiry.get();
@@ -200,17 +241,18 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      * Set a new expiry time for this object.
      * <p>
      * Provide the hour, minute, second and millisecond.  Objects which make use of this policy
-     * will be set to expire at that exact time every day.
+     * will be set to expire at that exact time every day. The zone is captured from
+     * {@link Calendar#getInstance()} and is not read again on a cache check.
      */
     public void setExpiryTime(int hour, int minute, int second, int millisecond) {
-        expiry.set(windowFor(hour, minute, second, millisecond, ZoneId.systemDefault(), System.currentTimeMillis()));
+        publish(windowFor(hour, minute, second, millisecond, configuredTimeZone(), System.currentTimeMillis()));
     }
 
     /**
      * PUBLIC:
      * Set the time of day. Null is rejected. A nanosecond field that is not a
-     * whole number of milliseconds is rejected. The zone is the JVM default,
-     * the same rule as {@link #setExpiryTime(int, int, int, int)}.
+     * whole number of milliseconds is rejected. The zone is the one
+     * {@link #setExpiryTime(int, int, int, int)} captures.
      */
     public void setExpiryTimeOfDay(LocalTime expiryTime) {
         Objects.requireNonNull(expiryTime, "expiryTime");
@@ -230,7 +272,8 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      *
      * @deprecated Since 6.0, for removal no earlier than 7.0.
      *             Use {@link #setExpiryTimeOfDay(LocalTime)}. The same four
-     *             fields are kept, and the zone is still the JVM default.
+     *             fields are kept. The calendar's zone is ignored. The zone
+     *             is the one {@link #setExpiryTime(int, int, int, int)} captures.
      */
     @Deprecated(forRemoval = true, since = "6.0")
     public void setExpiryTime(Calendar calendar) {
@@ -242,10 +285,21 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public Object clone() {
         DailyCacheInvalidationPolicy clone = (DailyCacheInvalidationPolicy) super.clone();
+        Expiry snapshot;
+        Calendar next;
+        Calendar previous;
+        synchronized (expiry) {
+            snapshot = expiry.get();
+            next = expiryTime;
+            previous = previousExpiry;
+        }
         // New box, same snapshot. setExpiryTime on either side must not move the other.
-        clone.expiry = new AtomicReference<>(this.expiry.get());
+        clone.expiry = new AtomicReference<>(snapshot);
+        clone.expiryTime = next == null ? null : (Calendar) next.clone();
+        clone.previousExpiry = previous == null ? null : (Calendar) previous.clone();
         return clone;
     }
 
@@ -255,6 +309,52 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      */
     boolean compareAndSetExpiry(Expiry expected, Expiry advanced) {
         return expiry.compareAndSet(expected, advanced);
+    }
+
+    /**
+     * The expiry window for this time of day at {@code nowMillis}, in {@code zone}.
+     * A standard id uses java.time. A custom {@link TimeZone} keeps that zone's rules.
+     * The same package test calls this. It is not a public API.
+     */
+    static Expiry windowFor(int hour, int minute, int second, int millisecond, TimeZone timeZone, long nowMillis) {
+        Objects.requireNonNull(timeZone, "timeZone");
+        TimeZone stored = (TimeZone) timeZone.clone();
+        ZoneId zone = standardZoneId(stored);
+        if (zone != null) {
+            return windowFor(hour, minute, second, millisecond, zone, nowMillis);
+        }
+        int[] timeOfDay = normalize(hour, minute, second, millisecond);
+        hour = timeOfDay[0];
+        minute = timeOfDay[1];
+        second = timeOfDay[2];
+        millisecond = timeOfDay[3];
+        Calendar anchor = new GregorianCalendar(stored);
+        anchor.setTimeInMillis(nowMillis);
+        int dayShift = 0;
+        long candidate = customLocalMillis(anchor, dayShift, hour, minute, second, millisecond);
+        if (nowMillis > candidate) {
+            long estimatedDays = (nowMillis - candidate) / DAY_MILLIS;
+            if (estimatedDays > 0) {
+                dayShift = estimatedDays > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) estimatedDays;
+            }
+        }
+        for (int adjustment = 0; adjustment < MAX_DAY_ADJUSTMENTS; adjustment++) {
+            long nextMillis = customLocalMillis(anchor, dayShift, hour, minute, second, millisecond);
+            long previousMillis = customLocalMillis(anchor, dayShift - 1, hour, minute, second, millisecond);
+            if (previousMillis >= nextMillis) {
+                throw new IllegalStateException("daily expiry previous instant is not before the next instant");
+            }
+            if (nextMillis < nowMillis) {
+                dayShift++;
+                continue;
+            }
+            if (previousMillis > nowMillis) {
+                dayShift--;
+                continue;
+            }
+            return new Expiry(hour, minute, second, millisecond, null, stored, previousMillis, nextMillis);
+        }
+        throw new IllegalStateException("could not place a daily expiry window");
     }
 
     /**
@@ -302,29 +402,26 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
      * and project generation would persist that hour.
      */
     static Calendar calendarForExport(Expiry snapshot) {
+        if (snapshot.zone == null) {
+            return customCalendarForExport(snapshot);
+        }
         LocalTime storedTime = LocalTime.of(snapshot.hour, snapshot.minute, snapshot.second, snapshot.millisecond * 1_000_000);
         LocalDate date = Instant.ofEpochMilli(snapshot.nextMillis).atZone(snapshot.zone).toLocalDate();
         for (int step = 0; step < MAX_EXPORT_GAP_STEPS && !localTimeExists(snapshot.zone, date, storedTime); step++) {
             date = date.plusDays(1);
         }
-        Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone(snapshot.zone));
-        // clear so a leftover WEEK_OF_YEAR cannot override the date we set.
-        calendar.clear();
-        calendar.set(Calendar.YEAR, date.getYear());
-        calendar.set(Calendar.MONTH, date.getMonthValue() - 1);
-        calendar.set(Calendar.DAY_OF_MONTH, date.getDayOfMonth());
-        calendar.set(Calendar.HOUR_OF_DAY, snapshot.hour);
-        calendar.set(Calendar.MINUTE, snapshot.minute);
-        calendar.set(Calendar.SECOND, snapshot.second);
-        calendar.set(Calendar.MILLISECOND, snapshot.millisecond);
-        return calendar;
+        // Gregorian, not Calendar.getInstance(): a Buddhist calendar would read these ISO fields as its own year.
+        return gregorianExport(TimeZone.getTimeZone(snapshot.zone), date.getYear(), date.getMonthValue() - 1,
+                date.getDayOfMonth(), snapshot);
     }
 
     static Expiry advance(Expiry current, long now) {
         if (now <= current.nextMillis) {
             throw new IllegalStateException("daily expiry advance requires a time after the published expiry");
         }
-        Expiry advanced = windowFor(current.hour, current.minute, current.second, current.millisecond, current.zone, now);
+        Expiry advanced = current.customZone == null
+                ? windowFor(current.hour, current.minute, current.second, current.millisecond, current.zone, now)
+                : windowFor(current.hour, current.minute, current.second, current.millisecond, current.customZone, now);
         if (advanced.nextMillis <= current.nextMillis) {
             throw new IllegalStateException("daily expiry did not move forward");
         }
@@ -336,7 +433,14 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
                 || current.minute != advanced.minute
                 || current.second != advanced.second
                 || current.millisecond != advanced.millisecond
-                || !current.zone.equals(advanced.zone);
+                || !sameZone(current, advanced);
+    }
+
+    private static boolean sameZone(Expiry left, Expiry right) {
+        if (left.zone != null || right.zone != null) {
+            return left.zone != null && left.zone.equals(right.zone);
+        }
+        return left.customZone.hasSameRules(right.customZone);
     }
 
     /**
@@ -363,6 +467,129 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         };
     }
 
+    /**
+     * The zone {@link Calendar#getInstance()} would use, cloned so a later default change
+     * does not move a policy that has already been configured.
+     */
+    private static TimeZone configuredTimeZone() {
+        return (TimeZone) Calendar.getInstance().getTimeZone().clone();
+    }
+
+    /**
+     * The java.time zone when its rules are the {@link TimeZone} rules.
+     * An unknown id, or a custom zone that only reuses a known id, returns null.
+     */
+    private static ZoneId standardZoneId(TimeZone timeZone) {
+        String id = timeZone.getID();
+        TimeZone canonical = TimeZone.getTimeZone(id);
+        if (!id.equals(canonical.getID()) || !canonical.hasSameRules(timeZone)) {
+            return null;
+        }
+        try {
+            ZoneId zone = timeZone.toZoneId();
+            long sample = 1_704_067_200_000L;
+            int expected = timeZone.getOffset(sample);
+            int actual = zone.getRules().getOffset(Instant.ofEpochMilli(sample)).getTotalSeconds() * 1000;
+            if (expected != actual) {
+                return null;
+            }
+            return zone;
+        } catch (DateTimeException exception) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void publish(Expiry snapshot) {
+        Calendar next = boundaryCalendar(snapshot, snapshot.nextMillis);
+        Calendar previous = boundaryCalendar(snapshot, snapshot.previousMillis);
+        synchronized (expiry) {
+            expiry.set(snapshot);
+            expiryTime = next;
+            previousExpiry = previous;
+        }
+    }
+
+    /**
+     * Fill the legacy fields only while {@code snapshot} is still the published window.
+     * A configuration that won the race keeps its own calendars.
+     */
+    @SuppressWarnings("deprecation")
+    private void publishBoundaries(Expiry snapshot) {
+        Calendar next = boundaryCalendar(snapshot, snapshot.nextMillis);
+        Calendar previous = boundaryCalendar(snapshot, snapshot.previousMillis);
+        synchronized (expiry) {
+            if (expiry.get() != snapshot) {
+                return;
+            }
+            expiryTime = next;
+            previousExpiry = previous;
+        }
+    }
+
+    private static Calendar boundaryCalendar(Expiry snapshot, long millis) {
+        TimeZone timeZone = snapshot.customZone != null
+                ? snapshot.customZone
+                : TimeZone.getTimeZone(snapshot.zone);
+        Calendar calendar = new GregorianCalendar(timeZone);
+        calendar.setTimeInMillis(millis);
+        return calendar;
+    }
+
+    private static long customLocalMillis(Calendar anchor, int dayShift, int hour, int minute, int second, int millisecond) {
+        Calendar calendar = (Calendar) anchor.clone();
+        if (dayShift != 0) {
+            calendar.add(Calendar.DAY_OF_YEAR, dayShift);
+        }
+        int year = calendar.get(Calendar.YEAR);
+        int month = calendar.get(Calendar.MONTH);
+        int day = calendar.get(Calendar.DAY_OF_MONTH);
+        calendar.clear();
+        calendar.set(Calendar.YEAR, year);
+        calendar.set(Calendar.MONTH, month);
+        calendar.set(Calendar.DAY_OF_MONTH, day);
+        calendar.set(Calendar.HOUR_OF_DAY, hour);
+        calendar.set(Calendar.MINUTE, minute);
+        calendar.set(Calendar.SECOND, second);
+        calendar.set(Calendar.MILLISECOND, millisecond);
+        return calendar.getTimeInMillis();
+    }
+
+    private static Calendar customCalendarForExport(Expiry snapshot) {
+        Calendar anchor = new GregorianCalendar(snapshot.customZone);
+        anchor.setTimeInMillis(snapshot.nextMillis);
+        Calendar exported = null;
+        for (int step = 0; step <= MAX_EXPORT_GAP_STEPS; step++) {
+            exported = gregorianExport(snapshot.customZone,
+                    anchor.get(Calendar.YEAR),
+                    anchor.get(Calendar.MONTH),
+                    anchor.get(Calendar.DAY_OF_MONTH),
+                    snapshot);
+            if (exported.get(Calendar.HOUR_OF_DAY) == snapshot.hour
+                    && exported.get(Calendar.MINUTE) == snapshot.minute
+                    && exported.get(Calendar.SECOND) == snapshot.second
+                    && exported.get(Calendar.MILLISECOND) == snapshot.millisecond) {
+                return exported;
+            }
+            anchor.add(Calendar.DAY_OF_YEAR, 1);
+        }
+        return exported;
+    }
+
+    private static Calendar gregorianExport(TimeZone timeZone, int year, int month, int day, Expiry snapshot) {
+        Calendar calendar = new GregorianCalendar(timeZone);
+        // clear so a leftover WEEK_OF_YEAR cannot override the date we set.
+        calendar.clear();
+        calendar.set(Calendar.YEAR, year);
+        calendar.set(Calendar.MONTH, month);
+        calendar.set(Calendar.DAY_OF_MONTH, day);
+        calendar.set(Calendar.HOUR_OF_DAY, snapshot.hour);
+        calendar.set(Calendar.MINUTE, snapshot.minute);
+        calendar.set(Calendar.SECOND, snapshot.second);
+        calendar.set(Calendar.MILLISECOND, snapshot.millisecond);
+        return calendar;
+    }
+
     private static long localMillis(LocalDate date, LocalTime localTime, ZoneId zone) {
         // Gap: the local time moves forward by the length of the gap. Overlap: the earlier offset.
         return ZonedDateTime.of(date, localTime, zone).toInstant().toEpochMilli();
@@ -378,16 +605,28 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         final int minute;
         final int second;
         final int millisecond;
+        /** Null when {@link #customZone} holds rules java.time does not know. */
         final ZoneId zone;
+        /** Null when {@link #zone} is a standard id. A clone, never the caller's instance. */
+        final TimeZone customZone;
         final long previousMillis;
         final long nextMillis;
 
         Expiry(int hour, int minute, int second, int millisecond, ZoneId zone, long previousMillis, long nextMillis) {
+            this(hour, minute, second, millisecond, Objects.requireNonNull(zone, "zone"), null, previousMillis, nextMillis);
+        }
+
+        Expiry(int hour, int minute, int second, int millisecond, ZoneId zone, TimeZone customZone,
+                long previousMillis, long nextMillis) {
+            if (zone == null && customZone == null) {
+                throw new IllegalArgumentException("daily expiry zone is required");
+            }
             this.hour = hour;
             this.minute = minute;
             this.second = second;
             this.millisecond = millisecond;
             this.zone = zone;
+            this.customZone = customZone;
             this.previousMillis = previousMillis;
             this.nextMillis = nextMillis;
         }

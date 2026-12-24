@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -101,6 +102,20 @@ public class DailyCacheInvalidationPolicyTimeTest {
                 1, 30, 0, 0, NEW_YORK, OVERLAP_EARLIER - 1);
         assertEquals(OVERLAP_EARLIER, expiry.nextMillis);
         assertNotEquals(OVERLAP_LATER, expiry.nextMillis);
+    }
+
+    /**
+     * 2026-11-01 05:55Z is 01:55 EDT. Ten minutes later is 01:05 EST.
+     * Rebuilding 01:05 picks 01:05 EDT, which has already passed, so the window rolls forward.
+     */
+    @Test
+    public void overlapWhoseEarlierOffsetIsPastRollsForward() {
+        long now = Instant.parse("2026-11-01T05:55:00Z").toEpochMilli();
+        DailyCacheInvalidationPolicy.Expiry expiry = DailyCacheInvalidationPolicy.windowFor(1, 5, 0, 0, NEW_YORK, now);
+        ZonedDateTime earlierToday = ZonedDateTime.of(2026, 11, 1, 1, 5, 0, 0, NEW_YORK);
+        assertTrue(earlierToday.toInstant().toEpochMilli() < now);
+        ZonedDateTime nextDay = ZonedDateTime.of(2026, 11, 2, 1, 5, 0, 0, NEW_YORK);
+        assertEquals(nextDay.toInstant().toEpochMilli(), expiry.nextMillis);
     }
 
     @Test
