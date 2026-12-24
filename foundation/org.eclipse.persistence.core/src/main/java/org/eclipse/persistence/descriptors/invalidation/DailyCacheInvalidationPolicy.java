@@ -23,6 +23,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
+import java.util.Objects;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -90,12 +91,32 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     }
 
     /**
-     * INTERNAL:
-     * Return a new calendar whose hour, minute, second and millisecond are the stored time of day.
-     * Used for deployment XML and project source generation. This is not the cache expiry instant
-     * when that instant was adjusted across a daylight-saving gap.
-     * {@link #getExpiryTimeInMillis(CacheKey)} is the cache expiry.
+     * PUBLIC:
+     * Return the configured time of day. The nanosecond field is the stored
+     * millisecond times 1_000_000. This is not the cache expiry instant.
+     * {@link #getExpiryTimeInMillis(CacheKey)} is that instant.
      */
+    public LocalTime getExpiryTimeOfDay() {
+        Expiry snapshot = expiry.get();
+        return LocalTime.of(snapshot.hour, snapshot.minute, snapshot.second,
+                snapshot.millisecond * 1_000_000);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a new calendar whose hour, minute, second and millisecond are the
+     * stored time of day. Used for deployment XML and project source generation.
+     * This is not the cache expiry instant when that instant was adjusted across
+     * a daylight-saving gap.
+     * {@link #getExpiryTimeInMillis(CacheKey)} is the cache expiry.
+     *
+     * @deprecated Since 6.0, for removal no earlier than 7.0.
+     *             Use {@link #getExpiryTimeOfDay()} for the stored time of day.
+     *             Sessions XML still marshals this calendar. The written
+     *             {@code xsd:dateTime} has no offset. Do not replace this method
+     *             with an {@code OffsetDateTime}.
+     */
+    @Deprecated(forRemoval = true, since = "6.0")
     public Calendar getExpiryTime() {
         return calendarForExport(expiry.get());
     }
@@ -186,12 +207,38 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     }
 
     /**
-     * INTERNAL:
-     * Set the expiry time based on a {@linkplain Calendar}. Used for setting the expiry time from
-     * deployment XML.
+     * PUBLIC:
+     * Set the time of day. Null is rejected. A nanosecond field that is not a
+     * whole number of milliseconds is rejected. The zone is the JVM default,
+     * the same rule as {@link #setExpiryTime(int, int, int, int)}.
      */
+    public void setExpiryTimeOfDay(LocalTime expiryTime) {
+        Objects.requireNonNull(expiryTime, "expiryTime");
+        int nano = expiryTime.getNano();
+        if (nano % 1_000_000 != 0) {
+            throw new IllegalArgumentException(
+                    "expiry time of day must have whole milliseconds");
+        }
+        setExpiryTime(expiryTime.getHour(), expiryTime.getMinute(),
+                expiryTime.getSecond(), nano / 1_000_000);
+    }
+
+    /**
+     * INTERNAL:
+     * Set the expiry time from deployment XML. Only hour, minute, second, and
+     * millisecond are kept. The date and the calendar zone are ignored.
+     *
+     * @deprecated Since 6.0, for removal no earlier than 7.0.
+     *             Use {@link #setExpiryTimeOfDay(LocalTime)}. The same four
+     *             fields are kept, and the zone is still the JVM default.
+     */
+    @Deprecated(forRemoval = true, since = "6.0")
     public void setExpiryTime(Calendar calendar) {
-        setExpiryTime(calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), calendar.get(Calendar.SECOND), calendar.get(Calendar.MILLISECOND));
+        setExpiryTimeOfDay(LocalTime.of(
+                calendar.get(Calendar.HOUR_OF_DAY),
+                calendar.get(Calendar.MINUTE),
+                calendar.get(Calendar.SECOND),
+                calendar.get(Calendar.MILLISECOND) * 1_000_000));
     }
 
     @Override

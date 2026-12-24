@@ -15,6 +15,7 @@ package org.eclipse.persistence.testing.tests.junit.invalidation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
@@ -22,6 +23,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
+import java.util.TimeZone;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -124,6 +126,92 @@ public class DailyCacheInvalidationPolicyTest {
         Calendar exported = original.getExpiryTime();
         exported.add(Calendar.DAY_OF_YEAR, 1);
         assertFields(original, 9, 10, 11, 12);
+    }
+
+    @Test
+    public void expiryTimeOfDayRoundTrip() {
+        LocalTime time = LocalTime.of(1, 2, 3, 4_000_000);
+        DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy();
+        policy.setExpiryTimeOfDay(time);
+        assertEquals(time, policy.getExpiryTimeOfDay());
+        assertEquals(4_000_000, policy.getExpiryTimeOfDay().getNano());
+    }
+
+    @Test
+    @SuppressWarnings({"deprecation", "removal"})
+    public void calendarSetterIgnoresZoneAndDate() {
+        DailyCacheInvalidationPolicy byInts = new DailyCacheInvalidationPolicy(1, 2, 3, 4);
+        TimeZone probeZone = TimeZone.getTimeZone("UTC");
+        if (probeZone.hasSameRules(TimeZone.getDefault())) {
+            probeZone = TimeZone.getTimeZone("America/New_York");
+        }
+        assertFalse(probeZone.hasSameRules(TimeZone.getDefault()));
+        Calendar probe = Calendar.getInstance(probeZone);
+        probe.clear();
+        probe.set(Calendar.YEAR, 1999);
+        probe.set(Calendar.MONTH, Calendar.JANUARY);
+        probe.set(Calendar.DAY_OF_MONTH, 2);
+        probe.set(Calendar.HOUR_OF_DAY, 1);
+        probe.set(Calendar.MINUTE, 2);
+        probe.set(Calendar.SECOND, 3);
+        probe.set(Calendar.MILLISECOND, 4);
+
+        DailyCacheInvalidationPolicy fromCalendar = new DailyCacheInvalidationPolicy(8, 8, 8, 8);
+        fromCalendar.setExpiryTime(probe);
+        assertEquals(LocalTime.of(1, 2, 3, 4_000_000), fromCalendar.getExpiryTimeOfDay());
+        assertEquals(byInts.getExpiryTimeInMillis(new CacheKey(1)),
+                fromCalendar.getExpiryTimeInMillis(new CacheKey(1)));
+    }
+
+    @Test
+    public void rejectsSubMillisecond() {
+        DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(1, 2, 3, 4);
+        LocalTime before = policy.getExpiryTimeOfDay();
+        for (int nano : new int[] {1, 1_000, 1_000_001}) {
+            int rejected = nano;
+            IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                    () -> policy.setExpiryTimeOfDay(LocalTime.of(1, 2, 3, rejected)));
+            assertEquals("expiry time of day must have whole milliseconds", thrown.getMessage());
+            assertEquals(before, policy.getExpiryTimeOfDay());
+        }
+    }
+
+    @Test
+    public void acceptsWholeMillisecondNanos() {
+        DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(8, 8, 8, 8);
+        policy.setExpiryTimeOfDay(LocalTime.of(1, 2, 3, 1_000_000));
+        assertEquals(1_000_000, policy.getExpiryTimeOfDay().getNano());
+        policy.setExpiryTimeOfDay(LocalTime.of(1, 2, 3, 999_000_000));
+        assertEquals(999_000_000, policy.getExpiryTimeOfDay().getNano());
+    }
+
+    @Test
+    public void rejectsNullTimeOfDay() {
+        DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(1, 2, 3, 4);
+        LocalTime before = policy.getExpiryTimeOfDay();
+        NullPointerException thrown = assertThrows(NullPointerException.class, () -> policy.setExpiryTimeOfDay(null));
+        assertEquals("expiryTime", thrown.getMessage());
+        assertEquals(before, policy.getExpiryTimeOfDay());
+    }
+
+    @Test
+    public void cloneDoesNotShareTimeOfDay() {
+        LocalTime originalTime = LocalTime.of(1, 2, 3, 4_000_000);
+        DailyCacheInvalidationPolicy original = new DailyCacheInvalidationPolicy(1, 2, 3, 4);
+        DailyCacheInvalidationPolicy copy = (DailyCacheInvalidationPolicy) original.clone();
+        assertNotSame(original, copy);
+        assertEquals(originalTime, original.getExpiryTimeOfDay());
+        assertEquals(originalTime, copy.getExpiryTimeOfDay());
+
+        LocalTime copyTime = LocalTime.of(5, 6, 7, 8_000_000);
+        copy.setExpiryTimeOfDay(copyTime);
+        assertEquals(originalTime, original.getExpiryTimeOfDay());
+        assertEquals(copyTime, copy.getExpiryTimeOfDay());
+
+        LocalTime replaced = LocalTime.of(9, 10, 11, 12_000_000);
+        original.setExpiryTimeOfDay(replaced);
+        assertEquals(copyTime, copy.getExpiryTimeOfDay());
+        assertEquals(replaced, original.getExpiryTimeOfDay());
     }
 
     @Test
@@ -241,21 +329,11 @@ public class DailyCacheInvalidationPolicyTest {
     }
 
     private static void assertFields(DailyCacheInvalidationPolicy policy, int hour, int minute, int second, int millisecond) {
-        int[] fields = timeFields(policy);
-        assertEquals(hour, fields[0]);
-        assertEquals(minute, fields[1]);
-        assertEquals(second, fields[2]);
-        assertEquals(millisecond, fields[3]);
-    }
-
-    private static int[] timeFields(DailyCacheInvalidationPolicy policy) {
-        Calendar calendar = policy.getExpiryTime();
-        return new int[] {
-            calendar.get(Calendar.HOUR_OF_DAY),
-            calendar.get(Calendar.MINUTE),
-            calendar.get(Calendar.SECOND),
-            calendar.get(Calendar.MILLISECOND)
-        };
+        LocalTime time = policy.getExpiryTimeOfDay();
+        assertEquals(hour, time.getHour());
+        assertEquals(minute, time.getMinute());
+        assertEquals(second, time.getSecond());
+        assertEquals(millisecond, time.getNano() / 1_000_000);
     }
 
     private static final class LocalSlot {
