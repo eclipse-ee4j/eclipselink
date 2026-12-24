@@ -117,7 +117,10 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     }
 
     public void addForeignKeyConstraint(ForeignKeyConstraint foreignKeyConstraint) {
-        putForeignKeyConstraint(getForeignKeyConstraintKey(foreignKeyConstraint), foreignKeyConstraint);
+        String name = foreignKeyConstraint.getName();
+        boolean unnamed = name == null || name.isEmpty();
+        boolean available = foreignKeyConstraints == null || !foreignKeyConstraints.containsKey(name);
+        putForeignKeyConstraint(unnamed && !available ? getUnnamedForeignKeyConstraintKey(foreignKeyConstraint) : name, foreignKeyConstraint);
     }
 
     private void putForeignKeyConstraint(String key, ForeignKeyConstraint foreignKeyConstraint) {
@@ -129,18 +132,12 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     }
 
     /**
-     * Returns the name of the given constraint, or else its definition, or else its source fields. An unnamed constraint gets
-     * its name only during schema generation.
+     * Returns the key of an unnamed constraint next to another unnamed one. An unnamed constraint gets its name only during
+     * schema generation.
      */
-    private static String getForeignKeyConstraintKey(ForeignKeyConstraint foreignKeyConstraint) {
-        String name = foreignKeyConstraint.getName();
-
-        if (name != null && !name.isEmpty()) {
-            return name;
-        }
-
-        String definition = foreignKeyConstraint.getForeignKeyDefinition();
-        return definition != null && !definition.isEmpty() ? definition : foreignKeyConstraint.getSourceFields().toString();
+    private static String getUnnamedForeignKeyConstraintKey(ForeignKeyConstraint foreignKeyConstraint) {
+        return foreignKeyConstraint.getSourceFields() + " -> " + foreignKeyConstraint.getTargetTable() + foreignKeyConstraint.getTargetFields()
+                + " " + foreignKeyConstraint.getForeignKeyDefinition() + (foreignKeyConstraint.disableForeignKey() ? " disabled" : "");
     }
 
     /**
@@ -247,7 +244,12 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         primaryKeyForeignKey = constraint;
         if (constraint != null) {
             // A descriptor customizer finds this declaration by its name, also when that is empty.
-            putForeignKeyConstraint(constraint.getName(), constraint);
+            String name = constraint.getName();
+            ForeignKeyConstraint replaced = foreignKeyConstraints == null ? null : foreignKeyConstraints.get(name);
+            putForeignKeyConstraint(name, constraint);
+            if (replaced != null && (name == null || name.isEmpty())) {
+                addForeignKeyConstraint(replaced);
+            }
         }
     }
 
