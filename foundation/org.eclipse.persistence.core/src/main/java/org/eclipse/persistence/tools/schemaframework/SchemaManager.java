@@ -196,10 +196,12 @@ public class SchemaManager {
     }
 
     // Schemas are tracked by the qualifier as the DDL spells it, so a delimited "Mixed" and an
-    // undelimited Mixed, which are different schemas, are both dropped.
+    // undelimited Mixed, which are different schemas, are both dropped. The schema of a sequence is spelled that way
+    // already, and its qualifier can name just the catalog, which its schema shares with others.
     private static String databaseSchemaKey(DatabaseObjectDefinition databaseObjectDefinition) {
         String qualifier = databaseObjectDefinition.getQualifier();
-        return qualifier == null || qualifier.isEmpty() ? databaseObjectDefinition.getDatabaseSchema() : qualifier;
+        return qualifier == null || qualifier.isEmpty() || databaseObjectDefinition instanceof SequenceDefinition
+                ? databaseObjectDefinition.getDatabaseSchema() : qualifier;
     }
 
     /**

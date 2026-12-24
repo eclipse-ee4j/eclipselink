@@ -96,6 +96,21 @@ public class SequenceDefinitionTableTest {
         assertEquals("\"My.Sales\"", SchemaManager.schemaOf("\"My.Sales\".\"Counter\""));
     }
 
+    // The qualifier can name just the catalog, and the sequence name the schema.
+    @Test
+    void schemaOfUnarySequenceWithCatalog() {
+        for (SequenceDefinition counter : List.of(
+                define(null, unary("SALES.COUNTER", "CAT")),
+                define(null, unary("COUNTER", "CAT.SALES")),
+                define(null, unary("CAT.SALES.COUNTER", "")),
+                define(unary("OTHER", "CAT"), new DefaultSequence("SALES.COUNTER", 1)))) {
+            assertEquals("CAT.SALES.COUNTER", counter.buildTableDefinition().getFullName());
+            assertEquals("CAT.SALES", counter.getDatabaseSchema());
+            assertEquals("CAT.SALES", counter.buildTableDefinition().getDatabaseSchema());
+        }
+        assertEquals("", define(null, unary(".COUNTER", "CAT")).getDatabaseSchema());
+    }
+
     // The catalog can be given on one side only, and is then the connection's.
     @Test
     void catalogOnOneSide() {

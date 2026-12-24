@@ -116,12 +116,12 @@ public class UnaryTableSequenceDefinition extends TableSequenceDefinition {
     }
 
     /**
-     * Return the schema of the table. It can be part of the sequence name, which is the name of the table.
+     * Return the schema of the table, with the catalog if there is one. It can be part of the sequence name, which is
+     * the name of the table, and the qualifier can name just the catalog.
      */
     @Override
     public String getDatabaseSchema() {
-        String qualifier = getSequenceTableQualifier() == null ? getQualifier() : getSequenceTableQualifier();
-        return qualifier == null || qualifier.isEmpty() ? SchemaManager.schemaOf(getName()) : qualifier;
+        return SchemaManager.schemaOf(buildTableDefinition().getFullName());
     }
 
     /**
