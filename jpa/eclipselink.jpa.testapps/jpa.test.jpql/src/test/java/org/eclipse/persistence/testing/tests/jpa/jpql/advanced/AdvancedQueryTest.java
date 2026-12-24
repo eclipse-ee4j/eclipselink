@@ -862,15 +862,10 @@ public class AdvancedQueryTest extends JUnitTestCase {
                 fail("Query cache invalidation not set.");
             }
             LocalTime expiryTime = ((DailyCacheInvalidationPolicy)readQuery.getQueryResultsCachePolicy().getCacheInvalidationPolicy()).getExpiryTimeOfDay();
-            if (expiryTime.getHour() != 23) {
-                fail("Query cache invalidation time not set.");
-            }
-            if (expiryTime.getMinute() != 59) {
-                fail("Query cache invalidation time not set.");
-            }
-            if (expiryTime.getSecond() != 59) {
-                fail("Query cache invalidation time not set.");
-            }
+            assertEquals("Query cache invalidation hour", 23, expiryTime.getHour());
+            assertEquals("Query cache invalidation minute", 59, expiryTime.getMinute());
+            assertEquals("Query cache invalidation second", 59, expiryTime.getSecond());
+            assertEquals("Query cache invalidation millisecond", 0, expiryTime.getNano() / 1_000_000);
 
             // Count SQL.
             counter = new QuerySQLTracker(getPersistenceUnitServerSession());

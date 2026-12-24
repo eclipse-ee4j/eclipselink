@@ -76,8 +76,11 @@ class DailyCacheExpiryXmlTest {
             String fraction = millisecond == 0 ? "" : String.format(".%03d", millisecond);
             String foreignText = "1999-01-02T01:02:03" + fraction + foreignOffset;
             String xml = replaceExpiryText(writeProject(new DailyCacheInvalidationPolicy(1, 2, 3, millisecond)), foreignText);
+            assertTrue(xml.contains(foreignOffset), xml);
             assertOffsetIgnored(millisecond, xml);
-            assertOffsetIgnored(millisecond, stripExpiryType(xml));
+            String withoutType = stripExpiryType(xml);
+            assertTrue(withoutType.contains(foreignOffset), withoutType);
+            assertOffsetIgnored(millisecond, withoutType);
         }
     }
 
@@ -111,8 +114,18 @@ class DailyCacheExpiryXmlTest {
         String xml = writeProject(policy);
         XMLConversionManager conversion = new XMLConversionManager();
         assertFalse(conversion.isTimeZoneQualified());
-        assertEquals(conversion.stringFromCalendar(policy.getExpiryTime(), Constants.DATE_TIME_QNAME), expiryText(xml), xml);
+        String text = expiryText(xml);
+        assertEquals(conversion.stringFromCalendar(policy.getExpiryTime(), Constants.DATE_TIME_QNAME), text, xml);
+        assertLocalTimeWithoutOffset(text, millisecond);
         assertTrue(expiryAttributes(xml).contains("dateTime"), xml);
+    }
+
+    private static void assertLocalTimeWithoutOffset(String text, int millisecond) {
+        String clock = millisecond == 0 ? "T01:02:03" : "T01:02:03." + String.format("%03d", millisecond);
+        assertTrue(text.contains(clock), text);
+        assertFalse(text.contains("Z"), text);
+        assertFalse(text.contains("+"), text);
+        assertFalse(Pattern.compile("T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?-").matcher(text).find(), text);
     }
 
     private static void assertOffsetIgnored(int millisecond, String xml) {

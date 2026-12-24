@@ -171,6 +171,7 @@ public class DailyCacheInvalidationPolicyTest {
     public void rejectsSubMillisecond() {
         DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(1, 2, 3, 4);
         LocalTime before = policy.getExpiryTimeOfDay();
+        // 1 nano, 1 microsecond (aligned, not a whole millisecond), and 1 ns past 1 ms.
         for (int nano : new int[] {1, 1_000, 1_000_001}) {
             int rejected = nano;
             IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
