@@ -65,10 +65,12 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencySemaphore;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
@@ -1529,15 +1531,22 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 && thrown.getErrorCode() == ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT;
     }
 
+    private static int deferredLockDepth() {
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        return manager == null ? 0 : manager.getThreadDepth();
+    }
+
     /**
-     * Acquire a deferred prefetch. Error 2009 is already restored. Any other throw
-     * still needs the one release the finally block would have run.
+     * A nested cache lookup during logging can also throw error 2009.
+     * Release this acquisition only when it still adds to the thread depth.
+     * An isolated key is not tracked by the deferred lock manager.
      */
     private static void acquireDeferredPrefetch(CacheKey key, ObjectBuildingQuery query) {
+        int depthBefore = deferredLockDepth();
         try {
             key.acquireLock(query);
         } catch (RuntimeException | Error failure) {
-            if (!isRestoredBuildGiveUp(failure)) {
+            if (key.isIsolated() || deferredLockDepth() > depthBefore) {
                 key.releaseDeferredLock();
             }
             throw failure;

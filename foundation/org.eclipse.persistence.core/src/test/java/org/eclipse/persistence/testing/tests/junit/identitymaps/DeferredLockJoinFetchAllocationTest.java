@@ -86,16 +86,17 @@ public class DeferredLockJoinFetchAllocationTest {
 
     private static Object threadAllocation() throws Exception {
         Object threads = ManagementFactory.getThreadMXBean();
-        Method supported = threads.getClass().getMethod("isThreadAllocatedMemorySupported");
+        Class<?> allocation = Class.forName("com.sun.management.ThreadMXBean");
+        Method supported = allocation.getMethod("isThreadAllocatedMemorySupported");
         if (!Boolean.TRUE.equals(supported.invoke(threads))) {
             fail("thread allocation is not supported");
         }
-        threads.getClass().getMethod("setThreadAllocatedMemoryEnabled", boolean.class).invoke(threads, true);
+        allocation.getMethod("setThreadAllocatedMemoryEnabled", boolean.class).invoke(threads, true);
         return threads;
     }
 
     private static long allocatedBytes(Object threads) throws Exception {
-        Method allocated = threads.getClass().getMethod("getThreadAllocatedBytes", long.class);
+        Method allocated = Class.forName("com.sun.management.ThreadMXBean").getMethod("getThreadAllocatedBytes", long.class);
         return (Long) allocated.invoke(threads, Thread.currentThread().threadId());
     }
 
