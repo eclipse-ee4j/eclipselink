@@ -13,6 +13,10 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.internal.queries;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -21,25 +25,36 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.BaseExpression;
+import org.eclipse.persistence.internal.expressions.DataExpression;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
+import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.mappings.AggregateCollectionMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.FetchGroup;
+import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -121,6 +136,15 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
     //** Stores additional field expressions of the joined CollectionMappings - in case the mapping has listFieldOrder */
     protected transient List<Expression> additionalFieldExpressions;
 
+    /** The joins of the query which are left out of its statement, see {@link #separateToManyJoins}. */
+    private List<Expression> separatedAttributeExpressions;
+
+    /** The joins of the mappings which are left out of the statement, see {@link #separateToManyJoins}. */
+    private List<Expression> separatedMappingExpressions;
+
+    /** The joins of the query before any was left out, to restore their order. */
+    private List<Expression> allJoinedAttributeExpressions;
+
     public JoinedAttributeManager(){
     }
 
@@ -187,6 +211,9 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         joinedAttributes = copyExpressions(joinedAttributes, alreadyDone);
         orderByExpressions = copyExpressions(orderByExpressions, alreadyDone);
         additionalFieldExpressions = copyExpressions(additionalFieldExpressions, alreadyDone);
+        separatedAttributeExpressions = copyExpressions(separatedAttributeExpressions, alreadyDone);
+        separatedMappingExpressions = copyExpressions(separatedMappingExpressions, alreadyDone);
+        allJoinedAttributeExpressions = copyExpressions(allJoinedAttributeExpressions, alreadyDone);
     }
 
     /**
@@ -258,12 +285,18 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         this.additionalFieldExpressions = otherJoinManager.additionalFieldExpressions;
         this.joinedAttributeMappings = otherJoinManager.joinedAttributeMappings;
         this.joinedAggregateMappings = otherJoinManager.joinedAggregateMappings;
+        this.separatedAttributeExpressions = otherJoinManager.separatedAttributeExpressions;
+        this.separatedMappingExpressions = otherJoinManager.separatedMappingExpressions;
+        this.allJoinedAttributeExpressions = otherJoinManager.allJoinedAttributeExpressions;
     }
 
     /**
      * Clear the joining state.  This is used to redefine a queries joins for nested joins.
      */
     public void clear(){
+        this.separatedAttributeExpressions = null;
+        this.separatedMappingExpressions = null;
+        this.allJoinedAttributeExpressions = null;
         this.joinedAttributeExpressions = null;
         this.joinedMappingExpressions = null;
         this.joinedAttributes = null;
@@ -975,6 +1008,7 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
      * Reset the JoinedAttributeManager.  This will be called when the Query is re-prepared
      */
     public void reset(){
+        restoreSeparatedJoins();
         this.joinedMappingExpressions = null;
         this.joinedAttributes = null;
         this.isToManyJoin = false;
@@ -984,6 +1018,272 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         this.dataResults = null;
         this.joinedAttributeMappings = null;
         this.joinedAggregateMappings = null;
+    }
+
+    /**
+     * INTERNAL:
+     * Leave the to-many joins out of the statement, so that it returns one row for each object. The query reads their
+     * collections apart. A join which the rest of the query also uses, or which has an ON clause, is kept, as its rows
+     * also decide the content of the collection.
+     *
+     * @param queryJoins whether to leave out the joins of the query
+     * @param mappingJoins whether to leave out the joins declared by the mappings
+     * @param queryExpressions the other expressions of the query
+     */
+    public void separateToManyJoins(boolean queryJoins, boolean mappingJoins, List<Expression> queryExpressions) {
+        Set<Expression> keptJoins = Collections.newSetFromMap(new IdentityHashMap<>());
+        ExpressionIterator<Void> usedJoins = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression expression) {
+                keptJoins.add(expression);
+            }
+
+            @Override
+            public boolean shouldIterateOverSubSelects() {
+                return true;
+            }
+        };
+        for (Expression expression : queryExpressions) {
+            usedJoins.iterateOn(expression);
+        }
+        List<Expression> attributeExpressions = queryJoins && hasJoinedAttributeExpressions() ? this.joinedAttributeExpressions : List.of();
+        List<Expression> mappingExpressions = mappingJoins && hasJoinedMappingExpressions() ? this.joinedMappingExpressions : List.of();
+        for (Expression expression : attributeExpressions) {
+            if (!isSeparable((QueryKeyExpression) expression)) {
+                keptJoins.add(getFirstToManyJoin(expression));
+            }
+        }
+        List<Expression> separatedAttributes = findSeparatedJoins(attributeExpressions, keptJoins);
+        List<Expression> separatedMappings = findSeparatedJoins(mappingExpressions, keptJoins);
+        if (separatedAttributes.isEmpty() && separatedMappings.isEmpty()) {
+            return;
+        }
+        // The lists may be shared with another query, so they are replaced.
+        if (!separatedAttributes.isEmpty()) {
+            this.allJoinedAttributeExpressions = this.joinedAttributeExpressions;
+            this.joinedAttributeExpressions = removeAll(this.joinedAttributeExpressions, separatedAttributes);
+            this.separatedAttributeExpressions = separatedAttributes;
+        }
+        if (!separatedMappings.isEmpty()) {
+            this.joinedMappingExpressions = removeAll(this.joinedMappingExpressions, separatedMappings);
+            this.separatedMappingExpressions = separatedMappings;
+        }
+        clearPreparedJoins();
+    }
+
+    /**
+     * INTERNAL:
+     * Return the joins left out by {@link #separateToManyJoins} to the statement.
+     */
+    public void restoreSeparatedJoins() {
+        if (!hasSeparatedJoins()) {
+            return;
+        }
+        if (this.separatedAttributeExpressions != null) {
+            List<Expression> restored = new ArrayList<>(this.allJoinedAttributeExpressions);
+            // A join may have been added to the query since.
+            restored.addAll(removeAll(getJoinedAttributeExpressions(), restored));
+            this.joinedAttributeExpressions = restored;
+        }
+        if (this.separatedMappingExpressions != null) {
+            List<Expression> restored = new ArrayList<>(this.separatedMappingExpressions);
+            restored.addAll(getJoinedMappingExpressions());
+            this.joinedMappingExpressions = restored;
+        }
+        this.separatedAttributeExpressions = null;
+        this.separatedMappingExpressions = null;
+        this.allJoinedAttributeExpressions = null;
+        clearPreparedJoins();
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether a join is left out of the statement.
+     */
+    public boolean hasSeparatedJoins() {
+        return this.separatedAttributeExpressions != null || this.separatedMappingExpressions != null;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the joins left out of the statement, those of the query first.
+     */
+    public List<Expression> getSeparatedJoins() {
+        List<Expression> separated = new ArrayList<>();
+        if (this.separatedAttributeExpressions != null) {
+            separated.addAll(this.separatedAttributeExpressions);
+        }
+        if (this.separatedMappingExpressions != null) {
+            separated.addAll(this.separatedMappingExpressions);
+        }
+        return separated;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the attributes of the joins which are left out of the statement, null if there are none. A fetch join of the
+     * query or of a mapping returns them loaded. They may not be readable later, such as with an entity agent.
+     */
+    public LoadGroup buildLoadGroupOfSeparatedJoins() {
+        if (!hasSeparatedJoins()) {
+            return null;
+        }
+        LoadGroup group = new LoadGroup();
+        group.setIsConcurrent(false);
+        for (Expression separated : getSeparatedJoins()) {
+            QueryKeyExpression attribute = (QueryKeyExpression) separated;
+            StringBuilder path = new StringBuilder(attribute.getName());
+            while (!attribute.getBaseExpression().isExpressionBuilder()) {
+                attribute = (QueryKeyExpression) attribute.getBaseExpression();
+                path.insert(0, '.').insert(0, attribute.getName());
+            }
+            group.addAttribute(path.toString());
+        }
+        return group;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the condition which selects the same objects as the inner joins left out of the statement, null if there is
+     * none. The joins below one join of a collection need one object of that collection to have all of them, so they are
+     * in one sub-select. Joins which share no collection are independent.
+     */
+    public Expression buildCriteriaOfSeparatedJoins(ExpressionBuilder builder) {
+        Map<Expression, List<QueryKeyExpression>> joinsByCollection = new IdentityHashMap<>();
+        List<List<QueryKeyExpression>> joinGroups = new ArrayList<>();
+        for (QueryKeyExpression separated : mergeEqualJoins(getSeparatedJoins())) {
+            if (!separated.shouldUseOuterJoin()) {
+                joinsByCollection.computeIfAbsent(getFirstToManyJoin(separated), collection -> {
+                    List<QueryKeyExpression> joins = new ArrayList<>();
+                    joinGroups.add(joins);
+                    return joins;
+                }).add(separated);
+            }
+        }
+        Expression criteria = null;
+        for (List<QueryKeyExpression> joins : joinGroups) {
+            ExpressionBuilder subBuilder = new ExpressionBuilder(getDescriptor().getJavaClass());
+            Expression subCriteria = subBuilder.equal(builder);
+            Map<Expression, Expression> rebuiltJoins = new IdentityHashMap<>();
+            for (QueryKeyExpression join : joins) {
+                subCriteria = subCriteria.and(buildJoinedRowCriteria(rebuildAsInnerJoin(join, subBuilder, rebuiltJoins), join.getMapping()));
+            }
+            ReportQuery subQuery = new ReportQuery(getDescriptor().getJavaClass(), subBuilder);
+            subQuery.setShouldRetrieveFirstPrimaryKey(true);
+            subQuery.setSelectionCriteria(subCriteria);
+            Expression exists = builder.exists(subQuery);
+            criteria = criteria == null ? exists : criteria.and(exists);
+        }
+        return criteria;
+    }
+
+    /**
+     * Return the joins with equal joins replaced by the same one, if the statement does that too. It rebuilds the joins of
+     * a builder which had no class on its own builder, see SQLSelectStatement.rebuildExpression().
+     */
+    private List<QueryKeyExpression> mergeEqualJoins(List<Expression> joins) {
+        ExpressionBuilder builder = new ExpressionBuilder(getDescriptor().getJavaClass());
+        builder.setSession(getBaseQuery().getSession().getRootSession(null));
+        Set<QueryKeyExpression> merged = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<QueryKeyExpression> result = new ArrayList<>();
+        for (Expression expression : joins) {
+            QueryKeyExpression join = (QueryKeyExpression) (expression.getBuilder().wasQueryClassSetInternally()
+                    ? expression.rebuildOn(builder) : expression);
+            if (merged.add(join)) {
+                result.add(join);
+            }
+        }
+        return result;
+    }
+
+    /** Return a condition which each joined row meets. It makes the statement contain the join. */
+    private static Expression buildJoinedRowCriteria(Expression joined, DatabaseMapping mapping) {
+        if (mapping.isAggregateCollectionMapping()) {
+            // An embeddable has no primary key.
+            return joined.getField(((AggregateCollectionMapping) mapping).getTargetForeignKeyFields().get(0)).notNull();
+        }
+        if (mapping.isDirectCollectionMapping()) {
+            // The value itself may be null.
+            return joined.isNull().or(joined.notNull());
+        }
+        return joined.getField(mapping.getReferenceDescriptor().getPrimaryKeyFields().get(0)).notNull();
+    }
+
+    /** Each call of anyOf is another join, so a join which is shared is rebuilt once. */
+    private static Expression rebuildAsInnerJoin(QueryKeyExpression join, ExpressionBuilder builder, Map<Expression, Expression> rebuiltJoins) {
+        Expression rebuilt = rebuiltJoins.get(join);
+        if (rebuilt == null) {
+            Expression base = join.getBaseExpression().isExpressionBuilder()
+                    ? builder : rebuildAsInnerJoin((QueryKeyExpression) join.getBaseExpression(), builder, rebuiltJoins);
+            rebuilt = join.shouldQueryToManyRelationship() ? base.anyOf(join.getName()) : base.get(join.getName());
+            rebuiltJoins.put(join, rebuilt);
+        }
+        return rebuilt;
+    }
+
+    /** Return the outermost to-many join which the given join is, or goes through, null if there is none. */
+    private static QueryKeyExpression getFirstToManyJoin(Expression join) {
+        QueryKeyExpression first = null;
+        Expression expression = join;
+        while (expression instanceof QueryKeyExpression queryKey) {
+            if (queryKey.shouldQueryToManyRelationship()) {
+                first = queryKey;
+            }
+            expression = queryKey.getBaseExpression();
+        }
+        return first;
+    }
+
+    private static boolean isSeparable(QueryKeyExpression join) {
+        Expression expression = join;
+        while (!expression.isExpressionBuilder()) {
+            // A subclass, such as a downcast or a map key, has more than the attribute name.
+            if (expression.getClass() != QueryKeyExpression.class || ((QueryKeyExpression) expression).getOnClause() != null) {
+                return false;
+            }
+            expression = ((QueryKeyExpression) expression).getBaseExpression();
+        }
+        return true;
+    }
+
+    private static List<Expression> findSeparatedJoins(List<Expression> joins, Set<Expression> keptJoins) {
+        List<Expression> separated = new ArrayList<>();
+        for (Expression join : joins) {
+            QueryKeyExpression toManyJoin = getFirstToManyJoin(join);
+            if (toManyJoin != null && !keptJoins.contains(toManyJoin) && !keptJoins.contains(join)) {
+                separated.add(join);
+            }
+        }
+        return separated;
+    }
+
+    private static List<Expression> removeAll(List<Expression> expressions, List<Expression> removed) {
+        Set<Expression> removedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        removedSet.addAll(removed);
+        List<Expression> remaining = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            if (!removedSet.contains(expression)) {
+                remaining.add(expression);
+            }
+        }
+        return remaining;
+    }
+
+    /** The joins changed, so drop what was computed from them, and compute again whether one is a to-many join. */
+    private void clearPreparedJoins() {
+        this.joinedAttributes = null;
+        this.joinedAttributeMappings = null;
+        this.joinedAggregateMappings = null;
+        this.joinedMappingIndexes = null;
+        this.joinedMappingQueries = null;
+        this.joinedMappingQueryClones = null;
+        this.isToManyJoin = false;
+        for (Expression join : getJoinedAttributeExpressions()) {
+            this.isToManyJoin |= getFirstToManyJoin(join) != null;
+        }
+        for (Expression join : getJoinedMappingExpressions()) {
+            this.isToManyJoin |= getFirstToManyJoin(join) != null;
+        }
     }
 
     /**
@@ -1079,7 +1379,10 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
         }
         // If pagination is used, the first and last rows may be missing their 1-m joined rows, so reject them from the results.
         // This will cause them to build normally by executing a query.
-        if (this.isToManyJoin) {
+        if (this.isToManyJoin && isPaginated(this.baseQuery) && !isOrderedByOwner(this.baseQuery)) {
+            // The rows of one object may be apart, so any object may be missing some of its 1-m joined rows.
+            this.dataResultsByPrimaryKey.clear();
+        } else if (this.isToManyJoin) {
             if ((lastKey != null) && (this.baseQuery.getMaxRows() > 0)) {
                 this.dataResultsByPrimaryKey.remove(lastKey);
             }
@@ -1087,6 +1390,88 @@ public class JoinedAttributeManager implements Cloneable, Serializable {
                 this.dataResultsByPrimaryKey.remove(firstKey);
             }
         }
+    }
+
+    private static boolean isPaginated(ObjectBuildingQuery query) {
+        return query.getMaxRows() > 0 || query.getFirstResult() > 0;
+    }
+
+    /**
+     * Return whether a paginated query with a 1-m join keeps the joined rows of one object together. A hierarchical query
+     * and a set operation query get no primary key ordering, see {@link ReadAllQuery}. The ordering of a hierarchical
+     * query itself may include the primary key.
+     */
+    private static boolean isOrderedByOwner(ObjectBuildingQuery query) {
+        if (!(query instanceof ReadAllQuery readAllQuery)) {
+            return true;
+        }
+        return !readAllQuery.hasUnionExpressions()
+                && (!readAllQuery.hasHierarchicalExpressions() || isOrderedByPrimaryKey(readAllQuery));
+    }
+
+    /**
+     * Return whether the orderings of the query include its primary key, preceded only by orderings which have the same
+     * value in all of the joined rows of one object.
+     */
+    private static boolean isOrderedByPrimaryKey(ReadAllQuery query) {
+        if (!query.hasOrderByExpressions()) {
+            return false;
+        }
+        List<DatabaseField> primaryKeyFields = new ArrayList<>(query.getDescriptor().getPrimaryKeyFields());
+        for (Expression orderBy : query.getOrderByExpressions()) {
+            Expression ordering = orderBy;
+            while (ordering instanceof FunctionExpression function && function.getOperator().isOrderOperator()) {
+                ordering = function.getBaseExpression();
+            }
+            if (ordering.isExpressionBuilder()) {
+                // An ordering by the object itself is an ordering by its primary key.
+                return ordering == query.getExpressionBuilder();
+            }
+            if (!isSingleValued(ordering, query.getExpressionBuilder())) {
+                return false;
+            }
+            if (isOwnField(ordering)) {
+                if (isEmbeddable(ordering)) {
+                    primaryKeyFields.removeAll(((QueryKeyExpression) ordering).getMapping().getFields());
+                } else {
+                    primaryKeyFields.remove(((DataExpression) ordering).getField());
+                }
+                if (primaryKeyFields.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the expression is a path of attributes from the given builder which does not cross a collection.
+     */
+    private static boolean isSingleValued(Expression expression, ExpressionBuilder builder) {
+        Expression path = expression;
+        if (path instanceof FieldExpression field) {
+            path = field.getBaseExpression();
+        }
+        while (path instanceof QueryKeyExpression queryKey && !queryKey.shouldQueryToManyRelationship()) {
+            path = queryKey.getBaseExpression();
+        }
+        return path == builder;
+    }
+
+    /**
+     * Return whether the path is a field of the object itself, or of its embeddables, and not of a referenced object.
+     */
+    private static boolean isOwnField(Expression path) {
+        Expression base = ((DataExpression) path).getBaseExpression();
+        while (isEmbeddable(base)) {
+            base = ((QueryKeyExpression) base).getBaseExpression();
+        }
+        return base.isExpressionBuilder();
+    }
+
+    private static boolean isEmbeddable(Expression path) {
+        return path instanceof QueryKeyExpression queryKey && queryKey.getMapping() != null
+                && queryKey.getMapping().isAggregateObjectMapping();
     }
 
     /**
