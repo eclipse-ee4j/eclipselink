@@ -273,10 +273,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
                 Thread owner = this.getActiveThread();
                 // Unreachable when isIsolated: depth > 0 makes getActiveThread()
                 // return the current thread, so the loop already broke.
-                if (before != null) {
-                    before.restore();
-                }
-                throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(owner, Thread.currentThread());
+                throw DeferredBuildRetry.restoredGiveUp(before, owner);
             }
         } else {
             this.acquire();

@@ -12,9 +12,9 @@
 
 package org.eclipse.persistence.internal.helper;
 
-import java.util.IdentityHashMap;
-import java.util.Map;
 import java.util.Vector;
+
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 
 /**
  * INTERNAL:
@@ -28,73 +28,56 @@ public final class DeferredBuildRetry {
     }
 
     /**
+     * Restore when a snapshot was taken, then return error 2009.
+     * A restore failure is suppressed so the caller still sees the give-up.
+     */
+    public static ConcurrencyException restoredGiveUp(Snapshot before, Thread owner) {
+        ConcurrencyException giveUp = ConcurrencyException.maxTriesLockOnBuildObjectExceded(
+                owner, Thread.currentThread());
+        if (before != null) {
+            try {
+                before.restore();
+            } catch (RuntimeException | Error restoreFailure) {
+                giveUp.addSuppressed(restoreFailure);
+            }
+        }
+        return giveUp;
+    }
+
+    /**
      * INTERNAL:
-     * Record identity counts before the retry's first {@code acquireDeferredLock}.
+     * Record list sizes before the retry's first {@code acquireDeferredLock}.
+     * {@code Vector.size()} does not walk the lists.
      */
     public static Snapshot capture() {
         DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
         if (manager == null) {
             return Snapshot.EMPTY;
         }
-        return new Snapshot(counts(manager.getDeferredLocks()), counts(manager.getActiveLocks()));
-    }
-
-    /**
-     * Identity counts. {@link org.eclipse.persistence.internal.identitymaps.CacheKey#equals(Object)}
-     * compares primary keys, so a {@code HashMap} would merge two instances of one key.
-     */
-    private static Map<ConcurrencyManager, Integer> counts(Vector<ConcurrencyManager> locks) {
-        IdentityHashMap<ConcurrencyManager, Integer> counts = new IdentityHashMap<>();
-        for (int index = 0; index < locks.size(); index++) {
-            counts.merge(locks.get(index), 1, Integer::sum);
-        }
-        return counts;
-    }
-
-    /**
-     * Remove occurrences above the captured identity count, from the tail, by {@code ==}.
-     * {@code Vector.remove(Object)} would drop a different key with the same primary key.
-     */
-    private static IdentityHashMap<ConcurrencyManager, Integer> trimToBaseline(Vector<ConcurrencyManager> locks,
-            Map<ConcurrencyManager, Integer> before) {
-        IdentityHashMap<ConcurrencyManager, Integer> removed = new IdentityHashMap<>();
-        IdentityHashMap<ConcurrencyManager, Integer> live = new IdentityHashMap<>();
-        for (int index = 0; index < locks.size(); index++) {
-            live.merge(locks.get(index), 1, Integer::sum);
-        }
-        IdentityHashMap<ConcurrencyManager, Integer> extrasLeft = new IdentityHashMap<>();
-        for (Map.Entry<ConcurrencyManager, Integer> entry : live.entrySet()) {
-            int baseline = before.getOrDefault(entry.getKey(), 0);
-            int extra = entry.getValue() - baseline;
-            if (extra > 0) {
-                extrasLeft.put(entry.getKey(), extra);
-            }
-        }
-        for (int index = locks.size() - 1; index >= 0; index--) {
-            ConcurrencyManager lock = locks.get(index);
-            Integer left = extrasLeft.get(lock);
-            if (left != null && left > 0) {
-                locks.remove(index);
-                extrasLeft.put(lock, left - 1);
-                removed.merge(lock, 1, Integer::sum);
-            }
-        }
-        return removed;
+        Vector<ConcurrencyManager> deferred = manager.getDeferredLocks();
+        Vector<ConcurrencyManager> active = manager.getActiveLocks();
+        return new Snapshot(manager, deferred, active, deferred.size(), active.size());
     }
 
     /**
      * INTERNAL:
-     * The calling thread's deferred and active lock counts from before one retry.
+     * The calling thread's deferred and active lock list sizes from before one retry.
      */
     public static final class Snapshot {
-        static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of());
-        private final Map<ConcurrencyManager, Integer> deferredBefore;
-        private final Map<ConcurrencyManager, Integer> activeBefore;
+        static final Snapshot EMPTY = new Snapshot(null, null, null, 0, 0);
+        private final DeferredLockManager manager;
+        private final Vector<ConcurrencyManager> deferredLocks;
+        private final Vector<ConcurrencyManager> activeLocks;
+        private final int deferredSize;
+        private final int activeSize;
 
-        private Snapshot(Map<ConcurrencyManager, Integer> deferredBefore,
-                Map<ConcurrencyManager, Integer> activeBefore) {
-            this.deferredBefore = deferredBefore;
-            this.activeBefore = activeBefore;
+        private Snapshot(DeferredLockManager manager, Vector<ConcurrencyManager> deferredLocks,
+                Vector<ConcurrencyManager> activeLocks, int deferredSize, int activeSize) {
+            this.manager = manager;
+            this.deferredLocks = deferredLocks;
+            this.activeLocks = activeLocks;
+            this.deferredSize = deferredSize;
+            this.activeSize = activeSize;
         }
 
         /**
@@ -103,28 +86,28 @@ public final class DeferredBuildRetry {
          * and decrement {@code threadDepth} once. Does not call {@code releaseDeferredLock}.
          */
         public void restore() {
-            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-            if (manager == null) {
+            DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            if (current == null) {
                 return;
             }
-            trimToBaseline(manager.getDeferredLocks(), this.deferredBefore);
-            IdentityHashMap<ConcurrencyManager, Integer> removedActive =
-                    trimToBaseline(manager.getActiveLocks(), this.activeBefore);
-            for (Map.Entry<ConcurrencyManager, Integer> entry : removedActive.entrySet()) {
-                ConcurrencyManager key = entry.getKey();
-                int removed = entry.getValue();
-                for (int i = 0; i < removed; i++) {
-                    // release() at depth 0 throws error 2004 and would hide error 2009.
-                    if (key.getActiveThread() == Thread.currentThread() && key.getDepth() > 0) {
-                        key.release();
-                    }
-                }
+            boolean unwound;
+            if (this.manager == null || current != this.manager) {
+                current.unwindAppended(0, 0);
+                unwound = true;
+            } else if (current.getDeferredLocks() == this.deferredLocks
+                    && current.getActiveLocks() == this.activeLocks
+                    && current.getDeferredLocks().size() >= this.deferredSize
+                    && current.getActiveLocks().size() >= this.activeSize) {
+                current.unwindAppended(this.deferredSize, this.activeSize);
+                unwound = true;
+            } else {
+                unwound = false;
             }
-            if (manager.getThreadDepth() > 0) {
-                manager.decrementDepth();
+            if (unwound && current.getThreadDepth() > 0) {
+                current.decrementDepth();
             }
-            if (manager.getThreadDepth() == 0 && manager.getDeferredLocks().isEmpty()
-                    && manager.getActiveLocks().isEmpty()) {
+            if (current.getThreadDepth() == 0 && current.getDeferredLocks().isEmpty()
+                    && current.getActiveLocks().isEmpty()) {
                 ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
             }
         }

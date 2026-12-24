@@ -5358,10 +5358,10 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    // An isolated key can still get here without a deferred-lock manager change.
                    // UnitOfWorkIdentityMap.acquireDeferredLock returns it at depth 0, so
                    // getActiveThread() is null and this loop runs. Do not restore.
-                   if (!cacheKey.isIsolated()) {
-                       before.restore();
+                   if (cacheKey.isIsolated()) {
+                       throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(owner, Thread.currentThread());
                    }
-                   throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(owner, Thread.currentThread());
+                   throw DeferredBuildRetry.restoredGiveUp(before, owner);
                }
            }
        } else {
