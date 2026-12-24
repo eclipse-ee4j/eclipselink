@@ -34,6 +34,8 @@
 //     12/20/2026-6.0 Doug Clarke
 //       - Use an object that replaced the built one in the cache (reported by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Sebastien Tardif
+//       - Release the deferred lock when an object build gives up (issue 2962)
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -1342,7 +1344,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (shouldMaintainCache && (!shouldRetrieveBypassCache || !shouldStoreBypassCache)) {
                 if (preFetchedCacheKey == null){
                     cacheKey = session.retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                }else{
+                } else if (query.requiresDeferredLocks()) {
+                    preFetchedCacheKey.acquireLock(query);
+                    cacheKey = preFetchedCacheKey;
+                } else {
                     cacheKey = preFetchedCacheKey;
                     cacheKey.acquireLock(query);
                 }
@@ -1589,7 +1594,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
                     if (preFetchedCacheKey == null){
                         sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                    }else{
+                    } else if (query.requiresDeferredLocks()) {
+                        cacheKey.acquireLock(query);
+                        sharedCacheKey = preFetchedCacheKey;
+                    } else {
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }

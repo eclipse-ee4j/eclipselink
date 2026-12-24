@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -21,10 +21,13 @@
 //     12/14/2026-6.0 Doug Clarke
 //       - Detect a cycle of waiting readers, developed with assistance from Claude Code (Anthropic), per the
 //         Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Sebastien Tardif
+//       - Release the deferred lock when an object build gives up (issue 2962)
 package org.eclipse.persistence.internal.identitymaps;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredBuildRetry;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.sessions.DataRecord;
@@ -243,6 +246,8 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
         // PERF: Only use deferred locking if required.
         // CR#3876308 If joining is used, deferred locks are still required.
         if (query.requiresDeferredLocks()) {
+            // Isolated keys break on the first getActiveThread() check. Do not capture.
+            DeferredBuildRetry.Snapshot before = this.isIsolated ? null : DeferredBuildRetry.capture();
             this.acquireDeferredLock();
 
             int counter = 0;
@@ -259,12 +264,19 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
                 try {
                     Thread.sleep(10);
                 } catch (InterruptedException exception) {
+                    // Historical behavior: keep retrying. Do not restore the interrupt.
                 }
                 this.acquireDeferredLock();
                 counter++;
             }
             if (counter == 1000) {
-                throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(this.getActiveThread(), Thread.currentThread());
+                Thread owner = this.getActiveThread();
+                // Unreachable when isIsolated: depth > 0 makes getActiveThread()
+                // return the current thread, so the loop already broke.
+                if (before != null) {
+                    before.restore();
+                }
+                throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(owner, Thread.currentThread());
             }
         } else {
             this.acquire();
