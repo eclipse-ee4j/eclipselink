@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -37,8 +37,10 @@ import org.xml.sax.InputSource;
  * @see org.eclipse.persistence.sdo.helper.DefaultSchemaResolver
  */
 public class SchemaResolverWrapper {
-    private SchemaResolver schemaResolver;
-    private List<String> systemIdList;
+    private final SchemaResolver schemaResolver;
+    private final List<String> systemIdList;
+    /** Definition for this define. Nested includes share it. Another define does not. */
+    private final DefaultSchemaResolver.Definition definition;
 
     /**
      * This constructor sets schemaResolver to the given value.
@@ -50,7 +52,18 @@ public class SchemaResolverWrapper {
         schemaResolver = resolver;
         systemIdList = new ArrayList<>();
         if (resolver instanceof DefaultSchemaResolver defaultResolver) {
-            defaultResolver.beginDefinition();
+            definition = defaultResolver.openDefinition();
+        } else {
+            definition = null;
+        }
+    }
+
+    /**
+     * End this define. The resolver no longer publishes {@link #definition} on this thread.
+     */
+    void close() {
+        if (schemaResolver instanceof DefaultSchemaResolver defaultResolver && definition != null) {
+            defaultResolver.closeDefinition(definition);
         }
     }
 

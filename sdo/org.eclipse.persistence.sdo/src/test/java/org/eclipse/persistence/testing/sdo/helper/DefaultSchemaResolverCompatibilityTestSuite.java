@@ -17,6 +17,7 @@ package org.eclipse.persistence.testing.sdo.helper;
 import java.io.IOException;
 import java.io.StringReader;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,7 +25,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -43,6 +50,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Defines schemas through SDO and checks the types that were actually built.
@@ -437,6 +445,110 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
     }
 
     @Test
+    public void callerSuppliedLocalhostFileDefinesRoot() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-localhost");
+        try {
+            Path file = Files.writeString(top.resolve("root.xsd"), schema("Root", null));
+            String systemId = "file://localhost" + file.toUri().getRawPath();
+            assertEquals(Set.of("Root"), definedTypes(new StreamSource(systemId), new DefaultSchemaResolver()));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void callerSuppliedForeignFileAuthorityIsNotLocal() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-foreign");
+        try {
+            Path file = Files.writeString(top.resolve("root.xsd"), schema("Root", null));
+            String systemId = "file://example.com" + file.toUri().getRawPath();
+            try {
+                Set<String> names = definedTypes(new StreamSource(systemId), new DefaultSchemaResolver());
+                assertFalse(names.contains("Root"));
+            } catch (RuntimeException rejected) {
+                assertNotNull(rejected);
+            }
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void httpIncludeOfSiblingDefinesExpected() throws Exception {
+        assertHttpInclude("sibling.xsd", "sibling.xsd");
+    }
+
+    @Test
+    public void httpIncludeKeepsUtf8Name() throws Exception {
+        assertHttpInclude("caf%C3%A9.xsd", "caf\u00e9.xsd");
+    }
+
+    @Test
+    public void httpIncludeKeepsLiteralPercentName() throws Exception {
+        assertHttpInclude("order%2520item.xsd", "order%20item.xsd");
+    }
+
+    @Test
+    public void jarIncludeKeepsLiteralPercentName() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-jar-pct");
+        try {
+            Path jar = top.resolve("schemas.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+                writeEntry(out, "schemas/order%20item.xsd", "Expected");
+                writeEntry(out, "schemas/order item.xsd", "Different");
+            }
+            String base = "jar:" + jar.toUri().toASCIIString() + "!/schemas/root.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(base);
+            StreamSource source = new StreamSource(new StringReader(schema("Root", "order%2520item.xsd")), base);
+            assertEquals(Set.of("Root", "Expected"), definedTypes(source, resolver));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void overlappingDefinitionsDoNotShareResolverState() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-overlap");
+        try {
+            String first = directoryRoot(top.resolve("first"), "First");
+            String second = directoryRoot(top.resolve("second"), "Second");
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            CountDownLatch reading = new CountDownLatch(1);
+            CountDownLatch resume = new CountDownLatch(1);
+            StringReader reader = new StringReader(schema("Root", "sibling.xsd")) {
+                @Override
+                public int read(char[] buf, int off, int len) throws IOException {
+                    reading.countDown();
+                    try {
+                        if (!resume.await(15, TimeUnit.SECONDS)) {
+                            throw new IOException("Timed out");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(ex);
+                    }
+                    return super.read(buf, off, len);
+                }
+            };
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<Set<String>> result = executor.submit(
+                        () -> definedTypes(new StreamSource(reader, first), resolver));
+                assertTrue(reading.await(10, TimeUnit.SECONDS));
+                assertEquals(Set.of("Root", "Second"), definedTypes(rootInclude(second), resolver));
+                resume.countDown();
+                assertEquals(Set.of("Root", "First"), result.get(10, TimeUnit.SECONDS));
+            } finally {
+                resume.countDown();
+                executor.shutdownNow();
+            }
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
     public void symlinkInIntermediateDirectoryDoesNotDefineOutside() throws Exception {
         Fixture fixture = new Fixture();
         try {
@@ -451,6 +563,66 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
         } finally {
             fixture.delete();
         }
+    }
+
+    private static void assertHttpInclude(String location, String decodedName) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> requested = new AtomicReference<>();
+        try {
+            server.createContext("/", exchange -> {
+                try (exchange) {
+                    URI uri = exchange.getRequestURI();
+                    requested.set(uri.getRawPath());
+                    String path = uri.getPath();
+                    String name;
+                    if (path.equals("/schemas/" + decodedName)) {
+                        name = "Expected";
+                    } else if ("/schemas/order item.xsd".equals(path)) {
+                        name = "Different";
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                        return;
+                    }
+                    byte[] content = schema(name, null).getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/xml");
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                }
+            });
+            server.start();
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/schemas/root.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver();
+            resolver.setBaseSchemaLocation(base);
+            StreamSource source = new StreamSource(new StringReader(schema("Root", location)), base);
+            assertEquals("Requested " + requested.get(), Set.of("Root", "Expected"), definedTypes(source, resolver));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static Set<String> definedTypes(StreamSource source, DefaultSchemaResolver resolver) {
+        SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+        Set<String> names = new TreeSet<>();
+        for (Object type : helper.define(source, resolver)) {
+            names.add(((Type) type).getName());
+        }
+        return names;
+    }
+
+    private static String directoryRoot(Path dir, String type) throws IOException {
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("sibling.xsd"), schema(type, null));
+        return dir.resolve("root.xsd").toUri().toASCIIString();
+    }
+
+    private static StreamSource rootInclude(String systemId) {
+        return new StreamSource(new StringReader(schema("Root", "sibling.xsd")), systemId);
+    }
+
+    private static void writeEntry(JarOutputStream out, String name, String type) throws IOException {
+        out.putNextEntry(new JarEntry(name));
+        out.write(schema(type, null).getBytes(StandardCharsets.UTF_8));
+        out.closeEntry();
     }
 
     private static Set<String> includeHttp(String base, String location) {

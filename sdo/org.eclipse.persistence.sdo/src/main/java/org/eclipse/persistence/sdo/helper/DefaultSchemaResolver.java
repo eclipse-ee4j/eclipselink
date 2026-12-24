@@ -24,6 +24,10 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -48,22 +52,24 @@ import org.xml.sax.InputSource;
  * <li> A relative schemaLocation is resolved against baseSchemaLocation when that base is set, otherwise against the current schema system id
  * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema of the current definition when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
  * <li> Jar entries are read from the archive path that already passed the containment check
- * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the normalized path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
+ * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the percent-encoding of the path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
+ * <li> Each define keeps that trusted directory, the caller-supplied flag, and the body cache on its own definition. Nested includes share it. Another define on the same resolver does not, including one that runs at the same time
+ * <li> A location is percent-decoded once. If a further decode would leave that directory, the location is rejected instead of opening a different resource. file://localhost is a local file. Any other file authority is rejected
  * </ul>
  *
  * @see org.eclipse.persistence.sdo.helper.SchemaResolver
  */
 public class DefaultSchemaResolver implements SchemaResolver {
-    private static final int MAX_PERCENT_DECODES = 3;
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
     private String baseSchemaLocation;
-    /** First absolute schema system id for the current definition when no base is configured. */
-    private String trustedBase;
-    /** True only while resolving the schema the caller passed to define. */
-    private boolean callerSuppliedSchema;
-    /** Schema bodies opened for the current definition, keyed by the request URL. */
-    private final Map<String, byte[]> openedBodies = new HashMap<>();
+    /**
+     * State for calls that are not inside a define. A define installs its own
+     * {@link Definition} on this thread and does not read or write this one.
+     */
+    private final Definition direct = new Definition();
+    /** The definition owned by the active {@link SchemaResolverWrapper} on this thread. */
+    private final ThreadLocal<ArrayDeque<Definition>> definitions = new ThreadLocal<>();
 
     public DefaultSchemaResolver() {
     }
@@ -135,7 +141,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
             if (location.getRawFragment() != null || location.getRawQuery() != null) {
                 return emptyEntity();
             }
-            boolean callerRoot = callerSuppliedSchema && getBaseSchemaLocation() == null;
+            boolean callerRoot = state().callerSuppliedSchema && getBaseSchemaLocation() == null;
             if (callerRoot && !isFileHttpOrJar(location)) {
                 return null;
             }
@@ -215,8 +221,9 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * HTTP path checks use a decoded, normalized path. Build that path into the URI that is
-     * requested so the server is not sent a different location than the one that was allowed.
+     * Containment allowed the once-decoded path. Percent-encode that path and parse the ASCII
+     * form. Building a URI from the decoded characters makes the HTTP client send raw UTF-8
+     * bytes, and the server then sees a different name than the one that was checked.
      */
     private static URI requestUri(URI opened) throws URISyntaxException {
         if (opened == null) {
@@ -225,17 +232,18 @@ public class DefaultSchemaResolver implements SchemaResolver {
         String scheme = opened.getScheme();
         if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
             String path = normalizeSegments(opened.getRawPath(), true);
-            if (path == null) {
+            String authority = opened.getRawAuthority();
+            if (path == null || authority == null || authority.isEmpty()) {
                 return null;
             }
-            return new URI(scheme, opened.getAuthority(), path, null, null);
+            return new URI(scheme + "://" + authority + encodePath(path));
         }
         if (scheme != null && "jar".equalsIgnoreCase(scheme)) {
             JarRef ref = JarRef.parse(opened.toString());
             if (ref == null) {
                 return null;
             }
-            return new URI(ref.identity + encodeJarEntry(ref.entry));
+            return new URI(ref.identity + encodePath(ref.entry));
         }
         return opened;
     }
@@ -255,6 +263,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * The caller owns a returned body. A connection opened and then rejected is closed here.
      */
     private Opened openIfRequired(String boundary, URI opened, String cacheKey) {
+        Map<String, byte[]> openedBodies = state().openedBodies;
         if (cacheKey != null) {
             byte[] cached = openedBodies.get(cacheKey);
             if (cached != null) {
@@ -316,8 +325,13 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * Read {@code realTarget} by walking down from {@code realDirectory}.
      * {@link LinkOption#NOFOLLOW_LINKS} covers only the final element, so the bytes are kept
      * only when {@code toRealPath} still matches and no component below the directory is a link.
+     * The stream is opened on {@code realTarget} after the walk agrees that path is the one
+     * inside the directory. The walked names are not opened, so a different path cannot be substituted.
      */
     private static Opened readBelow(Path realDirectory, Path realTarget) {
+        if (!isInsideDirectory(realDirectory, realTarget)) {
+            return Opened.deny();
+        }
         Path relative;
         try {
             relative = realDirectory.relativize(realTarget);
@@ -327,24 +341,32 @@ public class DefaultSchemaResolver implements SchemaResolver {
         if (relative.isAbsolute() || relative.getNameCount() == 0) {
             return Opened.deny();
         }
-        Path current = realDirectory;
+        Path walked = realDirectory;
         for (int i = 0; i < relative.getNameCount(); i++) {
             String name = relative.getName(i).toString();
             if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
                 return Opened.deny();
             }
-            current = current.resolve(name);
-            if (Files.isSymbolicLink(current)) {
+            walked = walked.resolve(name);
+            if (Files.isSymbolicLink(walked)) {
                 return Opened.deny();
             }
             boolean last = i == relative.getNameCount() - 1;
-            if (!last && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+            if (!last && !Files.isDirectory(walked, LinkOption.NOFOLLOW_LINKS)) {
                 return Opened.deny();
             }
         }
-        try (InputStream in = Files.newInputStream(current, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            if (!walked.toRealPath().equals(realTarget)) {
+                return Opened.deny();
+            }
+        } catch (IOException ex) {
+            return Opened.deny();
+        }
+        Path accepted = realTarget;
+        try (InputStream in = Files.newInputStream(accepted, LinkOption.NOFOLLOW_LINKS)) {
             byte[] body = in.readAllBytes();
-            if (!current.toRealPath().equals(realTarget) || linkBelow(realDirectory, current)) {
+            if (!accepted.toRealPath().equals(realTarget) || linkBelow(realDirectory, accepted)) {
                 return Opened.deny();
             }
             return Opened.body(body);
@@ -527,13 +549,42 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return false;
     }
 
+    /**
+     * {@code file://localhost/...} is a local file. {@link Path#of(URI)} rejects a file URI
+     * with an authority, so that host is removed first. Any other file authority is rejected,
+     * including a UNC host.
+     */
     private static Path fileUriPath(URI uri) {
-        if (uri.getScheme() == null || !"file".equalsIgnoreCase(uri.getScheme()) || uri.isOpaque()) {
+        URI local = localFileUri(uri);
+        if (local == null) {
             return null;
         }
         try {
-            return Path.of(uri);
+            return Path.of(local);
         } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static URI localFileUri(URI uri) {
+        if (uri.getScheme() == null || !"file".equalsIgnoreCase(uri.getScheme()) || uri.isOpaque()) {
+            return null;
+        }
+        String authority = uri.getAuthority();
+        if (authority == null || authority.isEmpty()) {
+            return uri;
+        }
+        if (uri.getUserInfo() != null || uri.getPort() != -1 || uri.getHost() == null
+                || !"localhost".equalsIgnoreCase(uri.getHost())) {
+            return null;
+        }
+        String path = uri.getPath();
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        try {
+            return new URI("file", "", path, null, null);
+        } catch (URISyntaxException ex) {
             return null;
         }
     }
@@ -565,24 +616,56 @@ public class DefaultSchemaResolver implements SchemaResolver {
     */
     public void setBaseSchemaLocation(String baseSchemaLocation) {
         this.baseSchemaLocation = baseSchemaLocation;
-        this.trustedBase = null;
-        this.openedBodies.clear();
+        direct.reset();
+        Definition current = state();
+        if (current != direct) {
+            current.reset();
+        }
     }
 
     /**
-     * Start a top-level define on this resolver. The inferred boundary and opened body cache
-     * apply only to the current definition so a reused resolver cannot mix directories.
+     * Install the definition owned by one {@link SchemaResolverWrapper} for this thread.
+     * Nested includes on that wrapper keep using it. A define on another thread has its own.
      */
-    void beginDefinition() {
-        this.trustedBase = null;
-        this.openedBodies.clear();
+    Definition openDefinition() {
+        Definition definition = new Definition();
+        ArrayDeque<Definition> stack = definitions.get();
+        if (stack == null) {
+            stack = new ArrayDeque<>();
+            definitions.set(stack);
+        }
+        stack.push(definition);
+        return definition;
+    }
+
+    /** Drop a definition installed by {@link #openDefinition()} once its define has finished. */
+    void closeDefinition(Definition definition) {
+        ArrayDeque<Definition> stack = definitions.get();
+        if (stack == null) {
+            return;
+        }
+        if (!stack.isEmpty() && stack.peek() == definition) {
+            stack.pop();
+        }
+        if (stack.isEmpty()) {
+            definitions.remove();
+        }
+    }
+
+    private Definition state() {
+        ArrayDeque<Definition> stack = definitions.get();
+        if (stack == null || stack.isEmpty()) {
+            return direct;
+        }
+        return stack.peek();
     }
 
     /**
      * Marks resolution of the schema the caller passed in, as opposed to a later external entity.
+     * The flag is stored on the definition for this thread, not on the shared resolver.
      */
     void setCallerSuppliedSchema(boolean callerSuppliedSchema) {
-        this.callerSuppliedSchema = callerSuppliedSchema;
+        state().callerSuppliedSchema = callerSuppliedSchema;
     }
 
     public String getBaseSchemaLocation() {
@@ -625,7 +708,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
         }
         // The containment check used the decoded entry. Percent-encode it again so a space or
         // hash cannot become an illegal URI or a fragment. The opened entry is the one we allowed.
-        URI uri = new URI(prefix + encodeJarEntry(entry));
+        URI uri = new URI(prefix + encodePath(entry));
         if (uri.getFragment() != null) {
             return null;
         }
@@ -637,21 +720,22 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * relatively against themselves but may not leave this directory.
      */
     private String trustedBoundary(String currentDocument) throws URISyntaxException {
-        if (trustedBase == null && currentDocument != null && new URI(currentDocument).isAbsolute()) {
-            trustedBase = currentDocument;
+        Definition definition = state();
+        if (definition.trustedBase == null && currentDocument != null && new URI(currentDocument).isAbsolute()) {
+            definition.trustedBase = currentDocument;
         }
-        return trustedBase != null ? trustedBase : currentDocument;
+        return definition.trustedBase != null ? definition.trustedBase : currentDocument;
     }
 
-    private static String encodeJarEntry(String decodedEntry) {
-        StringBuilder encoded = new StringBuilder(decodedEntry.length());
+    private static String encodePath(String decodedPath) {
+        StringBuilder encoded = new StringBuilder(decodedPath.length());
         int start = 0;
-        for (int i = 0; i <= decodedEntry.length(); i++) {
-            if (i == decodedEntry.length() || decodedEntry.charAt(i) == '/') {
+        for (int i = 0; i <= decodedPath.length(); i++) {
+            if (i == decodedPath.length() || decodedPath.charAt(i) == '/') {
                 if (i > start) {
-                    encodeJarSegment(decodedEntry.substring(start, i), encoded);
+                    encodeJarSegment(decodedPath.substring(start, i), encoded);
                 }
-                if (i < decodedEntry.length()) {
+                if (i < decodedPath.length()) {
                     encoded.append('/');
                 }
                 start = i + 1;
@@ -774,14 +858,62 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Decode percent-escapes and remove dot segments. {@code collapseAboveRoot} matches
+     * Percent-decode once and remove dot segments. {@code collapseAboveRoot} matches
      * hierarchical URL normalization. Jar entries reject a path that climbs out of the jar.
+     * A second decode that would leave the once-decoded directory is rejected. The named
+     * resource is the once-decoded path, not a later decoding of that name.
      */
     private static String normalizeSegments(String value, boolean collapseAboveRoot) {
         if (value == null) {
             return null;
         }
-        String decoded = fullyDecode(value);
+        String decoded = decodeOnceStrict(value);
+        if (decoded == null || ambiguousEncoding(decoded, collapseAboveRoot)) {
+            return null;
+        }
+        return removeDotSegments(decoded, collapseAboveRoot);
+    }
+
+    /**
+     * True when another successful decode would leave the directory of {@code decoded}.
+     * A literal percent in a file name stays. An encoding that can also mean a parent
+     * directory or a different folder is not opened as either resource.
+     */
+    private static boolean ambiguousEncoding(String decoded, boolean collapseAboveRoot) {
+        if (decoded.indexOf('%') < 0) {
+            return false;
+        }
+        String twice = decodeOnceStrict(decoded);
+        if (twice == null) {
+            return containsWellFormedPercentEscape(decoded);
+        }
+        if (twice.equals(decoded)) {
+            return false;
+        }
+        String oncePath = removeDotSegments(decoded, collapseAboveRoot);
+        String twicePath = removeDotSegments(twice, collapseAboveRoot);
+        if (oncePath == null || twicePath == null) {
+            return true;
+        }
+        return !directoryPrefix(oncePath).equals(directoryPrefix(twicePath));
+    }
+
+    private static boolean containsWellFormedPercentEscape(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) != '%') {
+                continue;
+            }
+            if (i + 2 >= value.length()) {
+                return false;
+            }
+            if (Character.digit(value.charAt(i + 1), 16) >= 0 && Character.digit(value.charAt(i + 2), 16) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String removeDotSegments(String decoded, boolean collapseAboveRoot) {
         if (decoded == null) {
             return null;
         }
@@ -832,22 +964,11 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return path.toString();
     }
 
-    private static String fullyDecode(String value) {
-        String current = value;
-        for (int pass = 0; pass < MAX_PERCENT_DECODES; pass++) {
-            String decoded = decodePercentOnce(current);
-            if (decoded == null) {
-                return null;
-            }
-            if (decoded.equals(current)) {
-                return current;
-            }
-            current = decoded;
-        }
-        return current.indexOf('%') >= 0 ? null : current;
-    }
-
-    private static String decodePercentOnce(String value) {
+    /**
+     * One strict UTF-8 percent-decode. Invalid escapes and byte sequences that are not UTF-8
+     * are rejected so a replacement character cannot select a different resource.
+     */
+    private static String decodeOnceStrict(String value) {
         ByteArrayOutputStream decoded = new ByteArrayOutputStream(value.length());
         for (int i = 0; i < value.length(); ) {
             char current = value.charAt(i);
@@ -875,7 +996,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
             }
             i++;
         }
-        return decoded.toString(StandardCharsets.UTF_8);
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            return decoder.decode(ByteBuffer.wrap(decoded.toByteArray())).toString();
+        } catch (CharacterCodingException ex) {
+            return null;
+        }
     }
 
     private static final class Opened {
@@ -938,6 +1066,23 @@ public class DefaultSchemaResolver implements SchemaResolver {
             } catch (URISyntaxException e) {
                 return null;
             }
+        }
+    }
+
+    /**
+     * Trusted directory, caller-supplied flag, and opened bodies for one define.
+     * {@link SchemaResolverWrapper} owns the instance. The resolver only publishes it
+     * on the define's thread so nested includes and entity callbacks share it.
+     */
+    static final class Definition {
+        private String trustedBase;
+        private boolean callerSuppliedSchema;
+        private final Map<String, byte[]> openedBodies = new HashMap<>();
+
+        private void reset() {
+            trustedBase = null;
+            callerSuppliedSchema = false;
+            openedBodies.clear();
         }
     }
 }

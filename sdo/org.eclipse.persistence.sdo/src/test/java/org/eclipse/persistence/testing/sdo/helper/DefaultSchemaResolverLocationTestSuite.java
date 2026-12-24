@@ -165,6 +165,13 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     @Test
+    public void doubleEncodedParentSegmentIsRejected() {
+        DefaultSchemaResolver resolver = resolverWithBase(BASE);
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "%252e%252e/escape.xsd"));
+        assertNull(resolver.resolveSchema(source(BASE), "urn:test", "http://example.com/schemas/app/%252e%252e/evil.xsd"));
+    }
+
+    @Test
     public void absolutePathIsRejected() {
         DefaultSchemaResolver resolver = resolverWithBase(BASE);
         assertNull(resolver.resolveSchema(source(BASE), "urn:test", "/etc/passwd"));
