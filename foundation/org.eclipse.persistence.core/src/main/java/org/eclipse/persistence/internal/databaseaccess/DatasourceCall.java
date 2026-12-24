@@ -55,6 +55,10 @@ import java.util.List;
  * @since OracleAS TopLink 10<i>g</i> (10.0.3)
  */
 public abstract class DatasourceCall implements Call {
+    /** Pinned to the value computed before {@link #disableBindingForFunctionOfValues} was added. */
+    @Serial
+    private static final long serialVersionUID = -2894999582005123203L;
+
     // Back reference to query, unfortunately required for events.
     protected transient DatabaseQuery query;
 
@@ -76,6 +80,9 @@ public abstract class DatasourceCall implements Call {
      *  Defaults to null to indicate no preference and allows database platforms to determine
      */
     protected Boolean usesBinding;
+
+    // Whether binding is disabled only by disableBindingForFunctionOfValues().
+    private boolean bindingDisabledForFunctionOfValues;
 
     public enum ParameterType {
         LITERAL(1), MODIFY(2), TRANSLATION(3), CUSTOM_MODIFY(4), OUT(5), 
@@ -231,6 +238,27 @@ public abstract class DatasourceCall implements Call {
      */
     public void setUsesBinding(boolean usesBinding) {
         this.usesBinding = Boolean.valueOf(usesBinding);
+        this.bindingDisabledForFunctionOfValues = false;
+    }
+
+    /**
+     * INTERNAL:
+     * Disable binding because all arguments of a COALESCE or CASE are values. If nothing else disables it, the other
+     * values of the statement are printed so that they compare as if they were bound.
+     */
+    public void disableBindingForFunctionOfValues() {
+        if (!Boolean.FALSE.equals(this.usesBinding)) {
+            this.usesBinding = Boolean.FALSE;
+            this.bindingDisabledForFunctionOfValues = true;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Whether binding is disabled only by {@link #disableBindingForFunctionOfValues}.
+     */
+    public boolean isBindingDisabledForFunctionOfValues() {
+        return this.bindingDisabledForFunctionOfValues;
     }
 
     /**

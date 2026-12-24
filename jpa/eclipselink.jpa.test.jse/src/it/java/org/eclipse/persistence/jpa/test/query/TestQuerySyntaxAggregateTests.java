@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2025, 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,6 +14,9 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
+//     12/12/2026 - Doug Clarke
+//       - Issue 3127: add H2 expected SQL,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -91,7 +94,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -100,7 +103,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -118,7 +121,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -132,7 +135,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -160,7 +163,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -169,7 +172,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -187,7 +190,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -201,7 +204,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -229,7 +232,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -238,7 +241,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -256,7 +259,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -270,7 +273,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -300,7 +303,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -309,7 +312,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(1) FROM QuerySyntaxEntity s HAVING 0 < AVG(1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -320,7 +323,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -343,7 +346,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -358,7 +361,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -377,7 +380,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql.remove(0));
@@ -409,6 +412,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -418,6 +423,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -429,6 +436,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -452,6 +461,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -467,6 +478,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -486,6 +499,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql2.remove(0));
             }
@@ -516,6 +531,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -525,6 +542,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -536,6 +555,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -559,6 +580,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -574,6 +597,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -593,6 +618,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0.0 < AVG(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(?))", _sql3.remove(0));
             }
@@ -619,7 +646,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -628,7 +655,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -693,7 +720,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -702,7 +729,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -767,7 +794,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -776,7 +803,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -843,7 +870,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql.remove(0));
@@ -854,7 +881,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT AVG(1) FROM QuerySyntaxEntity s HAVING 0 < AVG(DISTINCT 1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql.remove(0));
@@ -867,7 +894,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql.remove(0));
@@ -965,6 +992,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else if( platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -976,6 +1005,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -989,6 +1020,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -1083,6 +1116,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -1094,6 +1129,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -1107,6 +1144,8 @@ public class TestQuerySyntaxAggregateTests {
                 Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT AVG(1) FROM QUERYSYNTAXENTITY HAVING (0 < AVG(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT AVG(?) FROM QUERYSYNTAXENTITY HAVING (? < AVG(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -1195,7 +1234,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1204,7 +1243,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1222,7 +1261,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1236,7 +1275,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1264,7 +1303,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1273,7 +1312,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1291,7 +1330,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1305,7 +1344,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1333,7 +1372,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1342,7 +1381,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1360,7 +1399,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1374,7 +1413,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1404,7 +1443,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1415,7 +1454,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(1) FROM QuerySyntaxEntity s HAVING 0 < COUNT(1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1428,7 +1467,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1453,7 +1492,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1470,7 +1509,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1491,7 +1530,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql.remove(0));
@@ -1525,6 +1564,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1534,6 +1575,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1545,6 +1588,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1568,6 +1613,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1583,6 +1630,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1602,6 +1651,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql2.remove(0));
             }
@@ -1632,6 +1683,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1641,6 +1694,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1652,6 +1707,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1675,6 +1732,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1690,6 +1749,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1709,6 +1770,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(?))", _sql3.remove(0));
             }
@@ -1735,7 +1798,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1744,7 +1807,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1762,7 +1825,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1776,7 +1839,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() ||  platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -1804,7 +1867,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1813,7 +1876,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1831,7 +1894,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1845,7 +1908,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -1873,7 +1936,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1882,7 +1945,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(DISTINCT 1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1900,7 +1963,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1914,7 +1977,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(1)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(DISTINCT(?)) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -1944,7 +2007,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -1955,7 +2018,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT COUNT(1) FROM QuerySyntaxEntity s HAVING 0 < COUNT(DISTINCT 1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -1968,7 +2031,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -1993,7 +2056,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -2010,7 +2073,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -2031,7 +2094,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql.remove(0));
@@ -2065,6 +2128,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2074,6 +2139,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2085,6 +2152,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2108,6 +2177,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2123,6 +2194,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2142,6 +2215,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql2.remove(0));
             }
@@ -2172,6 +2247,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2181,6 +2258,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2192,6 +2271,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2215,6 +2296,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2230,6 +2313,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2249,6 +2334,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(1)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT COUNT(1) FROM QUERYSYNTAXENTITY HAVING (0 < COUNT(DISTINCT(1)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT COUNT(?) FROM QUERYSYNTAXENTITY HAVING (? < COUNT(DISTINCT(?)))", _sql3.remove(0));
             }
@@ -2275,7 +2362,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -2286,7 +2373,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT SUM(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -2306,7 +2393,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -2322,7 +2409,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
@@ -2352,7 +2439,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -2361,7 +2448,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT SUM(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -2379,7 +2466,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -2393,7 +2480,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
@@ -2421,7 +2508,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -2430,7 +2517,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT SUM(1) FROM QuerySyntaxEntity s");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -2448,7 +2535,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam1, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -2462,7 +2549,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDerby()) {
+            if(platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
@@ -2492,7 +2579,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2501,7 +2588,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT SUM(1) FROM QuerySyntaxEntity s HAVING 0 < SUM(1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2512,7 +2599,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2535,7 +2622,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2550,7 +2637,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2569,7 +2656,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql.remove(0));
@@ -2601,6 +2688,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2610,6 +2699,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2621,6 +2712,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2644,6 +2737,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2659,6 +2754,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2678,6 +2775,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql2.remove(0));
             }
@@ -2708,6 +2807,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2717,6 +2818,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2728,6 +2831,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2751,6 +2856,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2766,6 +2873,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2785,6 +2894,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (? < SUM(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUM(1) FROM QUERYSYNTAXENTITY HAVING (0 < SUM(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUM(?) FROM QUERYSYNTAXENTITY HAVING (? < SUM(?))", _sql3.remove(0));
             }
@@ -2813,7 +2924,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2824,7 +2935,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT MAX(1) FROM QuerySyntaxEntity s HAVING 0 < MAX(1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2837,7 +2948,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2862,7 +2973,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2879,7 +2990,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2900,7 +3011,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql.remove(0));
@@ -2934,6 +3045,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -2943,6 +3056,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -2954,6 +3069,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -2977,6 +3094,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -2992,6 +3111,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -3011,6 +3132,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql2.remove(0));
             }
@@ -3041,6 +3164,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3050,6 +3175,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3061,6 +3188,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3084,6 +3213,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3099,6 +3230,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3118,6 +3251,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (? < MAX(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MAX(1) FROM QUERYSYNTAXENTITY HAVING (0 < MAX(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MAX(?) FROM QUERYSYNTAXENTITY HAVING (? < MAX(?))", _sql3.remove(0));
             }
@@ -3314,7 +3449,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3325,7 +3460,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT MIN(1) FROM QuerySyntaxEntity s HAVING 0 < MIN(1)");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3338,7 +3473,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3363,7 +3498,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam3, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3380,7 +3515,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3401,7 +3536,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(intParam5, 1);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql.remove(0));
@@ -3435,6 +3570,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3444,6 +3581,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3455,6 +3594,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3478,6 +3619,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3493,6 +3636,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3512,6 +3657,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql2.remove(0));
             }
@@ -3542,6 +3689,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3551,6 +3700,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3562,6 +3713,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3585,6 +3738,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3600,6 +3755,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3619,6 +3776,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (? < MIN(1))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT MIN(1) FROM QUERYSYNTAXENTITY HAVING (0 < MIN(1))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT MIN(?) FROM QUERYSYNTAXENTITY HAVING (? < MIN(?))", _sql3.remove(0));
             }
@@ -3814,7 +3973,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(2, "WORLD");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql.remove(0));
@@ -3825,7 +3984,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery("SELECT DISTINCT('HELLO') FROM QuerySyntaxEntity s WHERE s.strVal1 = 'WORLD'");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql.remove(0));
@@ -3848,7 +4007,7 @@ public class TestQuerySyntaxAggregateTests {
             query.setParameter(strParam2, "WORLD");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql.remove(0));
@@ -3865,7 +4024,7 @@ public class TestQuerySyntaxAggregateTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql.remove(0));
             } else if (platform.isDB2()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql.remove(0));
@@ -3898,6 +4057,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
             }
@@ -3907,6 +4068,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
             }
@@ -3928,6 +4091,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
             }
@@ -3943,6 +4108,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql2.remove(0));
             }
@@ -3972,6 +4139,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
             }
@@ -3981,6 +4150,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
             }
@@ -4002,6 +4173,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
             }
@@ -4017,6 +4190,8 @@ public class TestQuerySyntaxAggregateTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT DISTINCT 'HELLO' FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = 'WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT DISTINCT ? FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ?)", _sql3.remove(0));
             }
