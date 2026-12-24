@@ -13,18 +13,23 @@
 package org.eclipse.persistence.descriptors.invalidation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
  * Fixed America/New_York instants for a 23-hour day, a 25-hour day, a gap, and an overlap.
+ * Also checks that a stale 10:00 advance cannot replace a later setExpiryTime.
  * Does not change the JVM default time zone.
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
@@ -107,6 +112,59 @@ public class DailyCacheInvalidationPolicyTimeTest {
         assertEquals(2026, calendar.get(Calendar.YEAR));
         assertEquals(Calendar.MARCH, calendar.get(Calendar.MONTH));
         assertEquals(9, calendar.get(Calendar.DAY_OF_MONTH));
+    }
+
+    @Test
+    public void setExpiryTimeWinsOverConcurrentIncrement() throws Exception {
+        DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(10, 0, 0, 0);
+        long staleNext = System.currentTimeMillis() - 86_400_000L;
+        DailyCacheInvalidationPolicy.Expiry stale = new DailyCacheInvalidationPolicy.Expiry(
+                10, 0, 0, 0, ZoneId.systemDefault(), staleNext - 86_400_000L, staleNext);
+        installExpiry(policy, stale);
+
+        long now = System.currentTimeMillis();
+        DailyCacheInvalidationPolicy.Expiry advanced = DailyCacheInvalidationPolicy.advance(stale, now);
+        assertEquals(10, advanced.hour);
+        assertTrue(advanced.nextMillis > stale.nextMillis);
+
+        // The stale next instant is already past, so catch-up does not return early.
+        policy.incrementExpiry();
+        DailyCacheInvalidationPolicy.Expiry caughtUp = publishedExpiry(policy);
+        assertEquals(10, caughtUp.hour);
+        assertTrue(caughtUp.nextMillis > stale.nextMillis);
+
+        policy.setExpiryTime(10, 0, 0, 0);
+        policy.setExpiryTime(16, 0, 0, 0);
+        assertFalse(policy.compareAndSetExpiry(stale, advanced));
+        assertFields(policy, 16, 0, 0, 0);
+
+        policy.incrementExpiry();
+        assertFields(policy, 16, 0, 0, 0);
+    }
+
+    private static void assertFields(DailyCacheInvalidationPolicy policy, int hour, int minute, int second, int millisecond) {
+        Calendar calendar = policy.getExpiryTime();
+        assertEquals(hour, calendar.get(Calendar.HOUR_OF_DAY));
+        assertEquals(minute, calendar.get(Calendar.MINUTE));
+        assertEquals(second, calendar.get(Calendar.SECOND));
+        assertEquals(millisecond, calendar.get(Calendar.MILLISECOND));
+    }
+
+    private static void installExpiry(DailyCacheInvalidationPolicy policy, DailyCacheInvalidationPolicy.Expiry snapshot)
+            throws Exception {
+        expiryReference(policy).set(snapshot);
+    }
+
+    private static DailyCacheInvalidationPolicy.Expiry publishedExpiry(DailyCacheInvalidationPolicy policy) throws Exception {
+        return expiryReference(policy).get();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static AtomicReference<DailyCacheInvalidationPolicy.Expiry> expiryReference(DailyCacheInvalidationPolicy policy)
+            throws Exception {
+        Field field = DailyCacheInvalidationPolicy.class.getDeclaredField("expiry");
+        field.setAccessible(true);
+        return (AtomicReference<DailyCacheInvalidationPolicy.Expiry>) field.get(policy);
     }
 
     private static long at(int year, int month, int day, int hour, int minute) {
