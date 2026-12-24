@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Vector;
@@ -29,19 +31,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.persistence.annotations.CacheIsolationType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.DeferredBuildRetry;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
+import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.eclipse.persistence.logging.DefaultSessionLog;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseRecord;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ServerSession;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.internal.sessions.IsolatedClientSession;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -267,6 +278,7 @@ public class DeferredLockMaxTriesTest {
             assertNotSame(baseline, victim);
             DeferredLockManager manager = currentManager();
             manager.getDeferredLocks().add(baseline);
+            manager.getActiveLocks().add(baseline);
             DeferredBuildRetry.Snapshot snapshot = DeferredBuildRetry.capture();
             int depthAtCapture = manager.getThreadDepth();
             // Captured baseline count is 1. Trimming that instance to zero would drop it.
@@ -274,12 +286,149 @@ public class DeferredLockMaxTriesTest {
             manager.getDeferredLocks().add(baseline);
             manager.getDeferredLocks().add(victim);
             manager.getDeferredLocks().add(victim);
+            manager.getActiveLocks().add(victim);
+            assertTrue(manager.isActiveLock(victim));
             manager.incrementDepth();
             snapshot.restore();
             manager = currentManager();
             assertEquals(0, identityCount(manager.getDeferredLocks(), victim));
             assertEquals(1, identityCount(manager.getDeferredLocks(), baseline));
+            assertFalse(manager.isActiveLock(victim));
+            assertTrue(manager.isActiveLock(baseline));
             assertEquals(depthAtCapture, manager.getThreadDepth());
+            assertSame(Thread.currentThread(), outer.getActiveThread());
+        } finally {
+            releaseIfOwned(outer);
+            releaseOwnedActiveLocksAndRemoveManager();
+        }
+    }
+
+    @Test
+    public void releaseOuterLockAfterLogFailure() throws Exception {
+        CacheKey held = new CacheKey(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread owner = startOwner(held, release);
+        CacheKey outer = new CacheKey("outer");
+        SessionLog previous = AbstractSessionLog.getLog();
+        try {
+            outer.acquireDeferredLock();
+            AbstractSessionLog.setLog(closedFinerLog());
+            CallingBuilder builder = new CallingBuilder(newDescriptor());
+            DatabaseRecord row = itemRow();
+            RuntimeException failure = assertThrows(RuntimeException.class,
+                    () -> builder.buildPrefetched(deferredQuery(), row, 1, held));
+            assertTrue(failure.getCause() instanceof IOException, String.valueOf(failure));
+            AbstractSessionLog.setLog(previous);
+            previous = null;
+            release.countDown();
+            join(owner);
+            DeferredLockManager manager = currentManager();
+            assertEquals(1, manager.getThreadDepth());
+            assertSame(Thread.currentThread(), outer.getActiveThread());
+            assertEquals(1, outer.getDepth());
+            outer.releaseDeferredLock();
+            assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+            assertNull(outer.getActiveThread());
+            assertNull(held.getActiveThread());
+        } finally {
+            if (previous != null) {
+                AbstractSessionLog.setLog(previous);
+            }
+            release.countDown();
+            join(owner);
+            releaseIfOwned(outer);
+            releaseIfOwned(held);
+            releaseOwnedActiveLocksAndRemoveManager();
+        }
+    }
+
+    @Test
+    public void protectedPrefetchLogFailureMatchesOuterRelease() throws Exception {
+        SignalingKey held = new SignalingKey(1);
+        Thread owner = new Thread(() -> {
+            try {
+                held.acquire();
+                assertTrue(held.enteredDepthOne.await(30, TimeUnit.SECONDS), "protected release did not reach depth 1");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                releaseIfOwned(held);
+            }
+        }, "deferred-lock-protected-log-owner");
+        owner.setDaemon(true);
+        owner.start();
+        SessionLog previous = AbstractSessionLog.getLog();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (held.getActiveThread() != owner && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertSame(owner, held.getActiveThread());
+            CacheKey outer = new CacheKey("outer");
+            outer.acquireDeferredLock();
+            ClassDescriptor descriptor = protectedDescriptor();
+            ServerSession server = serverWith(descriptor);
+            IsolatedClientSession client = new IsolatedClientSession(server, new ConnectionPolicy("default"));
+            CallingBuilder builder = new CallingBuilder(descriptor);
+            AbstractSessionLog.setLog(closedFinerLog());
+            RuntimeException failure = assertThrows(RuntimeException.class,
+                    () -> builder.buildProtected(client, deferredQuery(), itemRow(), 1, held, descriptor));
+            assertTrue(failure.getCause() instanceof IOException, String.valueOf(failure));
+            join(owner);
+            assertNull(outer.getActiveThread());
+            assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+            assertNull(held.getActiveThread());
+        } finally {
+            AbstractSessionLog.setLog(previous);
+            releaseIfOwned(held);
+            join(owner);
+            releaseOwnedActiveLocksAndRemoveManager();
+        }
+    }
+
+    @Test
+    public void protectedPrefetchGiveUpDoesNotReleaseTheOuterKey() throws Exception {
+        CacheKey held = new CacheKey(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread owner = startOwner(held, release);
+        try {
+            CacheKey outer = new CacheKey("outer");
+            outer.acquireDeferredLock();
+            int depthBefore = currentManager().getThreadDepth();
+            ClassDescriptor descriptor = protectedDescriptor();
+            ServerSession server = serverWith(descriptor);
+            IsolatedClientSession client = new IsolatedClientSession(server, new ConnectionPolicy("default"));
+            CallingBuilder builder = new CallingBuilder(descriptor);
+            ConcurrencyException failure = assertThrows(ConcurrencyException.class,
+                    () -> builder.buildProtected(client, deferredQuery(), itemRow(), 1, held, descriptor));
+            assertEquals(ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT, failure.getErrorCode());
+            assertEquals(depthBefore, currentManager().getThreadDepth());
+            assertSame(Thread.currentThread(), outer.getActiveThread());
+            assertEquals(1, outer.getDepth());
+            assertSame(owner, held.getActiveThread());
+            assertEquals(1, held.getDepth());
+        } finally {
+            release.countDown();
+            join(owner);
+            releaseOwnedActiveLocksAndRemoveManager();
+        }
+    }
+
+    @Test
+    public void unitOfWorkIsolatedGiveUpDoesNotRestoreTheManager() throws Exception {
+        ClassDescriptor descriptor = newDescriptor();
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        session.addDescriptor(descriptor);
+        session.initializeDescriptors(Collections.singletonList(descriptor), false);
+        UnitOfWorkImpl unit = session.acquireUnitOfWork();
+        CacheKey outer = new CacheKey("outer");
+        try {
+            outer.acquireDeferredLock();
+            int depthBefore = currentManager().getThreadDepth();
+            ConcurrencyException failure = assertThrows(ConcurrencyException.class,
+                    () -> unit.retrieveCacheKey(HELD_ID, descriptor, null, deferredQuery()));
+            assertEquals(ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT, failure.getErrorCode());
+            assertEquals(depthBefore, currentManager().getThreadDepth());
             assertSame(Thread.currentThread(), outer.getActiveThread());
         } finally {
             releaseIfOwned(outer);
@@ -361,6 +510,71 @@ public class DeferredLockMaxTriesTest {
         assertFalse(thread.isAlive(), thread.getName());
     }
 
+    private static Thread startOwner(CacheKey held, CountDownLatch release) throws InterruptedException {
+        CountDownLatch acquired = new CountDownLatch(1);
+        Thread owner = new Thread(() -> {
+            try {
+                held.acquire();
+                acquired.countDown();
+                release.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                releaseIfOwned(held);
+            }
+        }, "deferred-lock-held-owner");
+        owner.setDaemon(true);
+        owner.start();
+        assertTrue(acquired.await(10, TimeUnit.SECONDS), "owner did not acquire");
+        assertSame(owner, held.getActiveThread());
+        return owner;
+    }
+
+    private static SessionLog closedFinerLog() {
+        DefaultSessionLog log = new DefaultSessionLog();
+        log.setLevel(SessionLog.FINER);
+        log.setWriter(new Writer() {
+            @Override
+            public void write(char[] cbuf, int off, int len) throws IOException {
+                throw new IOException("closed");
+            }
+
+            @Override
+            public void flush() throws IOException {
+                throw new IOException("closed");
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        return log;
+    }
+
+    private static DatabaseRecord itemRow() {
+        DatabaseRecord row = new DatabaseRecord();
+        row.put(new DatabaseField("ITEM.ID"), 1);
+        return row;
+    }
+
+    private static ClassDescriptor protectedDescriptor() {
+        ClassDescriptor descriptor = newDescriptor();
+        descriptor.setTableName("ITEM");
+        descriptor.getPrimaryKeyFields().clear();
+        descriptor.addPrimaryKeyFieldName("ITEM.ID");
+        descriptor.getMappings().clear();
+        descriptor.addDirectMapping("id", "ITEM.ID");
+        descriptor.setCacheIsolation(CacheIsolationType.PROTECTED);
+        return descriptor;
+    }
+
+    private static ServerSession serverWith(ClassDescriptor descriptor) {
+        ServerSession server = new ServerSession(new DatabaseLogin());
+        server.addDescriptor(descriptor);
+        server.initializeDescriptors(Collections.singletonList(descriptor), false);
+        return server;
+    }
+
     private static ClassDescriptor newDescriptor() {
         ClassDescriptor descriptor = new ClassDescriptor();
         descriptor.setJavaClass(HeldEntity.class);
@@ -412,6 +626,28 @@ public class DeferredLockMaxTriesTest {
         void buildPrefetched(ObjectBuildingQuery query, AbstractRecord row, Object primaryKey, CacheKey preFetched) {
             // The session stays null. A deferred prefetch must not use it before acquireLock returns.
             buildObject(false, query, row, null, primaryKey, preFetched, getDescriptor(), null);
+        }
+
+        void buildProtected(org.eclipse.persistence.internal.sessions.AbstractSession session, ObjectBuildingQuery query,
+                AbstractRecord row, Object primaryKey, CacheKey preFetched, ClassDescriptor descriptor) {
+            buildObject(false, query, row, session, primaryKey, preFetched, descriptor, null);
+        }
+    }
+
+    static final class SignalingKey extends CacheKey {
+        final CountDownLatch enteredDepthOne = new CountDownLatch(1);
+
+        SignalingKey(Object primaryKey) {
+            super(primaryKey);
+        }
+
+        @Override
+        public void releaseDeferredLock() {
+            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            if (manager != null && manager.getThreadDepth() == 1) {
+                this.enteredDepthOne.countDown();
+            }
+            super.releaseDeferredLock();
         }
     }
 

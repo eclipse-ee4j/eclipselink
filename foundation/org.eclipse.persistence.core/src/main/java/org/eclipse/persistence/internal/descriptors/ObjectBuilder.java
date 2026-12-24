@@ -49,6 +49,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
@@ -1345,7 +1346,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (preFetchedCacheKey == null){
                     cacheKey = session.retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
                 } else if (query.requiresDeferredLocks()) {
-                    preFetchedCacheKey.acquireLock(query);
+                    acquireDeferredPrefetch(preFetchedCacheKey, query);
                     cacheKey = preFetchedCacheKey;
                 } else {
                     cacheKey = preFetchedCacheKey;
@@ -1523,6 +1524,26 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
     }
 
+    private static boolean isRestoredBuildGiveUp(Throwable failure) {
+        return failure instanceof ConcurrencyException thrown
+                && thrown.getErrorCode() == ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT;
+    }
+
+    /**
+     * Acquire a deferred prefetch. Error 2009 is already restored. Any other throw
+     * still needs the one release the finally block would have run.
+     */
+    private static void acquireDeferredPrefetch(CacheKey key, ObjectBuildingQuery query) {
+        try {
+            key.acquireLock(query);
+        } catch (RuntimeException | Error failure) {
+            if (!isRestoredBuildGiveUp(failure)) {
+                key.releaseDeferredLock();
+            }
+            throw failure;
+        }
+    }
+
     /**
      * Return the object to use after {@code buildObject} returned the cache key. This is the object the key holds now,
      * because user code, such as a postBuild listener, may have replaced the built object in the identity map. The
@@ -1607,8 +1628,19 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     } else {
                         cachedObject = sharedCacheKey.getObject();
                     }
+                    boolean releaseSharedOnFailure = query.requiresDeferredLocks()
+                            && preFetchedCacheKey != null
+                            && !preFetchedCacheKey.isIsolated()
+                            && sharedCacheKey == null;
                     if (cachedObject == null){
-                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        try {
+                            sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        } catch (RuntimeException | Error failure) {
+                            if (releaseSharedOnFailure && !isRestoredBuildGiveUp(failure)) {
+                                preFetchedCacheKey.releaseDeferredLock();
+                            }
+                            throw failure;
+                        }
                         cachedObject = getCachedObject(sharedCacheKey, sharedObject);
                     } else if (sharedCacheKey == null) {
                         sharedCacheKey = preFetchedCacheKey;
