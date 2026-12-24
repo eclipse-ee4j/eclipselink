@@ -17,6 +17,7 @@
 package org.eclipse.persistence.internal.jpa.modelgen.visitors;
 
 import java.util.regex.Pattern;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ErrorType;
@@ -179,17 +180,31 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
      */
     @Override
     public MetadataAnnotatedElement visitWildcard(WildcardType wildcardType, MetadataAnnotatedElement annotatedElement) {
-        annotatedElement.setType(wildcardType.toString());
+        annotatedElement.setType(getName(wildcardType));
         return annotatedElement;
     }
 
-    private static String getName(TypeMirror type) {
+    /**
+     * INTERNAL:
+     * Return the name of the type without type arguments and annotations. The
+     * string value of a type can not be used, it depends on the compiler.
+     */
+    public static String getName(TypeMirror type) {
+        if (type.getKind() == TypeKind.WILDCARD) {
+            WildcardType wildcard = (WildcardType) type;
+            boolean isUpper = wildcard.getExtendsBound() != null;
+            TypeMirror bound = isUpper ? wildcard.getExtendsBound() : wildcard.getSuperBound();
+            // The same type as in visitError if the bound is not known.
+            return bound == null || bound.getKind() == TypeKind.ERROR ? GENERIC_TYPE : (isUpper ? "? extends " : "? super ") + getName(bound);
+        }
         String name = switch (type.getKind()) {
             case ARRAY -> getName(((ArrayType) type).getComponentType()) + "[]";
             // the name of a type variable is unknown outside of its class, use its (first) bound
             case TYPEVAR -> getName(((TypeVariable) type).getUpperBound());
             case INTERSECTION -> getName(((IntersectionType) type).getBounds().get(0));
             case DECLARED -> ((DeclaredType) type).asElement().toString();
+            // an unknown class with type arguments has no usable name
+            case ERROR -> SourceVersion.isName(type.toString()) ? type.toString() : "java.lang.Object";
             default ->
                 // type.getKind().isPrimitive()
                     type.toString();

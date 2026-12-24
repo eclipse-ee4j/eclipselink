@@ -54,6 +54,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataC
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataFactory;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.visitors.ElementVisitor;
+import org.eclipse.persistence.internal.jpa.modelgen.visitors.TypeVisitor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
@@ -257,8 +258,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
             // This case hits when we are passed a TypeMirror of <none>. Not
             // 100% on the whole story here, either way we create a metadata
             // class with that name and carry on. The case also hits when we
-            // ask for a metadata class for array types.
-            return getMetadataClass(typeMirror.toString());
+            // ask for a metadata class for array types and wildcards.
+            return getMetadataClass(TypeVisitor.getName(typeMirror));
         } else {
             return getMetadataClass(element);
         }

@@ -86,7 +86,11 @@ public class AnnotationValueVisitor<R, P> extends AbstractAnnotationValueVisitor
         ArrayList<Object> values = new ArrayList<>();
 
         for (AnnotationValue annotationValue : annotationValues) {
-            values.add(annotationValue.accept(this, arg1));
+            Object value = annotationValue.accept(this, arg1);
+            // The value is null if it could not be resolved, see visitString.
+            if (value != null) {
+                values.add(value);
+            }
         }
 
         return values.toArray();

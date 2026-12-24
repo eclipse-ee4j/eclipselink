@@ -44,7 +44,10 @@ import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
+import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.AnnotationValueVisitor;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.util.Elements;
 import java.io.ByteArrayInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -54,6 +57,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URL;
@@ -68,6 +72,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -844,6 +849,133 @@ public class TestProcessor {
                 getFields(result, "org/unresolved/Values", "public static volatile "));
     }
 
+    /**
+     * The name of an unknown class with type arguments depends on the version of the compiler.
+     */
+    @Test
+    public void testUnresolvedTypeArguments() throws Exception {
+        TestFO entity = getEntityWithMissingTypeArguments();
+        Result result = runProject("unresolvedTypeArguments", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertFalse("The class is missing", result.success);
+        // One error for each use, and none in the metamodel class.
+        Assert.assertEquals(String.join("\n", result.messages), 8, result.messages.size());
+        Assert.assertTrue(String.join("\n", result.messages), result.messages.stream()
+                .allMatch(message -> message.contains("Missing") && !message.contains("Bounds_")));
+        verifyMissingTypeArguments(result);
+
+        result = runProject("typeArgumentsGeneratedInLaterRound", getFullJavacOptions(), List.of(entity), PXML32, OXML32,
+                new ClassGenerator("org.unresolved.Missing", "package org.unresolved; public class Missing<T> { }"));
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        verifyMissingTypeArguments(result);
+    }
+
+    private static TestFO getEntityWithMissingTypeArguments() {
+        return new TestFO("org.unresolved.Bounds", """
+                package org.unresolved;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity public class Bounds {
+                    @Id int id;
+                    @ElementCollection List<? extends Missing<String>> upper;
+                    @ElementCollection List<? super Missing<String>> lower;
+                    @ElementCollection List<? extends Missing> raw;
+                    @ElementCollection List<? extends Missing<String>[]> arrays;
+                    @ElementCollection List<Missing<String>> list;
+                    @ElementCollection List<Missing<String>[]> listOfArrays;
+                    @ElementCollection Map<? extends Missing<String>, String> map;
+                    Missing<String>[] array;
+                }
+                """);
+    }
+
+    private static void verifyMissingTypeArguments(Result result) throws IOException {
+        Assert.assertEquals(List.of("EntityType<Bounds> class_", "ListAttribute<Bounds, ? extends Object> list",
+                "ListAttribute<Bounds, ? extends Object> lower", "ListAttribute<Bounds, ? extends Object> raw",
+                "ListAttribute<Bounds, ? extends Object> upper", "ListAttribute<Bounds, ? extends Object[]> arrays",
+                "ListAttribute<Bounds, Object[]> listOfArrays", "MapAttribute<Bounds, ? extends Object, String> map",
+                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Object[]> array"),
+                getFields(result, "org/unresolved/Bounds", "public static volatile "));
+    }
+
+    /**
+     * The Eclipse compiler runs the processor also for unresolved enum constants, javac doesn't. It passes them as a
+     * string, like any other unresolved value.
+     */
+    @Test
+    public void testUnresolvedEnumConstantInArray() throws Exception {
+        TestFO entity = new TestFO("org.unresolved.Node", """
+                package org.unresolved;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity public class Node {
+                    @Id int id;
+                    @OneToMany(cascade = {CascadeType.PERSIST, CascadeType.MERGE}) List<Node> nodes;
+                }
+                """);
+        // The first cascade type is not resolved.
+        AnnotationValue unresolved = proxy(AnnotationValue.class, (proxy, method, args) ->
+                ((AnnotationValueVisitor<?, Object>) args[0]).visitString("MISSING", args[1]));
+        CanonicalModelProcessor processor = new CanonicalModelProcessor() {
+            @Override
+            public synchronized void init(ProcessingEnvironment environment) {
+                Elements elements = proxy(Elements.class, (proxy, method, args) -> {
+                    Object result = method.invoke(environment.getElementUtils(), args);
+                    if (method.getName().equals("getElementValuesWithDefaults")) {
+                        Map<Object, Object> values = new LinkedHashMap<>((Map<?, ?>) result);
+                        values.replaceAll((key, value) -> {
+                            if (!key.toString().equals("cascade()")) {
+                                return value;
+                            }
+                            List<AnnotationValue> constants = new ArrayList<>((List<AnnotationValue>) ((AnnotationValue) value).getValue());
+                            constants.set(0, unresolved);
+                            return proxy(AnnotationValue.class, (p, m, arguments) ->
+                                    ((AnnotationValueVisitor<?, Object>) arguments[0]).visitArray(constants, arguments[1]));
+                        });
+                        return values;
+                    }
+                    return result;
+                });
+                super.init(proxy(ProcessingEnvironment.class, (proxy, method, args) ->
+                        method.getName().equals("getElementUtils") ? elements : method.invoke(environment, args)));
+            }
+        };
+        Result result = runProject("unresolvedEnumConstantInArray", getFullJavacOptions(), List.of(entity), PXML32, OXML32, processor);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Node> class_", "ListAttribute<Node, Node> nodes", "SingularAttribute<Node, Integer> id"),
+                getFields(result, "org/unresolved/Node", "public static volatile "));
+    }
+
+    private static <T> T proxy(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(TestProcessor.class.getClassLoader(), new Class<?>[] {type}, handler));
+    }
+
+    /**
+     * Annotations on a type are not a part of its name.
+     */
+    @Test
+    public void testAnnotatedTypeArguments() throws Exception {
+        TestFO entity = new TestFO("org.wildcards.Annotated", """
+                package org.wildcards;
+                import jakarta.persistence.*;
+                import java.lang.annotation.*;
+                import java.util.*;
+                @Entity public class Annotated<T extends Number> {
+                    @Target(ElementType.TYPE_USE) @interface Use { String value() default ""; }
+                    @Id int id;
+                    @ElementCollection List<? extends @Use("a b") Integer> upper;
+                    @ElementCollection List<? super java.util.@Use Date> lower;
+                    @ElementCollection List<@Use("a b") String @Use []> arrays;
+                    @ElementCollection List<? extends T> variable;
+                }
+                """);
+        Result result = runProject("annotatedTypeArguments", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Annotated> class_", "ListAttribute<Annotated, ? extends Integer> upper",
+                "ListAttribute<Annotated, ? extends Number> variable", "ListAttribute<Annotated, ? super Date> lower",
+                "ListAttribute<Annotated, String[]> arrays", "SingularAttribute<Annotated, Integer> id"),
+                getFields(result, "org/wildcards/Annotated", "public static volatile "));
+    }
+
     @Test
     public void testWildcardTypes() throws Exception {
         TestFO entity = new TestFO("org.wildcards.Item", """
@@ -1464,8 +1596,10 @@ public class TestProcessor {
 
         CompilationTask task = compiler.getTask(new PrintWriter(System.out), sfm, diagnostics,
                 options, null, sources);
-        CanonicalModelProcessor modelProcessor = new CanonicalModelProcessor();
-        task.setProcessors(Stream.concat(Stream.of(modelProcessor), Stream.of(otherProcessors)).toList());
+        // A test can bring its own model processor.
+        Stream<AbstractProcessor> modelProcessor = Stream.of(otherProcessors).anyMatch(CanonicalModelProcessor.class::isInstance)
+                ? Stream.empty() : Stream.of(new CanonicalModelProcessor());
+        task.setProcessors(Stream.concat(modelProcessor, Stream.of(otherProcessors)).toList());
         boolean result = task.call();
 
         for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
