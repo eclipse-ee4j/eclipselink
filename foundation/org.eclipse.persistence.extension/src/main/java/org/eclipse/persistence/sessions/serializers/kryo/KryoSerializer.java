@@ -23,8 +23,11 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -36,12 +39,32 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.expressions.ConstantExpression;
+import org.eclipse.persistence.internal.expressions.ForUpdateClause;
+import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.LogicalExpression;
+import org.eclipse.persistence.internal.expressions.ParameterExpression;
+import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.expressions.RelationExpression;
+import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.identitymaps.CacheId;
+import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
+import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.VectorContainerPolicy;
+import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
+import org.eclipse.persistence.internal.sessions.CollectionChangeRecord;
 import org.eclipse.persistence.internal.sessions.DirectToFieldChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
+import org.eclipse.persistence.internal.sessions.ObjectReferenceChangeRecord;
+import org.eclipse.persistence.internal.sessions.TransformationMappingChangeRecord;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 import org.eclipse.persistence.sessions.coordination.ServiceId;
@@ -57,15 +80,18 @@ import org.eclipse.persistence.sessions.serializers.AbstractSerializer;
  * the list can be written as a value. {@link #initialize(Class, String, Session)}
  * registers a mapped class. Cache coordination passes {@link UnitOfWorkChangeSet},
  * which registers the command and change-set types that a remote command manager
- * writes, including a direct-to-field change record. When {@code serializeClass}
- * is null and a session is provided (remote session setup), descriptor Java
- * classes are registered in {@link Class#getName()} order, after the fixed
- * types a remote {@link ReadAllQuery} and its {@link Vector} result use.
+ * writes, including change records and the numbers and dates those records
+ * carry. When {@code serializeClass} is null and a session is provided (remote
+ * session setup), descriptor Java classes are registered in {@link Class#getName()}
+ * order, after the query and expression types a remote session writes.
  * Classes are not taken from the input stream.
  * <p>
- * Primitive array types are registered automatically. Other nested application
- * types inside a mapped value are not. Register those with {@link #register(Class)}
- * or {@link #register(Class, int)} on the same serializer instance used by the
+ * EclipseLink types use ids at and above {@link #FRAMEWORK_REGISTRATION_ID}.
+ * {@link #register(Class)} and {@link #register(Class, int)} keep Kryo's first
+ * application id, {@link #FIRST_REGISTRATION_ID}. Primitive arrays are registered
+ * automatically on that framework range. Other nested application types inside a
+ * mapped value are not. Register those with {@link #register(Class)} or
+ * {@link #register(Class, int)} on the same serializer instance used by the
  * mapping or session. {@code @Convert(Convert.KRYO)} only registers the mapped
  * attribute type.
  * <p>
@@ -86,11 +112,19 @@ public class KryoSerializer extends AbstractSerializer {
 
     /**
      * Kryo 4 assigns 0 through 9 to primitives, their wrappers, String, and void.
-     * Ids chosen here start above that range and stay fixed for a class.
-     * Do not insert into {@link #AUTO_REGISTERED_TYPES} or
-     * {@link #CACHE_COORDINATION_TYPES}: stored bytes use these ids.
+     * The next {@code register(Class)} on a raw Kryo returns this id.
+     * Application {@link #register(Class)} and {@link #register(Class, int)} keep it.
+     * Do not give it to an EclipseLink type.
      */
     public static final int FIRST_REGISTRATION_ID = 10;
+
+    /**
+     * First id used for EclipseLink types. Application registrations below this
+     * value stay available, including an existing assignment of
+     * {@link #FIRST_REGISTRATION_ID}. Append to the framework lists. Do not
+     * insert, because stored bytes use these ids.
+     */
+    public static final int FRAMEWORK_REGISTRATION_ID = 1024;
 
     /**
      * Common nested types for mapped values. Registered on every serializer
@@ -121,14 +155,23 @@ public class KryoSerializer extends AbstractSerializer {
         ConnectToHostCommand.class,
         UnitOfWorkChangeSet.class,
         ObjectChangeSet.class,
-        DirectToFieldChangeRecord.class
+        DirectToFieldChangeRecord.class,
+        CacheId.class,
+        Object[].class,
+        ObjectReferenceChangeRecord.class,
+        CollectionChangeRecord.class,
+        AggregateChangeRecord.class,
+        TransformationMappingChangeRecord.class,
+        BigDecimal.class,
+        Timestamp.class,
+        Date.class
     };
 
     /**
-     * Types a remote session writes for a {@link ReadAllQuery} and its result
-     * container. These are not application classes. Append a new type at the
-     * end so ids already written stay the same. Descriptor classes are
-     * registered after this list, sorted by {@link Class#getName()}.
+     * Types a remote session writes for a query and its result container.
+     * These are not application classes. Append a new type at the end so ids
+     * already written stay the same. Descriptor classes are registered after
+     * this list, sorted by {@link Class#getName()}.
      */
     private static final Class<?>[] REMOTE_SESSION_TYPES = {
         ReadAllQuery.class,
@@ -136,7 +179,24 @@ public class KryoSerializer extends AbstractSerializer {
         VectorContainerPolicy.class,
         Class.class,
         ReadAllQuery.Direction.class,
-        TimeUnit.class
+        TimeUnit.class,
+        ReadObjectQuery.class,
+        ReportQuery.class,
+        ExpressionBuilder.class,
+        ExpressionOperator.class,
+        ConstantExpression.class,
+        ForUpdateClause.class,
+        FunctionExpression.class,
+        QueryKeyExpression.class,
+        RelationExpression.class,
+        ExpressionQueryMechanism.class,
+        ReportItem.class,
+        String[].class,
+        Object[].class,
+        LogicalExpression.class,
+        ParameterExpression.class,
+        DatabaseField.class,
+        DatabaseTable.class
     };
 
     /** Kryo is not thread safe, so need thread local. */
@@ -159,6 +219,7 @@ public class KryoSerializer extends AbstractSerializer {
     private Map<Class<?>, Integer> registrations;
     private transient Object registrationLock;
     private int nextRegistrationId = FIRST_REGISTRATION_ID;
+    private int nextFrameworkRegistrationId = FRAMEWORK_REGISTRATION_ID;
     private transient List<WeakReference<Object>> kryoInstances;
     private transient boolean reflectiveInitialized;
 
@@ -209,6 +270,7 @@ public class KryoSerializer extends AbstractSerializer {
         if (this.registrations == null) {
             this.registrations = new LinkedHashMap<>();
             this.nextRegistrationId = FIRST_REGISTRATION_ID;
+            this.nextFrameworkRegistrationId = FRAMEWORK_REGISTRATION_ID;
             registerAutoTypes();
         }
     }
@@ -224,10 +286,70 @@ public class KryoSerializer extends AbstractSerializer {
 
     private void registerAutoTypes() {
         for (Class<?> type : AUTO_REGISTERED_TYPES) {
-            if (!this.registrations.containsKey(type)) {
-                int id = this.nextRegistrationId++;
-                this.registrations.put(type, id);
+            registerFramework(type);
+        }
+    }
+
+    /**
+     * Register an EclipseLink type without consuming an application id.
+     * Do not look the class up on Kryo first. Kryo 4 returns a placeholder
+     * id of -1 for arrays and several JDK types, and a later
+     * {@code register(Class, int)} then keeps that placeholder instead of
+     * the requested id. Caller may already hold {@link #registrationLock}.
+     * The lock is reentrant.
+     */
+    private void registerFramework(Class<?> type) {
+        if (type == null) {
+            return;
+        }
+        ensureReflectiveAccess();
+        synchronized (registrationLock()) {
+            if (this.registrations.containsKey(type)) {
+                return;
             }
+            Object kryoInstance = ensureKryo();
+            int savedApplicationId = this.nextRegistrationId;
+            int id = nextFreeFrameworkId(kryoInstance);
+            remember(type, id);
+            this.nextFrameworkRegistrationId = id + 1;
+            if (savedApplicationId < FRAMEWORK_REGISTRATION_ID) {
+                this.nextRegistrationId = savedApplicationId;
+            }
+        }
+    }
+
+    /** Caller holds {@link #registrationLock}. */
+    private int nextFreeFrameworkId(Object kryoInstance) {
+        if (this.nextFrameworkRegistrationId < FRAMEWORK_REGISTRATION_ID) {
+            this.nextFrameworkRegistrationId = FRAMEWORK_REGISTRATION_ID;
+        }
+        int id = this.nextFrameworkRegistrationId;
+        while (frameworkIdTaken(kryoInstance, id)) {
+            id++;
+        }
+        return id;
+    }
+
+    /** Caller holds {@link #registrationLock}. */
+    private boolean frameworkIdTaken(Object kryoInstance, int id) {
+        for (Integer used : this.registrations.values()) {
+            if (used.intValue() == id) {
+                return true;
+            }
+        }
+        try {
+            Object existing = this.getRegistrationByIdMethod.invoke(kryoInstance, id);
+            return existing != null;
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new RuntimeException(exception);
+        } catch (RuntimeException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new RuntimeException(exception);
         }
     }
 
@@ -328,7 +450,7 @@ public class KryoSerializer extends AbstractSerializer {
         }
         if (serializeClass == UnitOfWorkChangeSet.class) {
             for (Class<?> type : CACHE_COORDINATION_TYPES) {
-                register(type);
+                registerFramework(type);
             }
             return;
         }
@@ -346,7 +468,7 @@ public class KryoSerializer extends AbstractSerializer {
      */
     private void registerSessionTypes(Session session) {
         for (Class<?> type : REMOTE_SESSION_TYPES) {
-            register(type);
+            registerFramework(type);
         }
         Map<Class<?>, ClassDescriptor> descriptors = session.getDescriptors();
         if (descriptors == null || descriptors.isEmpty()) {
@@ -364,7 +486,7 @@ public class KryoSerializer extends AbstractSerializer {
         }
         javaClasses.sort(Comparator.comparing(Class::getName));
         for (Class<?> javaClass : javaClasses) {
-            register(javaClass);
+            registerFramework(javaClass);
         }
     }
 

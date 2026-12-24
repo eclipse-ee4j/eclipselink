@@ -18,27 +18,38 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.esotericsoftware.kryo.Kryo;
+import com.esotericsoftware.kryo.Registration;
 import com.esotericsoftware.kryo.io.Output;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
+import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.identitymaps.CacheId;
+import org.eclipse.persistence.internal.sessions.CollectionChangeRecord;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.DirectToFieldChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
+import org.eclipse.persistence.internal.sessions.ObjectReferenceChangeRecord;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.coordination.MergeChangeSetCommand;
 import org.eclipse.persistence.sessions.coordination.ServiceId;
@@ -239,7 +250,7 @@ public class KryoSerializerTest {
         Assert.assertEquals(serviceId + 3, kryo.getRegistration(UnitOfWorkChangeSet.class).getId());
         Assert.assertEquals(serviceId + 4, kryo.getRegistration(ObjectChangeSet.class).getId());
         Assert.assertEquals(serviceId + 5, kryo.getRegistration(DirectToFieldChangeRecord.class).getId());
-        Assert.assertTrue(serviceId >= KryoSerializer.FIRST_REGISTRATION_ID);
+        Assert.assertTrue(serviceId >= KryoSerializer.FRAMEWORK_REGISTRATION_ID);
 
         MergeChangeSetCommand command = command("channel", "id", "url");
         byte[] bytes = (byte[]) JavaSerializer.serializeRemote(serializer, command, null);
@@ -325,6 +336,111 @@ public class KryoSerializerTest {
         Object result = transport(remoteSession(Customer.class, Supplier.class),
                 remoteSession(Customer.class, Supplier.class), new ReadAllQuery(Customer.class));
         Assert.assertEquals(Customer.class, ((ReadAllQuery) result).getReferenceClass());
+    }
+
+    @Test
+    public void remoteQueriesKeepApplicationIdsFree() {
+        KryoSerializer fresh = new KryoSerializer();
+        fresh.register(Payload.class, KryoSerializer.FIRST_REGISTRATION_ID);
+        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID,
+                ((Kryo) fresh.getKryo()).getRegistration(Payload.class).getId());
+        Assert.assertTrue(((Kryo) fresh.getKryo()).getRegistration(boolean[].class).getId()
+                >= KryoSerializer.FRAMEWORK_REGISTRATION_ID);
+
+        DatabaseSessionImpl sender = remoteSession(Customer.class, Supplier.class);
+        DatabaseSessionImpl receiver = remoteSession(Supplier.class, Customer.class);
+        Kryo senderKryo = (Kryo) ((KryoSerializer) sender.getSerializer()).getKryo();
+        Assert.assertTrue(senderKryo.getRegistration(Customer.class).getId()
+                >= KryoSerializer.FRAMEWORK_REGISTRATION_ID);
+        KryoSerializer application = new KryoSerializer();
+        application.initialize(UnitOfWorkChangeSet.class, null, null);
+        application.register(Payload.class);
+        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID,
+                ((Kryo) application.getKryo()).getRegistration(Payload.class).getId());
+
+        ReadObjectQuery byId = new ReadObjectQuery(Customer.class);
+        byId.setSelectionId(7);
+        ReadObjectQuery byIdCopy = (ReadObjectQuery) transport(sender, receiver, byId);
+        Assert.assertEquals(Customer.class, byIdCopy.getReferenceClass());
+        Assert.assertEquals(7, byIdCopy.getSelectionId());
+
+        ReadAllQuery filtered = new ReadAllQuery(Customer.class);
+        ExpressionBuilder builder = filtered.getExpressionBuilder();
+        filtered.setSelectionCriteria(builder.get("id").equal(7).and(
+                builder.get("name").equal(builder.getParameter("name"))));
+        ReadAllQuery filteredCopy = (ReadAllQuery) transport(sender, receiver, filtered);
+        Assert.assertNotNull(filteredCopy.getSelectionCriteria());
+
+        ReadAllQuery ordered = new ReadAllQuery(Customer.class);
+        ordered.addAscendingOrdering("name");
+        ReadAllQuery orderedCopy = (ReadAllQuery) transport(sender, receiver, ordered);
+        Assert.assertEquals(1, orderedCopy.getOrderByExpressions().size());
+
+        ReportQuery report = new ReportQuery(Customer.class, new ExpressionBuilder());
+        report.addAttribute("id");
+        ReportQuery reportCopy = (ReportQuery) transport(sender, receiver, report);
+        Assert.assertEquals(Customer.class, reportCopy.getReferenceClass());
+        Assert.assertEquals(1, reportCopy.getItems().size());
+    }
+
+    @Test
+    public void testLegacyKryoIdTenRoundTrip() throws Exception {
+        Kryo writer = new Kryo();
+        Registration registration = writer.register(Payload.class);
+        Assert.assertEquals(KryoSerializer.FIRST_REGISTRATION_ID, registration.getId());
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (Output output = new Output(bytes)) {
+            writer.writeClassAndObject(output, new Payload("legacy"));
+        }
+        KryoSerializer reader = new KryoSerializer();
+        reader.register(Payload.class, registration.getId());
+        Assert.assertEquals("legacy",
+                ((Payload) reader.deserialize(bytes.toByteArray(), null)).label);
+    }
+
+    @Test
+    public void coordinationChanges() throws Exception {
+        CacheId cacheId = new CacheId(new Object[] {1, 2});
+        ObjectChangeSet invalidated = transferChange(cacheId, change -> {
+            change.setSynchronizationType(ClassDescriptor.INVALIDATE_CHANGED_OBJECTS);
+        });
+        Assert.assertEquals(cacheId, invalidated.getId());
+
+        ObjectChangeSet reference = transferChange(7, change -> {
+            change.setSynchronizationType(ClassDescriptor.SEND_OBJECT_CHANGES);
+            ObjectReferenceChangeRecord record = new ObjectReferenceChangeRecord(change);
+            record.setAttribute("supplier");
+            record.setNewValue(new ObjectChangeSet(8, descriptor(Supplier.class), null,
+                    (UnitOfWorkChangeSet) change.getUOWChangeSet(), false));
+            change.addChange(record);
+        });
+        Assert.assertEquals(8, ((ObjectReferenceChangeRecord) reference.getChanges().get(0)).getNewValue().getId());
+
+        ObjectChangeSet collection = transferChange(7, change -> {
+            change.setSynchronizationType(ClassDescriptor.SEND_OBJECT_CHANGES);
+            ObjectChangeSet added = new ObjectChangeSet(8, descriptor(Supplier.class), null,
+                    (UnitOfWorkChangeSet) change.getUOWChangeSet(), false);
+            CollectionChangeRecord record = new CollectionChangeRecord(change);
+            record.setAttribute("suppliers");
+            record.getAddObjectList().put(added, added);
+            change.addChange(record);
+        });
+        Assert.assertEquals(1, ((CollectionChangeRecord) collection.getChanges().get(0)).getAddObjectList().size());
+
+        ObjectChangeSet dated = transferChange(7, change -> {
+            change.setSynchronizationType(ClassDescriptor.SEND_OBJECT_CHANGES);
+            DirectToFieldChangeRecord record = new DirectToFieldChangeRecord(change);
+            record.setAttribute("updatedOn");
+            record.setNewValue(new Timestamp(100));
+            change.addChange(record);
+        });
+        Assert.assertEquals(new Timestamp(100),
+                ((DirectToFieldChangeRecord) dated.getChanges().get(0)).getNewValue());
+
+        Kryo kryo = (Kryo) coordination().getKryo();
+        Assert.assertNotNull(kryo.getRegistration(BigDecimal.class));
+        Assert.assertNotNull(kryo.getRegistration(Date.class));
+        Assert.assertTrue(kryo.getRegistration(boolean[].class).getId() >= KryoSerializer.FRAMEWORK_REGISTRATION_ID);
     }
 
     @Test
@@ -552,6 +668,21 @@ public class KryoSerializerTest {
         KryoSerializer serializer = new KryoSerializer();
         serializer.initialize(UnitOfWorkChangeSet.class, null, null);
         return serializer;
+    }
+
+    private static ObjectChangeSet transferChange(Object id, Consumer<ObjectChangeSet> fill) {
+        UnitOfWorkChangeSet unitOfWork = new UnitOfWorkChangeSet();
+        ObjectChangeSet change = new ObjectChangeSet(id, descriptor(Customer.class), null, unitOfWork, false);
+        unitOfWork.getAllChangeSets().put(change, change);
+        fill.accept(change);
+        MergeChangeSetCommand command = new MergeChangeSetCommand();
+        command.setServiceId(new ServiceId("channel", "id", "url"));
+        command.setChangeSet(unitOfWork);
+        KryoSerializer serializer = coordination();
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(serializer, command, null);
+        MergeChangeSetCommand result = (MergeChangeSetCommand) JavaSerializer.deserializeRemoteCommand(
+                serializer, bytes, null);
+        return result.getChangeSet(null).getAllChangeSets().values().iterator().next();
     }
 
     private static MergeChangeSetCommand command(String channel, String id, String url) {
