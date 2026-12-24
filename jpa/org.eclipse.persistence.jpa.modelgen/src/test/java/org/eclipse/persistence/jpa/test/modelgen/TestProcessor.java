@@ -40,13 +40,19 @@ import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
+import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.RoundEnvironment;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
 import java.io.ByteArrayInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.net.URI;
@@ -64,6 +70,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -754,6 +761,120 @@ public class TestProcessor {
     }
 
     /**
+     * The compiler reports a class it can not find, the processor must not fail.
+     */
+    @Test
+    public void testUnresolvedClasses() throws Exception {
+        TestFO entity = getEntityWithMissingClasses();
+        Result result = runProject("unresolvedClasses", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertFalse("The class is missing", result.success);
+        // One error for each use, and none in the metamodel class.
+        Assert.assertEquals(String.join("\n", result.messages), 7, result.messages.size());
+        Assert.assertTrue(String.join("\n", result.messages), result.messages.stream()
+                .allMatch(message -> message.contains("Missing") && !message.contains("Order_")));
+        verifyMissingClasses(result);
+    }
+
+    /**
+     * Another processor may generate the missing class, but the metamodel class is generated before that.
+     */
+    @Test
+    public void testClassGeneratedInLaterRound() throws Exception {
+        TestFO entity = getEntityWithMissingClasses();
+        Result result = runProject("classGeneratedInLaterRound", getFullJavacOptions(), List.of(entity), PXML32, OXML32,
+                new ClassGenerator("org.unresolved.Missing", """
+                        package org.unresolved;
+                        import jakarta.persistence.*;
+                        @Entity public class Missing { @Id int id; }
+                        """));
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        verifyMissingClasses(result);
+        Assert.assertEquals(List.of("EntityType<Missing> class_", "SingularAttribute<Missing, Integer> id"),
+                getFields(result, "org/unresolved/Missing", "public static volatile "));
+    }
+
+    private static TestFO getEntityWithMissingClasses() {
+        return new TestFO("org.unresolved.Order", """
+                package org.unresolved;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity
+                @EntityListeners({Missing.class})
+                @NamedQuery(name = "one", query = "SELECT o FROM Order o", resultClass = Missing.class)
+                @NamedNativeQuery(name = "two", query = "SELECT 1", resultClass = Missing[].class)
+                public class Order {
+                    @Id int id;
+                    @OneToMany(targetEntity = Missing.class) List list;
+                    @ManyToOne(targetEntity = Missing.class) Object object;
+                    @ElementCollection(targetClass = String.class) @MapKeyClass(Missing.class) Map map;
+                    @ManyToOne Missing missing;
+                }
+                """);
+    }
+
+    private static void verifyMissingClasses(Result result) throws IOException {
+        Assert.assertEquals(List.of("EntityType<Order> class_", "ListAttribute<Order, ? extends Object> list",
+                "MapAttribute<Order, ? extends Object, String> map", "SingularAttribute<Order, ? extends Object> missing",
+                "SingularAttribute<Order, ? extends Object> object", "SingularAttribute<Order, Integer> id",
+                "TypedQueryReference<? extends Object> _one_", "TypedQueryReference<? extends Object> _two_"),
+                getFields(result, "org/unresolved/Order", "public static volatile "));
+    }
+
+    /**
+     * The same as {@link #testUnresolvedClasses}, for a class which is not accessible and for constants.
+     */
+    @Test
+    public void testUnresolvedAnnotationValues() throws Exception {
+        TestFO entity = new TestFO("org.unresolved.Values", """
+                package org.unresolved;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "row", query = "SELECT v.id FROM Values v", resultClass = Values.Row.class)
+                public class Values {
+                    private static class Row { }
+                    @Id int id;
+                    @Basic(optional = Missing.OPTIONAL) @Column(name = Missing.NAME, length = Missing.LENGTH) String text;
+                }
+                """);
+        Result result = runProject("unresolvedAnnotationValues", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertFalse("The values are missing", result.success);
+        Assert.assertEquals(String.join("\n", result.messages), 4, result.messages.size());
+        Assert.assertEquals(List.of("EntityType<Values> class_", "SingularAttribute<Values, Integer> id",
+                "SingularAttribute<Values, String> text", "TypedQueryReference<? extends Object> _row_"),
+                getFields(result, "org/unresolved/Values", "public static volatile "));
+    }
+
+    @Test
+    public void testWildcardTypes() throws Exception {
+        TestFO entity = new TestFO("org.wildcards.Item", """
+                package org.wildcards;
+                import jakarta.persistence.*;
+                import java.math.BigDecimal;
+                import java.util.*;
+                @Entity public class Item {
+                    @Id int id;
+                    private enum State { ON }
+                    @OneToMany List<? extends Item> items;
+                    @ElementCollection List<? extends BigDecimal> upper;
+                    @ElementCollection List<? super Integer> lower;
+                    @ElementCollection List<? extends Comparable<String>> generic;
+                    @ElementCollection Map<String, ? extends Map<String, List<BigDecimal>>> nested;
+                    @ElementCollection Set<? extends Set<String>[]> arrays;
+                    @ElementCollection List<Set<String>[]> genericArrays;
+                    @ElementCollection List<? extends State> states;
+                }
+                """);
+        Result result = runProject("wildcardTypes", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Item> class_", "ListAttribute<Item, ? extends BigDecimal> upper",
+                "ListAttribute<Item, ? extends Comparable> generic", "ListAttribute<Item, ? extends Item> items",
+                "ListAttribute<Item, ? extends Object> states", "ListAttribute<Item, ? super Integer> lower",
+                "ListAttribute<Item, Set[]> genericArrays", "MapAttribute<Item, String, ? extends Map> nested",
+                "SetAttribute<Item, ? extends Set[]> arrays", "SingularAttribute<Item, Integer> id"),
+                getFields(result, "org/wildcards/Item", "public static volatile "));
+    }
+
+    /**
      * The metamodel classes in another package can refer to public classes only.
      */
     @Test
@@ -1311,7 +1432,8 @@ public class TestProcessor {
         }
     }
 
-    private Result runProject(String name, List<String> options, List<JavaFileObject> sources, String pxmlStr, String oxmlStr) throws Exception {
+    private Result runProject(String name, List<String> options, List<JavaFileObject> sources, String pxmlStr, String oxmlStr,
+            AbstractProcessor... otherProcessors) throws Exception {
                 File runDir = new File(System.getProperty("run.dir"), name);
         File srcOut = new File(runDir, "src");
         srcOut.mkdirs();
@@ -1343,7 +1465,7 @@ public class TestProcessor {
         CompilationTask task = compiler.getTask(new PrintWriter(System.out), sfm, diagnostics,
                 options, null, sources);
         CanonicalModelProcessor modelProcessor = new CanonicalModelProcessor();
-        task.setProcessors(Collections.singleton(modelProcessor));
+        task.setProcessors(Stream.concat(Stream.of(modelProcessor), Stream.of(otherProcessors)).toList());
         boolean result = task.call();
 
         for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
@@ -1367,6 +1489,43 @@ public class TestProcessor {
         Path file = Path.of(System.getProperty("run.dir"), testName, "cp", fileName);
         Files.createDirectories(file.getParent());
         Files.writeString(file, content);
+    }
+
+    /**
+     * Generates a class in the first round.
+     */
+    private static class ClassGenerator extends AbstractProcessor {
+        private final String name;
+        private final String code;
+        private boolean generated;
+
+        ClassGenerator(String name, String code) {
+            this.name = name;
+            this.code = code;
+        }
+
+        @Override
+        public Set<String> getSupportedAnnotationTypes() {
+            return Set.of("*");
+        }
+
+        @Override
+        public SourceVersion getSupportedSourceVersion() {
+            return SourceVersion.latest();
+        }
+
+        @Override
+        public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
+            if (!generated) {
+                generated = true;
+                try (Writer writer = processingEnv.getFiler().createSourceFile(name).openWriter()) {
+                    writer.write(code);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+            return false;
+        }
     }
 
     private static class TestFO extends SimpleJavaFileObject {

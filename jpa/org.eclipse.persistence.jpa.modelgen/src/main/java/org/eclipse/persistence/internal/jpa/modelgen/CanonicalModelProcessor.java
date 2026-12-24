@@ -657,23 +657,18 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             // This case hits when the user defines something like:
             // @BasicCollection public Collection responsibilities;
             return TypeVisitor.GENERIC_TYPE;
+        } else if (type.indexOf('<') > -1) {
+            // Type arguments are not used, they may be nested.
+            return getUnqualifiedType(type.replaceAll("<[^<>]*>", ""), imports, canonicalpackage);
+        } else if (type.startsWith("? ")) {
+            // Only the bound is imported.
+            String bound = type.substring(type.indexOf(' ', 2) + 1);
+            String unqualifiedBound = getUnqualifiedType(bound, imports, canonicalpackage);
+            return unqualifiedBound.startsWith("?") ? TypeVisitor.GENERIC_TYPE : type.substring(0, type.length() - bound.length()) + unqualifiedBound;
         } else if (type.endsWith("[]")) {
             // Only the component type is imported.
             return getUnqualifiedType(type.substring(0, type.length() - 2), imports, canonicalpackage) + "[]";
         } else {
-            if (type.indexOf('<') > -1) {
-                String raw = type.substring(0, type.indexOf('>'));
-                String generic = type.substring(type.indexOf('<') + 1, type.length() - 1);
-
-                if (raw.contains("Map")) {
-                    String key = generic.substring(0, generic.indexOf(','));
-                    String value = generic.substring(generic.indexOf(',') + 1);
-                    return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(key, imports, canonicalpackage) + ", " + getUnqualifiedType(value, imports, canonicalpackage) + ">";
-                }
-
-                return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(generic, imports, canonicalpackage) + ">";
-            }
-
             TypeElement element = processingEnv.getElementUtils().getTypeElement(type);
             if (element == null) {
                 // Convert any $ (enums, inner classes to valid dot notation for import statement)
