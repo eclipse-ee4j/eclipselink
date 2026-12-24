@@ -40,6 +40,9 @@ public class NestedModels_ {
     public static class Order_ extends Base_ {
         public static volatile EntityType<NestedModels.Order> class_;
         public static volatile SingularAttribute<NestedModels.Order, NestedModels.Address> address;
+        public static volatile SingularAttribute<NestedModels.Order, NestedModels.Order.My$Part> part;
+        // The type is private.
+        public static volatile SingularAttribute<NestedModels.Order, ? extends Object> state;
 
         // Not public, like the entity.
         @StaticMetamodel(NestedModels.Order.Line.class)

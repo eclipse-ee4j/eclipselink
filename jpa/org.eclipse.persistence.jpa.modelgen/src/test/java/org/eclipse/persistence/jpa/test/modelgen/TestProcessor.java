@@ -714,6 +714,85 @@ public class TestProcessor {
                 "SingularAttribute<Outer.Nested, Outer.Nested> other"), getFields(result, "Outer", "public static volatile "));
     }
 
+    /**
+     * The metamodel class can't refer to a private type. A $ may be a part of the name of a type.
+     */
+    @Test
+    public void testAttributeTypes() throws Exception {
+        String body = """
+                    @Id int id;
+                    private enum State { ON }
+                    private State state; State[] states;
+                    @ElementCollection List<State> list; @ElementCollection Map<State, String> map;
+                    public enum My$State { ON }
+                    My$State other; @Embedded My$Part part;
+                    @Embeddable public static class My$Part { String text; }
+                """;
+        TestFO top = new TestFO("org.types.Top", """
+                package org.types;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity public class Top {
+                %s}
+                """.formatted(body));
+        TestFO outer = new TestFO("org.types.Outer", """
+                package org.types;
+                import jakarta.persistence.*;
+                import java.util.*;
+                public class Outer { @Entity public static class Nested {
+                %s} }
+                """.formatted(body));
+        Result result = runProject("attributeTypes", getFullJavacOptions(), List.of(top, outer), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        for (String[] entity : new String[][] {{"org/types/Top", "Top"}, {"org/types/Outer", "Nested"}}) {
+            Assert.assertEquals(Stream.of("EmbeddableType<My$Part> class_", "EntityType<%s> class_", "ListAttribute<%s, ? extends Object> list",
+                    "MapAttribute<%s, ? extends Object, String> map", "SingularAttribute<My$Part, String> text",
+                    "SingularAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
+                    "SingularAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "SingularAttribute<%s, My$State> other")
+                    .map(field -> field.formatted(entity[1])).sorted().toList(), getFields(result, entity[0], "public static volatile "));
+        }
+    }
+
+    /**
+     * The metamodel classes in another package can refer to public classes only.
+     */
+    @Test
+    public void testClassesNotAccessibleFromSubpackage() throws Exception {
+        String pxml = PXML32.replace("</exclude-unlisted-classes>", """
+                </exclude-unlisted-classes>
+                <properties><property name="eclipselink.canonicalmodel.subpackage" value="meta"/></properties>
+                """);
+        Assert.assertNotEquals(PXML32, pxml);
+        TestFO base = new TestFO("org.access.Base", """
+                package org.access;
+                import jakarta.persistence.*;
+                @MappedSuperclass class Base { @Id int id; }
+                """);
+        TestFO outer = new TestFO("org.access.Outer", """
+                package org.access;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "all", query = "select o.id from Outer o", resultClass = Outer.Row.class)
+                public class Outer extends Base {
+                    enum State { ON }
+                    State state; @ManyToOne Item item;
+                    static class Row { }
+                    @Entity static class Item { @Id int id; @Embeddable public static class Part { String text; } }
+                    @Entity public static class Child extends Item { String name; }
+                }
+                """);
+        Result result = runProject("classesNotAccessibleFromSubpackage", getFullJavacOptions(), List.of(base, outer), pxml, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertEquals(List.of("class Outer_ {", "static class Child_ {"), getClasses(result, "org/access/meta/Outer"));
+        Assert.assertEquals(List.of("EntityType<Child> class_", "EntityType<Outer> class_", "SingularAttribute<Child, String> name",
+                "SingularAttribute<Outer, ? extends Object> item", "SingularAttribute<Outer, ? extends Object> state",
+                "TypedQueryReference<? extends Object> _all_"), getFields(result, "org/access/meta/Outer", "public static volatile "));
+        Assert.assertFalse(new File(result.srcOut, "org/access/meta/Base_.java").exists());
+        for (String cls : List.of("org.access.Base", "org.access.Outer.Item", "org.access.Outer.Item.Part")) {
+            Assert.assertEquals(cls, 1, result.messages.stream().filter(message -> message.contains("The class [" + cls + "] has no metamodel class")).count());
+        }
+    }
+
     private static List<String> getClasses(Result result, String entity) throws IOException {
         try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
             return lines.filter(line -> line.contains("class ") && line.endsWith("{"))

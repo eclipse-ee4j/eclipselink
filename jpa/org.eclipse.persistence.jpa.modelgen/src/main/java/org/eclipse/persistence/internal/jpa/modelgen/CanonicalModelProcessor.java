@@ -370,10 +370,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             Map<String, String> constants = new HashMap<>();
             for (Collection<String> processedAttributes : List.of(
                     processAccessorType(accessor, className, imports),
-                    processNamedQueries(project, accessor, constants, element, imports),
+                    processNamedQueries(project, accessor, constants, element, imports, canonicalpackage),
                     processNamedGraphs(project, accessor, className, constants, element, imports),
                     processNamedSqlResultSets(project, accessor, constants, element),
-                    processMappings(accessor, className, constants, element, imports))) {
+                    processMappings(accessor, className, constants, element, imports, canonicalpackage))) {
                 if (attributes.addAll(processedAttributes)) {
                     attributes.add(System.lineSeparator());
                 }
@@ -469,9 +469,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
             for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
                 if (persistenceUnit.containsClass(roundClass)) {
-                    if (isAccessible(roundElement)) {
+                    TypeElement topLevelClass = getTopLevelClass(roundElement);
+                    String canonicalpackage = getPackage(getQualifiedCanonicalName(topLevelClass, persistenceUnit));
+                    if (isAccessible(roundElement, canonicalpackage)) {
                         units.put(roundElement, persistenceUnit);
-                        topLevelClasses.add(getTopLevelClass(roundElement));
+                        topLevelClasses.add(topLevelClass);
+                    } else if (isAccessible(roundElement, getPackageName(roundElement))) {
+                        processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The class [%s] has no metamodel class,"
+                                + " because it is not accessible from the package [%s] of the metamodel classes.").formatted(roundElement, canonicalpackage), roundElement);
                     } else {
                         log(SessionLog.FINE, "No metamodel class for the private class: {0}", roundClass.getName());
                     }
@@ -491,11 +496,21 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     /**
-     * Return false for a private class and for a class nested in one, another class can not refer to it.
+     * Return true if a class in the given package can refer to the given class.
      */
-    private static boolean isAccessible(TypeElement element) {
-        return !element.getModifiers().contains(Modifier.PRIVATE)
-                && (!(element.getEnclosingElement() instanceof TypeElement outer) || isAccessible(outer));
+    private boolean isAccessible(TypeElement element, String packageName) {
+        String elementPackage = getPackageName(element);
+        if (elementPackage.equals(packageName)) {
+            return !element.getModifiers().contains(Modifier.PRIVATE)
+                    && (!(element.getEnclosingElement() instanceof TypeElement outer) || isAccessible(outer, packageName));
+        }
+        // Nothing can be imported from the unnamed package.
+        return !elementPackage.isEmpty() && element.getModifiers().contains(Modifier.PUBLIC)
+                && (!(element.getEnclosingElement() instanceof TypeElement outer) || isAccessible(outer, packageName));
+    }
+
+    private String getPackageName(TypeElement element) {
+        return processingEnv.getElementUtils().getPackageOf(element).getQualifiedName().toString();
     }
 
     private static String getQualifiedCanonicalName(TypeElement element, PersistenceUnit persistenceUnit) {
@@ -610,16 +625,13 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     /**
      * INTERNAL: This method will hack off any package qualification. It will
      * add that type to the import list unless the list has another type with the
-     * same simple name. This method also trims the type from leading and trailing
-     * white spaces.
+     * same simple name. A type which the canonical class can not refer to is
+     * replaced by a wildcard. This method also trims the type from leading and
+     * trailing white spaces.
      */
-    protected String getUnqualifiedType(String type, Map<String, String> imports) {
+    protected String getUnqualifiedType(String type, Map<String, String> imports, String canonicalpackage) {
         // Remove any leading and trailing white spaces.
         type = type.trim();
-
-        // Convert any $ (enums, inner classes to valid dot notation for import statement)
-        // org.eclipse.persistence.testing.models.jpa.xml.advanced.ShovelSections$MaterialType
-        type = type.replace("$", ".");
 
         if (type.contains("void")) {
             // This case hits when the user defines something like:
@@ -627,7 +639,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             return TypeVisitor.GENERIC_TYPE;
         } else if (type.endsWith("[]")) {
             // Only the component type is imported.
-            return getUnqualifiedType(type.substring(0, type.length() - 2), imports) + "[]";
+            return getUnqualifiedType(type.substring(0, type.length() - 2), imports, canonicalpackage) + "[]";
         } else {
             if (type.indexOf('<') > -1) {
                 String raw = type.substring(0, type.indexOf('>'));
@@ -636,15 +648,24 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 if (raw.contains("Map")) {
                     String key = generic.substring(0, generic.indexOf(','));
                     String value = generic.substring(generic.indexOf(',') + 1);
-                    return getUnqualifiedType(raw, imports) + "<" + getUnqualifiedType(key, imports) + ", " + getUnqualifiedType(value, imports) + ">";
+                    return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(key, imports, canonicalpackage) + ", " + getUnqualifiedType(value, imports, canonicalpackage) + ">";
                 }
 
-                return getUnqualifiedType(raw, imports) + "<" + getUnqualifiedType(generic, imports) + ">";
-            } else if (type.indexOf('.') > -1) {
-                return importType(type, imports);
-            } else {
-                return type;
+                return getUnqualifiedType(raw, imports, canonicalpackage) + "<" + getUnqualifiedType(generic, imports, canonicalpackage) + ">";
             }
+
+            TypeElement element = processingEnv.getElementUtils().getTypeElement(type);
+            if (element == null) {
+                // Convert any $ (enums, inner classes to valid dot notation for import statement)
+                // org.eclipse.persistence.testing.models.jpa.xml.advanced.ShovelSections$MaterialType
+                // It is a part of the name if there is such a class.
+                type = type.replace("$", ".");
+                element = processingEnv.getElementUtils().getTypeElement(type);
+            }
+            if (element != null && !isAccessible(element, canonicalpackage)) {
+                return TypeVisitor.GENERIC_TYPE;
+            }
+            return type.indexOf('.') > -1 ? importType(type, imports) : type;
         }
     }
 
@@ -665,7 +686,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     private Collection<String> processMappings(ClassAccessor accessor, String className, Map<String, String> constants, Element element,
-            Map<String, String> imports) {
+            Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
@@ -683,7 +704,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 String types = className;
 
                 if (mappingAccessor.isBasic()) {
-                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports);
+                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage);
                     attributeType = AttributeType.SingularAttribute.name();
                 } else {
                     if (rawClass.isList()) {
@@ -701,7 +722,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     if (mappingAccessor.isMapAccessor()) {
                         if (mappingAccessor.isMappedKeyMapAccessor()) {
                             MetadataClass mapKeyClass = ((MappedKeyMapAccessor) mappingAccessor).getMapKeyClass();
-                            types = types + ", " + getUnqualifiedType(mapKeyClass.getName(), imports) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports);
+                            types = types + ", " + getUnqualifiedType(mapKeyClass.getName(), imports, canonicalpackage) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
                         } else {
                             String mapKeyType;
                             if (annotatedElement.isGenericCollectionType()) {
@@ -718,10 +739,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                                 }
                             }
 
-                            types = types + ", " + getUnqualifiedType(mapKeyType, imports) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports);
+                            types = types + ", " + getUnqualifiedType(mapKeyType, imports, canonicalpackage) + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
                         }
                     } else {
-                        types = types + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports);
+                        types = types + ", " + getUnqualifiedType(mappingAccessor.getReferenceClassName(), imports, canonicalpackage);
                     }
                 }
 
@@ -759,7 +780,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
-            Element element, Map<String, String> imports) {
+            Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
         Set<String> refAttributes = new HashSet<>();
         for (NamedQueryMetadata namedQueryMetadata : project.getNamedQueries(accessor)) {
@@ -768,7 +789,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             if (!namedQueryMetadata.getResultClass().isVoid()) {
                 MetadataClass resultClass = namedQueryMetadata.getResultClass();
                 refAttributes.add(REFERENCE_TEMPLATE.formatted(importType("jakarta.persistence.TypedQueryReference", imports),
-                        getUnqualifiedType(resultClass.getName(), imports), toJavaIdentifier(namedQueryMetadata.getName())));
+                        getUnqualifiedType(resultClass.getName(), imports, canonicalpackage), toJavaIdentifier(namedQueryMetadata.getName())));
             }
         }
         attributes.addAll(refAttributes);

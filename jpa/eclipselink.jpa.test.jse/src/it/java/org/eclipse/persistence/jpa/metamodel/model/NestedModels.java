@@ -36,6 +36,10 @@ public class NestedModels {
     @Table(name = "NESTED_ORDER")
     public static class Order extends Base {
         @Embedded Address address;
+        @Embedded My$Part part;
+        private State state;
+
+        private enum State { OPEN, CLOSED }
 
         @Entity(name = "NestedLine")
         @Table(name = "NESTED_LINE")
