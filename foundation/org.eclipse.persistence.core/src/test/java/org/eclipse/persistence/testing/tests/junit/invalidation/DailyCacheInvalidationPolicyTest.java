@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -28,6 +30,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.persistence.descriptors.invalidation.DailyCacheInvalidationPolicy;
@@ -200,67 +203,87 @@ public class DailyCacheInvalidationPolicyTest {
     @Test
     public void setExpiryTimeWinsOverConcurrentIncrement() throws Exception {
         DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(10, 0, 0, 0);
+        // A fresh setExpiryTime window is already at or after the wall clock, so incrementExpiry
+        // returns before compare-and-set. Install a 10:00 snapshot that is already due.
+        installStaleTenOClock(policy);
         AtomicBoolean setterDone = new AtomicBoolean(false);
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        CountDownLatch incrementing = new CountDownLatch(1);
+        CountDownLatch reachedCompareAndSet = new CountDownLatch(1);
+        CountDownLatch publishSixteen = new CountDownLatch(1);
+        AtomicInteger compareAndSetArrivals = new AtomicInteger();
         List<int[]> seen = new ArrayList<>();
-        Thread incrementer = new Thread(() -> {
-            try {
-                CacheKey key = new CacheKey(1);
-                incrementing.countDown();
-                while (!setterDone.get()) {
-                    policy.incrementExpiry();
-                    policy.getExpiryTimeInMillis(key);
-                    Calendar calendar = policy.getExpiryTime();
-                    int[] fields = new int[] {
-                        calendar.get(Calendar.HOUR_OF_DAY),
-                        calendar.get(Calendar.MINUTE),
-                        calendar.get(Calendar.SECOND),
-                        calendar.get(Calendar.MILLISECOND)
-                    };
-                    synchronized (seen) {
-                        seen.add(fields);
+        setBeforeCompareAndSet(policy, () -> {
+            if (compareAndSetArrivals.getAndIncrement() == 0) {
+                reachedCompareAndSet.countDown();
+                try {
+                    if (!publishSixteen.await(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("setter did not publish 16:00 before compareAndSet");
                     }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("interrupted before compareAndSet", interrupted);
                 }
-            } catch (Throwable thrown) {
-                failure.compareAndSet(null, thrown);
             }
-        }, "daily-cache-increment");
-        incrementer.setDaemon(true);
-        Thread setter = new Thread(() -> {
-            try {
-                assertTrue(incrementing.await(10, TimeUnit.SECONDS), "incrementer did not start");
-                for (int i = 0; i < 1000; i++) {
+        });
+        try {
+            Thread incrementer = new Thread(() -> {
+                try {
+                    CacheKey key = new CacheKey(1);
+                    while (true) {
+                        policy.incrementExpiry();
+                        policy.getExpiryTimeInMillis(key);
+                        synchronized (seen) {
+                            seen.add(timeFields(policy));
+                        }
+                        if (setterDone.get()) {
+                            break;
+                        }
+                    }
+                } catch (Throwable thrown) {
+                    failure.compareAndSet(null, thrown);
+                }
+            }, "daily-cache-increment");
+            incrementer.setDaemon(true);
+            Thread setter = new Thread(() -> {
+                try {
+                    assertTrue(reachedCompareAndSet.await(10, TimeUnit.SECONDS),
+                            "incrementExpiry did not reach compareAndSet");
                     policy.setExpiryTime(10, 0, 0, 0);
                     policy.setExpiryTime(16, 0, 0, 0);
+                } catch (Throwable thrown) {
+                    failure.compareAndSet(null, thrown);
+                } finally {
+                    setterDone.set(true);
+                    publishSixteen.countDown();
                 }
-                policy.setExpiryTime(16, 0, 0, 0);
-            } catch (Throwable thrown) {
-                failure.compareAndSet(null, thrown);
-            } finally {
-                setterDone.set(true);
+            }, "daily-cache-setter");
+            setter.setDaemon(true);
+            incrementer.start();
+            setter.start();
+            setter.join(30_000L);
+            assertFalse(setter.isAlive(), "setter did not finish");
+            incrementer.join(30_000L);
+            assertFalse(incrementer.isAlive(), "incrementer did not finish");
+            if (failure.get() != null) {
+                throw new AssertionError(failure.get());
             }
-        }, "daily-cache-setter");
-        setter.setDaemon(true);
-        incrementer.start();
-        setter.start();
-        setter.join(30_000L);
-        assertFalse(setter.isAlive(), "setter did not finish");
-        incrementer.join(30_000L);
-        assertFalse(incrementer.isAlive(), "incrementer did not finish");
-        if (failure.get() != null) {
-            throw new AssertionError(failure.get());
-        }
-        synchronized (seen) {
-            for (int[] fields : seen) {
-                boolean ten = fields[0] == 10 && fields[1] == 0 && fields[2] == 0 && fields[3] == 0;
-                boolean sixteen = fields[0] == 16 && fields[1] == 0 && fields[2] == 0 && fields[3] == 0;
-                assertTrue(ten || sixteen,
-                        "unexpected expiry fields " + fields[0] + ":" + fields[1] + ":" + fields[2] + "." + fields[3]);
+            assertTrue(compareAndSetArrivals.get() > 0, "compareAndSet was not reached");
+            synchronized (seen) {
+                assertFalse(seen.isEmpty(), "incrementer did not observe an expiry");
+                for (int[] fields : seen) {
+                    boolean ten = fields[0] == 10 && fields[1] == 0 && fields[2] == 0 && fields[3] == 0;
+                    boolean sixteen = fields[0] == 16 && fields[1] == 0 && fields[2] == 0 && fields[3] == 0;
+                    assertTrue(ten || sixteen,
+                            "unexpected expiry fields " + fields[0] + ":" + fields[1] + ":" + fields[2] + "." + fields[3]);
+                }
             }
+            // The in-flight 10:00 advance has already landed or lost. Do not set 16:00 again.
+            setBeforeCompareAndSet(policy, null);
+            policy.incrementExpiry();
+            assertFields(policy, 16, 0, 0, 0);
+        } finally {
+            setBeforeCompareAndSet(policy, null);
         }
-        policy.incrementExpiry();
-        assertFields(policy, 16, 0, 0, 0);
     }
 
     private static DailyCacheInvalidationPolicy policyAwayFromNow() {
@@ -311,11 +334,44 @@ public class DailyCacheInvalidationPolicyTest {
     }
 
     private static void assertFields(DailyCacheInvalidationPolicy policy, int hour, int minute, int second, int millisecond) {
+        int[] fields = timeFields(policy);
+        assertEquals(hour, fields[0]);
+        assertEquals(minute, fields[1]);
+        assertEquals(second, fields[2]);
+        assertEquals(millisecond, fields[3]);
+    }
+
+    private static int[] timeFields(DailyCacheInvalidationPolicy policy) {
         Calendar calendar = policy.getExpiryTime();
-        assertEquals(hour, calendar.get(Calendar.HOUR_OF_DAY));
-        assertEquals(minute, calendar.get(Calendar.MINUTE));
-        assertEquals(second, calendar.get(Calendar.SECOND));
-        assertEquals(millisecond, calendar.get(Calendar.MILLISECOND));
+        return new int[] {
+            calendar.get(Calendar.HOUR_OF_DAY),
+            calendar.get(Calendar.MINUTE),
+            calendar.get(Calendar.SECOND),
+            calendar.get(Calendar.MILLISECOND)
+        };
+    }
+
+    /** Hour 10, with nextMillis already before the wall clock, so incrementExpiry must catch up. */
+    @SuppressWarnings("unchecked")
+    private static void installStaleTenOClock(DailyCacheInvalidationPolicy policy) throws Exception {
+        long nextMillis = System.currentTimeMillis() - 86_400_000L;
+        long previousMillis = nextMillis - 86_400_000L;
+        Class<?> expiryClass = Class.forName(
+                "org.eclipse.persistence.descriptors.invalidation.DailyCacheInvalidationPolicy$Expiry");
+        Constructor<?> constructor = expiryClass.getDeclaredConstructor(
+                int.class, int.class, int.class, int.class, ZoneId.class, long.class, long.class);
+        constructor.setAccessible(true);
+        Object stale = constructor.newInstance(10, 0, 0, 0, ZoneId.systemDefault(), previousMillis, nextMillis);
+        Field expiryField = DailyCacheInvalidationPolicy.class.getDeclaredField("expiry");
+        expiryField.setAccessible(true);
+        AtomicReference<Object> expiry = (AtomicReference<Object>) expiryField.get(policy);
+        expiry.set(stale);
+    }
+
+    private static void setBeforeCompareAndSet(DailyCacheInvalidationPolicy policy, Runnable hook) throws Exception {
+        Field field = DailyCacheInvalidationPolicy.class.getDeclaredField("beforeCompareAndSet");
+        field.setAccessible(true);
+        field.set(policy, hook);
     }
 
     private static final class LocalSlot {

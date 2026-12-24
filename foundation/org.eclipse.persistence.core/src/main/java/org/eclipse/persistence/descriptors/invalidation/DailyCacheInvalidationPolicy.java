@@ -53,6 +53,12 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     private AtomicReference<Expiry> expiry = new AtomicReference<>();
 
     /**
+     * Null in production. A test sets this to pause immediately before compare-and-set,
+     * after a stale window has been read and its advance computed.
+     */
+    private volatile Runnable beforeCompareAndSet;
+
+    /**
      * INTERNAL:
      * Default constructor for Project XML
      * if setters are not called to set expiry times, expiry time will be the time of
@@ -156,6 +162,10 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         }
         Expiry advanced = advance(current, now);
         while (true) {
+            Runnable hook = beforeCompareAndSet;
+            if (hook != null) {
+                hook.run();
+            }
             if (expiry.compareAndSet(current, advanced)) {
                 return;
             }
@@ -199,6 +209,7 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         DailyCacheInvalidationPolicy clone = (DailyCacheInvalidationPolicy) super.clone();
         // New box, same snapshot. setExpiryTime on either side must not move the other.
         clone.expiry = new AtomicReference<>(this.expiry.get());
+        clone.beforeCompareAndSet = null;
         return clone;
     }
 
