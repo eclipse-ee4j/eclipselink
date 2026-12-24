@@ -172,8 +172,8 @@ Signing: the "sign" profile in site/pom.xml
                                     <version>${resource.version}</version>
                                 </dependency>
                                 <dependency>
-                                    <groupId>jakarta.enterprise</groupId>
-                                    <artifactId>jakarta.enterprise.cdi-api</artifactId>
+                                    <groupId>jakarta.cdi</groupId>
+                                    <artifactId>jakarta.cdi-api</artifactId>
                                     <version>${cdi.version}</version>
                                 </dependency>
                                 <dependency>
