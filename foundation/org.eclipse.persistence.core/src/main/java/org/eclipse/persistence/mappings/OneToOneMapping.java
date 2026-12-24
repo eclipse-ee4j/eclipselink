@@ -71,6 +71,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -93,6 +94,10 @@ import java.util.Set;
  * @since TOPLink/Java 1.0
  */
 public class OneToOneMapping extends ObjectReferenceMapping implements RelationalMapping, MapKeyMapping {
+
+    /** The value computed for this class before it declared one, so that already serialized projects can still be read. */
+    @Serial
+    private static final long serialVersionUID = -7919809516882378090L;
 
     /** Maps the source foreign/primary key fields to the target primary/foreign key fields. */
     protected Map<DatabaseField, DatabaseField> sourceToTargetKeyFields;

@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.internal.descriptors;
 
+import java.io.ObjectStreamClass;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -308,6 +309,12 @@ public class CompositePrimaryKeyExtractionTest {
             builder.initializePrimaryKey(session);
             assertFalse(builder.isPrimaryKeyDirectlyReadable);
         }
+    }
+
+    /** Projects serialized before OneToOneMapping declared a serialVersionUID can still be read. */
+    @Test
+    public void testSerialVersionUID() {
+        assertEquals(-7919809516882378090L, ObjectStreamClass.lookup(OneToOneMapping.class).getSerialVersionUID());
     }
 
     /** The key is read directly and through a row, both have to give the expected one. */
