@@ -550,7 +550,7 @@ public class TestSchemaManagerSequenceTableMatrix {
 
         @Override
         void operations(DatabaseSession session) {
-            boolean ownsCatalogNamesake = platform().isH2() && !schemas().contains(catalog());
+            boolean ownsCatalogNamesake = platform().isH2() && !schemas().contains(stored(catalog()));
             if (ownsCatalogNamesake) {
                 execute("CREATE SCHEMA " + catalog());
             }
@@ -570,7 +570,7 @@ public class TestSchemaManagerSequenceTableMatrix {
                 manager(session).dropDefaultTables();
                 check("schemas", mapped == Mapped.SEQUENCE_TABLE && !schemasAreCatalogs() ? before : expected, schemas());
             } finally {
-                if (ownsCatalogNamesake && schemas().contains(catalog())) {
+                if (ownsCatalogNamesake && schemas().contains(stored(catalog()))) {
                     execute("DROP SCHEMA " + catalog() + " RESTRICT");
                 }
             }
@@ -598,11 +598,13 @@ public class TestSchemaManagerSequenceTableMatrix {
         }
     }
 
+    // The connected database as SQL spells it: a name such as ECLTESTS-6 needs delimiters
     private String catalog() {
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             try {
-                return em.unwrap(Connection.class).getCatalog();
+                String name = em.unwrap(Connection.class).getCatalog();
+                return name.matches("[A-Za-z_][A-Za-z0-9_]*") ? name : delimit(name);
             } catch (SQLException failure) {
                 throw new IllegalStateException("Cannot read the catalog", failure);
             } finally {
