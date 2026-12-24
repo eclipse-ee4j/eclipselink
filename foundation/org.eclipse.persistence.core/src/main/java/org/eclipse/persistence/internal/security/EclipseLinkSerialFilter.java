@@ -210,7 +210,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         while (type != null) {
             // Command registration is not trust for a column or other data stream.
             if (type.isPrimitive() || allowsByPackage(type) || isCalendarSupport(type)
-                    || isTrusted(type) || (!columnRead && isRegisteredCommand(type))) {
+                    || isTrusted(type) || (commandRoot && isRegisteredCommand(type))) {
                 return Status.ALLOWED;
             }
             if (!type.isArray()) {

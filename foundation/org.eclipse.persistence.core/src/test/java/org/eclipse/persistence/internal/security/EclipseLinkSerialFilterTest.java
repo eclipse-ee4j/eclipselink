@@ -732,10 +732,37 @@ class EclipseLinkSerialFilterTest {
         command.nested = new byte[1_000_001];
         byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, command, null);
         rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, null));
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+    }
 
-        FilterTypes.ApplicationCommand data = assertInstanceOf(FilterTypes.ApplicationCommand.class,
-                JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
-        assertEquals(1_000_001, ((byte[]) data.nested).length);
+    @Test
+    void commandRegistrationDoesNotAuthorizeADataRead() {
+        FilterTypes.CallbackCommand.reads = 0;
+        FilterTypes.CallbackCommandParent.reads = 0;
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.CallbackCommand.class);
+        byte[] child = (byte[]) JavaSerializer.serializeRemote(
+                JavaSerializer.instance, new FilterTypes.CallbackCommand(), null);
+        byte[] parent = (byte[]) JavaSerializer.serializeRemote(
+                JavaSerializer.instance, new FilterTypes.CallbackCommandParent(), null);
+        byte[] frame = (byte[]) JavaSerializer.serializeRemote(
+                JavaSerializer.instance, new Transporter(new FilterTypes.CallbackCommand()), null);
+
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, child, null));
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, parent, null));
+        rejected(() -> Transporter.readRemote(frame));
+        assertEquals(0, FilterTypes.CallbackCommand.reads);
+        assertEquals(0, FilterTypes.CallbackCommandParent.reads);
+
+        assertInstanceOf(FilterTypes.CallbackCommand.class,
+                JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, child, null));
+        assertEquals(1, FilterTypes.CallbackCommand.reads);
+        assertEquals(1, FilterTypes.CallbackCommandParent.reads);
+
+        FilterTypes.CallbackCommand.reads = 0;
+        FilterTypes.CallbackCommandParent.reads = 0;
+        rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, parent, null));
+        assertEquals(0, FilterTypes.CallbackCommand.reads);
+        assertEquals(0, FilterTypes.CallbackCommandParent.reads);
     }
 
     @Test
