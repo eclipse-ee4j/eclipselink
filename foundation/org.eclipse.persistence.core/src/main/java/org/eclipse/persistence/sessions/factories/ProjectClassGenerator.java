@@ -109,8 +109,8 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -215,11 +215,11 @@ public class ProjectClassGenerator {
             method.addLine("policy.setShouldUpdateReadTimeOnUpdate(" + policy.shouldUpdateReadTimeOnUpdate() + ");");
             method.addLine("descriptor.setCacheInvalidationPolicy(policy);");
         } else if (policy instanceof DailyCacheInvalidationPolicy) {
-            Calendar calendar = ((DailyCacheInvalidationPolicy)policy).getExpiryTime();
-            int hour = calendar.get(Calendar.HOUR_OF_DAY);
-            int minute = calendar.get(Calendar.MINUTE);
-            int second = calendar.get(Calendar.SECOND);
-            int millisecond = calendar.get(Calendar.MILLISECOND);
+            LocalTime time = ((DailyCacheInvalidationPolicy)policy).getExpiryTimeOfDay();
+            int hour = time.getHour();
+            int minute = time.getMinute();
+            int second = time.getSecond();
+            int millisecond = time.getNano() / 1_000_000;
             method.addLine("// Cache Invalidation Policy");
             method.addLine("DailyCacheInvalidationPolicy policy = new DailyCacheInvalidationPolicy(" + hour + ", " + minute + ", " + second + ", " + millisecond + ");");
             method.addLine("policy.setShouldUpdateReadTimeOnUpdate(" + policy.shouldUpdateReadTimeOnUpdate() + ");");
