@@ -392,11 +392,17 @@ public class TableCreator {
             return ForeignKeyReferences.empty();
         }
         DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
+        // The metadata read needs a connection: with external connection
+        // pooling the accessor holds none until the call count is raised,
+        // exactly as for getTableInfo() and getColumnInfo().
+        accessor.incrementCallCount((AbstractSession) session);
         try {
-            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(), tables,
-                    session.getPlatform());
+            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(),
+                    accessor.getSchema(), tables, session.getPlatform());
         } catch (SQLException ex) {
             throw DatabaseException.sqlException(ex, accessor, (AbstractSession) session, false);
+        } finally {
+            accessor.decrementCallCount();
         }
     }
 

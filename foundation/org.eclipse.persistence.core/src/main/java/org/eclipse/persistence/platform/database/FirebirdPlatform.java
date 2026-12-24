@@ -42,6 +42,10 @@ import java.util.stream.Collectors;
 
 public class FirebirdPlatform extends DatabasePlatform {
 
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = 6512366095916855304L;
+
     public FirebirdPlatform() {
         super();
         setPingSQL("SELECT 1 FROM RDB$DATABASE");
@@ -421,6 +425,14 @@ public class FirebirdPlatform extends DatabasePlatform {
                 if (Boolean.FALSE.equals(selfReference.isReferencingColumnNullable())) {
                     throw ValidationException.truncateNotNullSelfReference(name, selfReference.getForeignKeyColumn());
                 }
+                // Setting the column to NULL would change rows of a table
+                // outside the set through ON UPDATE CASCADE, SET NULL or
+                // SET DEFAULT, before any row of this table is deleted.
+                for (ForeignKeyReferences.ForeignKey updateReference
+                        : foreignKeys.externalUpdateReferencesTo(name, selfReference.getForeignKeyColumn())) {
+                    throw ValidationException.truncateRejectedByUpdateForeignKey(
+                            updateReference.describe(), updateRuleName(updateReference.getUpdateRule()));
+                }
             }
         }
         List<TableDefinition> ordered = new ArrayList<>(tables.size());
@@ -436,14 +448,40 @@ public class FirebirdPlatform extends DatabasePlatform {
         for (TableDefinition table : ordered) {
             String name = getTruncationTableName(table);
             for (ForeignKeyReferences.ForeignKey selfReference : foreignKeys.selfReferences(name)) {
-                // Detach the rows from each other before deleting them.
-                failure = executeTruncationStatement("UPDATE " + name + " SET " + selfReference.getForeignKeyColumn()
-                        + " = NULL WHERE " + selfReference.getForeignKeyColumn() + " IS NOT NULL", session, failure);
+                // Detach the rows from each other before deleting them. The
+                // column comes from the database metadata without delimiters,
+                // so delimit it here: a quoted name such as "Parent Link"
+                // would otherwise be invalid SQL.
+                String column = delimitedColumn(selfReference.getForeignKeyColumn());
+                failure = executeTruncationStatement("UPDATE " + name + " SET " + column
+                        + " = NULL WHERE " + column + " IS NOT NULL", session, failure);
             }
             failure = deleteTable(table, session, failure);
         }
         if (failure != null) {
             throw failure;
+        }
+    }
+
+    private String delimitedColumn(String column) {
+        String endDelimiter = getEndDelimiter();
+        return getStartDelimiter() + column.replace(endDelimiter, endDelimiter + endDelimiter) + endDelimiter;
+    }
+
+    private static String updateRuleName(short updateRule) {
+        switch (updateRule) {
+            case java.sql.DatabaseMetaData.importedKeyCascade:
+                return "CASCADE";
+            case java.sql.DatabaseMetaData.importedKeySetNull:
+                return "SET NULL";
+            case java.sql.DatabaseMetaData.importedKeySetDefault:
+                return "SET DEFAULT";
+            case java.sql.DatabaseMetaData.importedKeyRestrict:
+                return "RESTRICT";
+            case java.sql.DatabaseMetaData.importedKeyNoAction:
+                return "NO ACTION";
+            default:
+                return "UNKNOWN";
         }
     }
 }

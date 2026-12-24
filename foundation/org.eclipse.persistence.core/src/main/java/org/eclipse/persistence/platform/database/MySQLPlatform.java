@@ -87,6 +87,10 @@ import java.util.Vector;
  */
 public class MySQLPlatform extends DatabasePlatform {
 
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = -6342859585357178418L;
+
 
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";

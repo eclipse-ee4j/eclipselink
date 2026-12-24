@@ -81,19 +81,62 @@ final class TruncateSchemaSupport {
     static void dropAndCreate(JpaEntityManagerFactory emf) {
         // Drop the optional namesake-outside schema first: it references PARENT
         // and would block the plain DROP TABLE PARENT of the shared fixture.
-        statementRejected(emf, "DROP TABLE IF EXISTS EL_T_NS." + CHILD);
-        statementRejected(emf, "DROP SCHEMA IF EXISTS EL_T_NS CASCADE");
-        statementRejected(emf, "DROP SCHEMA IF EXISTS EL_T_NS");
+        dropTableIfExists(emf, "EL_T_NS." + CHILD);
+        dropSchemaIfExists(emf, "EL_T_NS");
         for (String statement : STATEMENTS) {
-            if (statement.startsWith("DROP TABLE")) {
-                // Try once and never re-execute: databases without
-                // DROP TABLE IF EXISTS reject the syntax itself (Derby), and
-                // retrying the same unsupported statement fails setup.
-                statementRejected(emf, statement);
+            if (statement.startsWith("DROP TABLE IF EXISTS ")) {
+                dropTableIfExists(emf, statement.substring("DROP TABLE IF EXISTS ".length()));
                 continue;
             }
             execute(emf, statement);
         }
+    }
+
+    /**
+     * Drops a table whether or not it exists. Databases without
+     * {@code DROP TABLE IF EXISTS} (Derby) reject that syntax itself, so fall
+     * back to the plain form and accept its failure on a missing table.
+     */
+    static void dropTableIfExists(JpaEntityManagerFactory emf, String table) {
+        if (statementRejected(emf, "DROP TABLE IF EXISTS " + table)) {
+            statementRejected(emf, "DROP TABLE " + table);
+        }
+    }
+
+    /** Drops a schema whether or not it exists, in the forms the databases accept. */
+    static void dropSchemaIfExists(JpaEntityManagerFactory emf, String schema) {
+        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
+        statementRejected(emf, "DROP SCHEMA " + schema + " CASCADE");
+        statementRejected(emf, "DROP SCHEMA " + schema + " RESTRICT");
+        statementRejected(emf, "DROP SCHEMA " + schema);
+    }
+
+    /**
+     * The parent table qualified by the schema (or, on MySQL, the catalog) it
+     * actually lives in, read from the connection instead of assumed.
+     */
+    private static String qualifiedParent(JpaEntityManagerFactory emf) {
+        return emf.callInTransaction(em -> {
+            try {
+                Connection connection = em.unwrap(Connection.class);
+                if (emf.getDatabaseSession().getPlatform().isMySQL()) {
+                    return connection.getCatalog() + "." + PARENT;
+                }
+                try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null,
+                        PARENT, new String[] {"TABLE"})) {
+                    while (tables.next()) {
+                        String schema = tables.getString("TABLE_SCHEM");
+                        if (schema != null && !schema.isEmpty()) {
+                            return schema + "." + PARENT;
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                throw new RuntimeException("Could not qualify the parent table", e);
+            }
+            return PARENT;
+        });
     }
 
     /**
@@ -108,20 +151,20 @@ final class TruncateSchemaSupport {
     static boolean createNamesakeOutsideChild(JpaEntityManagerFactory emf) {
         final String schema = "EL_T_NS";
         final String namesake = schema + "." + CHILD;
-        statementRejected(emf, "DROP TABLE IF EXISTS " + namesake);
-        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
-        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
+        dropTableIfExists(emf, namesake);
+        dropSchemaIfExists(emf, schema);
         // IF NOT EXISTS keeps re-runs and databases without plain CREATE SCHEMA happy.
         if (statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + schema)
                 && statementRejected(emf, "CREATE SCHEMA " + schema)) {
             return false;
         }
         try {
-            // Qualify the parent: a bare name resolves inside EL_T_NS, not PUBLIC.
+            // Qualify the parent: a bare name resolves inside EL_T_NS, not in
+            // the schema the mapped tables live in.
             execute(emf, "CREATE TABLE " + namesake
                     + " (ID INTEGER NOT NULL, PARENT_ID INTEGER, PRIMARY KEY (ID),"
-                    + " CONSTRAINT FK_T_NS_CHILD_PARENT FOREIGN KEY (PARENT_ID) REFERENCES PUBLIC."
-                    + PARENT + " (ID) ON DELETE CASCADE)");
+                    + " CONSTRAINT FK_T_NS_CHILD_PARENT FOREIGN KEY (PARENT_ID) REFERENCES "
+                    + qualifiedParent(emf) + " (ID) ON DELETE CASCADE)");
             execute(emf, "INSERT INTO " + namesake + " (ID, PARENT_ID) VALUES (1, 1)");
             return true;
         } catch (RuntimeException ex) {
@@ -131,6 +174,21 @@ final class TruncateSchemaSupport {
 
     static long countNamesakeOutsideChild(JpaEntityManagerFactory emf) {
         return count(emf, "EL_T_NS." + CHILD);
+    }
+
+    /**
+     * Replaces the outside table created by {@link #dropAndCreate} with one
+     * whose foreign key to the parent table is {@code ON DELETE CASCADE} and
+     * holds a row referencing a parent row. The table is in the same schema
+     * as the mapped tables and is not mapped by the persistence unit, so a
+     * {@code DELETE FROM} of the parent would silently remove its row.
+     */
+    static void createOutsideCascadeReference(JpaEntityManagerFactory emf) {
+        dropTableIfExists(emf, OUTSIDE);
+        execute(emf, "CREATE TABLE " + OUTSIDE + " (ID INTEGER NOT NULL, PARENT_ID INTEGER, PRIMARY KEY (ID),"
+                + " CONSTRAINT FK_T_OUTSIDE_PARENT_CASCADE FOREIGN KEY (PARENT_ID) REFERENCES " + PARENT
+                + " (ID) ON DELETE CASCADE)");
+        execute(emf, "INSERT INTO " + OUTSIDE + " (ID, PARENT_ID) VALUES (2, 1)");
     }
 
     static void execute(JpaEntityManagerFactory emf, String statement) {

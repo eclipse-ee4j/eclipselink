@@ -94,6 +94,10 @@ import java.util.regex.Pattern;
  */
 public class OraclePlatform extends DatabasePlatform {
 
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = -1873985626532682758L;
+
     protected static DataModifyQuery vpdSetIdentifierQuery;
     protected static DataModifyQuery vpdClearIdentifierQuery;
 
@@ -107,6 +111,16 @@ public class OraclePlatform extends DatabasePlatform {
      * see comment to setSupportsIdentity method.
      */
     protected boolean supportsIdentity;
+
+    /**
+     * INTERNAL: Oracle rejects {@code TRUNCATE TABLE} while a referencing
+     * table still has rows, and accepts it once every referencing table is
+     * empty, so a referenced table can be truncated after its children.
+     */
+    @Override
+    protected boolean supportsTruncateAfterReferencingTablesEmptied() {
+        return true;
+    }
 
     public OraclePlatform(){
         super();

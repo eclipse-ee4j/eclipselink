@@ -96,6 +96,10 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class DB2Platform extends DatabasePlatform {
+
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = 6426258817332684938L;
     
     protected boolean supportsWaitForUpdate;
 

@@ -62,6 +62,10 @@ import java.util.Map;
  * in a general TopLink object.
  */
 public class ValidationException extends EclipseLinkException {
+
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = -8803959140661514279L;
     public static final int LOGIN_BEFORE_ALLOCATING_CLIENT_SESSIONS = 7001;
     public static final int POOL_NAME_DOES_NOT_EXIST = 7002;
     public static final int MAX_SIZE_LESS_THAN_MIN_SIZE = 7003;
@@ -481,6 +485,7 @@ public class ValidationException extends EclipseLinkException {
     public static final int TRUNCATE_EXTERNAL_FOREIGN_KEY = 7366;
     public static final int TRUNCATE_FOREIGN_KEY_CYCLE = 7367;
     public static final int TRUNCATE_NOT_NULL_SELF_REFERENCE = 7368;
+    public static final int TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY = 7369;
 
     /* Code values in range <7500;7599> reserved for {@link org.eclipse.persistence.jaxb.BeanValidationException}. */
 
@@ -3132,6 +3137,23 @@ public class ValidationException extends EclipseLinkException {
 
         ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_NOT_NULL_SELF_REFERENCE, args));
         validationException.setErrorCode(TRUNCATE_NOT_NULL_SELF_REFERENCE);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because detaching a
+     * self-referencing column would cascade its update rule into a table
+     * outside of the set: setting the column to {@code NULL} would silently
+     * change rows the truncation does not own.
+     * @param foreignKeyDescription description of the offending constraint
+     * @param updateRule name of the update rule of the constraint
+     * @return the exception
+     */
+    public static ValidationException truncateRejectedByUpdateForeignKey(String foreignKeyDescription, String updateRule) {
+        Object[] args = { foreignKeyDescription, updateRule };
+
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY, args));
+        validationException.setErrorCode(TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY);
         return validationException;
     }
 }

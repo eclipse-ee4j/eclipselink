@@ -3461,7 +3461,14 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * is deleted only once the child rows referencing it are gone. A table that
      * a table outside of the set references is emptied with {@code DELETE FROM}
      * too: if that outside table still has the referencing rows the database
-     * rejects its deletion and the failure is reported.
+     * rejects its deletion and the failure is reported. On a platform that
+     * accepts {@code TRUNCATE TABLE} once every referencing table is empty
+     * (see {@link #supportsTruncateAfterReferencingTablesEmptied()}), the
+     * referenced tables are truncated instead: the database rejects the
+     * statement while any referencing table still has rows, including one
+     * the metadata cannot see. Elsewhere a {@code DELETE FROM} relies on the
+     * metadata read, which only reports the foreign keys the connection
+     * account may see.
      * <p>
      * The truncation of the whole set is attempted even if a statement failed:
      * the tables that can be emptied are emptied, then the first failure is
@@ -3505,7 +3512,16 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
             }
         }
         for (TableDefinition table : ordered) {
-            failure = deleteTable(table, session, failure);
+            if (supportsTruncateAfterReferencingTablesEmptied()) {
+                // The referencing tables are empty by now, and on this platform
+                // TRUNCATE is rejected while any referencing table still has
+                // rows, including one the metadata cannot see: the statement
+                // is database-enforced safe, so it is not replaced by a DELETE
+                // when it fails.
+                failure = truncateTable(table, session, failure);
+            } else {
+                failure = deleteTable(table, session, failure);
+            }
         }
         if (failure != null) {
             throw failure;
@@ -3526,6 +3542,23 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         return true;
     }
 
+    /**
+     * INTERNAL:
+     * May need to override this method if the platform accepts
+     * {@code TRUNCATE TABLE} on a table referenced by a foreign key once every
+     * referencing table is empty, and rejects it while any referencing table
+     * still has rows. Returns whether the default truncation strategy may
+     * empty a referenced table with a {@code TRUNCATE TABLE} statement once
+     * the tables referencing it have been emptied, instead of deleting its
+     * rows. The statement is then enforced by the database itself, which
+     * also covers a referencing table the foreign key metadata cannot see.
+     * @return {@code true} when a referenced table can be truncated after its
+     * referencing tables are emptied
+     */
+    protected boolean supportsTruncateAfterReferencingTablesEmptied() {
+        return false;
+    }
+
     // Whether the table must be emptied with a delete instead of a truncation
     // because a foreign key references it: another table on the platforms that
     // reject truncating a referenced table, itself only on the platforms that
@@ -3544,6 +3577,25 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @throws ValidationException if the request must be rejected
      */
     protected void checkTruncateRequest(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
+        checkExternalTruncateReferences(tables, foreignKeys);
+        List<String> cycle = foreignKeys.findCycle();
+        if (cycle != null) {
+            throw ValidationException.truncateForeignKeyCycle(cycle);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Reject the truncation of the given tables before any of them is changed
+     * when a foreign key from a table outside of the set cascades a change
+     * into that outside table: emptying the referenced table would silently
+     * change rows the truncation does not own. {@code RESTRICT} and
+     * {@code NO ACTION} leave the rejection to the database.
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @throws ValidationException if an outside cascading reference exists
+     */
+    protected void checkExternalTruncateReferences(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
         for (TableDefinition table : tables) {
             for (ForeignKeyReferences.ForeignKey foreignKey : foreignKeys.externalReferencesTo(getTruncationTableName(table))) {
                 switch (foreignKey.getDeleteRule()) {
@@ -3558,10 +3610,6 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
                         break;
                 }
             }
-        }
-        List<String> cycle = foreignKeys.findCycle();
-        if (cycle != null) {
-            throw ValidationException.truncateForeignKeyCycle(cycle);
         }
     }
 

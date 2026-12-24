@@ -43,6 +43,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
 import java.io.Writer;
@@ -81,6 +82,16 @@ public class DerbyPlatform extends DB2Platform {
 
     public DerbyPlatform() {
         super();
+    }
+
+    /**
+     * INTERNAL: Derby does not accept the {@code IMMEDIATE} clause of the
+     * inherited DB2 {@code TRUNCATE TABLE} statement.
+     */
+    @Override
+    public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        writer.write("TRUNCATE TABLE ");
+        writer.write(getTruncationTableName(table));
     }
 
     @Override

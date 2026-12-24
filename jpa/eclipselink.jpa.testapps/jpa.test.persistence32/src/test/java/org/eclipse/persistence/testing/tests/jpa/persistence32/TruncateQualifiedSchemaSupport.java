@@ -36,14 +36,13 @@ final class TruncateQualifiedSchemaSupport {
     static boolean dropAndCreate(JpaEntityManagerFactory emf) {
         // Create the schema first: DROP TABLE schema.table fails when the schema
         // does not exist yet (H2), and that must not look like "schema unsupported".
-        TruncateSchemaSupport.statementRejected(emf, "DROP TABLE IF EXISTS " + TABLE);
-        TruncateSchemaSupport.statementRejected(emf, "DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
-        TruncateSchemaSupport.statementRejected(emf, "DROP SCHEMA IF EXISTS " + SCHEMA);
+        TruncateSchemaSupport.dropTableIfExists(emf, TABLE);
+        TruncateSchemaSupport.dropSchemaIfExists(emf, SCHEMA);
         if (TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + SCHEMA)
                 && TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA " + SCHEMA)) {
             return false;
         }
-        TruncateSchemaSupport.statementRejected(emf, "DROP TABLE IF EXISTS " + QUALIFIED);
+        TruncateSchemaSupport.dropTableIfExists(emf, QUALIFIED);
         try {
             TruncateSchemaSupport.execute(emf,
                     "CREATE TABLE " + QUALIFIED + " (ID INTEGER NOT NULL, NAME VARCHAR(50), PRIMARY KEY (ID))");

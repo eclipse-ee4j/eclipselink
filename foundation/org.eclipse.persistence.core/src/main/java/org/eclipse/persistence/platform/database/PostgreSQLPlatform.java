@@ -81,6 +81,10 @@ import java.util.UUID;
  */
 public class PostgreSQLPlatform extends DatabasePlatform {
 
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = 3856528100553879202L;
+
     private static final String LIMIT = " LIMIT ";
     private static final String OFFSET = " OFFSET ";
 
@@ -857,11 +861,16 @@ public class PostgreSQLPlatform extends DatabasePlatform {
      * all: PostgreSQL rejects truncating a table referenced by a foreign key
      * from a table the statement does not name, so naming every table of the
      * set at once is the only form that works without constraint DDL. Cycles of
-     * foreign keys between the tables are truncated by the statement itself.
+     * foreign keys between the tables are handled by the statement itself, so
+     * no cycle check runs on this path; an outside cascading reference is
+     * still rejected before the statement.
      * <p>
-     * The statement is atomic: a table of the set referenced from outside of it
-     * makes the whole statement fail and leaves every table of the set as it
-     * was, which the database reports as a truncation failure.
+     * When a table outside of the set references one of the tables, the
+     * statement is not used: it would fail even when the outside foreign key
+     * is {@code NULL}, so the default checked path empties the set instead,
+     * which may complete only partially and then report the failure. The
+     * multi-table statement itself is atomic: a table referenced from outside
+     * of it makes the whole statement fail and leaves every table as it was.
      *
      * @param tables the tables to empty
      * @param foreignKeys the foreign key constraints of the tables
@@ -880,7 +889,7 @@ public class PostgreSQLPlatform extends DatabasePlatform {
             super.truncateTables(tables, foreignKeys, session);
             return;
         }
-        checkTruncateRequest(tables, foreignKeys);
+        checkExternalTruncateReferences(tables, foreignKeys);
         StringBuilder statement = new StringBuilder("TRUNCATE TABLE ");
         boolean first = true;
         for (TableDefinition table : tables) {
