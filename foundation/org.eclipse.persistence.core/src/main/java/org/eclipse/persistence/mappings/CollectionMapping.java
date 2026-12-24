@@ -30,6 +30,8 @@
 //     12/06/2026: Doug Clarke
 //       - #2856: compareObjectsAndWrite identifies elements per map entry, through extractElementIdentity
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/24/2026-5.0 Doug Clarke
+//       - #3162: Skip duplicate rows in the batch read of an indexed collection (developed with AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.annotations.OrderCorrectionType;
@@ -1050,6 +1052,11 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             for (Object objectsIterator = queryContainerPolicy.iteratorFor(results); queryContainerPolicy.hasNext(objectsIterator);) {
                 Object eachReferenceObject = queryContainerPolicy.next(objectsIterator, session);
                 AbstractRecord row = rowsIterator.next();
+                // Duplicate rows are replaced with null, as in the non-indexed case below. A fetch join
+                // of the targets repeats their rows.
+                while (row == null && rowsIterator.hasNext()) {
+                    row = rowsIterator.next();
+                }
                 Object eachReferenceKey = extractKeyFromTargetRow(row, session);
                 List[] objectsAndRows = referenceObjectsAndRowsByKey.computeIfAbsent(eachReferenceKey, k -> new List[]{new ArrayList(), new ArrayList()});
                 objectsAndRows[0].add(eachReferenceObject);

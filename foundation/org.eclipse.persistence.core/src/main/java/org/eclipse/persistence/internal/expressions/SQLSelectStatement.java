@@ -83,6 +83,9 @@ import static org.eclipse.persistence.queries.ReadAllQuery.Direction.CHILD_TO_PA
  */
 public class SQLSelectStatement extends SQLStatement {
 
+    /** The value computed for EclipseLink 5.0.2, kept so that serialized queries remain compatible. */
+    private static final long serialVersionUID = -2265325823302798817L;
+
     /** Query this statement is associated to (used for SQL query options). */
     protected ReadQuery query;
     /** Flag used to indicate field names should use unique aliases */

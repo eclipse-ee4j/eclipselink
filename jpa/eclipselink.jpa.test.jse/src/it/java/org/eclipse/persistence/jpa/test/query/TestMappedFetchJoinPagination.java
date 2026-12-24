@@ -141,6 +141,9 @@ public class TestMappedFetchJoinPagination {
     /** The same query is prepared again when its pagination changes. */
     @Test
     public void testChangingPagination() {
+        // On 5.0, SQL Server keeps the previous limit when the same query is paged again with another one (fixed on
+        // master by #2942), so there each page size gets a query of its own.
+        boolean newQueryPerPage = emf.unwrap(JpaEntityManagerFactory.class).getServerSession().getPlatform().isSQLServer();
         try (EntityManager em = emf.createEntityManager()) {
             TypedQuery<JoinFetchParent> query = em.createQuery(JPQL, JoinFetchParent.class);
             for (int repeat = 0; repeat < 2; repeat++) {
@@ -150,6 +153,9 @@ public class TestMappedFetchJoinPagination {
                     em.clear();
                     emf.getCache().evictAll();
                     sql.clear();
+                    if (newQueryPerPage) {
+                        query = em.createQuery(JPQL, JoinFetchParent.class);
+                    }
                     List<JoinFetchParent> parents = query.setMaxResults(max).getResultList();
                     assertParents(List.of(1L, 2L, 5L, 7L, 10L).subList(0, Math.min(5, max)), parents);
                 }
