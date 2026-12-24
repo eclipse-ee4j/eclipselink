@@ -71,10 +71,14 @@ class PostgreSQLPlatformTest {
     @MethodSource("platforms")
     void generatedKeyColumnIsNamedAsInTheDatabase(PostgreSQLPlatform platform) {
         assertTrue(platform.supportsReturnGeneratedKeys());
-        assertEquals("id", platform.getGeneratedKeyColumnName(new DatabaseField("COFFEE.ID")));
+        assertEquals("id", platform.getGeneratedKeyColumnName(new DatabaseField("COFFEE.ID"), null));
+        // only A to Z are lowered
+        assertEquals("\u00dcber_id", platform.getGeneratedKeyColumnName(new DatabaseField("COFFEE.\u00dcBER_ID"), null));
 
         DatabaseField delimited = new DatabaseField("Id");
         delimited.setUseDelimiters(true);
-        assertEquals("Id", platform.getGeneratedKeyColumnName(delimited));
+        assertEquals("Id", platform.getGeneratedKeyColumnName(delimited, null));
+        delimited.setName("Id\"\"No");
+        assertEquals("Id\"No", platform.getGeneratedKeyColumnName(delimited, null));
     }
 }

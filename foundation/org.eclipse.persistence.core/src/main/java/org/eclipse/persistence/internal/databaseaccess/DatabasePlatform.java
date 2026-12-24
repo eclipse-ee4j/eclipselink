@@ -466,8 +466,9 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * Return the name to ask the JDBC driver for, to get the value of an IDENTITY column from
      * {@link java.sql.Statement#getGeneratedKeys()}. By default this is null: the driver finds the column by itself.
      * A platform returns the name, as the database stores it, if its driver otherwise returns other columns too.
+     * How it stores the name can depend on the settings of the connection.
      */
-    public String getGeneratedKeyColumnName(DatabaseField field) {
+    public String getGeneratedKeyColumnName(DatabaseField field, Connection connection) throws SQLException {
         return null;
     }
 

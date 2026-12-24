@@ -43,6 +43,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.CallableStatement;
 import java.sql.PreparedStatement;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -438,8 +439,20 @@ public class PostgreSQLPlatform extends DatabasePlatform {
      * to be in lower case unless the column was created with a quoted name.
      */
     @Override
-    public String getGeneratedKeyColumnName(DatabaseField field) {
-        return field.shouldUseDelimiters() ? field.getName() : field.getName().toLowerCase(Locale.ROOT);
+    public String getGeneratedKeyColumnName(DatabaseField field, Connection connection) {
+        if (field.shouldUseDelimiters()) {
+            // the driver doubles a quote inside the name again
+            return field.getName().replace("\"\"", "\"");
+        }
+        // PostgreSQL lowers only A to Z in a name without quotes, unless the database has a single-byte encoding
+        StringBuilder name = new StringBuilder(field.getName());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                name.setCharAt(i, (char) (c + ('a' - 'A')));
+            }
+        }
+        return name.toString();
     }
 
     /**

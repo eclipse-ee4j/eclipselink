@@ -49,6 +49,13 @@ import org.eclipse.persistence.annotations.ReplicationPartitioning;
 import org.eclipse.persistence.annotations.ReturnInsert;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
+import org.eclipse.persistence.descriptors.partitioning.HashPartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.PartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.PinnedPartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.RangePartition;
+import org.eclipse.persistence.descriptors.partitioning.RangePartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.RoundRobinPartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.ValuePartitioningPolicy;
 import org.eclipse.persistence.history.HistoryPolicy;
 import org.eclipse.persistence.internal.expressions.SQLInsertStatement;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
@@ -64,6 +71,7 @@ import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.Assume;
 import org.junit.Test;
@@ -100,7 +108,7 @@ public class TestIdentityGeneratedKey {
     @Emf(name = "generatedKeyPostgres", createTables = DDLGen.NONE, classes = {Schema.class, Returning.class})
     private EntityManagerFactory postgresEmf;
 
-    @Emf(name = "generatedKeyExisting", createTables = DDLGen.NONE, classes = {Existing.class})
+    @Emf(name = "generatedKeyExisting", createTables = DDLGen.NONE, classes = {Existing.class, NonAscii.class, Backticks.class, QuoteInName.class})
     private EntityManagerFactory existingEmf;
 
     @Emf(name = "generatedKeyExistingUnbound", createTables = DDLGen.NONE, classes = {Existing.class},
@@ -119,10 +127,20 @@ public class TestIdentityGeneratedKey {
             @Property(name = "eclipselink.jdbc.exclusive-connection.mode", value = "Always")})
     private EntityManagerFactory mappedEmf;
 
-    @Emf(name = "generatedKeyReplicated", createTables = DDLGen.NONE, classes = {Replicated.class}, properties = {
+    @Emf(name = "generatedKeyReplicated", createTables = DDLGen.NONE, classes = {Replicated.class, Placed.class}, properties = {
             @Property(name = "eclipselink.jdbc.cache-statements", value = "true"),
             @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPool")})
     private EntityManagerFactory replicatedEmf;
+
+    @Emf(name = "generatedKeyPlacedUncached", createTables = DDLGen.NONE, classes = {Placed.class}, properties = {
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "false"),
+            @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPool")})
+    private EntityManagerFactory placedUncachedEmf;
+
+    @Emf(name = "generatedKeyPlacedUnbound", createTables = DDLGen.NONE, classes = {Placed.class}, properties = {
+            @Property(name = "eclipselink.jdbc.bind-parameters", value = "false"),
+            @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPool")})
+    private EntityManagerFactory placedUnboundEmf;
 
     @Emf(name = "generatedKeyH2Legacy", createTables = DDLGen.NONE, classes = {Existing.class}, properties = {
             @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
@@ -130,6 +148,20 @@ public class TestIdentityGeneratedKey {
             @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
             @Property(name = "jakarta.persistence.jdbc.password", value = "")})
     private EntityManagerFactory h2LegacyEmf;
+
+    @Emf(name = "generatedKeyH2Lower", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class}, properties = {
+            @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
+            @Property(name = "jakarta.persistence.jdbc.url", value = "jdbc:h2:mem:keylower;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"),
+            @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
+            @Property(name = "jakarta.persistence.jdbc.password", value = "")})
+    private EntityManagerFactory h2LowerEmf;
+
+    @Emf(name = "generatedKeyH2AsWritten", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class}, properties = {
+            @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
+            @Property(name = "jakarta.persistence.jdbc.url", value = "jdbc:h2:mem:keywritten;DATABASE_TO_UPPER=FALSE;DB_CLOSE_DELAY=-1"),
+            @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
+            @Property(name = "jakarta.persistence.jdbc.password", value = "")})
+    private EntityManagerFactory h2AsWrittenEmf;
 
     @Emf(name = "generatedKeyH2PostgresMode", createTables = DDLGen.NONE, classes = {Existing.class}, properties = {
             @Property(name = "eclipselink.target-database", value = "PostgreSQL"),
@@ -405,6 +437,149 @@ public class TestIdentityGeneratedKey {
         }
         execute("DROP SCHEMA key_second CASCADE");
         dropTables("KEY_REPLICATED");
+    }
+
+    /** Each row goes to the pool that the policy chooses, and the entity has the id of that row. */
+    @Test
+    public void testPartitioning() {
+        Assume.assumeTrue("Has a second pool", replicatedEmf.unwrap(ServerSession.class).getConnectionPools().containsKey("second"));
+        DatabasePlatform platform = platform(emf);
+        if (platform.isPostgreSQL()) {
+            execute("CREATE SCHEMA IF NOT EXISTS key_second");
+        } else if (platform.isDB2() && !platform.isDerby()) {
+            createDb2Schema();
+        }
+        ValuePartitioningPolicy value = new ValuePartitioningPolicy("REGION");
+        value.addPartition(0, "default");
+        value.addPartition(1, "second");
+        HashPartitioningPolicy hash = new HashPartitioningPolicy("REGION");
+        hash.setConnectionPools(List.of("default", "second"));
+        RangePartitioningPolicy range = new RangePartitioningPolicy("REGION",
+                new RangePartition("default", 0, 0), new RangePartition("second", 1, 1));
+        for (EntityManagerFactory factory : List.of(replicatedEmf, placedUncachedEmf, placedUnboundEmf)) {
+            assertPlaced(factory, hash, entity -> entity.region);
+            assertPlaced(factory, value, entity -> entity.region);
+            assertPlaced(factory, range, entity -> entity.region);
+            assertPlaced(factory, new PinnedPartitioningPolicy("second"), entity -> 1);
+            // each insert goes to the next pool
+            assertPlaced(factory, new RoundRobinPartitioningPolicy("default", "second"), null);
+        }
+    }
+
+    private void assertPlaced(EntityManagerFactory factory, PartitioningPolicy policy, Function<Placed, Integer> pool) {
+        for (boolean defaultFirst : new boolean[] {false, true}) {
+            for (int first : new int[] {0, 1}) {
+                assertPlaced(factory, policy, pool, first, defaultFirst);
+            }
+        }
+    }
+
+    private void assertPlaced(EntityManagerFactory factory, PartitioningPolicy policy, Function<Placed, Integer> pool, int first,
+            boolean defaultFirst) {
+        String second = platform(emf).isMariaDB() || platform(emf).isMySQL() ? "`key_second`.KEY_PLACED" : "key_second.KEY_PLACED";
+        dropTables("KEY_PLACED", second);
+        execute("CREATE TABLE KEY_PLACED (NAME VARCHAR(255), REGION INTEGER, " + idColumn(1) + ")");
+        execute("CREATE TABLE " + second + " (NAME VARCHAR(255), REGION INTEGER, " + idColumn(1000) + ")");
+        if (platform(emf).isMariaDB() || platform(emf).isMySQL()) {
+            execute("ALTER TABLE " + second + " AUTO_INCREMENT = 1000");
+        }
+        ServerSession session = factory.unwrap(ServerSession.class);
+        policy.initialize(session);
+        session.getDescriptor(Placed.class).setPartitioningPolicy(policy);
+        // new connections, without cached statements
+        for (ConnectionPool connections : session.getConnectionPools().values()) {
+            connections.shutDown();
+            connections.startUp();
+        }
+        List<Placed> entities = new ArrayList<>();
+        // the statement of an insert is cached for the next one, in the same transaction and in the next ones
+        for (int[] regions : new int[][] {{0, 1, 0, 1}, {1, 0}, {0}, {1, 1, 0, 0}}) {
+            inTransaction(factory, em -> {
+                if (defaultFirst) {
+                    // the transaction already has the default connection, which has no cached INSERT yet
+                    em.createNativeQuery("UPDATE KEY_PLACED SET NAME = NAME").executeUpdate();
+                }
+                for (int region : regions) {
+                    Placed entity = new Placed("row" + entities.size(), region == first ? 0 : 1);
+                    entities.add(entity);
+                    em.persist(entity);
+                    em.flush();
+                }
+            });
+        }
+        String message = policy.getClass().getSimpleName() + ", first " + first + ", default first " + defaultFirst + ", " + session.getName();
+        List<Object> rows = new ArrayList<>();
+        try (EntityManager em = existingEmf.createEntityManager()) {
+            for (String table : new String[] {"KEY_PLACED", second}) {
+                for (Object row : em.createNativeQuery("SELECT NAME, ID FROM " + table).getResultList()) {
+                    rows.add(((Object[]) row)[0] + " " + ((Object[]) row)[1] + (table.equals(second) ? " second" : " default"));
+                }
+            }
+        }
+        assertEquals(message, entities.size(), rows.size());
+        for (Placed entity : entities) {
+            boolean inSecond = pool == null ? entity.id >= 1000 : pool.apply(entity) == 1;
+            String row = entity.name + " " + entity.id + (inSecond ? " second" : " default");
+            assertTrue(message + ": no " + row + " in " + rows, rows.contains(row));
+        }
+        dropTables("KEY_PLACED", second);
+    }
+
+    private void createDb2Schema() {
+        try {
+            execute("CREATE SCHEMA KEY_SECOND");
+        } catch (RuntimeException exists) {
+            // left by an earlier run
+        }
+    }
+
+    /** PostgreSQL lowers only the letters A to Z of a name without quotes, H2 changes every letter. */
+    @Test
+    public void testNonAsciiColumn() {
+        Assume.assumeTrue("Tests PostgreSQL and H2", platform(emf).isPostgreSQL() || platform(emf).isH2());
+        dropTables("KEY_NON_ASCII");
+        execute("CREATE TABLE KEY_NON_ASCII (NAME VARCHAR(255), "
+                + idColumn(500).replaceFirst("ID ", "\u00dcBER_ID ") + ")");
+        persistAndFind(existingEmf, NonAscii.class, NonAscii::new, e -> e.id, e -> e.name);
+        dropTables("KEY_NON_ASCII");
+    }
+
+    /** H2 and MySQL accept a name in backticks. */
+    @Test
+    public void testBackticks() {
+        DatabasePlatform platform = platform(emf);
+        Assume.assumeTrue("Tests H2 and MySQL", platform.isH2() || platform.isMySQL() || platform.isMariaDB());
+        String create = "CREATE TABLE KEY_BACKTICKS (NAME VARCHAR(255), " + idColumn(500).replaceFirst("ID ", "`My_Id` ") + ")";
+        dropTables("KEY_BACKTICKS");
+        execute(create);
+        persistAndFind(existingEmf, Backticks.class, Backticks::new, e -> e.id, e -> e.name);
+        dropTables("KEY_BACKTICKS");
+        if (platform.isH2()) {
+            for (EntityManagerFactory factory : List.of(h2LowerEmf, h2AsWrittenEmf)) {
+                inTransaction(factory, em -> em.createNativeQuery(create).executeUpdate());
+                persistAndFind(factory, Backticks.class, Backticks::new, e -> e.id, e -> e.name);
+            }
+        }
+    }
+
+    @Test
+    public void testQuoteInName() {
+        Assume.assumeTrue("Tests PostgreSQL and H2", platform(emf).isPostgreSQL() || platform(emf).isH2());
+        dropTables("KEY_QUOTE");
+        execute("CREATE TABLE KEY_QUOTE (NAME VARCHAR(255), " + idColumn(500).replaceFirst("ID ", "\"Id\"\"No\" ") + ")");
+        persistAndFind(existingEmf, QuoteInName.class, QuoteInName::new, e -> e.id, e -> e.name);
+        dropTables("KEY_QUOTE");
+    }
+
+    /** The database stores names in lower case, or as written, and another column differs only in case. */
+    @Test
+    public void testH2NameSettings() {
+        Assume.assumeTrue("Tests H2", platform(emf).isH2());
+        for (EntityManagerFactory factory : List.of(h2LowerEmf, h2AsWrittenEmf)) {
+            inTransaction(factory, em -> em.createNativeQuery("CREATE TABLE KEY_CASE (NAME VARCHAR(255), "
+                    + "id BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 500) PRIMARY KEY, \"ID\" BIGINT DEFAULT 7)").executeUpdate());
+            persistAndFind(factory, OtherCase.class, OtherCase::new, e -> e.id, e -> e.name);
+        }
     }
 
     @Test
@@ -753,6 +928,80 @@ public class TestIdentityGeneratedKey {
         }
     }
 
+    @Entity(name = "KeyPlaced")
+    @Table(name = "KEY_PLACED")
+    public static class Placed {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+
+        String name;
+
+        Integer region;
+
+        public Placed() {
+        }
+
+        Placed(String name, int region) {
+            this.name = name;
+            this.region = region;
+        }
+    }
+
+    @Entity(name = "KeyBackticks")
+    @Table(name = "KEY_BACKTICKS")
+    public static class Backticks {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "`My_Id`")
+        Long id;
+
+        String name;
+
+        public Backticks() {
+        }
+
+        Backticks(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyQuoteInName")
+    @Table(name = "KEY_QUOTE")
+    public static class QuoteInName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "\"Id\"\"No\"")
+        Long id;
+
+        String name;
+
+        public QuoteInName() {
+        }
+
+        QuoteInName(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyNonAscii")
+    @Table(name = "KEY_NON_ASCII")
+    public static class NonAscii {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "\u00dcBER_ID")
+        Long id;
+
+        String name;
+
+        public NonAscii() {
+        }
+
+        NonAscii(String name) {
+            this.name = name;
+        }
+    }
+
     @Entity(name = "KeyOwner")
     @Table(name = "KEY_OWNER")
     @SecondaryTable(name = "KEY_DETAIL", pkJoinColumns = @PrimaryKeyJoinColumn(name = "OWNER_ID"))
@@ -823,9 +1072,22 @@ public class TestIdentityGeneratedKey {
         public void customize(Session session) {
             // the platform isn't detected yet
             String url = ((DatabaseLogin) session.getLogin()).getConnectionString();
+            String second = null;
             if (url.startsWith("jdbc:postgresql:")) {
+                second = url + (url.contains("?") ? "&" : "?") + "currentSchema=key_second";
+            } else if (url.startsWith("jdbc:h2:")) {
+                second = url + ";INIT=CREATE SCHEMA IF NOT EXISTS key_second\\;SET SCHEMA key_second";
+            } else if (url.startsWith("jdbc:db2:")) {
+                second = url + (url.indexOf(':', url.lastIndexOf('/')) < 0 ? ":" : "") + "currentSchema=KEY_SECOND;";
+            } else if (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")) {
+                int name = url.lastIndexOf('/') + 1;
+                int options = url.indexOf('?', name);
+                second = url.substring(0, name) + "key_second?createDatabaseIfNotExist=true"
+                        + (options < 0 ? "" : "&" + url.substring(options + 1));
+            }
+            if (second != null) {
                 DatabaseLogin login = (DatabaseLogin) session.getLogin().clone();
-                login.setConnectionString(url + (url.contains("?") ? "&" : "?") + "currentSchema=key_second");
+                login.setConnectionString(second);
                 ((ServerSession) session).addConnectionPool("second", login, 1, 1);
             }
         }

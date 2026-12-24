@@ -656,6 +656,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
 
                     dbCall.setStatement(statement);
                     dbCall.setGeneratedKeys(resultSet);
+                    dbCall.setGeneratedKeysAccessor(this);
                     this.possibleFailure = false;
                     return dbCall;
                 }
@@ -909,7 +910,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
             }
             if ((call != null) && call.isDynamicCall(session)) {
                 if (call.shouldReturnGeneratedKeys()) {
-                    String[] keyColumns = generatedKeyColumns(call, session);
+                    String[] keyColumns = generatedKeyColumns(call, session, statement.getConnection());
                     rowCount = keyColumns == null
                             ? statement.executeUpdate(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
                             : statement.executeUpdate(call.getSQLString(), keyColumns);
@@ -1705,10 +1706,11 @@ public class DatabaseAccessor extends DatasourceAccessor {
     /**
      * The column whose generated value an INSERT returns, or null to let the driver choose.
      */
-    private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session) {
+    private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session, Connection connection)
+            throws SQLException {
         ClassDescriptor descriptor = call.getQuery() == null ? null : call.getQuery().getDescriptor();
         DatabaseField field = descriptor == null ? null : descriptor.getSequenceNumberField();
-        String name = field == null ? null : session.getPlatform().getGeneratedKeyColumnName(field);
+        String name = field == null ? null : session.getPlatform().getGeneratedKeyColumnName(field, connection);
         return name == null ? null : new String[] {name};
     }
 
@@ -1792,7 +1794,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 // PERF: Dynamic statements are used for dynamic SQL.
                 statement = allocateDynamicStatement(nativeConnection);
             } else if(call.shouldReturnGeneratedKeys()) {
-                String[] keyColumns = generatedKeyColumns(call, session);
+                String[] keyColumns = generatedKeyColumns(call, session, nativeConnection);
                 statement = keyColumns == null
                         ? nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
                         : nativeConnection.prepareStatement(call.getSQLString(), keyColumns);
