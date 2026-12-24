@@ -208,9 +208,7 @@ import org.eclipse.persistence.internal.jpa.weaving.PersistenceWeaver;
 import org.eclipse.persistence.internal.jpa.weaving.TransformerFactory;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.localization.LoggingLocalization;
-import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
-import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sequencing.Sequencing;
@@ -2667,12 +2665,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
         if (password != null) {
             // A long hex password is clear text when the default encryptor has no key.
-            // decryptPassword would treat it as ciphertext and fail the deploy.
-            Securable securable = this.securableObjectHolder.getSecurableObject();
-            if (!(securable instanceof JCEEncryptor) || JCEEncryptor.externalAesKeyIsSet()) {
-                password = securable.decryptPassword(password);
-            }
-            login.setPassword(password);
+            login.setPasswordFromPersistenceProperty(password);
         }
 
         PersistenceUnitTransactionType transactionType = this.persistenceUnitInfo.getTransactionType();

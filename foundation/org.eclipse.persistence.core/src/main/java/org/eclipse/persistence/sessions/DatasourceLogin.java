@@ -439,6 +439,25 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
     }
 
     /**
+     * INTERNAL:
+     * Install a password supplied as a persistence property.
+     * An active encryptor decrypts ciphertext first. The default encryptor without an
+     * external key keeps the value clear, including a hexadecimal password.
+     * {@link #setPassword(String)} then stores that clear value.
+     */
+    public void setPasswordFromPersistenceProperty(String password) {
+        if (password == null) {
+            setPassword(null);
+            return;
+        }
+        Securable securable = getSecurableObjectHolder().getSecurableObject();
+        if (!(securable instanceof JCEEncryptor) || JCEEncryptor.externalAesKeyIsSet()) {
+            password = securable.decryptPassword(password);
+        }
+        setPassword(password);
+    }
+
+    /**
      * Return the stored password without decrypting it.
      * A clear string from {@link #setPassword(String)} is returned unchanged.
      * A char array is returned as stored. It is ciphertext only when encryption or
