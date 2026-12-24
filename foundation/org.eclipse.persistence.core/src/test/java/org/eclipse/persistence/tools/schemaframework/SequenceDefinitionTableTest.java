@@ -13,10 +13,12 @@
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.StringWriter;
+import java.util.List;
 import java.util.Set;
 
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
@@ -58,6 +60,86 @@ public class SequenceDefinitionTableTest {
     @Test
     void referenceToUnaryDefault() {
         assertUnary(define(unary("OTHER", "A"), new DefaultSequence("COUNTER", 1)), "COUNTER", "A");
+    }
+
+    @Test
+    void schemaInUnarySequenceName() {
+        for (SequenceDefinition counter : List.of(
+                define(null, unary("SALES.COUNTER", "")),
+                define(unary("OTHER", ""), new DefaultSequence("SALES.COUNTER", 1)))) {
+            assertEquals("SALES.COUNTER", counter.buildTableDefinition().getFullName());
+            assertSequenceTable(counter, true, "COUNTER", "SALES");
+            assertSequenceTable(counter, true, "counter", "sales");
+            assertSequenceTable(counter, true, "COUNTER", "");
+            assertSequenceTable(counter, false, "COUNTER", "OTHER");
+            assertSequenceTable(counter, false, "OTHER", "SALES");
+            assertSequenceTable(counter, false, "SALES", "");
+        }
+    }
+
+    @Test
+    void schemaInTableSequenceTableName() {
+        SequenceDefinition counter = define(null, new TableSequence("COUNTER", 1, "SALES.SEQ"));
+        assertSequenceTable(counter, true, "SEQ", "SALES");
+        assertSequenceTable(counter, false, "SEQ", "OTHER");
+    }
+
+    // The catalog can be given on one side only, and is then the connection's.
+    @Test
+    void catalogOnOneSide() {
+        for (SequenceDefinition counter : List.of(
+                define(null, unary("COUNTER", "SALES")), define(null, unary("SALES.COUNTER", "")),
+                define(null, unary("COUNTER", "CAT.SALES")), define(null, unary("SALES.COUNTER", "CAT")),
+                define(null, unary("CAT..COUNTER", "")))) {
+            assertSequenceTable(counter, true, "COUNTER", "SALES");
+            assertSequenceTable(counter, true, "COUNTER", "CAT.SALES");
+            assertSequenceTable(counter, false, "OTHER", "CAT.SALES");
+        }
+        assertSequenceTable(define(null, unary("COUNTER", "CAT.SALES")), false, "COUNTER", "OTHER.SALES");
+        assertSequenceTable(define(null, unary("COUNTER", "CAT.SALES")), false, "COUNTER", "CAT.OTHER");
+    }
+
+    @Test
+    void delimitedSequenceNames() {
+        SequenceDefinition quoted = define(null, unary("\"Sales\".\"Counter\"", ""));
+        assertSequenceTable(quoted, true, "\"Counter\"", "\"Sales\"");
+        assertSequenceTable(quoted, false, "\"Counter\"", "\"Other\"");
+        // SQL can use other delimiters than the platform writes
+        assertSequenceTable(define(null, unary("[Sales].`Counter`", "")), true, "\"Counter\"", "\"Sales\"");
+        // A dot inside a delimited name does not separate
+        SequenceDefinition separate = define(null, unary("\"Invoice.Ids\"", "\"Sales\""));
+        assertSequenceTable(separate, true, "\"Invoice.Ids\"", "\"Sales\"");
+        assertSequenceTable(separate, true, "\"Sales\".\"Invoice.Ids\"", "");
+        assertSequenceTable(separate, false, "\"Other\".\"Invoice.Ids\"", "");
+        SequenceDefinition dotted = define(null, unary("\"Sales.Counter\"", ""));
+        assertSequenceTable(dotted, true, "\"Sales.Counter\"", "");
+        assertSequenceTable(dotted, false, "Counter", "Sales");
+        // A table sequence splits this name at the dot, and the SQL joins it again
+        assertSequenceTable(define(null, new TableSequence("COUNTER", 1, "\"Sales.Seq\"")), true, "\"Sales.Seq\"", "");
+    }
+
+    // MySQL has no sequence objects, so a native sequence that must not use IDENTITY can use the sequence table.
+    @Test
+    void nativeSequenceDelegatingToTable() {
+        MySQLPlatform mySQL = new MySQLPlatform();
+        mySQL.setDefaultNativeSequenceToTable(true);
+        mySQL.setTableQualifier("A");
+        NativeSequence sequence = new NativeSequence("COUNTER", 1, false);
+        mySQL.setDefaultSequence(sequence);
+        sequence.onConnect(mySQL);
+        DefaultSequence reference = new DefaultSequence("OTHER", 1);
+        reference.onConnect(mySQL);
+        for (Sequence used : List.of(sequence, reference)) {
+            SequenceDefinition delegate = schemaManager.buildDelegateSequenceDefinition(used);
+            assertSequenceTable(delegate, true, "SEQUENCE", "A");
+            assertSequenceTable(delegate, false, "SEQUENCE", "B");
+        }
+        assertNull(schemaManager.buildDelegateSequenceDefinition(unary("COUNTER", "")));
+    }
+
+    private void assertSequenceTable(SequenceDefinition sequence, boolean expected, String table, String schema) {
+        assertEquals(expected, schemaManager.mayBeSequenceTable(mapped(table, schema), Set.of(sequence)),
+                schema + " " + table);
     }
 
     // Without a schema of its own the sequence uses the default table qualifier of the login.

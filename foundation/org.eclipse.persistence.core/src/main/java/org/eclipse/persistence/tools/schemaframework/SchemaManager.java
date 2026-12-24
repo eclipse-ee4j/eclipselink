@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -526,27 +527,78 @@ public class SchemaManager {
     /**
      * INTERNAL:
      * Whether a mapped table is, or may be, a table that holds the counters of one of the given sequences.
-     * Identifiers are compared the way {@link #sequenceTablesMayAlias} compares two sequence tables: an
-     * undelimited name matches any spelling of it, and a table or sequence without a schema may be in the
-     * connection's default schema, so then the name alone decides. When in doubt the table counts as a
-     * sequence table, because emptying it would lose the counters.
+     * The names are compared as the SQL has them, one identifier at a time from the table name back, because the
+     * schema may be part of the name of a unary sequence, and only one of the names may have a catalog. A schema or
+     * catalog that one of them lacks may be the connection's default, so it matches any. Identifiers are compared
+     * the way {@link #sequenceTablesMayAlias} compares two sequence tables: an undelimited name matches any
+     * spelling of it. When in doubt the table counts as a sequence table, because emptying it would lose the
+     * counters.
      */
     boolean mayBeSequenceTable(TableDefinition table, Collection<SequenceDefinition> sequences) {
-        String name = table.getName();
-        String qualifier = table.getQualifier() == null ? "" : table.getQualifier();
+        List<String> mapped = identifiers(table.getQualifier(), table.getName());
         for (SequenceDefinition sequence : sequences) {
-            if (sequence instanceof TableSequenceDefinition sequenceTable
-                    && sequenceTable.getSequenceTableName() != null
-                    && sequenceIdentifiersMayAlias(sequenceTable.getSequenceTableName(), name)) {
-                String sequenceQualifier = sequenceTable.getSequenceTableQualifier() == null
-                        ? "" : sequenceTable.getSequenceTableQualifier();
-                if (sequenceQualifier.isEmpty() || qualifier.isEmpty()
-                        || sequenceIdentifiersMayAlias(sequenceQualifier, qualifier)) {
-                    return true;
-                }
+            if (sequence instanceof TableSequenceDefinition sequenceTable && sequenceTable.getSequenceTableName() != null
+                    && identifiersMayAlias(mapped,
+                            identifiers(sequenceTable.getSequenceTableQualifier(), sequenceTable.getSequenceTableName()))) {
+                return true;
             }
         }
         return false;
+    }
+
+    private boolean identifiersMayAlias(List<String> first, List<String> second) {
+        for (int i = 1; i <= Math.min(first.size(), second.size()); i++) {
+            String left = first.get(first.size() - i);
+            String right = second.get(second.size() - i);
+            // SQL Server accepts an empty schema, as in catalog..table
+            boolean isDefault = i > 1 && (left.isEmpty() || right.isEmpty());
+            if (!isDefault && !sequenceIdentifiersMayAlias(left, right)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Split a table name, as it is written in SQL, into its catalog, schema and table identifiers. A dot inside a
+     * delimited identifier does not separate. Delimited identifiers are returned with the platform's delimiters.
+     */
+    private List<String> identifiers(String qualifier, String name) {
+        String sqlName = qualifier == null || qualifier.isEmpty() ? name : qualifier + "." + name;
+        List<String> identifiers = new ArrayList<>();
+        int start = 0;
+        char end = 0;
+        for (int i = 0; i <= sqlName.length(); i++) {
+            char c = i < sqlName.length() ? sqlName.charAt(i) : '.';
+            if (i == sqlName.length() || (end == 0 && c == '.')) {
+                identifiers.add(withPlatformDelimiters(sqlName.substring(start, i).trim()));
+                start = i + 1;
+            } else if (end != 0) {
+                // A doubled delimiter closes and opens again, which has the same effect
+                end = c == end ? 0 : end;
+            } else {
+                end = endDelimiter(c);
+            }
+        }
+        return identifiers;
+    }
+
+    private String withPlatformDelimiters(String identifier) {
+        char end = identifier.length() < 2 ? 0 : endDelimiter(identifier.charAt(0));
+        if (end == 0 || identifier.charAt(identifier.length() - 1) != end) {
+            return identifier;
+        }
+        String name = identifier.substring(1, identifier.length() - 1)
+                .replace(String.valueOf(end) + end, String.valueOf(end));
+        return getSession().getPlatform().getStartDelimiter() + name + getSession().getPlatform().getEndDelimiter();
+    }
+
+    private static char endDelimiter(char start) {
+        return switch (start) {
+            case '"', '`' -> start;
+            case '[' -> ']';
+            default -> 0;
+        };
     }
 
     /**
@@ -557,7 +609,31 @@ public class SchemaManager {
         if (getSession().getSequencing() == null) {
             return Set.of();
         }
-        return buildSequenceDefinitions();
+        Set<SequenceDefinition> definitions = new HashSet<>(buildSequenceDefinitions());
+        for (ClassDescriptor descriptor : getSession().getDescriptors().values()) {
+            if (descriptor.usesSequenceNumbers()) {
+                String name = descriptor.getSequenceNumberName();
+                var platform = getSession().getDatasourcePlatform();
+                SequenceDefinition delegate = buildDelegateSequenceDefinition(
+                        name == null ? platform.getDefaultSequence() : platform.getSequence(name));
+                if (delegate != null) {
+                    definitions.add(delegate);
+                }
+            }
+        }
+        return definitions;
+    }
+
+    /**
+     * INTERNAL:
+     * The definition of the table sequence that a native sequence delegates to where the platform does not support
+     * native sequences, or null. {@link #buildSequenceDefinition} has no definition for such a sequence.
+     */
+    SequenceDefinition buildDelegateSequenceDefinition(Sequence sequence) {
+        Sequence defaultSequence = getDefaultSequenceOrNull(sequence);
+        return (defaultSequence == null ? sequence : defaultSequence) instanceof NativeSequence nativeSequence
+                && nativeSequence.hasDelegateSequence()
+                ? buildSequenceDefinition(nativeSequence.getDelegateSequence()) : null;
     }
 
     private boolean sequenceIdentifiersMayAlias(String first, String second) {

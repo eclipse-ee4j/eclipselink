@@ -34,11 +34,13 @@ import org.eclipse.persistence.jpa.test.ddl.model.PlainSchemaRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.ReservedWordRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.SequenceTableRecord;
 import org.eclipse.persistence.jpa.test.ddl.model.SequencedRecord;
+import org.eclipse.persistence.jpa.test.ddl.model.UnaryCounterRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
 import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.sequencing.UnaryTableSequence;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 import org.junit.After;
@@ -119,6 +121,24 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
             createTables = DDLGen.NONE)
     private EntityManagerFactory generatorNamesake;
 
+    // The schema is part of the name of a unary sequence: registered by name, the default, a reference to the default.
+    @Emf(name = "TruncateInlineUnaryNamed", classes = {SequencedRecord.class, UnaryCounterRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory inlineUnaryNamed;
+
+    @Emf(name = "TruncateInlineUnaryDefault", classes = {SequencedRecord.class, UnaryCounterRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory inlineUnaryDefault;
+
+    @Emf(name = "TruncateInlineUnaryReference", classes = {SequencedRecord.class, UnaryCounterRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory inlineUnaryReference;
+
+    // The schema is part of the table name of a table sequence.
+    @Emf(name = "TruncateInlineTable", classes = {SequencedRecord.class, SequenceTableRecord.class},
+            createTables = DDLGen.NONE)
+    private EntityManagerFactory inlineTable;
+
     private final List<Runnable> cleanUp = new ArrayList<>();
 
     @Override
@@ -157,6 +177,24 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                 TableSequence sequence = new TableSequence("SM_TSEQ_GEN", 1, SEQUENCE_TABLE.toLowerCase(Locale.ROOT));
                 sequence.setQualifier(PLAIN_SCHEMA);
                 session.getLogin().setDefaultSequence(sequence);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateInlineUnaryNamed", "TruncateInlineUnaryDefault", "TruncateInlineUnaryReference" -> session -> {
+                String name = PLAIN_SCHEMA + "." + UnaryCounterRecord.TABLE;
+                if (puName.endsWith("Named")) {
+                    session.getLogin().addSequence(new UnaryTableSequence(name, 1, UnaryCounterRecord.COUNTER));
+                } else {
+                    session.getLogin().setDefaultSequence(new UnaryTableSequence(
+                            puName.endsWith("Reference") ? "SM_UNARY_OTHER" : name, 1, UnaryCounterRecord.COUNTER));
+                }
+                session.getDescriptor(SequencedRecord.class).setSequenceNumberName(name);
+                session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
+                session.getDescriptor(UnaryCounterRecord.class).setTableQualifier(PLAIN_SCHEMA);
+            };
+            case "TruncateInlineTable" -> session -> {
+                session.getLogin().setDefaultSequence(
+                        new TableSequence("SM_TSEQ_GEN", 1, PLAIN_SCHEMA + "." + SEQUENCE_TABLE));
                 session.getDescriptor(SequencedRecord.class).setTableQualifier(PLAIN_SCHEMA);
                 session.getDescriptor(SequenceTableRecord.class).setTableQualifier(PLAIN_SCHEMA);
             };
@@ -359,6 +397,26 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     public void truncateKeepsMappedGeneratorTable() {
         assertKeepsCounters(mappedGenerator, PLAIN_SCHEMA + "." + SEQUENCE_TABLE,
                 new NamedSequencedRecord(), "SM_TSEQ_NAMED_USER");
+    }
+
+    @Test
+    public void truncateKeepsUnarySequenceNamedWithSchema() {
+        assertKeepsCounters(inlineUnaryNamed, PLAIN_SCHEMA + "." + UnaryCounterRecord.TABLE, new SequencedRecord(), "SM_TSEQ_USER");
+    }
+
+    @Test
+    public void truncateKeepsUnaryDefaultSequenceNamedWithSchema() {
+        assertKeepsCounters(inlineUnaryDefault, PLAIN_SCHEMA + "." + UnaryCounterRecord.TABLE, new SequencedRecord(), "SM_TSEQ_USER");
+    }
+
+    @Test
+    public void truncateKeepsReferenceToUnaryDefaultNamedWithSchema() {
+        assertKeepsCounters(inlineUnaryReference, PLAIN_SCHEMA + "." + UnaryCounterRecord.TABLE, new SequencedRecord(), "SM_TSEQ_USER");
+    }
+
+    @Test
+    public void truncateKeepsTableSequenceNamedWithSchema() {
+        assertKeepsCounters(inlineTable, PLAIN_SCHEMA + "." + SEQUENCE_TABLE, new SequencedRecord(), "SM_TSEQ_USER");
     }
 
     // A named generator's table in another schema does not keep truncate() from emptying the mapped namesake.

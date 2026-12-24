@@ -69,6 +69,10 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
     @Emf(name = "UnarySchemaDefaultQualifier", classes = SequencedRecord.class, createTables = DDLGen.NONE)
     private EntityManagerFactory defaultQualifier;
 
+    // The schema is part of the sequence name.
+    @Emf(name = "UnarySchemaInline", classes = SequencedRecord.class, createTables = DDLGen.NONE)
+    private EntityManagerFactory inline;
+
     private EntityManagerFactory used;
 
     @Override
@@ -83,6 +87,11 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
                 return;
             }
             descriptor.setTableQualifier(SCHEMA);
+            if ("UnarySchemaInline".equals(puName)) {
+                descriptor.setSequenceNumberName(COUNTER_TABLE);
+                login.addSequence(new UnaryTableSequence(COUNTER_TABLE, 1, COUNTER));
+                return;
+            }
             String name = "UnarySchemaReference".equals(puName) ? "SM_UNARY_OTHER" : TABLE;
             UnaryTableSequence sequence = new UnaryTableSequence(name, 1, COUNTER);
             sequence.setQualifier(SCHEMA);
@@ -144,6 +153,11 @@ public class TestSchemaManagerUnarySequenceSchema implements PUPropertiesProvide
     @Test
     public void sequenceInDefaultQualifier() {
         assertUsesOwnSchema(defaultQualifier, List.of(UNRELATED));
+    }
+
+    @Test
+    public void sequenceNamedWithSchema() {
+        assertUsesOwnSchema(inline, List.of(UNRELATED));
     }
 
     private void assertUsesOwnSchema(EntityManagerFactory factory, List<Long> unrelated) {
