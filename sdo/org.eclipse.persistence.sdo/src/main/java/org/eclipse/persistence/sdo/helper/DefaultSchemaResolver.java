@@ -55,6 +55,7 @@ import org.xml.sax.InputSource;
  * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the percent-encoding of the path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
  * <li> Each define keeps that trusted directory, the caller-supplied flag, and the body cache on its own definition. Nested includes share it. Another define on the same resolver does not, including one that runs at the same time
  * <li> A location is percent-decoded once. If a further decode would leave that directory, the location is rejected instead of opening a different resource. file://localhost is a local file. Any other file authority is rejected
+ * <li> This class is not installed as the parser entity resolver. Imports and includes are opened here. External DTDs and entities stay with the parser and {@code javax.xml.accessExternalDTD}. A subclass that declares {@code resolveEntity} is still installed
  * </ul>
  *
  * @see org.eclipse.persistence.sdo.helper.SchemaResolver
@@ -118,6 +119,10 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
+     * Open a schema document addressed by system id.
+     * {@code SDOTypesGenerator} does not install the stock resolver as the parser entity resolver,
+     * so an external DTD or entity is not given these bytes. A subclass that declares
+     * {@code resolveEntity} is installed and keeps that behavior.
      * Null tells the parser to open the original system id.
      * That is used only for a non-file, non-http(s), non-jar id that stays under the base,
      * and for the caller-supplied root when that root is not file, http(s), or jar and no base is set.
@@ -666,6 +671,35 @@ public class DefaultSchemaResolver implements SchemaResolver {
      */
     void setCallerSuppliedSchema(boolean callerSuppliedSchema) {
         state().callerSuppliedSchema = callerSuppliedSchema;
+    }
+
+    /**
+     * True when a subclass declares entity resolution. The stock method opens schema
+     * documents, and installing it on the parser skips {@code javax.xml.accessExternalDTD}.
+     */
+    boolean resolvesParserEntities() {
+        Class<?> type = getClass();
+        while (type != null && type != DefaultSchemaResolver.class) {
+            if (declaresResolveEntity(type)) {
+                return true;
+            }
+            type = type.getSuperclass();
+        }
+        return false;
+    }
+
+    private static boolean declaresResolveEntity(Class<?> type) {
+        return hasDeclared(type, String.class, String.class)
+                || hasDeclared(type, String.class, String.class, String.class, String.class);
+    }
+
+    private static boolean hasDeclared(Class<?> type, Class<?>... parameters) {
+        try {
+            type.getDeclaredMethod("resolveEntity", parameters);
+            return true;
+        } catch (NoSuchMethodException ex) {
+            return false;
+        }
     }
 
     public String getBaseSchemaLocation() {

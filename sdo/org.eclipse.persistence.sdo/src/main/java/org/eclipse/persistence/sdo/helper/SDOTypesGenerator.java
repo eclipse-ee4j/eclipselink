@@ -2202,7 +2202,12 @@ public class SDOTypesGenerator {
 
        XMLContext context = new XMLContext(getSchemaProject());
        XMLUnmarshaller unmarshaller = context.createUnmarshaller();
-       unmarshaller.setEntityResolver(schemaResolverWrapper.getSchemaResolver());
+       // Supplying the bytes from the default resolver skips the parser's external DTD
+       // and entity rules. Imports and includes are resolved after this parse.
+       SchemaResolver resolver = schemaResolverWrapper.getSchemaResolver();
+       if (!(resolver instanceof DefaultSchemaResolver defaultResolver) || defaultResolver.resolvesParserEntities()) {
+           unmarshaller.setEntityResolver(resolver);
+       }
 
        Schema schema = (Schema) unmarshaller.unmarshal(xsdSource);
        if(closeStream){
