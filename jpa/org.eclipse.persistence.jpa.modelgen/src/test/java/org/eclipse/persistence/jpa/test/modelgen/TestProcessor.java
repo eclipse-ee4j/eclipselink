@@ -858,7 +858,7 @@ public class TestProcessor {
         Result result = runProject("unresolvedTypeArguments", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
         Assert.assertFalse("The class is missing", result.success);
         // One error for each use, and none in the metamodel class.
-        Assert.assertEquals(String.join("\n", result.messages), 8, result.messages.size());
+        Assert.assertEquals(String.join("\n", result.messages), 10, result.messages.size());
         Assert.assertTrue(String.join("\n", result.messages), result.messages.stream()
                 .allMatch(message -> message.contains("Missing") && !message.contains("Bounds_")));
         verifyMissingTypeArguments(result);
@@ -884,6 +884,8 @@ public class TestProcessor {
                     @ElementCollection List<Missing<String>[]> listOfArrays;
                     @ElementCollection Map<? extends Missing<String>, String> map;
                     Missing<String>[] array;
+                    Missing[] rawArray;
+                    @ElementCollection List<Missing[]> listOfRawArrays;
                 }
                 """);
     }
@@ -892,9 +894,50 @@ public class TestProcessor {
         Assert.assertEquals(List.of("EntityType<Bounds> class_", "ListAttribute<Bounds, ? extends Object> list",
                 "ListAttribute<Bounds, ? extends Object> lower", "ListAttribute<Bounds, ? extends Object> raw",
                 "ListAttribute<Bounds, ? extends Object> upper", "ListAttribute<Bounds, ? extends Object[]> arrays",
-                "ListAttribute<Bounds, Object[]> listOfArrays", "MapAttribute<Bounds, ? extends Object, String> map",
-                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Object[]> array"),
+                "ListAttribute<Bounds, Object[]> listOfArrays", "ListAttribute<Bounds, Object[]> listOfRawArrays", "MapAttribute<Bounds, ? extends Object, String> map",
+                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Object[]> array", "SingularAttribute<Bounds, Object[]> rawArray"),
                 getFields(result, "org/unresolved/Bounds", "public static volatile "));
+    }
+
+    /**
+     * The class is not known where the metamodel class is generated, but the compiler knows it at the end.
+     */
+    @Test
+    public void testArrayOfClassGeneratedInOtherPackage() throws Exception {
+        TestFO entity = new TestFO("org.unresolved.Arrays", """
+                package org.unresolved;
+                import jakarta.persistence.*;
+                import java.util.*;
+                import org.generated.Missing;
+                @Entity public class Arrays {
+                    @Id int id;
+                    Missing[] array;
+                    @ElementCollection List<Missing[]> list;
+                    @ElementCollection List<? extends Missing[]> wildcard;
+                }
+                """);
+        Result result = runProject("arrayOfClassGeneratedInOtherPackage", getFullJavacOptions(), List.of(entity), PXML32, OXML32,
+                new ClassGenerator("org.generated.Missing", "package org.generated; public class Missing { }"));
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, ? extends Object[]> wildcard",
+                "ListAttribute<Arrays, Object[]> list", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"),
+                getFields(result, "org/unresolved/Arrays", "public static volatile "));
+    }
+
+    /**
+     * An element collection needs a type.
+     */
+    @Test
+    public void testUnboundedWildcard() {
+        TestFO entity = new TestFO("org.wildcards.Unbounded", """
+                package org.wildcards;
+                import jakarta.persistence.*;
+                import java.util.*;
+                @Entity public class Unbounded { @Id int id; @ElementCollection List<?> list; }
+                """);
+        RuntimeException exception = Assert.assertThrows(RuntimeException.class,
+                () -> runProject("unboundedWildcard", getFullJavacOptions(), List.of(entity), PXML32, OXML32));
+        Assert.assertTrue(exception.toString(), exception.toString().contains("EclipseLink-7310"));
     }
 
     /**

@@ -17,7 +17,6 @@
 package org.eclipse.persistence.internal.jpa.modelgen.visitors;
 
 import java.util.regex.Pattern;
-import javax.lang.model.SourceVersion;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ErrorType;
@@ -194,8 +193,11 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
             WildcardType wildcard = (WildcardType) type;
             boolean isUpper = wildcard.getExtendsBound() != null;
             TypeMirror bound = isUpper ? wildcard.getExtendsBound() : wildcard.getSuperBound();
+            if (bound == null) {
+                return "?";
+            }
             // The same type as in visitError if the bound is not known.
-            return bound == null || bound.getKind() == TypeKind.ERROR ? GENERIC_TYPE : (isUpper ? "? extends " : "? super ") + getName(bound);
+            return bound.getKind() == TypeKind.ERROR ? GENERIC_TYPE : (isUpper ? "? extends " : "? super ") + getName(bound);
         }
         String name = switch (type.getKind()) {
             case ARRAY -> getName(((ArrayType) type).getComponentType()) + "[]";
@@ -203,8 +205,8 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
             case TYPEVAR -> getName(((TypeVariable) type).getUpperBound());
             case INTERSECTION -> getName(((IntersectionType) type).getBounds().get(0));
             case DECLARED -> ((DeclaredType) type).asElement().toString();
-            // an unknown class with type arguments has no usable name
-            case ERROR -> SourceVersion.isName(type.toString()) ? type.toString() : "java.lang.Object";
+            // the package of an unknown class may be unknown too
+            case ERROR -> "java.lang.Object";
             default ->
                 // type.getKind().isPrimitive()
                     type.toString();
