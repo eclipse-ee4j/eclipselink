@@ -105,7 +105,11 @@ public class H2Platform extends DatabasePlatform {
         printer.printParameter(DatabaseCall.MAXROW_FIELD);
         printer.printString(" OFFSET ");
         printer.printParameter(DatabaseCall.FIRSTRESULT_FIELD);
-        statement.appendForUpdateClause(printer);
+        // The same checks as SQLSelectStatement.printSQLForUpdateClause, so that a subclass that turns the
+        // locking clause off still gets none.
+        if (shouldPrintLockingClauseAfterWhereClause() && shouldPrintForUpdateClause()) {
+            statement.appendForUpdateClause(printer);
+        }
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
     }

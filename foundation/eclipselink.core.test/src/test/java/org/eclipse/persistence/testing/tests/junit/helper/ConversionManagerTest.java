@@ -203,6 +203,29 @@ public class ConversionManagerTest {
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject("not-a-date", LocalDateTime.class));
     }
 
+    /** Beyond the range of epoch milliseconds Timestamp.from returns a wrapped value; the conversion must fail. */
+    @Test
+    public void testConvertOffsetDateTimeOutOfTimestampRangeThrowsConversionException() {
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(OffsetDateTime.MAX, Timestamp.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(OffsetDateTime.MIN, Timestamp.class));
+        OffsetDateTime justBeyond = Instant.ofEpochMilli(Long.MAX_VALUE).plusMillis(1).atOffset(ZoneOffset.UTC);
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(justBeyond, Timestamp.class));
+    }
+
+    /**
+     * The last instant that epoch milliseconds can hold, and the first whole second of their range, still
+     * convert exactly. (Timestamp keeps whole seconds as milliseconds, so the seconds of Long.MIN_VALUE
+     * milliseconds do not fit.)
+     */
+    @Test
+    public void testConvertOffsetDateTimeAtTimestampRangeLimits() {
+        for (long millis : new long[] { Long.MAX_VALUE, Long.MIN_VALUE / 1000 * 1000 }) {
+            OffsetDateTime limit = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.ofHours(-5));
+            Timestamp timestamp = (Timestamp) cm.convertObject(limit, Timestamp.class);
+            Assert.assertEquals(millis, timestamp.getTime());
+        }
+    }
+
     @Test
     public void testConvertUnsupportedTemporalSourceThrowsConversionException() {
         Object source = new Object();
