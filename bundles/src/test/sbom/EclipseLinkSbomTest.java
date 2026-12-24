@@ -12,6 +12,7 @@
 // Generated with the assistance of Claude Code (Anthropic)
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,8 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import javax.tools.ToolProvider;
+
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObject;
@@ -37,7 +40,8 @@ import jakarta.json.JsonString;
  * Regression tests for {@code bundles/src/main/sbom/EclipseLinkSbom.java} (eclipse-ee4j/eclipselink#3061).
  * <p>
  * Builds small jars, zips and SBOMs in a temporary directory, runs the tool on them as the build does, and checks the
- * SBOMs it writes. Run as a single-file source program:
+ * SBOMs it writes. The first test starts the tool from its source file, as the build does. The other tests run classes
+ * that are compiled once, because each start from the source file compiles it again. Run as a single-file source program:
  * {@code java -cp <jakarta.json-api>:<parsson> EclipseLinkSbomTest.java <EclipseLinkSbom.java>}.
  * Exits with 1 when a test fails.
  */
@@ -47,12 +51,15 @@ public final class EclipseLinkSbomTest {
     private static final String V = "6.0.0";
 
     private final Path tool;
+    /** Class path of the tool: its compiled classes and the libraries it needs. */
+    private final String toolClassPath;
     private final Path dir;
     private final List<String> failures = new ArrayList<>();
     private int tests;
 
-    private EclipseLinkSbomTest(Path tool, Path dir) {
+    private EclipseLinkSbomTest(Path tool, Path dir) throws IOException {
         this.tool = tool;
+        this.toolClassPath = compile(tool, Files.createDirectory(dir.resolve("tool-classes")));
         this.dir = dir;
     }
 
@@ -105,7 +112,7 @@ public final class EclipseLinkSbomTest {
         Path bom = write(d, "bom.json", bom(root(EL, "eclipselink"), List.of(), Map.of()));
         Path full = write(d, "bom-full.json", bom(root(EL, "eclipselink"),
                 List.of(component(EL, "org.eclipse.persistence.core", V, null), component(EL, "commonj.sdo", "2.1.1", null)), Map.of()));
-        Result r = run("jar", "--bom", bom, "--full", full, "--jar", jar, "--claim", "commonj.sdo=" + EL + ":commonj.sdo");
+        Result r = runFromSource("jar", "--bom", bom, "--full", full, "--jar", jar, "--claim", "commonj.sdo=" + EL + ":commonj.sdo");
         expect(r.code == 0, "exit 0, was " + r.code + ": " + r.err);
         JsonObject out = read(bom);
         expect(names(out).containsAll(List.of("org.eclipse.persistence.core", "commonj.sdo")), "components " + names(out));
@@ -339,9 +346,28 @@ public final class EclipseLinkSbomTest {
     private record Result(int code, String err) {
     }
 
+    private static String compile(Path tool, Path classes) {
+        String libraries = System.getProperty("java.class.path");
+        int result = ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-cp", libraries, "-d", classes.toString(), tool.toString());
+        if (result != 0) {
+            throw new IllegalStateException("Cannot compile " + tool);
+        }
+        return classes + File.pathSeparator + libraries;
+    }
+
     private Result run(Object... args) throws Exception {
+        return start(toolClassPath, "EclipseLinkSbom", args);
+    }
+
+    /** Runs the tool as the build does. The compiled classes must not be on the class path then. */
+    private Result runFromSource(Object... args) throws Exception {
+        return start(System.getProperty("java.class.path"), tool.toString(), args);
+    }
+
+    private static Result start(String classPath, String main, Object... args) throws Exception {
         List<String> cmd = new ArrayList<>(List.of(Paths.get(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", System.getProperty("java.class.path"), tool.toString()));
+                "-cp", classPath, main));
         for (Object a : args) {
             cmd.add(a.toString());
         }
