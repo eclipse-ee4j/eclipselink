@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -181,6 +182,9 @@ public class PersistenceUnitReader {
                         }
 
                     }
+                    // The static factory still has the units of the last compilation, which may be of another project.
+                    factory.getPersistenceUnits().clear();
+
                     for (SEPersistenceUnitInfo puInfo : persistenceXML.getPersistenceUnitInfos()) {
                         // If no persistence unit list has been specified or one
                         // has been specified and this persistence unit info's

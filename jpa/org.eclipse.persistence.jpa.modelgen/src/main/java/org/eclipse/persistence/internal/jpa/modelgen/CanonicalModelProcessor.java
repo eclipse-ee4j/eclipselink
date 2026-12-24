@@ -38,7 +38,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -275,9 +275,11 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      * Generate the metamodel class of a top level class. It contains the ones of the nested classes in the same
      * structure, e.g. {@code Outer_.Inner_} for {@code Outer.Inner}.
      *
-     * @param units the persistence units of the classes to generate
+     * @param units the persistence units of the classes to generate into this file
+     * @param allUnits the persistence units of all the classes to generate
      */
-    protected void generateCanonicalModelClass(TypeElement element, Map<TypeElement, PersistenceUnit> units) throws IOException {
+    protected void generateCanonicalModelClass(TypeElement element, Map<TypeElement, PersistenceUnit> units,
+            Map<TypeElement, PersistenceUnit> allUnits) throws IOException {
         // The outer class may not be managed.
         PersistenceUnit persistenceUnit = getNestedUnit(element, units);
         String qualifiedCanonicalName = getQualifiedCanonicalName(element, persistenceUnit);
@@ -319,7 +321,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             body.append(")");
             body.append(System.lineSeparator());
         }
-        writeClass(body, element, units, imports, canonicalpackage);
+        writeClass(body, element, units, allUnits, imports, canonicalpackage);
 
         JavaFileObject file = processingEnv.getFiler().createSourceFile(qualifiedCanonicalName, element);
         try (Writer writer = file.openWriter()) {
@@ -345,10 +347,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     /**
      * Write the metamodel class of the given class and of the classes nested in it. The metamodel class is only
-     * a container for the nested ones if the given class is not managed.
+     * a container for the nested ones if the given class is not managed, or if its metamodel class is in another file.
      */
     private void writeClass(StringBuilder body, TypeElement element, Map<TypeElement, PersistenceUnit> units,
-            Map<String, String> imports, String canonicalpackage) {
+            Map<TypeElement, PersistenceUnit> allUnits, Map<String, String> imports, String canonicalpackage) {
         PersistenceUnit persistenceUnit = units.get(element);
         boolean isNested = element.getEnclosingElement() instanceof TypeElement;
         int modifier;
@@ -363,7 +365,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
             // The model class must be imported if it is nested or the canonical class is generated elsewhere.
             String className = importType(accessor.getAccessibleObjectName(), imports);
-            parent = getParent(accessor, isNested, units, imports, canonicalpackage, persistenceUnit);
+            parent = getParent(accessor, isNested, allUnits, imports, canonicalpackage, persistenceUnit);
 
             // process accessor to find all necessary imports
             MetadataProject project = accessor.getProject();
@@ -382,14 +384,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     .append("(").append(className).append(".class)").append(System.lineSeparator());
         } else {
             modifier = 0;
-            if (element.getModifiers().contains(Modifier.PUBLIC)) {
-                modifier = java.lang.reflect.Modifier.PUBLIC;
-            } else if (element.getModifiers().contains(Modifier.PROTECTED)) {
-                modifier = java.lang.reflect.Modifier.PROTECTED;
-            }
             canonicalName = getName(getQualifiedCanonicalName(element, getNestedUnit(element, units)));
         }
 
+        if (isPublic(element, units)) {
+            modifier = modifier & ~java.lang.reflect.Modifier.PROTECTED | java.lang.reflect.Modifier.PUBLIC;
+        }
         if (isNested) {
             modifier |= java.lang.reflect.Modifier.STATIC;
         } else {
@@ -408,7 +408,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         for (TypeElement nested : ElementFilter.typesIn(element.getEnclosedElements())) {
             if (getNestedUnit(nested, units) != null) {
                 StringBuilder nestedBody = new StringBuilder();
-                writeClass(nestedBody, nested, units, imports, canonicalpackage);
+                writeClass(nestedBody, nested, units, allUnits, imports, canonicalpackage);
                 // Indent all the lines except of the empty ones.
                 body.append(nestedBody.toString().replaceAll("(?m)^(?=.)", "    "))
                         .append(System.lineSeparator()).append(System.lineSeparator());
@@ -431,9 +431,20 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     /**
+     * Return true if the metamodel class of the class must be public. A subclass in another package can inherit from
+     * a protected nested class, even if the outer class is not public. The metamodel class of the subclass can extend
+     * the one of its superclass only if that one and the ones around it are public.
+     */
+    private static boolean isPublic(TypeElement element, Map<TypeElement, PersistenceUnit> units) {
+        return element.getModifiers().contains(Modifier.PUBLIC) || element.getModifiers().contains(Modifier.PROTECTED)
+                || ElementFilter.typesIn(element.getEnclosedElements()).stream()
+                        .anyMatch(nested -> getNestedUnit(nested, units) != null && isPublic(nested, units));
+    }
+
+    /**
      * Return the metamodel class of the managed superclass, or null if there is none.
      */
-    private String getParent(ClassAccessor accessor, boolean isNested, Map<TypeElement, PersistenceUnit> units,
+    private String getParent(ClassAccessor accessor, boolean isNested, Map<TypeElement, PersistenceUnit> allUnits,
             Map<String, String> imports, String canonicalpackage, PersistenceUnit persistenceUnit) {
         MetadataClass parentCls = accessor.getJavaClass().getSuperclass();
         MetadataProject project = accessor.getProject();
@@ -442,10 +453,18 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             TypeElement element = ((MetadataMirrorFactory) accessor.getMetadataFactory()).getTypeElement(parentCls.getName());
             boolean isParentNested = element != null && element.getEnclosingElement() instanceof TypeElement;
             String qualifiedName = element == null ? persistenceUnit.getQualifiedCanonicalName(parentCls.getName())
-                    : getQualifiedCanonicalName(element, persistenceUnit);
-            if (!units.containsKey(element) && processingEnv.getElementUtils().getTypeElement(qualifiedName) == null) {
+                    : getQualifiedCanonicalName(element, allUnits.getOrDefault(element, persistenceUnit));
+            if (allUnits.containsKey(element)) {
+                String parentPackage = getPackage(getQualifiedCanonicalName(getTopLevelClass(element), allUnits.get(element)));
+                if (!parentPackage.equals(canonicalpackage) && !isPublic(element, Map.of())) {
+                    return null;
+                }
+            } else {
                 // The parent may not be compiled in this round, or it is private.
-                return null;
+                TypeElement parent = processingEnv.getElementUtils().getTypeElement(qualifiedName);
+                if (parent == null || !isAccessible(parent, canonicalpackage)) {
+                    return null;
+                }
             }
             if (isNested || isParentNested) {
                 // The simple name of a nested class may have another meaning here.
@@ -460,8 +479,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      * INTERNAL:
      */
     protected void generateCanonicalModelClasses(MetadataMirrorFactory factory) throws IOException {
-        Map<TypeElement, PersistenceUnit> units = new HashMap<>();
-        Set<TypeElement> topLevelClasses = new LinkedHashSet<>();
+        Map<TypeElement, PersistenceUnit> allUnits = new HashMap<>();
+        // The persistence units may have different names or packages for the metamodel classes of the same outer class.
+        Map<String, Map<TypeElement, PersistenceUnit>> files = new LinkedHashMap<>();
 
         for (Map.Entry<Element, MetadataClass> entry : factory.getRoundElements().entrySet()) {
             TypeElement roundElement = (TypeElement) entry.getKey();
@@ -469,11 +489,11 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
             for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
                 if (persistenceUnit.containsClass(roundClass)) {
-                    TypeElement topLevelClass = getTopLevelClass(roundElement);
-                    String canonicalpackage = getPackage(getQualifiedCanonicalName(topLevelClass, persistenceUnit));
+                    String file = getQualifiedCanonicalName(getTopLevelClass(roundElement), persistenceUnit);
+                    String canonicalpackage = getPackage(file);
                     if (isAccessible(roundElement, canonicalpackage)) {
-                        units.put(roundElement, persistenceUnit);
-                        topLevelClasses.add(topLevelClass);
+                        allUnits.put(roundElement, persistenceUnit);
+                        files.computeIfAbsent(file, name -> new HashMap<>()).put(roundElement, persistenceUnit);
                     } else if (isAccessible(roundElement, getPackageName(roundElement))) {
                         processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The class [%s] has no metamodel class,"
                                 + " because it is not accessible from the package [%s] of the metamodel classes.").formatted(roundElement, canonicalpackage), roundElement);
@@ -485,9 +505,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             }
         }
 
-        for (TypeElement element : topLevelClasses) {
-            log(SessionLog.FINEST, "Generating class: {0}", element);
-            generateCanonicalModelClass(element, units);
+        for (Map.Entry<String, Map<TypeElement, PersistenceUnit>> file : files.entrySet()) {
+            log(SessionLog.FINEST, "Generating class: {0}", file.getKey());
+            generateCanonicalModelClass(getTopLevelClass(file.getValue().keySet().iterator().next()), file.getValue(), allUnits);
         }
     }
 

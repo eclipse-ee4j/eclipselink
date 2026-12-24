@@ -793,6 +793,97 @@ public class TestProcessor {
         }
     }
 
+    /**
+     * A subclass in another package can inherit from a protected class, and from a public one in a class which isn't public.
+     */
+    @Test
+    public void testNestedParentInOtherPackage() throws Exception {
+        TestFO outer = new TestFO("org.parent.Outer", """
+                package org.parent;
+                import jakarta.persistence.*;
+                public class Outer extends Hidden {
+                    @MappedSuperclass protected static class Base { @Id protected int id; }
+                }
+                """);
+        TestFO hidden = new TestFO("org.parent.Hidden", """
+                package org.parent;
+                import jakarta.persistence.*;
+                class Hidden {
+                    static class Inner { @MappedSuperclass public static class Deep { @Id protected int deepId; } }
+                    @MappedSuperclass public static class PublicBase extends Inner.Deep { protected int number; }
+                }
+                """);
+        TestFO other = new TestFO("org.child.Other", """
+                package org.child;
+                import jakarta.persistence.*;
+                public class Other extends org.parent.Outer {
+                    @Entity public static class Child extends Base { String name; }
+                    @Entity public static class PublicChild extends PublicBase { String name; }
+                }
+                """);
+        // The inherited attributes can be used.
+        TestFO user = new TestFO("org.user.User", """
+                package org.user;
+                class User { Object[] attributes = { org.child.Other_.Child_.id, org.child.Other_.PublicChild_.number, org.child.Other_.PublicChild_.deepId }; }
+                """);
+        Result result = runProject("nestedParentInOtherPackage", getFullJavacOptions(), List.of(outer, hidden, other, user), PXML32, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertEquals(List.of("class Other_ {", "static class Child_ extends org.parent.Outer_.Base_ {",
+                "static class PublicChild_ extends org.parent.Hidden_.PublicBase_ {"), getClasses(result, "org/child/Other"));
+    }
+
+    /**
+     * The metamodel classes of an outer and a nested class are in different packages.
+     */
+    @Test
+    public void testNestedClassOfOtherUnit() throws Exception {
+        int start = PXML32.indexOf("<persistence-unit ");
+        int end = PXML32.indexOf("</persistence>");
+        String unit = PXML32.substring(start, end).replace("<exclude-unlisted-classes>false</exclude-unlisted-classes>", """
+                <class>org.units.%s</class><exclude-unlisted-classes>true</exclude-unlisted-classes>
+                """);
+        String pxml = PXML32.substring(0, start)
+                + unit.formatted("Outer").replace("sample-pu", "outer-pu").replace("<properties>", """
+                        <properties><property name="eclipselink.canonicalmodel.subpackage" value="meta"/>""")
+                + unit.formatted("Outer$Item").replace("sample-pu", "item-pu")
+                + PXML32.substring(end);
+        TestFO outer = new TestFO("org.units.Outer", """
+                package org.units;
+                import jakarta.persistence.*;
+                @Entity public class Outer {
+                    @Id int id;
+                    @Entity static class Item { @Id int id; }
+                }
+                """);
+        Result result = runProject("nestedClassOfOtherUnit", getFullJavacOptions(), List.of(outer), pxml, OXML32);
+        Assert.assertTrue("Compilation failed", result.success);
+        Assert.assertEquals(List.of("class Outer_ {"), getClasses(result, "org/units/meta/Outer"));
+        Assert.assertEquals(List.of("EntityType<Outer> class_", "SingularAttribute<Outer, Integer> id"),
+                getFields(result, "org/units/meta/Outer", "public static volatile "));
+        Assert.assertEquals(List.of("class Outer_ {", "static class Item_ {"), getClasses(result, "org/units/Outer"));
+        Assert.assertEquals(List.of("EntityType<Item> class_", "SingularAttribute<Item, Integer> id"),
+                getFields(result, "org/units/Outer", "public static volatile "));
+    }
+
+    /**
+     * The static factory is used again for another project, which has an entity with the same name.
+     */
+    @Test
+    public void testOtherUnitWithStaticFactory() throws Exception {
+        for (String name : List.of("First", "Second")) {
+            String pxml = PXML32.replace("sample-pu", "static-" + name).replace("<exclude-unlisted-classes>false</exclude-unlisted-classes>",
+                    "<class>org.other." + name + "$Nested</class><exclude-unlisted-classes>true</exclude-unlisted-classes>");
+            TestFO entity = new TestFO("org.other." + name, """
+                    package org.other;
+                    import jakarta.persistence.*;
+                    public class %s { @Entity public static class Nested { @Id int id; } }
+                    """.formatted(name));
+            Result result = runProject("otherUnitWithStaticFactory" + name, getFullJavacOptions(true), List.of(entity), pxml, OXML32);
+            Assert.assertTrue("Compilation failed", result.success);
+            Assert.assertEquals(List.of("class " + name + "_ {", "static class Nested_ {"), getClasses(result, "org/other/" + name));
+        }
+    }
+
     private static List<String> getClasses(Result result, String entity) throws IOException {
         try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
             return lines.filter(line -> line.contains("class ") && line.endsWith("{"))

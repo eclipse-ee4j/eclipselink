@@ -48,6 +48,7 @@ import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.util.Elements;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.oxm.exceptions.XMLMarshalException;
@@ -348,8 +349,10 @@ public class PersistenceUnit {
         }
 
         // The persistence unit has the binary name of a nested class.
-        TypeElement element = processingEnv.getElementUtils().getTypeElement(cls.getName());
-        return element == null || ! persistenceUnitInfo.getManagedClassNames().contains(processingEnv.getElementUtils().getBinaryName(element).toString());
+        // The static factory may keep this unit for the next compilation, so ask the factory for the current environment.
+        Elements elements = factory.getProcessingEnvironment().getElementUtils();
+        TypeElement element = elements.getTypeElement(cls.getName());
+        return element == null || ! persistenceUnitInfo.getManagedClassNames().contains(elements.getBinaryName(element).toString());
     }
 
     /**
