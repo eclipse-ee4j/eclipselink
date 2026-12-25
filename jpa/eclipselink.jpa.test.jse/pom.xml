@@ -290,6 +290,7 @@
                             <reportNameSuffix>test-jpa-jse</reportNameSuffix>
                             <includes>
                                 <include>*.Test*</include>
+                                <include>**/TestEntityManagerCredentialOverride.java</include>
                             </includes>
                         </configuration>
                     </execution>

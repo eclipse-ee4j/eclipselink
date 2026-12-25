@@ -825,7 +825,7 @@ public class ObjectPersistenceRuntimeXMLProject extends NamespaceResolvableProje
 
         XMLDirectMapping passwordMapping = new XMLDirectMapping();
         passwordMapping.setAttributeName("password");
-        passwordMapping.setGetMethodName("getPassword");
+        passwordMapping.setGetMethodName("getExportablePassword");
         passwordMapping.setSetMethodName("setEncryptedPassword");
         passwordMapping.setXPath(getPrimaryNamespaceXPath() + "password/text()");
         descriptor.addMapping(passwordMapping);

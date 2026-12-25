@@ -32,6 +32,17 @@ import java.util.HexFormat;
 
 /**
  * EclipseLink reference implementation for password encryption.
+ * <p>
+ * Encryption and decryption require the hex-encoded AES key in
+ * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY}. There is no built-in key.
+ * A password encrypted with the previous built-in key cannot be decrypted.
+ * Obtain the original clear password and encrypt that clear password with the
+ * external key.
+ * <p>
+ * When the system property is not set, the environment variable
+ * {@link SystemProperties#SECURITY_ENCRYPTOR_AES_KEY_ENV} is used. Its name has
+ * no period, so a POSIX shell that discards dotted environment names still
+ * passes it through. The value is not logged.
  *
  * @author Guy Pelletier
  */
@@ -59,6 +70,38 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
         encryptCipherAES_GCM = Cipher.getInstance(AES_GCM);
 
         decryptCipherAES_GCM = Cipher.getInstance(AES_GCM);
+    }
+
+    /**
+     * A clear password can be stored until the operator sets the external key.
+     * Encryption still requires that key. There is no key in this class.
+     */
+    public static boolean externalAesKeyIsSet() {
+        return configuredAesKey() != null;
+    }
+
+    /**
+     * The system property wins. Otherwise the environment variable whose name
+     * dash keeps, then the dotted environment name when the shell kept it.
+     * The value is not logged.
+     */
+    private static String configuredAesKey() {
+        String keyHex = nonBlank(PrivilegedAccessHelper.getSystemProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY));
+        if (keyHex != null) {
+            return keyHex;
+        }
+        keyHex = nonBlank(System.getenv(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY_ENV));
+        if (keyHex != null) {
+            return keyHex;
+        }
+        return nonBlank(System.getenv(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY));
+    }
+
+    private static String nonBlank(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value;
     }
 
     /**
@@ -96,6 +139,10 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
 
         try {
             input = HexFormat.of().parseHex(encryptedPswd);
+            // Shorter than an IV, so this cannot be an AES-GCM payload.
+            if (input.length < IV_GCM_LENGTH) {
+                return encryptedPswd;
+            }
             SecretKey skGCM = Synergizer.getAESGCMMultitasker();
             byte[] ivGCM = new byte[IV_GCM_LENGTH];
             System.arraycopy(input, 0, ivGCM, 0, IV_GCM_LENGTH);
@@ -120,7 +167,20 @@ public final class JCEEncryptor implements org.eclipse.persistence.security.Secu
     private static class Synergizer {
 
         private static SecretKey getAESGCMMultitasker() throws Exception {
-            return new SecretKeySpec(HexFormat.of().parseHex("64EF2D9B738ACA254A48F14754030FC2"), "AES");
+            String keyHex = configuredAesKey();
+            if (keyHex == null) {
+                throw rejectExternalAesKey(new IllegalStateException("property is not set"));
+            }
+            try {
+                return new SecretKeySpec(HexFormat.of().parseHex(keyHex), "AES");
+            } catch (IllegalArgumentException badEncoding) {
+                throw rejectExternalAesKey(badEncoding);
+            }
+        }
+
+        // The property value is key material, so it stays out of the message.
+        private static ValidationException rejectExternalAesKey(Exception cause) {
+            return ValidationException.invalidValueForProperty(null, SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, cause);
         }
 
         private static byte[] getIvGCM() {

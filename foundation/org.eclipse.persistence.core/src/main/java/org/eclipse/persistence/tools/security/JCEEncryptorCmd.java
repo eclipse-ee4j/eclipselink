@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,50 +15,28 @@
 //     Oracle - initial API and implementation
 package org.eclipse.persistence.tools.security;
 
-import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 
-import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
-import javax.crypto.IllegalBlockSizeException;
-import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.DESKeySpec;
-import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import java.io.ByteArrayInputStream;
-import java.io.ObjectInputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.HexFormat;
-
+/**
+ * Encrypts a clear password with {@link JCEEncryptor}.
+ * Decryption uses only that encryptor's external AES key.
+ * A password encrypted with the previous built-in key cannot be decrypted.
+ * Obtain the original clear password and encrypt that clear password.
+ */
 public final class JCEEncryptorCmd {
 
-    private JCEEncryptor jceEncryptor = new JCEEncryptor();
+    /**
+     * Clear password that is not placed on the process command line.
+     * The name has no period, so dash keeps it.
+     */
+    public static final String PASSWORD_ENVIRONMENT = "ECLIPSELINK_PASSWORD";
 
-    // Legacy DES ECB cipher used for backwards compatibility decryption only.
-    private static final String DES_ECB = "DES/ECB/PKCS5Padding";
-    private final Cipher decryptCipherDES_ECB;
-
-    // Legacy AES ECB cipher used for backwards compatibility decryption only.
-    private static final String AES_ECB = "AES/ECB/PKCS5Padding";
-    private final Cipher decryptCipherAES_ECB;
-
-    // Legacy AES CBC cipher used for backwards compatibility decryption only.
-    private static final String AES_CBC = "AES/CBC/PKCS5Padding";
-    private final Cipher decryptCipherAES_CBC;
+    private final JCEEncryptor jceEncryptor;
 
     public JCEEncryptorCmd() throws Exception {
-        decryptCipherDES_ECB = Cipher.getInstance(DES_ECB);
-        decryptCipherDES_ECB.init(Cipher.DECRYPT_MODE, JCEEncryptorCmd.Synergizer.getDESMultitasker());
-
-        decryptCipherAES_ECB = Cipher.getInstance(AES_ECB);
-        decryptCipherAES_ECB.init(Cipher.DECRYPT_MODE, JCEEncryptorCmd.Synergizer.getAESMultitasker());
-
-        SecretKey sk = JCEEncryptorCmd.Synergizer.getAESCBCMultitasker();
-        IvParameterSpec iv = JCEEncryptorCmd.Synergizer.getIvSpec();
-        decryptCipherAES_CBC = Cipher.getInstance(AES_CBC);
-        decryptCipherAES_CBC.init(Cipher.DECRYPT_MODE, sk, iv);
+        // Older ciphers are not initialized here. A built-in key must not open them.
+        jceEncryptor = new JCEEncryptor();
     }
 
     public static void main(String[] args) throws Exception {
@@ -66,76 +45,35 @@ public final class JCEEncryptorCmd {
     }
 
     private void start(String[] args) throws Exception {
-        if (args.length < 2 || !args[0].equals("-ip")) {
-            System.out.println(LoggingLocalization.buildMessage("encryptor_script_usage", null) +
-                    "\n" + LoggingLocalization.buildMessage("encryptor_script_description", null));
-        } else {
-            System.out.println(LoggingLocalization.buildMessage("encryptor_script_output", new Object[]{jceEncryptor.encryptPassword(decryptPassword(args[1]))}));
+        String password = clearPassword(args);
+        if (password == null) {
+            System.out.println(LoggingLocalization.buildMessage("encryptor_script_usage", null));
+            System.out.println(LoggingLocalization.buildMessage("encryptor_script_description", null));
+            return;
         }
-    }
-
-    public String decryptPassword(String encryptedPwd) throws Exception {
-        String password = null;
-        byte[] bytePassword = null;
-        // try default AES/GCM algorithm first
-        try {
-            password = jceEncryptor.decryptPassword(encryptedPwd);
-        }  catch (Exception u) {
-            try {
-                // try AES/CBC second
-                bytePassword = HexFormat.of().parseHex(encryptedPwd);
-                password = new String(decryptCipherAES_CBC.doFinal(bytePassword), StandardCharsets.UTF_8);
-            } catch (Exception w) {
-                try (ObjectInputStream oisAes = new ObjectInputStream(new CipherInputStream(new ByteArrayInputStream(bytePassword), decryptCipherAES_ECB))) {
-                    // try AES/ECB third
-                    password = (String) oisAes.readObject();
-                } catch (Exception x) {
-                    try (ObjectInputStream oisDes = new ObjectInputStream(new CipherInputStream(new ByteArrayInputStream(bytePassword), decryptCipherDES_ECB))) {
-                        // try DES/ECB fourth
-                        password = (String) oisDes.readObject();
-                    } catch (ArrayIndexOutOfBoundsException y) {
-                        // JCE 1.2.1 couldn't decrypt it, assume clear text
-                        password = encryptedPwd;
-                    } catch (Exception z) {
-                        if (z.getCause() instanceof IllegalBlockSizeException) {
-                            // JCE couldn't decrypt it, assume clear text
-                            password = encryptedPwd;
-                        } else {
-                            throw ValidationException.errorDecryptingPassword(z);
-                        }
-                    }
-                }
-            }
-        }
-
-        return password;
+        // Print only the new ciphertext. Do not print the clear password or the key.
+        String encrypted = jceEncryptor.encryptPassword(password);
+        System.out.println(LoggingLocalization.buildMessage("encryptor_script_output", new Object[] {encrypted}));
     }
 
     /**
-     * Returns multitaskers for the ciphers. :-)
+     * Prefer an explicit {@code -ip} argument. Otherwise, when no arguments were
+     * passed, read {@link #PASSWORD_ENVIRONMENT}. A wrong argument list prints usage
+     * and does not read the environment.
+     *
+     * @return the clear password, or null when usage should be printed
      */
-    private static class Synergizer {
-
-        private static SecretKey getDESMultitasker() throws Exception {
-            SecretKeyFactory factory = SecretKeyFactory.getInstance("DES");
-            return factory.generateSecret(new DESKeySpec(HexFormat.of().parseHex("E60B80C7AEC78038")));
+    private static String clearPassword(String[] args) {
+        if (args.length >= 2 && "-ip".equals(args[0])) {
+            return args[1];
         }
-
-        private static SecretKey getAESMultitasker() throws Exception {
-            return new SecretKeySpec(HexFormat.of().parseHex("3E7CFEF156E712906E1F603B59463C67"), "AES");
+        if (args.length == 0) {
+            return System.getenv(PASSWORD_ENVIRONMENT);
         }
+        return null;
+    }
 
-        private static SecretKey getAESCBCMultitasker() throws Exception {
-            return new SecretKeySpec(HexFormat.of().parseHex("2DB7354A48F1CA7B48ACA247540FC923"), "AES");
-        }
-
-        private static IvParameterSpec getIvSpec() {
-            byte[] b = new byte[]{
-                    (byte) -26, (byte) 124, (byte) -99, (byte) 32,
-                    (byte) -37, (byte) -58, (byte) -93, (byte) 100,
-                    (byte) 126, (byte) -55, (byte) -21, (byte) 48,
-                    (byte) -86, (byte) 97, (byte) 12, (byte) 113};
-            return new IvParameterSpec(b);
-        }
+    public String decryptPassword(String encryptedPwd) throws Exception {
+        return jceEncryptor.decryptPassword(encryptedPwd);
     }
 }

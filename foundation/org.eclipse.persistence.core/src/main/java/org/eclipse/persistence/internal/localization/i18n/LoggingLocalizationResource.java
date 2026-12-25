@@ -503,8 +503,8 @@ Current thread (id: {3} name: {4}) stack trace:
         { "unknown_property_type", "Unknown {0} type of {1} persistence property"},
         { "error_queryTimeoutParse", "Cannot parse the {0} jakarta.persistence.query.timeout property value: {1}"},
 
-        { "encryptor_script_usage", "Usage is `passwordUpdate.sh|.cmd -ip <old encrypted password>`"},
-        { "encryptor_script_description", "This application has an old encrypted password that was used by a previous version of EclipseLink. Reencrypt it with the latest algorithm."},
+        { "encryptor_script_usage", "Usage: passwordUpdate.sh|.cmd -ip <clear password>. Or set ECLIPSELINK_PASSWORD to the clear password and pass no -ip argument, so the password is not a process argument."},
+        { "encryptor_script_description", "Encrypts a clear password with the external AES key. This utility cannot decrypt a password that was encrypted with the previous built-in key. Obtain the original clear password, encrypt that clear password, and store the new value. Set the key with ECLIPSELINK_SECURITY_ENCRYPTOR_AES_KEY (the name has no period, so dash keeps it) or with -Declipselink.security.encryptor.aes.key=... in JVM_ARGS. The password and the key are not printed. ECLIPSELINK_PASSWORD and ECLIPSELINK_SECURITY_ENCRYPTOR_AES_KEY are not placed on the Java command line."},
         { "encryptor_script_output", "The reencrypted password is: {0}"},
         { "cache_key_null_read_lock_manager", "CacheKey instance: {0}, locked by the cache read lock manager, has a null primary key." },
         { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },

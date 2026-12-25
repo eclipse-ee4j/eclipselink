@@ -22,6 +22,7 @@ package org.eclipse.persistence.internal.sessions.factories;
 // javase imports
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
 import org.eclipse.persistence.internal.sessions.factories.model.SessionConfigs;
 import org.eclipse.persistence.internal.sessions.factories.model.event.SessionEventManagerConfig;
 import org.eclipse.persistence.internal.sessions.factories.model.log.DefaultSessionLogConfig;
@@ -754,8 +755,9 @@ public class XMLSessionConfigProject extends org.eclipse.persistence.sessions.Pr
         descriptor.addMapping(encryptionClassMapping);
 
         XMLDirectMapping passwordMapping = new XMLDirectMapping();
+        passwordMapping.setAttributeAccessor(new PasswordAccessor());
         passwordMapping.setAttributeName("m_encryptedPassword");
-        passwordMapping.setGetMethodName("getEncryptedPassword");
+        passwordMapping.setGetMethodName("getExportablePassword");
         passwordMapping.setSetMethodName("setEncryptedPassword");
         passwordMapping.setXPath("password/text()");
         passwordMapping.setNullValue(PASSWORD_DEFAULT);
@@ -908,8 +910,9 @@ public class XMLSessionConfigProject extends org.eclipse.persistence.sessions.Pr
         descriptor.addMapping(encryptionClassMapping);
 
         XMLDirectMapping passwordMapping = new XMLDirectMapping();
+        passwordMapping.setAttributeAccessor(new PasswordAccessor());
         passwordMapping.setAttributeName("m_password");
-        passwordMapping.setGetMethodName("getEncryptedPassword");
+        passwordMapping.setGetMethodName("getExportablePassword");
         passwordMapping.setSetMethodName("setEncryptedPassword");
         passwordMapping.setXPath("password/text()");
         descriptor.addMapping(passwordMapping);
@@ -1564,5 +1567,15 @@ public class XMLSessionConfigProject extends org.eclipse.persistence.sessions.Pr
         descriptor.getInheritancePolicy().setParentClass(SequenceConfig.class);
 
         return descriptor;
+    }
+
+    /**
+     * The setter still receives the password. Mapping exceptions record the mask.
+     */
+    private static final class PasswordAccessor extends MethodAttributeAccessor {
+        @Override
+        public void setAttributeValueInObject(Object target, Object value) {
+            super.setAttributeValueInObject(target, "xxxxxx", new Object[] {value});
+        }
     }
 }

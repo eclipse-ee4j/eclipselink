@@ -31,9 +31,9 @@ import org.junit.Test;
 import static org.junit.Assert.assertTrue;
 
 //EclipseLink imports
+import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigProject_11_1_1;
 import org.eclipse.persistence.internal.sessions.factories.model.SessionConfigs;
-import org.eclipse.persistence.internal.sessions.factories.model.login.DatabaseLoginConfig;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.oxm.XMLMarshaller;
 import org.eclipse.persistence.oxm.XMLUnmarshaller;
@@ -67,9 +67,6 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
     // JUnit test fixtures
     final static String username =
         System.getProperty(DATABASE_USERNAME_KEY, DEFAULT_DATABASE_USERNAME);
-    final static String password =
-        System.getProperty(DATABASE_PASSWORD_KEY, DEFAULT_DATABASE_PASSWORD);
-    static String encryptedPassword;
     final static String url =
         System.getProperty(DATABASE_URL_KEY, DEFAULT_DATABASE_URL);
     final static String VERSION = "SOME_VERSION";
@@ -82,7 +79,6 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
     static boolean ddlCreate = false;
     static boolean ddlDrop = false;
     static boolean ddlDebug = false;
-    DatabaseLoginConfig dlc = new DatabaseLoginConfig();
 
     @SuppressWarnings("serial")
     @BeforeClass
@@ -179,10 +175,6 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
 
         DBWSTestSuite.setUp(stageDir);
 
-        // need to get the encrypted version of the DB password
-        DatabaseLoginConfig dlc = new DatabaseLoginConfig();
-        dlc.setEncryptedPassword(builder.getPassword());
-        encryptedPassword = dlc.getEncryptedPassword();
         SESSIONS_XML = buildSessionsXML();
     }
 
@@ -194,6 +186,9 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
     }
 
     static String buildSessionsXML() {
+        // XMLComparer ignores the password value but still compares the child count.
+        boolean passwordExported = JCEEncryptor.externalAesKeyIsSet()
+                && builder.getPassword() != null && !builder.getPassword().isEmpty();
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
         "<sessions xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" version=\""+VERSION+"\">" +
             "<session xsi:type=\"database-session\">" +
@@ -202,7 +197,7 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
                 "<login xsi:type=\"database-login\">" +
                     "<platform-class>org.eclipse.persistence.platform.database.MySQLPlatform</platform-class>" +
                     "<user-name>"+username+"</user-name>" +
-                    "<password>"+encryptedPassword+"</password>" +
+                    (passwordExported ? "<password/>" : "") +
                     "<driver-class>"+DATABASE_DRIVER+"</driver-class>" +
                     "<connection-url>"+url+"</connection-url>" +
                     "<byte-array-binding>false</byte-array-binding>" +
@@ -234,8 +229,7 @@ public class LogLevelValidationTestSuite extends DBWSTestSuite {
         removeEmptyTextNodes(testDoc);
         Document controlDoc = xmlParser.parse(new StringReader(SESSIONS_XML));
         removeEmptyTextNodes(controlDoc);
-        assertTrue("Control document not same as instance document.\n Expected:\n" +
-            documentToString(controlDoc) + "\nActual:\n" + documentToString(testDoc),
+        assertTrue("Control document not same as instance document.",
             comparer.isNodeEqual(controlDoc, testDoc));
     }
 }
