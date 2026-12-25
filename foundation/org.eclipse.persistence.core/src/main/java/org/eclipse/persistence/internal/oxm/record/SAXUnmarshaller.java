@@ -115,7 +115,6 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
     private String systemId = null;
     private Map<String, Boolean> parserFeatures;
     private boolean disableSecureProcessing = false;
-    private boolean shouldReset = true;
     private XMLPlatform xmlPLatform;
 
     public SAXUnmarshaller(Unmarshaller xmlUnmarshaller, Map<String, Boolean> parserFeatures) throws XMLMarshalException {
@@ -130,7 +129,7 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
     }
 
     private SAXParserFactory getSAXParserFactory() throws XMLMarshalException {
-        if (null == saxParserFactory || shouldReset) {
+        if (null == saxParserFactory) {
             try {
                 saxParserFactory = XMLHelper.createParserFactory(isSecureProcessingDisabled());
                 saxParserFactory.setFeature(XMLReader.NAMESPACE_PREFIXES_FEATURE, true);
@@ -171,7 +170,7 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
     }
 
     private XMLParser getXMLParser() {
-        if (xmlParser == null || shouldReset) {
+        if (xmlParser == null) {
             XMLPlatform xmlPlatform = XMLPlatformFactory.getInstance().getXMLPlatform();
             xmlPlatform.setDisableSecureProcessing(isSecureProcessingDisabled());
             xmlParser = xmlPlatform.newXMLParser();
@@ -184,7 +183,6 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
             }
             xmlParser.setValidationMode(validationMode);
             xmlParser.setWhitespacePreserving(isWhitespacePreserving);
-            shouldReset = false;
         }
         return xmlParser;
     }
@@ -1133,7 +1131,13 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
 
     @Override
     public final void setDisableSecureProcessing(boolean disableSecureProcessing) {
-        shouldReset = this.disableSecureProcessing ^ disableSecureProcessing;
-        this.disableSecureProcessing = disableSecureProcessing;
+        if (this.disableSecureProcessing != disableSecureProcessing) {
+            this.disableSecureProcessing = disableSecureProcessing;
+            // these were created with the previous setting
+            saxParserFactory = null;
+            saxParser = null;
+            xmlReader = null;
+            xmlParser = null;
+        }
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2025, 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -28,6 +28,13 @@
 //       - 521037: DB2 default schema is doubled for sequence queries
 //     12/06/2018 - Will Dazey
 //       - 542491: Add new 'eclipselink.jdbc.force-bind-parameters' property to force enable binding
+//     12/01/2026: Doug Clarke
+//       - #3076: DROP SCHEMA requires RESTRICT on Db2 (inherited by Derby)
+//       - #3088: TRUNCATE TABLE requires IMMEDIATE on Db2
+//         (with Claude Code (Anthropic) AI assistance)
+//     12/03/2026-5.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -60,6 +67,7 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 import static java.sql.Types.TIMESTAMP;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
@@ -73,6 +81,7 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -97,8 +106,12 @@ import java.util.Vector;
  */
 public class DB2Platform extends DatabasePlatform {
 
-    // Pinned to the 5.0 value: adding truncate() methods must not
-    // break deserialization of serialized logins.
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
     private static final long serialVersionUID = 6426258817332684938L;
     
     protected boolean supportsWaitForUpdate;
@@ -396,6 +409,26 @@ public class DB2Platform extends DatabasePlatform {
     @Override
     public String getSelectForUpdateString() {
         return " FOR READ ONLY WITH RS USE AND KEEP UPDATE LOCKS";
+    }
+
+    /**
+     * Db2 for LUW and for i, and Derby (which inherits this), require the RESTRICT keyword on DROP SCHEMA.
+     */
+    @Override
+    public String getDropDatabaseSchemaString(String schema) {
+        return "DROP SCHEMA " + schema + " RESTRICT";
+    }
+
+    /**
+     * INTERNAL:
+     * Db2 requires IMMEDIATE on TRUNCATE TABLE. Derby, which inherits this, rejects it.
+     */
+    @Override
+    public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        super.writeTruncateTable(writer, session, table);
+        if (!isDerby()) {
+            writer.write(" IMMEDIATE");
+        }
     }
 
     /**
@@ -2002,13 +2035,18 @@ public class DB2Platform extends DatabasePlatform {
 
     /**
      * INTERNAL:
-     * DB2 requires {@code IMMEDIATE} on {@code TRUNCATE TABLE}.
+     * {@code STRING} is printed as {@code VARCHAR(32672)}, the longest {@code VARCHAR} Db2 LUW
+     * allows (Db2 for z/OS allows 32704), so a {@code CHAR}, {@code VARCHAR} or number value is
+     * not truncated. A {@code CLOB} longer than that cannot be a {@code VARCHAR} on Db2.
      */
     @Override
-    public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
-        writer.write("TRUNCATE TABLE ");
-        writer.write(getTruncationTableName(table));
-        writer.write(" IMMEDIATE");
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR(32672)";
+            default -> super.getJPQLCastType(type);
+        };
     }
-
 }

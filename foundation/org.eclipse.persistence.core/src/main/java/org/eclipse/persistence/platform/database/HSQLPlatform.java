@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -18,6 +19,9 @@
 //       - 319592: HSQL 2.0.0 requires VARCHAR length specified
 //     09/14/2011-2.3.1 Guy Pelletier
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
+//     12/06/2026-5.0 Doug Clarke
+//       - 2776: CAST to STRING as LONGVARCHAR, keep serialVersionUID,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -28,18 +32,24 @@ import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.time.LocalTime;
+import java.time.OffsetTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -58,6 +68,15 @@ import java.util.Map;
  * @since TOPLink/Java 4.5
  */
 public class HSQLPlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = -7934385187614387939L;
+
     public HSQLPlatform() {
         super();
         setPingSQL("CALL 1");
@@ -229,6 +248,28 @@ public class HSQLPlatform extends DatabasePlatform {
         return true;
     }
 
+    /**
+     * INTERNAL
+     * Print a {@link LocalTime} or {@link OffsetTime} as a TIME if the statement does not use binding only because all
+     * arguments of a COALESCE or CASE are values. HSQLDB converts a bound TIMESTAMP to the TIME it is compared with,
+     * fraction included, but rejects a TIMESTAMP literal there. Otherwise the base-class default is kept, as the value
+     * may be stored in a TIMESTAMP column.
+     */
+    @Override
+    public int appendParameterInternal(Call call, Writer writer, Object parameter) {
+        LocalTime time = parameter instanceof OffsetTime offsetTime ? offsetTime.toLocalTime()
+                : parameter instanceof LocalTime localTime ? localTime : null;
+        if (time != null && isBindingDisabledForFunctionOfValues(call)) {
+            try {
+                writer.write("TIME '" + DateTimeFormatter.ISO_LOCAL_TIME.format(time) + "'");
+            } catch (IOException e) {
+                throw ValidationException.fileError(e);
+            }
+            return 0;
+        }
+        return super.appendParameterInternal(call, writer, parameter);
+    }
+
     @Override
     public boolean allowBindingForSelectClause() {
         return false;
@@ -385,5 +426,21 @@ public class HSQLPlatform extends DatabasePlatform {
             writer.write(" INCREMENT BY " + increment);
         }
         return writer;
+    }
+
+    /**
+     * INTERNAL:
+     * An HSQL {@code LONGVARCHAR} holds the longest character string HSQL allows, so
+     * {@code STRING} is printed as {@code LONGVARCHAR} and no value is truncated.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "LONGVARCHAR";
+            default -> super.getJPQLCastType(type);
+        };
     }
 }

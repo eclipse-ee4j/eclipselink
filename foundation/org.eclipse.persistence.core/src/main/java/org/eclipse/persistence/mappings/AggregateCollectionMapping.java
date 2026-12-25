@@ -25,6 +25,12 @@
 //       - 530680: embedded element collection within an entity of protected isolation does not merged changes into clones correctly
 //     03/14/2018-2.7 Will Dazey
 //       - 500753: Synchronize initialization of InsertQuery
+//     12/06/2026: Doug Clarke
+//       - #2856: map key is part of the identity of an element held in a map
+//         (with Claude Code (Anthropic) AI assistance)
+//     12/18/2026: Doug Clarke
+//       - #3184: apply a field translation whatever the case of the aggregate's field name
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -86,10 +92,12 @@ import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.Vector;
@@ -105,6 +113,9 @@ import java.util.Vector;
  * @since TOPLink/Java 3.0
  */
 public class AggregateCollectionMapping extends CollectionMapping implements RelationalMapping, MapComponentMapping, EmbeddableMapping {
+
+    /** The value the class had before #2856, kept so that serialized projects still load. */
+    private static final long serialVersionUID = 5984085611233967729L;
 
     /** This is a key in the target table which is a foreign key in the target table. */
     protected List<DatabaseField> targetForeignKeyFields;
@@ -122,6 +133,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
      * that should be applied to this mapping.
      */
     protected Map<String, Map<String, DatabaseField>> nestedAggregateToSourceFields;
+
+    /** Map the name of a delimited aggregate field to the source field, null if there is none. */
+    private Map<String, DatabaseField> delimitedAggregateToSourceFields;
 
     /**
      * List of converters to apply at initialize time to their cloned aggregate mappings.
@@ -244,6 +258,30 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
     @Override
     public void addFieldTranslation(DatabaseField sourceField, String aggregateField) {
         aggregateToSourceFields.put(aggregateField, sourceField);
+        // A translation by name, as a DescriptorCustomizer adds it, also replaces the translation of a delimited
+        // field of that name, as it did before delimited fields were translated on their own (3184). A name that
+        // differs in case is another column.
+        if (delimitedAggregateToSourceFields != null) {
+            delimitedAggregateToSourceFields.replace(aggregateField, sourceField);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Maps a field of the aggregate descriptor to a field in the source table. The translation of a delimited field is
+     * kept apart from that of a field with the same name that is not delimited, because they are different columns.
+     */
+    @Override
+    public void addFieldTranslation(DatabaseField sourceField, DatabaseField aggregateField) {
+        if (aggregateField.shouldUseDelimiters()) {
+            if (delimitedAggregateToSourceFields == null) {
+                delimitedAggregateToSourceFields = new HashMap<>(5);
+            }
+            delimitedAggregateToSourceFields.put(aggregateField.getName(), sourceField);
+        } else {
+            // Not the String method: an undelimited field must not replace the translation of a delimited one.
+            aggregateToSourceFields.put(aggregateField.getName(), sourceField);
+        }
     }
 
     /**
@@ -253,7 +291,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
      * to a field name in the source table.
      */
     public void addFieldTranslations(Map<String, DatabaseField> map) {
-        aggregateToSourceFields.putAll(map);
+        for (Map.Entry<String, DatabaseField> translation : map.entrySet()) {
+            addFieldTranslation(translation.getValue(), translation.getKey());
+        }
     }
 
     /**
@@ -602,6 +642,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         mappingObject.setTargetForeignKeyFields(new ArrayList<>(getTargetForeignKeyFields()));
         mappingObject.aggregateToSourceFields = new HashMap<>(this.aggregateToSourceFields);
         mappingObject.nestedAggregateToSourceFields = new HashMap<>(this.nestedAggregateToSourceFields);
+        if (this.delimitedAggregateToSourceFields != null) {
+            mappingObject.delimitedAggregateToSourceFields = new HashMap<>(this.delimitedAggregateToSourceFields);
+        }
         if(updateListOrderFieldQuery != null) {
             mappingObject.updateListOrderFieldQuery = this.updateListOrderFieldQuery;
         }
@@ -1274,6 +1317,81 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
     /**
      * INTERNAL:
+     * Return the key that identifies an element when the previous and current collections
+     * are compared. The row of an element held in a map is identified by its map key as well
+     * as by its own fields, so entries under different map keys with equal element values
+     * are different rows (#2856).
+     */
+    @Override
+    protected Object extractElementIdentity(Object element, Map mapKeyFields, AbstractSession session) {
+        Object primaryKey = super.extractElementIdentity(element, mapKeyFields, session);
+        if (mapKeyFields == null || mapKeyFields.isEmpty()) {
+            return primaryKey;
+        }
+        return new MapEntryIdentity(primaryKey, mapKeyFields);
+    }
+
+    /**
+     * INTERNAL:
+     * Identity of an element held in a map: the primary key of the element and the map key
+     * field values of its entry. Fields and values are compared for equality, and array
+     * values (such as a converted binary key) by content.
+     */
+    private static final class MapEntryIdentity {
+        private final Object primaryKey;
+        private final Map<?, ?> mapKeyFields;
+        private final int hash;
+
+        MapEntryIdentity(Object primaryKey, Map<?, ?> mapKeyFields) {
+            this.primaryKey = primaryKey;
+            this.mapKeyFields = mapKeyFields;
+            int result = Objects.hashCode(primaryKey);
+            // The sum is independent of the iteration order of the map.
+            for (Map.Entry<?, ?> entry : mapKeyFields.entrySet()) {
+                result += Objects.hashCode(entry.getKey()) ^ valueHashCode(entry.getValue());
+            }
+            this.hash = result;
+        }
+
+        @Override
+        public int hashCode() {
+            return this.hash;
+        }
+
+        @Override
+        public boolean equals(Object object) {
+            if (this == object) {
+                return true;
+            }
+            if (!(object instanceof MapEntryIdentity other)) {
+                return false;
+            }
+            if (this.hash != other.hash
+                    || !Objects.equals(this.primaryKey, other.primaryKey)
+                    || this.mapKeyFields.size() != other.mapKeyFields.size()) {
+                return false;
+            }
+            for (Map.Entry<?, ?> entry : this.mapKeyFields.entrySet()) {
+                Object value = entry.getValue();
+                Object otherValue = other.mapKeyFields.get(entry.getKey());
+                if (otherValue == null && !other.mapKeyFields.containsKey(entry.getKey())) {
+                    return false;
+                }
+                if (!Objects.deepEquals(value, otherValue)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static int valueHashCode(Object value) {
+            // Arrays.deepHashCode hashes an array element, primitive arrays included, by content.
+            return Arrays.deepHashCode(new Object[] {value});
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Extract the source primary key value from the target row.
      * Used for batch reading, most following same order and fields as in the mapping.
      */
@@ -1593,6 +1711,8 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
         HashMap<DatabaseField, DatabaseField> fieldTranslation = null;
         HashMap<DatabaseTable, DatabaseTable> tableTranslation = null;
+        Map<DatabaseField, DatabaseField> defaultTranslation = new HashMap<>();
+        Map<DatabaseField, DatabaseField> exactNameTranslation = new HashMap<>();
 
         ClassDescriptor referenceDescriptor = getReferenceDescriptor();
         ClassDescriptor clonedDescriptor = (ClassDescriptor) referenceDescriptor.clone();
@@ -1605,7 +1725,7 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             nAggregateTables = referenceDescriptor.getTables().size();
         }
 
-        if (! aggregateToSourceFields.isEmpty()) {
+        if (! aggregateToSourceFields.isEmpty() || delimitedAggregateToSourceFields != null) {
             DatabaseTable aggregateDefaultTable = null;
             if (nAggregateTables != 0) {
                 aggregateDefaultTable = referenceDescriptor.getTables().get(0);
@@ -1624,36 +1744,32 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
                     aggregateField.useUpperCaseForComparisons(true);
                 }
 
-                // 322233 - continue using a string for the Aggregate field name
-                // because the table may or may not have been set. DatabaseFields without a table
-                // will match any DatabaseField with a table if the name is the same, breaking
-                // legacy support for AggregateCollection inheritance models
-                if (! aggregateField.hasTableName()) {
-                    aggregateField.setTable(aggregateDefaultTable);
-                }
-
                 DatabaseField sourceField = aggregateToSourceFields.get(aggregateFieldName);
-                if (! sourceField.hasTableName()) {
-                    if (defaultSourceTable == null) {
-                        // TODO: throw exception: source field doesn't have table
-                    } else {
-                        sourceField.setTable(defaultSourceTable);
-                    }
-                }
+                initializeFieldTranslation(aggregateField, sourceField, aggregateDefaultTable, tableTranslation);
+                defaultTranslation.put(aggregateField, sourceField);
 
-                DatabaseTable sourceTable = sourceField.getTable();
-                DatabaseTable savedSourceTable = tableTranslation.get(aggregateField.getTable());
-                if (savedSourceTable == null) {
-                    tableTranslation.put(aggregateField.getTable(), sourceTable);
-                } else {
-                    if (! sourceTable.equals(savedSourceTable)) {
-                        // TODO: throw exception: aggregate table mapped to two source tables
-                    }
+                // 3184 - The translations are looked up with the fields of the aggregate descriptor. Those only compare
+                // by upper case name if they were created that way, which is not so for mappings defined in code, so the
+                // translation has to be found by the exact name as well.
+                if (aggregateField.getUseUpperCaseForComparisons()) {
+                    DatabaseField exactNameField = aggregateField.clone();
+                    exactNameField.useUpperCaseForComparisons(false);
+                    exactNameTranslation.put(exactNameField, sourceField);
                 }
-
-                sourceField.setIsTranslated(true);
-                fieldTranslation.put(aggregateField, sourceField);
             }
+
+            // 3184 - A delimited field is not compared by its upper case name. These come last, as they are more specific
+            // than the translation of a field with the same name that is not delimited.
+            if (delimitedAggregateToSourceFields != null) {
+                for (Map.Entry<String, DatabaseField> entry : delimitedAggregateToSourceFields.entrySet()) {
+                    DatabaseField aggregateField = new DatabaseField(entry.getKey(), new DatabaseTable());
+                    aggregateField.setUseDelimiters(true);
+                    initializeFieldTranslation(aggregateField, entry.getValue(), aggregateDefaultTable, tableTranslation);
+                    exactNameTranslation.put(aggregateField, entry.getValue());
+                }
+            }
+            fieldTranslation.putAll(defaultTranslation);
+            fieldTranslation.putAll(exactNameTranslation);
 
             // Translate the table and fields now.
             translateTablesAndFields(clonedDescriptor, fieldTranslation, tableTranslation);
@@ -1695,6 +1811,22 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         }
         clonedDescriptor.initialize(session);
 
+        // 3184 - The fields of the aggregate are translated now. What is looked up from here on are columns of the
+        // collection table, such as the join and order columns. A column with the name of an aggregate field is not that
+        // field, so it must not be translated. If the name is in upper case then both translations have the same key, so
+        // the default one has to be put back.
+        Map<DatabaseField, DatabaseField> fieldsMap = clonedDescriptor.getObjectBuilder().getFieldsMap();
+        fieldsMap.keySet().removeAll(exactNameTranslation.keySet());
+        fieldsMap.putAll(defaultTranslation);
+        // Only a primary key that is itself a translated field may have lost its entry above. Any other primary
+        // key keeps the entry that initialization gave it, qualified with its table: an unqualified one would make
+        // a join on a column of the same name in both tables ambiguous.
+        for (DatabaseField primaryKey : clonedDescriptor.getPrimaryKeyFields()) {
+            if (exactNameTranslation.containsKey(primaryKey)) {
+                fieldsMap.putIfAbsent(primaryKey, primaryKey);
+            }
+        }
+
         // Apply any converters to their cloned mappings (after initialization)
         for (String attributeName : converters.keySet()) {
             ClassDescriptor desc = clonedDescriptor;
@@ -1715,6 +1847,40 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             //clone child descriptors
             initializeChildInheritance(clonedDescriptor, session, fieldTranslation, tableTranslation);
         }
+    }
+
+    /**
+     * Set the default tables of the fields of a translation, and register the translation of their tables.
+     */
+    private void initializeFieldTranslation(DatabaseField aggregateField, DatabaseField sourceField,
+            DatabaseTable aggregateDefaultTable, Map<DatabaseTable, DatabaseTable> tableTranslation) {
+        // 322233 - continue using a string for the Aggregate field name
+        // because the table may or may not have been set. DatabaseFields without a table
+        // will match any DatabaseField with a table if the name is the same, breaking
+        // legacy support for AggregateCollection inheritance models
+        if (! aggregateField.hasTableName()) {
+            aggregateField.setTable(aggregateDefaultTable);
+        }
+
+        if (! sourceField.hasTableName()) {
+            if (defaultSourceTable == null) {
+                // TODO: throw exception: source field doesn't have table
+            } else {
+                sourceField.setTable(defaultSourceTable);
+            }
+        }
+
+        DatabaseTable sourceTable = sourceField.getTable();
+        DatabaseTable savedSourceTable = tableTranslation.get(aggregateField.getTable());
+        if (savedSourceTable == null) {
+            tableTranslation.put(aggregateField.getTable(), sourceTable);
+        } else {
+            if (! sourceTable.equals(savedSourceTable)) {
+                // TODO: throw exception: aggregate table mapped to two source tables
+            }
+        }
+
+        sourceField.setIsTranslated(true);
     }
 
     protected void initializeUpdateListOrderQuery(AbstractSession session, String queryType) {
