@@ -14,9 +14,12 @@ package org.eclipse.persistence.jpa.test.record;
 
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
+import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Converter;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
@@ -32,10 +35,16 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 
+import org.eclipse.persistence.annotations.CopyPolicy;
+import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.UnitOfWork;
+import org.eclipse.persistence.sessions.changesets.AggregateChangeRecord;
+import org.eclipse.persistence.sessions.changesets.ObjectChangeSet;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -44,6 +53,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -51,6 +61,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Each persistence context has its own copy of an embedded record. Only the backup of an entity has the same instance,
@@ -105,6 +116,93 @@ public class TestRecordSharing {
 
     @Embeddable
     public record Tag(String tag) {
+    }
+
+    /** The declared type is immutable, but the mapping says that the value can change. */
+    @Embeddable
+    public record WithNote(@org.eclipse.persistence.annotations.Mutable @Convert(converter = NotedConverter.class) BigDecimal noted) {
+    }
+
+    @Embeddable
+    public record WithNestedNote(@Embedded WithNote inner) {
+    }
+
+    public static class Noted extends BigDecimal {
+        private String note;
+
+        public Noted(String value, String note) {
+            super(value);
+            this.note = note;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Noted noted && super.equals(noted) && note.equals(noted.note);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    @Converter
+    public static class NotedConverter implements AttributeConverter<BigDecimal, String> {
+        @Override
+        public String convertToDatabaseColumn(BigDecimal value) {
+            return value == null ? null : value + ";" + ((Noted) value).note;
+        }
+
+        @Override
+        public BigDecimal convertToEntityAttribute(String value) {
+            if (value == null) {
+                return null;
+            }
+            String[] parts = value.split(";");
+            return new Noted(parts[0], parts[1]);
+        }
+    }
+
+    @Entity(name = "NotedEntity")
+    @Table(name = "REC_SHARE_NOTED")
+    public static class NotedEntity {
+        @Id
+        private long id;
+        @Version
+        private int version;
+        @Embedded
+        private WithNote direct;
+        @Embedded
+        @AttributeOverride(name = "inner.noted", column = @Column(name = "NESTED_NOTED"))
+        private WithNestedNote nested;
+    }
+
+    @Embeddable
+    @CopyPolicy(CustomCopyPolicy.class)
+    public record WithCopyPolicy(String copied) {
+    }
+
+    public static class CustomCopyPolicy extends RecordCopyPolicy {
+        private static final AtomicInteger COPIES = new AtomicInteger();
+
+        @Override
+        public Object buildClone(Object domainObject, Session session) {
+            COPIES.incrementAndGet();
+            return super.buildClone(domainObject, session);
+        }
+    }
+
+    @Entity(name = "CopyPolicyEntity")
+    @Table(name = "REC_SHARE_POLICY")
+    public static class CopyPolicyEntity {
+        @Id
+        private long id;
+        @Embedded
+        private WithCopyPolicy value;
+        /** Without it, a woven entity tracks its changes and has no backup. */
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_POLICY_TAGS")
+        private List<Tag> tags = new ArrayList<>();
     }
 
     @Entity(name = "SharingTarget")
@@ -180,7 +278,8 @@ public class TestRecordSharing {
     private static final Money TWO = new Money(BigDecimal.valueOf(2), Currency.USD);
 
     @Emf(createTables = DDLGen.DROP_CREATE, classes = {SharingEntity.class, SharingTarget.class, DefaultEntity.class, Money.class, Price.class, WithArray.class,
-            WithDate.class, Mutable.class, WithClass.class, WithCollection.class, WithEntity.class, WithNested.class, WithNestedArray.class, Tag.class})
+            WithDate.class, Mutable.class, WithClass.class, WithCollection.class, WithEntity.class, WithNested.class, WithNestedArray.class, Tag.class,
+            WithNote.class, WithNestedNote.class, NotedConverter.class, NotedEntity.class, WithCopyPolicy.class, CopyPolicyEntity.class})
     private EntityManagerFactory emf;
 
     @Test
@@ -411,6 +510,102 @@ public class TestRecordSharing {
             em.find(SharingEntity.class, 18L).fees.add(kept);
         });
         assertFees(List.of(ONE), 17, 18);
+    }
+
+    /** The old value in a change set is another instance than the one that the entity had. */
+    @Test
+    public void testOldValueBecomesElement() {
+        persist(19);
+        persist(20);
+        persist(21);
+        emf.runInTransaction(em -> {
+            SharingEntity first = em.find(SharingEntity.class, 19L);
+            SharingEntity second = em.find(SharingEntity.class, 20L);
+            SharingEntity third = em.find(SharingEntity.class, 21L);
+            Money firstFee = first.fee;
+            Money secondFee = second.fee;
+            first.fee = TWO;
+            second.fee = null;
+            Money firstOld = (Money) changeOf(em, first, "fee").getOldValue();
+            Money secondOld = (Money) changeOf(em, second, "fee").getOldValue();
+            assertEquals(ONE, firstOld);
+            assertEquals(ONE, secondOld);
+            first.fees.add(firstFee);
+            first.fees.add(firstOld);
+            second.fees.add(secondFee);
+            third.fees.add(secondOld);
+        });
+        assertFees(List.of(ONE, ONE), 19);
+        assertFees(List.of(ONE), 20, 21);
+    }
+
+    @Test
+    public void testOldValueOfNestedRecordBecomesElement() {
+        persist(22);
+        persist(23);
+        emf.runInTransaction(em -> {
+            SharingEntity first = em.find(SharingEntity.class, 22L);
+            SharingEntity second = em.find(SharingEntity.class, 23L);
+            Price price = first.price;
+            first.price = new Price(ONE, price.validFrom(), price.quantity(), null);
+            AggregateChangeRecord change = changeOf(em, first, "price");
+            assertEquals(price, change.getOldValue());
+            Money old = (Money) change.getChangedObject().getChangesForAttributeNamed("money").getOldValue();
+            assertEquals(TWO, old);
+            first.fees.add(price.money());
+            second.fees.add(old);
+        });
+        assertFees(List.of(TWO), 22, 23);
+    }
+
+    private static AggregateChangeRecord changeOf(EntityManager em, Object entity, String attribute) {
+        ObjectChangeSet changes = em.unwrap(UnitOfWork.class).getCurrentChanges().getObjectChangeSetForClone(entity);
+        return (AggregateChangeRecord) changes.getChangesForAttributeNamed(attribute);
+    }
+
+    @Test
+    public void testChangeInMutableMappingIsSaved() {
+        emf.runInTransaction(em -> {
+            NotedEntity entity = new NotedEntity();
+            entity.id = 1;
+            entity.direct = new WithNote(new Noted("1", "a"));
+            entity.nested = new WithNestedNote(new WithNote(new Noted("2", "b")));
+            em.persist(entity);
+        });
+        emf.runInTransaction(em -> ((Noted) em.find(NotedEntity.class, 1L).direct.noted()).note = "c");
+        assertNotes("c", "b", 2);
+        emf.runInTransaction(em -> ((Noted) em.find(NotedEntity.class, 1L).nested.inner().noted()).note = "d");
+        assertNotes("c", "d", 3);
+    }
+
+    private void assertNotes(String direct, String nested, int version) {
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            NotedEntity entity = em.find(NotedEntity.class, 1L);
+            assertEquals(direct, ((Noted) entity.direct.noted()).note);
+            assertEquals(nested, ((Noted) entity.nested.inner().noted()).note);
+            assertEquals(version, entity.version);
+        }
+    }
+
+    /** A copy policy of the application decides itself how the backup is copied. */
+    @Test
+    public void testCustomCopyPolicyCopiesTheBackup() {
+        emf.runInTransaction(em -> {
+            CopyPolicyEntity entity = new CopyPolicyEntity();
+            entity.id = 1;
+            entity.value = new WithCopyPolicy("a");
+            em.persist(entity);
+        });
+        try (EntityManager em = emf.createEntityManager()) {
+            int copies = CustomCopyPolicy.COPIES.get();
+            CopyPolicyEntity entity = em.find(CopyPolicyEntity.class, 1L);
+            CopyPolicyEntity backup = (CopyPolicyEntity) em.unwrap(UnitOfWorkImpl.class).getBackupClone(entity);
+            assertNotNull(entity.value);
+            assertEquals(entity.value, backup.value);
+            assertNotSame(entity.value, backup.value);
+            assertTrue(CustomCopyPolicy.COPIES.get() > copies);
+        }
     }
 
     @Test

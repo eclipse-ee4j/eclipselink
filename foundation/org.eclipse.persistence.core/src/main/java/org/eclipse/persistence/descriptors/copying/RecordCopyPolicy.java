@@ -32,6 +32,7 @@ import org.eclipse.persistence.mappings.ManyToManyMapping;
 import org.eclipse.persistence.mappings.ObjectReferenceMapping;
 import org.eclipse.persistence.mappings.OneToManyMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
+import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
 import org.eclipse.persistence.sessions.Session;
 
 import java.lang.reflect.RecordComponent;
@@ -169,10 +170,15 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      * <p>
      * It must not be used to share a record between persistence contexts or with the shared cache. Change sets and the
      * commit manager work by instance, so an application that gives the record to a second entity could lose a row.
+     * <p>
+     * A subclass can copy records in its own way, so this returns false for it unless it overrides this method.
      */
     public boolean isImmutable() {
         Boolean result = this.immutable;
         if (result == null) {
+            if (getClass() != RecordCopyPolicy.class) {
+                return false;
+            }
             if (this.descriptor == null || !this.descriptor.isFullyInitialized()) {
                 return false;
             }
@@ -185,12 +191,22 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     private boolean hasOnlyImmutableComponents() {
         for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(this.descriptor.getJavaClass())) {
             Class<?> type = component.getType();
+            DatabaseMapping mapping = this.descriptor.getMappingForAttributeName(component.getName());
+            // The value can be of a subclass with mutable state, for example of BigDecimal.
+            if (isMutable(mapping)) {
+                return false;
+            }
             if (!type.isPrimitive() && !type.isEnum() && !IMMUTABLE_TYPES.contains(type)
-                    && !isImmutableEmbeddable(this.descriptor.getMappingForAttributeName(component.getName()))) {
+                    && !isImmutableEmbeddable(mapping)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean isMutable(DatabaseMapping mapping) {
+        return mapping instanceof AbstractDirectMapping direct && direct.isMutable()
+                || mapping instanceof AbstractTransformationMapping transformation && transformation.isMutable();
     }
 
     private static boolean isImmutableEmbeddable(DatabaseMapping mapping) {

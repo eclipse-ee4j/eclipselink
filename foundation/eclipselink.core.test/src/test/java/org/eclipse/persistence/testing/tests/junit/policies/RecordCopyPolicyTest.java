@@ -19,6 +19,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.junit.Test;
 
 import java.math.BigDecimal;
@@ -111,6 +112,37 @@ public class RecordCopyPolicyTest {
         assertImmutable(false, aggregate(WithList.class));
         assertImmutable(false, aggregate(WithObject.class));
         assertImmutable(false, aggregate(WithInterface.class));
+    }
+
+    @Test
+    public void recordWithMutableMappingIsNotImmutable() {
+        for (boolean mutable : new boolean[] {true, false}) {
+            DirectToFieldMapping mapping = new DirectToFieldMapping();
+            mapping.setAttributeName("text");
+            mapping.setIsMutable(mutable);
+            ClassDescriptor inner = aggregate(Inner.class);
+            inner.addMapping(mapping);
+            assertImmutable(!mutable, inner);
+            assertImmutable(!mutable, outer(Outer.class, inner));
+        }
+    }
+
+    @Test
+    public void subclassDecidesItself() {
+        RecordCopyPolicy custom = new RecordCopyPolicy() {
+        };
+        ClassDescriptor inner = aggregate(Inner.class);
+        inner.setCopyPolicy(custom);
+        assertImmutable(false, inner);
+        assertImmutable(false, outer(Outer.class, inner));
+        inner.setCopyPolicy(new RecordCopyPolicy() {
+            @Override
+            public boolean isImmutable() {
+                return true;
+            }
+        });
+        assertImmutable(true, inner);
+        assertImmutable(true, outer(Outer.class, inner));
     }
 
     @Test
