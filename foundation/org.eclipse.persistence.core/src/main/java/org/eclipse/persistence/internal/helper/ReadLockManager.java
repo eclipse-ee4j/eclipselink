@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2020, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -17,32 +18,56 @@ import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Vector;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
+/**
+ * Read locks one thread has acquired on cache keys, for stuck-thread dumps.
+ * <p>
+ * Held locks are a newest-to-oldest chain indexed by cache-key instance. Release unlinks that instance in constant
+ * time. It does not use {@link CacheKey#equals}, which compares primary keys and would drop a different instance.
+ */
 public class ReadLockManager {
 
-    public static final int FIRST_INDEX_OF_COLLECTION = 0;
+    /** One acquisition. {@code newer} is toward the head of the chain. */
+    private static final class HeldReadLock {
+        private final long threadId;
+        private final ConcurrencyManager manager;
+        private final ReadLockAcquisitionMetadata metadata;
+        private HeldReadLock newer;
+        private HeldReadLock older;
+
+        private HeldReadLock(long threadId, ConcurrencyManager manager, ReadLockAcquisitionMetadata metadata) {
+            this.threadId = threadId;
+            this.manager = manager;
+            this.metadata = metadata;
+        }
+    }
+
+    /** Newest acquisition. Earlier acquisitions are linked toward the tail. */
+    private HeldReadLock newest;
 
     /**
-     * This vector of read locks is essentially a basket of cache keys (classes that extend concurrency manager) that a
-     * specific thread has acquired for reading. We need to create this additional logic in order to be able to reduce
-     * the readers count on a cache key whenever
-     *
+     * Acquisitions of one cache-key instance, oldest at the front and newest at the back.
+     * Identity, not primary-key equality, so two keys with the same id stay distinct. Touched only while
+     * {@link #instanceLock} is held.
      */
-    private final Vector<ConcurrencyManager> readLocks = new Vector<>(1);
+    private final IdentityHashMap<ConcurrencyManager, ArrayDeque<HeldReadLock>> locksByInstance = new IdentityHashMap<>();
 
     /**
-     * We have seen that the read locks vector we have is very insufficient. We keep it for now due to the tracing code
-     * that is making use of it. But we also want to have a new tracing map with a lot more metadata
+     * How many read locks each thread id still holds. No entry means problem 02, without walking the chain.
+     * A zero count drops the entry.
      */
-    private final Map<Long, List<ReadLockAcquisitionMetadata>> mapThreadToReadLockAcquisitionMetadata = new HashMap<>();
+    private final Map<Long, Integer> acquisitionsByThreadId = new HashMap<>();
 
     /**
      * This is a field that will never be cleared. It will be getting ADDs if any problem is detected when we try remove
@@ -50,7 +75,7 @@ public class ReadLockManager {
      */
     private final List<String> removeReadLockProblemsDetected = new ArrayList<>();
 
-    private final Lock instanceLock  = new ReentrantLock();
+    private final Lock instanceLock = new ReentrantLock();
 
     /**
      * add a concurrency manager as deferred locks to the DLM
@@ -58,8 +83,7 @@ public class ReadLockManager {
     public void addReadLock(ConcurrencyManager concurrencyManager) {
         instanceLock.lock();
         try {
-            final Thread currentThread = Thread.currentThread();
-            final long currentThreadId = currentThread.getId();
+            final long currentThreadId = Thread.currentThread().getId();
             ReadLockAcquisitionMetadata readLockAcquisitionMetadata = ConcurrencyUtil.SINGLETON.createReadLockAcquisitionMetadata(concurrencyManager);
             if (concurrencyManager.isCacheKey()) {
                 Object primaryKey = ((CacheKey)concurrencyManager).getKey();
@@ -67,13 +91,10 @@ public class ReadLockManager {
                     AbstractSessionLog.getLog().log(SessionLog.WARNING, SessionLog.CACHE, "cache_key_null_read_lock_manager", new Object[] {concurrencyManager.toString()}, true);
                 }
             }
-            this.readLocks.add(FIRST_INDEX_OF_COLLECTION, concurrencyManager);
-            if (!mapThreadToReadLockAcquisitionMetadata.containsKey(currentThreadId)) {
-                List<ReadLockAcquisitionMetadata> newList = Collections.synchronizedList(new ArrayList<>());
-                mapThreadToReadLockAcquisitionMetadata.put(currentThreadId, newList);
-            }
-            List<ReadLockAcquisitionMetadata> acquiredReadLocksInCurrentTransactionList = mapThreadToReadLockAcquisitionMetadata.get(currentThreadId);
-            acquiredReadLocksInCurrentTransactionList.add(FIRST_INDEX_OF_COLLECTION, readLockAcquisitionMetadata);
+            HeldReadLock node = new HeldReadLock(currentThreadId, concurrencyManager, readLockAcquisitionMetadata);
+            linkAsNewest(node);
+            acquisitionsOf(concurrencyManager).addLast(node);
+            acquisitionsByThreadId.merge(currentThreadId, 1, Integer::sum);
         } finally {
             instanceLock.unlock();
         }
@@ -90,37 +111,29 @@ public class ReadLockManager {
     public void removeReadLock(ConcurrencyManager concurrencyManager) {
         instanceLock.lock();
         try {
-            final Thread currentThread = Thread.currentThread();
-            final long currentThreadId = currentThread.getId();
-            boolean readLockManagerHasTracingAboutAddedReadLocksForCurrentThread = mapThreadToReadLockAcquisitionMetadata.containsKey(currentThreadId);
-
-            if (!readLockManagerHasTracingAboutAddedReadLocksForCurrentThread) {
+            final long currentThreadId = Thread.currentThread().getId();
+            if (!acquisitionsByThreadId.containsKey(currentThreadId)) {
                 String errorMessage = ConcurrencyUtil.SINGLETON.readLockManagerProblem02ReadLockManageHasNoEntriesForThread(concurrencyManager, currentThreadId);
                 removeReadLockProblemsDetected.add(errorMessage);
                 return;
             }
 
-            List<ReadLockAcquisitionMetadata> readLocksAcquiredDuringCurrentThread = mapThreadToReadLockAcquisitionMetadata.get(currentThreadId);
-            ReadLockAcquisitionMetadata readLockAquisitionMetadataToRemove = null;
-            for (ReadLockAcquisitionMetadata currentReadLockAcquisitionMetadata : readLocksAcquiredDuringCurrentThread) {
-                ConcurrencyManager currentCacheKeyObjectToCheck = currentReadLockAcquisitionMetadata.getCacheKeyWhoseNumberOfReadersThreadIsIncrementing();
-                boolean dtoToRemoveFound = concurrencyManager.getConcurrencyManagerId() == currentCacheKeyObjectToCheck.getConcurrencyManagerId();
-                if (dtoToRemoveFound) {
-                    readLockAquisitionMetadataToRemove = currentReadLockAcquisitionMetadata;
-                    break;
-                }
-            }
-
-            if (readLockAquisitionMetadataToRemove == null) {
+            ArrayDeque<HeldReadLock> held = locksByInstance.get(concurrencyManager);
+            HeldReadLock node = removeNewestForThread(held, currentThreadId);
+            if (node == null) {
                 String errorMessage = ConcurrencyUtil.SINGLETON.readLockManagerProblem03ReadLockManageHasNoEntriesForThread(concurrencyManager, currentThreadId);
                 removeReadLockProblemsDetected.add(errorMessage);
                 return;
             }
-            this.readLocks.remove(concurrencyManager);
-            readLocksAcquiredDuringCurrentThread.remove(readLockAquisitionMetadataToRemove);
-
-            if (readLocksAcquiredDuringCurrentThread.isEmpty()) {
-                mapThreadToReadLockAcquisitionMetadata.remove(currentThreadId);
+            unlink(node);
+            if (held.isEmpty()) {
+                locksByInstance.remove(concurrencyManager);
+            }
+            int remaining = acquisitionsByThreadId.get(currentThreadId) - 1;
+            if (remaining == 0) {
+                acquisitionsByThreadId.remove(currentThreadId);
+            } else {
+                acquisitionsByThreadId.put(currentThreadId, remaining);
             }
         } finally {
             instanceLock.unlock();
@@ -128,12 +141,16 @@ public class ReadLockManager {
     }
 
     /**
-     * Return a set of the deferred locks
+     * Cache keys this thread holds for reading, newest first. The list is a snapshot taken under the lock.
      */
     public List<ConcurrencyManager> getReadLocks() {
         instanceLock.lock();
         try {
-            return Collections.unmodifiableList(readLocks);
+            List<ConcurrencyManager> snapshot = new ArrayList<>();
+            for (HeldReadLock node = newest; node != null; node = node.older) {
+                snapshot.add(node.manager);
+            }
+            return Collections.unmodifiableList(snapshot);
         } finally {
             instanceLock.unlock();
         }
@@ -155,9 +172,21 @@ public class ReadLockManager {
         }
     }
 
-    /** Getter for {@link #mapThreadToReadLockAcquisitionMetadata} */
+    /**
+     * Newest-first snapshot of acquisition metadata, grouped by thread id. Index 0 for a thread is its latest
+     * acquisition. Not a live view of the chain.
+     */
     public Map<Long, List<ReadLockAcquisitionMetadata>> getMapThreadToReadLockAcquisitionMetadata() {
-        return mapThreadToReadLockAcquisitionMetadata;
+        instanceLock.lock();
+        try {
+            Map<Long, List<ReadLockAcquisitionMetadata>> snapshot = new LinkedHashMap<>();
+            for (HeldReadLock node = newest; node != null; node = node.older) {
+                snapshot.computeIfAbsent(node.threadId, id -> new ArrayList<>()).add(node.metadata);
+            }
+            return snapshot;
+        } finally {
+            instanceLock.unlock();
+        }
     }
 
     /** Getter for {@link #removeReadLockProblemsDetected} */
@@ -177,7 +206,7 @@ public class ReadLockManager {
     public boolean isEmpty() {
         instanceLock.lock();
         try {
-            return readLocks.isEmpty() && removeReadLockProblemsDetected.isEmpty();
+            return newest == null && removeReadLockProblemsDetected.isEmpty();
         } finally {
             instanceLock.unlock();
         }
@@ -197,16 +226,77 @@ public class ReadLockManager {
         instanceLock.lock();
         try {
             ReadLockManager clone = new ReadLockManager();
-            clone.readLocks.addAll(this.readLocks);
-            for (Map.Entry<Long, List<ReadLockAcquisitionMetadata>> currentEntry : this.mapThreadToReadLockAcquisitionMetadata.entrySet()) {
-                Long key = currentEntry.getKey();
-                List<ReadLockAcquisitionMetadata> value = currentEntry.getValue();
-                clone.mapThreadToReadLockAcquisitionMetadata.put(key, new ArrayList<>(value));
+            // Newest to oldest. addFirst puts the newest acquisition of an instance at the back of its deque.
+            HeldReadLock previousCopy = null;
+            for (HeldReadLock node = newest; node != null; node = node.older) {
+                HeldReadLock copy = new HeldReadLock(node.threadId, node.manager, node.metadata);
+                if (previousCopy == null) {
+                    clone.newest = copy;
+                } else {
+                    previousCopy.older = copy;
+                    copy.newer = previousCopy;
+                }
+                previousCopy = copy;
+                clone.acquisitionsOf(copy.manager).addFirst(copy);
+                clone.acquisitionsByThreadId.merge(copy.threadId, 1, Integer::sum);
             }
             clone.removeReadLockProblemsDetected.addAll(this.removeReadLockProblemsDetected);
             return clone;
         } finally {
             instanceLock.unlock();
         }
+    }
+
+    private ArrayDeque<HeldReadLock> acquisitionsOf(ConcurrencyManager manager) {
+        ArrayDeque<HeldReadLock> held = locksByInstance.get(manager);
+        if (held == null) {
+            held = new ArrayDeque<>();
+            locksByInstance.put(manager, held);
+        }
+        return held;
+    }
+
+    /**
+     * The last deque entry is the newest acquisition of this instance. This manager belongs to one thread, so that
+     * entry is the one to drop. A different thread id, if one was recorded, is taken from the same end.
+     */
+    private static HeldReadLock removeNewestForThread(ArrayDeque<HeldReadLock> held, long threadId) {
+        if (held == null || held.isEmpty()) {
+            return null;
+        }
+        if (held.peekLast().threadId == threadId) {
+            return held.removeLast();
+        }
+        Iterator<HeldReadLock> newestFirst = held.descendingIterator();
+        while (newestFirst.hasNext()) {
+            HeldReadLock node = newestFirst.next();
+            if (node.threadId == threadId) {
+                newestFirst.remove();
+                return node;
+            }
+        }
+        return null;
+    }
+
+    private void linkAsNewest(HeldReadLock node) {
+        node.newer = null;
+        node.older = newest;
+        if (newest != null) {
+            newest.newer = node;
+        }
+        newest = node;
+    }
+
+    private void unlink(HeldReadLock node) {
+        if (node.newer != null) {
+            node.newer.older = node.older;
+        } else {
+            newest = node.older;
+        }
+        if (node.older != null) {
+            node.older.newer = node.newer;
+        }
+        node.newer = null;
+        node.older = null;
     }
 }
