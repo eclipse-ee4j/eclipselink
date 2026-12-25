@@ -123,8 +123,8 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * {@code SDOTypesGenerator} does not install the stock resolver as the parser entity resolver,
      * so an external DTD or entity is not given these bytes. A subclass that declares
      * {@code resolveEntity} is installed and keeps that behavior.
-     * Null tells the parser to open the original system id.
-     * That is used only for a non-file, non-http(s), non-jar id that stays under the base,
+     * Null leaves an unhandled external entity to the parser and its access policy.
+     * For schema documents it is used only for a non-file, non-http(s), non-jar id that stays under the base,
      * and for the caller-supplied root when that root is not file, http(s), or jar and no base is set.
      * A raw fragment or query is an empty stream: the jar handler would open the text before '#',
      * and a file URL query is not the path containment checked.
@@ -138,7 +138,10 @@ public class DefaultSchemaResolver implements SchemaResolver {
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
-        if (systemId == null) {
+        Definition definition = state();
+        // An application resolver may delegate unhandled entities to super. Leave
+        // them to the parser so that its external access policy still applies.
+        if (systemId == null || (definition != direct && !definition.callerSuppliedSchema)) {
             return null;
         }
         try {
@@ -146,7 +149,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
             if (location.getRawFragment() != null || location.getRawQuery() != null) {
                 return emptyEntity();
             }
-            boolean callerRoot = state().callerSuppliedSchema && getBaseSchemaLocation() == null;
+            boolean callerRoot = definition.callerSuppliedSchema && getBaseSchemaLocation() == null;
             if (callerRoot && !isFileHttpOrJar(location)) {
                 return null;
             }

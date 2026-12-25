@@ -210,7 +210,6 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <workingDirectory>${project.build.directory}/test-run</workingDirectory>
-                    <argLine>--add-modules jdk.httpserver</argLine>
                     <!--Set system properties required for tests-->
                     <systemPropertyVariables>
                         <loggingLevelFinest>false</loggingLevelFinest>

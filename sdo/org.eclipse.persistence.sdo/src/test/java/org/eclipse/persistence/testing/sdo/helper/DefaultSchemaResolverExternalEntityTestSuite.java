@@ -141,6 +141,52 @@ public class DefaultSchemaResolverExternalEntityTestSuite {
     }
 
     @Test
+    public void delegatedDtdUsesParserPolicy() throws Exception {
+        assertDelegatedReferenceDenied(server -> dtdDocument(server.url("/schemas/app/app.dtd")), false);
+    }
+
+    @Test
+    public void delegatedInputStreamDtdUsesParserPolicy() throws Exception {
+        assertDelegatedReferenceDenied(server -> dtdDocument(server.url("/schemas/app/app.dtd")), true);
+    }
+
+    @Test
+    public void delegatedGeneralEntityUsesParserPolicy() throws Exception {
+        assertDelegatedReferenceDenied(server -> entityDocument(server.url("/schemas/app/text.ent")), false);
+    }
+
+    @Test
+    public void delegatedParameterEntityUsesParserPolicy() throws Exception {
+        assertDelegatedReferenceDenied(server -> parameterEntityDocument(server.url("/schemas/app/parameters.dtd")), false);
+    }
+
+    private static void assertDelegatedReferenceDenied(java.util.function.Function<Loopback, String> document,
+                                                       boolean stream) throws Exception {
+        withServer(server -> withDtdDenied(() -> {
+            AtomicInteger calls = new AtomicInteger();
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver() {
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    if ("urn:known".equals(publicId)) {
+                        return new InputSource(new StringReader("<!-- application DTD -->"));
+                    }
+                    calls.incrementAndGet();
+                    return super.resolveEntity(publicId, systemId);
+                }
+            };
+            resolver.setBaseSchemaLocation(server.base());
+            String schema = document.apply(server);
+            StreamSource source = stream
+                    ? new StreamSource(new ByteArrayInputStream(schema.getBytes(StandardCharsets.UTF_8)))
+                    : new StreamSource(new StringReader(schema));
+            SDOXSDHelper helper = (SDOXSDHelper) newContext().getXSDHelper();
+            assertThrows(RuntimeException.class, () -> helper.define(source, resolver));
+            assertTrue(calls.get() > 0);
+            assertEquals(0, server.requests.get());
+        }));
+    }
+
+    @Test
     public void schemaIncludeStillLoadsWhenExternalDtdAccessIsDisabled() throws Exception {
         withServer(server -> withDtdDenied(() -> {
             SDOHelperContext context = newContext();
