@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2015, 2024 IBM Corporation. All rights reserved.
  *
@@ -492,6 +493,8 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
     /**
      * INTERNAL: Check activation after publication so a concurrent registration scan
      * cannot miss a newly installed descriptor. Actual callbacks remain context-owned.
+     * Descriptor initialization calls it as well, because descriptors can also be added
+     * with the methods of the project that take a session.
      */
     private void enableProgrammaticEventListeners(ClassDescriptor descriptor) {
         if (hasProgrammaticEventListeners() && descriptor.isDescriptorTypeNormal()) {
@@ -676,6 +679,7 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
                 clearIntegrityChecker();
             }
         }
+        enableProgrammaticEventListeners(descriptor);
     }
 
     /**
@@ -826,6 +830,10 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
         }
 
         getCommitManager().initializeCommitOrder();
+
+        for (Object descriptor : descriptors) {
+            enableProgrammaticEventListeners((ClassDescriptor) descriptor);
+        }
     }
 
     /**

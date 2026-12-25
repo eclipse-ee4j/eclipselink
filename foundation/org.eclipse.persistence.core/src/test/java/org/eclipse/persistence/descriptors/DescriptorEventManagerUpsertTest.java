@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -399,6 +400,41 @@ class DescriptorEventManagerUpsertTest {
         assertTrue(descriptor.getEventManager().hasAnyEventListeners(),
                 "Checking the marker only before Project publication loses this registration ordering");
         assertNull(session.getEntityListener());
+    }
+
+    @ParameterizedTest
+    @MethodSource("descriptorInstallations")
+    void descriptorAddedThroughTheProjectOfAConnectedSessionIsActivated(String api, boolean marked) {
+        DatabaseSessionImpl session = new ConnectedSession();
+        if (marked) {
+            session.enableProgrammaticEventListeners();
+        }
+        ClassDescriptor descriptor = installDescriptor();
+        switch (api) {
+            case "descriptor" -> session.getProject().addDescriptor(descriptor, session);
+            case "collection" -> session.getProject().addDescriptors(List.of(descriptor), session);
+            case "project" -> {
+                Project project = new Project(new DatabaseLogin());
+                project.addDescriptor(descriptor);
+                session.getProject().addDescriptors(project, session);
+            }
+            default -> throw new AssertionError(api);
+        }
+        assertSame(descriptor, session.getDescriptor(RefreshEntity.class));
+        assertTrue(descriptor.isFullyInitialized());
+        assertEquals(marked, descriptor.getEventManager().hasAnyEventListeners());
+    }
+
+    /** Adding a descriptor to a connected session initializes it, which needs no database here. */
+    private static final class ConnectedSession extends DatabaseSessionImpl {
+        ConnectedSession() {
+            super(new DatabaseLogin());
+        }
+
+        @Override
+        public boolean isConnected() {
+            return true;
+        }
     }
 
     private static ClassDescriptor installDescriptor() {
