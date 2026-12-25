@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,6 +62,10 @@ import java.util.Map;
  * in a general TopLink object.
  */
 public class ValidationException extends EclipseLinkException {
+
+    // Pinned to the 5.0 value: adding truncate() methods must not
+    // break deserialization of serialized logins.
+    private static final long serialVersionUID = -8803959140661514279L;
     public static final int LOGIN_BEFORE_ALLOCATING_CLIENT_SESSIONS = 7001;
     public static final int POOL_NAME_DOES_NOT_EXIST = 7002;
     public static final int MAX_SIZE_LESS_THAN_MIN_SIZE = 7003;
@@ -477,6 +482,11 @@ public class ValidationException extends EclipseLinkException {
     public static final int DUPLICIT_RESULT_SET_MAPPING_IN_NATIVE_QUERY = 7364;
 
     public static final int STMT_WRITER_ERROR = 7365;
+    public static final int TRUNCATE_EXTERNAL_FOREIGN_KEY = 7366;
+    public static final int TRUNCATE_FOREIGN_KEY_CYCLE = 7367;
+    public static final int TRUNCATE_NOT_NULL_SELF_REFERENCE = 7368;
+    public static final int TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY = 7369;
+    public static final int TRUNCATE_METADATA_INCOMPLETE = 7370;
 
     /* Code values in range <7500;7599> reserved for {@link org.eclipse.persistence.jaxb.BeanValidationException}. */
 
@@ -3082,5 +3092,83 @@ public class ValidationException extends EclipseLinkException {
                 ex);
         databaseException.setErrorCode(STMT_WRITER_ERROR);
         return databaseException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because a foreign key declared by
+     * a table outside of the set cascades its delete rule into that outside
+     * table: emptying the referenced table would silently change rows the
+     * truncation does not own.
+     * @param foreignKeyDescription description of the offending constraint
+     * @param deleteRule name of the delete rule of the constraint
+     * @return the exception
+     */
+    public static ValidationException truncateRejectedByForeignKey(String foreignKeyDescription, String deleteRule) {
+        Object[] args = { foreignKeyDescription, deleteRule };
+
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_EXTERNAL_FOREIGN_KEY, args));
+        validationException.setErrorCode(TRUNCATE_EXTERNAL_FOREIGN_KEY);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because their foreign keys form a
+     * cycle that the platform strategy cannot empty without modifying the
+     * constraints or the data outside of the set.
+     * @param tables the tables of the cycle, in reference order
+     * @return the exception
+     */
+    public static ValidationException truncateForeignKeyCycle(List<String> tables) {
+        Object[] args = { String.join(" -> ", tables) };
+
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_FOREIGN_KEY_CYCLE, args));
+        validationException.setErrorCode(TRUNCATE_FOREIGN_KEY_CYCLE);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a table that references itself through a
+     * {@code NOT NULL} column: its rows can never all be deleted.
+     * @param table the table
+     * @param column the referencing {@code NOT NULL} column
+     * @return the exception
+     */
+    public static ValidationException truncateNotNullSelfReference(String table, String column) {
+        Object[] args = { table, column };
+
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_NOT_NULL_SELF_REFERENCE, args));
+        validationException.setErrorCode(TRUNCATE_NOT_NULL_SELF_REFERENCE);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because detaching a
+     * self-referencing column would cascade its update rule into a table
+     * outside of the set: setting the column to {@code NULL} would silently
+     * change rows the truncation does not own.
+     * @param foreignKeyDescription description of the offending constraint
+     * @param updateRule name of the update rule of the constraint
+     * @return the exception
+     */
+    public static ValidationException truncateRejectedByUpdateForeignKey(String foreignKeyDescription, String updateRule) {
+        Object[] args = { foreignKeyDescription, updateRule };
+
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY, args));
+        validationException.setErrorCode(TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because the foreign key
+     * metadata of the connection account does not agree with itself: a
+     * foreign key referencing one of the tables may be invisible, so no
+     * statement sequence can be shown safe.
+     * @return the exception
+     */
+    public static ValidationException truncateMetadataIncomplete() {
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(
+                ValidationException.class, TRUNCATE_METADATA_INCOMPLETE, new Object[0]));
+        validationException.setErrorCode(TRUNCATE_METADATA_INCOMPLETE);
+        return validationException;
     }
 }

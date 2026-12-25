@@ -29,7 +29,18 @@
 
     <properties>
         <argLine/>
+        <eclipselink.skip.unsupported.version.test>false</eclipselink.skip.unsupported.version.test>
     </properties>
+
+    <dependencies>
+        <!-- SchemaManagerTruncatePreservationTest runs against its own in-memory H2 database -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${h2.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 
     <build>
         <plugins>
@@ -77,6 +88,12 @@
                             <goal>test</goal>
                         </goals>
                         <configuration>
+                            <!--
+                              -Dtest=... is applied to every surefire execution. Skip this one
+                              when running a filtered subset (e.g. SchemaManagerTruncate*) so
+                              those tests are not re-run here without JDBC properties.
+                            -->
+                            <skipTests>${eclipselink.skip.unsupported.version.test}</skipTests>
                             <includes>
                                 <!--Must be in separated execution due a EclipseLink JPA agent-->
                                 <include>org.eclipse.persistence.testing.tests.jpa.persistence32.VersionUnsupportedTestSuite</include>

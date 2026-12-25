@@ -34,6 +34,7 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
@@ -49,6 +50,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
 import java.io.Serial;
@@ -476,5 +478,17 @@ public class H2Platform extends DatabasePlatform {
     @Override
     public boolean isJPQLCastToStringUnbounded() {
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * H2 rejects {@code TRUNCATE TABLE} on a table referenced by a foreign key,
+     * a self reference included, while it accepts a {@code DELETE FROM} of a
+     * self referencing table: only the platform's own foreign keys therefore
+     * prevent a table from being truncated, a self reference included.
+     */
+    @Override
+    protected boolean supportsTruncateSelfReference() {
+        return false;
     }
 }

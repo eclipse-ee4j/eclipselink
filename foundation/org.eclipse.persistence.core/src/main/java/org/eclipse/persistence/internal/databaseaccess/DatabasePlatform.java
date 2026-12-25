@@ -69,6 +69,7 @@ import java.math.BigInteger;
 import java.sql.Array;
 import java.sql.CallableStatement;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.Ref;
 import java.sql.ResultSet;
@@ -77,6 +78,7 @@ import java.sql.SQLXML;
 import java.sql.Statement;
 import java.sql.Struct;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.HashMap;
@@ -87,6 +89,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Vector;
+import java.util.stream.Collectors;
 import javax.xml.transform.dom.DOMResult;
 
 import org.w3c.dom.Document;
@@ -134,6 +137,7 @@ import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.tools.schemaframework.DDLPlatform;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
+import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
 import org.eclipse.persistence.tools.schemaframework.SequenceDefinition;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
@@ -3531,11 +3535,374 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * to truncate an existing table.
      */
     public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
-        String tableName = table.getTable() == null
-                ? table.getName()
-                : table.getTable().getName();
         writer.write("TRUNCATE TABLE ");
-        writer.write(tableName);
+        writer.write(getTruncationTableName(table));
+    }
+
+    /**
+     * INTERNAL:
+     * May need to override this method if the platform supports DELETE FROM {@code table}
+     * with a table name qualification that differs from the one used in DDL.
+     * Write the string that creates DELETE FROM sql statement for the platform in order
+     * to empty an existing table.
+     */
+    public void writeDeleteTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        writer.write("DELETE FROM ");
+        writer.write(getTruncationTableName(table));
+    }
+
+    /**
+     * INTERNAL:
+     * Returns the name the truncation statements use for the table, the same
+     * name {@link #writeTruncateTable} emits. Prefer the schema-qualified,
+     * delimited name so {@code truncate()} empties the mapped table and never
+     * a same-named table in the connection's default schema.
+     * @param table the table to be emptied
+     * @return the table name used in truncation statements
+     */
+    public String getTruncationTableName(TableDefinition table) {
+        // The full name carries the qualifier and the name delimited as
+        // declared, each on its own account: a table mapped to schema
+        // {@code store} with a quoted name, or to a quoted schema with an
+        // unquoted name, must not be delimited as a whole.
+        return table.getFullName();
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC catalog argument for {@link java.sql.DatabaseMetaData} lookups of the
+     * table during truncation. The default is the connection catalog.
+     */
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog) {
+        return connectionCatalog;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC schema argument for {@link java.sql.DatabaseMetaData} lookups of the
+     * table during truncation. The default is the table qualifier, or
+     * {@code null} when the table has none.
+     */
+    public String truncationMetaDataSchema(TableDefinition table) {
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? null : qualifier;
+    }
+
+    /**
+     * INTERNAL:
+     * Schema (or catalog-as-schema) component used to key the table in the
+     * foreign-key graph for truncation. The default is the JDBC schema.
+     */
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog) {
+        return truncationMetaDataSchema(table);
+    }
+
+    /**
+     * INTERNAL:
+     * Schema (or catalog-as-schema) component of a foreign key row returned by
+     * {@link java.sql.DatabaseMetaData#getExportedKeys}.
+     */
+    public String truncationSchemaKeyFromMetaData(String catalog, String schema) {
+        return schema;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC catalog argument used when resolving column nullability for
+     * truncation self-references.
+     */
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog) {
+        return connectionCatalog;
+    }
+
+    /**
+     * INTERNAL:
+     * JDBC schema argument used when resolving column nullability for
+     * truncation self-references.
+     */
+    public String truncationNullabilitySchema(String schemaKey) {
+        return schemaKey;
+    }
+
+    /**
+     * INTERNAL:
+     * Empty the given tables without modifying any foreign key constraint of
+     * the schema: the names, the rules and the deferrability of the constraints
+     * found must be the ones left behind, and rows of tables outside of the
+     * given set must not be touched.
+     * <p>
+     * The default strategy issues no constraint DDL at all: every table that no
+     * other table references (a self reference does not count) is emptied with
+     * a {@code TRUNCATE TABLE} statement, the remaining tables are emptied with
+     * {@code DELETE FROM} statements in child-first order so that a parent row
+     * is deleted only once the child rows referencing it are gone. A table that
+     * a table outside of the set references is emptied with {@code DELETE FROM}
+     * too: if that outside table still has the referencing rows the database
+     * rejects its deletion and the failure is reported. On a platform that
+     * accepts {@code TRUNCATE TABLE} once every referencing table is empty
+     * (see {@link #supportsTruncateAfterReferencingTablesEmptied()}), the
+     * referenced tables are truncated instead: the database rejects the
+     * statement while any referencing table still has rows, including one
+     * the metadata cannot see. Elsewhere a {@code DELETE FROM} relies on the
+     * metadata read, which only reports the foreign keys the connection
+     * account may see: a cascading foreign key from a table the account
+     * cannot see cannot be detected by any portable metadata read, so on
+     * those platforms the caller must be able to see every foreign key
+     * referencing the truncated tables.
+     * <p>
+     * The truncation of the whole set is attempted even if a statement failed:
+     * the tables that can be emptied are emptied, then the first failure is
+     * thrown. An emptying is not transactional, so tables already emptied are
+     * not restored.
+     * <p>
+     * The set of tables is rejected before the first statement when no safe
+     * statement sequence exists on this platform: a foreign key from a table
+     * outside of the set that cascades a change into it ({@code ON DELETE
+     * CASCADE}, {@code SET NULL} or {@code SET DEFAULT}) and a cycle of foreign
+     * keys between the tables of the set.
+     * <p>
+     * Platforms whose own way of truncating a set of tables is cheaper or the
+     * only one available override this method.
+     *
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables as they are
+     *                    defined in the database
+     * @param session the session executing the statements
+     * @throws DatabaseException if a statement failed; the first failure is reported
+     * @throws ValidationException if the set of tables must be rejected before any change
+     */
+    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
+        checkTruncateRequest(tables, foreignKeys);
+        DatabaseException failure = null;
+        List<TableDefinition> referenced = new ArrayList<>(tables.size());
+        for (TableDefinition table : tables) {
+            if (isReferencedForTruncation(getTruncationTableName(table), foreignKeys)) {
+                referenced.add(table);
+            } else {
+                failure = truncateTable(table, session, failure);
+            }
+        }
+        List<TableDefinition> ordered = new ArrayList<>(referenced.size());
+        for (String name : foreignKeys.childFirstOrder(referenced.stream().map(this::getTruncationTableName).collect(Collectors.toList()))) {
+            for (TableDefinition table : referenced) {
+                if (getTruncationTableName(table).equalsIgnoreCase(name)) {
+                    ordered.add(table);
+                    break;
+                }
+            }
+        }
+        for (TableDefinition table : ordered) {
+            if (supportsTruncateAfterReferencingTablesEmptied()) {
+                // The referencing tables are empty by now, and on this platform
+                // TRUNCATE is rejected while any referencing table still has
+                // rows, including one the metadata cannot see: the statement
+                // is database-enforced safe, so it is not replaced by a DELETE
+                // when it fails.
+                failure = truncateTable(table, session, failure);
+            } else {
+                failure = truncateOrDeleteTable(table, session, failure);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * May need to override this method if the platform rejects
+     * {@code TRUNCATE TABLE} on a table referenced by a self referencing
+     * foreign key while it accepts a {@code DELETE FROM} of such a table.
+     * Returns whether the default truncation strategy may empty a table that
+     * only its own foreign keys reference with a {@code TRUNCATE TABLE}
+     * statement.
+     * @return {@code true} when a self referencing table can be truncated
+     */
+    protected boolean supportsTruncateSelfReference() {
+        return true;
+    }
+
+    /**
+     * INTERNAL:
+     * May need to override this method if the platform accepts
+     * {@code TRUNCATE TABLE} on a table referenced by a foreign key once every
+     * referencing table is empty, and rejects it while any referencing table
+     * still has rows. Returns whether the default truncation strategy may
+     * empty a referenced table with a {@code TRUNCATE TABLE} statement once
+     * the tables referencing it have been emptied, instead of deleting its
+     * rows. The statement is then enforced by the database itself, which
+     * also covers a referencing table the foreign key metadata cannot see.
+     * @return {@code true} when a referenced table can be truncated after its
+     * referencing tables are emptied
+     */
+    protected boolean supportsTruncateAfterReferencingTablesEmptied() {
+        return false;
+    }
+
+    // Whether the table must be emptied with a delete instead of a truncation
+    // because a foreign key references it: another table on the platforms that
+    // reject truncating a referenced table, itself only on the platforms that
+    // reject truncating a self referencing table.
+    private boolean isReferencedForTruncation(String tableName, ForeignKeyReferences foreignKeys) {
+        return foreignKeys.isReferencedByOtherTable(tableName)
+                || (!supportsTruncateSelfReference() && foreignKeys.isReferencedIncludingSelf(tableName));
+    }
+
+    /**
+     * INTERNAL:
+     * Reject the truncation of the given tables before any of them is changed
+     * when the request cannot be completed safely on this platform.
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @throws ValidationException if the request must be rejected
+     */
+    protected void checkTruncateRequest(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
+        if (!foreignKeys.isMetadataComplete()) {
+            // The metadata of the connection account does not agree with
+            // itself, so a foreign key referencing one of the tables may be
+            // invisible: no statement sequence can be shown safe.
+            throw ValidationException.truncateMetadataIncomplete();
+        }
+        checkExternalTruncateReferences(tables, foreignKeys);
+        List<String> cycle = foreignKeys.findCycle();
+        if (cycle != null) {
+            throw ValidationException.truncateForeignKeyCycle(cycle);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Reject the truncation of the given tables before any of them is changed
+     * when a foreign key from a table outside of the set cascades a change
+     * into that outside table: emptying the referenced table would silently
+     * change rows the truncation does not own. {@code RESTRICT} and
+     * {@code NO ACTION} leave the rejection to the database.
+     * @param tables the tables to empty
+     * @param foreignKeys the foreign key constraints of the tables
+     * @throws ValidationException if an outside cascading reference exists
+     */
+    protected void checkExternalTruncateReferences(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
+        for (TableDefinition table : tables) {
+            for (ForeignKeyReferences.ForeignKey foreignKey : foreignKeys.externalReferencesTo(getTruncationTableName(table))) {
+                switch (foreignKey.getDeleteRule()) {
+                    case DatabaseMetaData.importedKeyCascade:
+                    case DatabaseMetaData.importedKeySetNull:
+                    case DatabaseMetaData.importedKeySetDefault:
+                        // Deleting the parent rows would silently change rows of the
+                        // referencing table, which is outside of the truncated set.
+                        throw ValidationException.truncateRejectedByForeignKey(foreignKey.describe(), deleteRuleName(foreignKey.getDeleteRule()));
+                    default:
+                        // RESTRICT and NO ACTION leave the rejection to the database.
+                        break;
+                }
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Issue the {@code TRUNCATE TABLE} statement for the table, recording the
+     * first failure instead of throwing it so that the remaining tables are
+     * attempted too.
+     * @param table the table to empty
+     * @param session the session executing the statement
+     * @param failure the failure recorded so far, may be {@code null}
+     * @return the first failure of the sequence
+     */
+    /**
+     * Empty a table referenced by a foreign key, trying the database-enforced
+     * {@code TRUNCATE TABLE} first: on a platform that accepts it once the
+     * referencing tables are empty, a referencing table the metadata cannot
+     * see still blocks the statement instead of being cascaded into. Only
+     * when the statement is refused (as most platforms refuse it for a
+     * referenced table regardless of its rows) is the table emptied with a
+     * {@code DELETE FROM}, which relies on the metadata read.
+     * @param table the table to empty
+     * @param session the session executing the statements
+     * @param failure the failure recorded so far, may be {@code null}
+     * @return the first failure of the sequence
+     */
+    protected DatabaseException truncateOrDeleteTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        if (truncateTable(table, session, null) == null) {
+            return failure;
+        }
+        return deleteTable(table, session, failure);
+    }
+
+    protected DatabaseException truncateTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        try (StringWriter writer = new StringWriter()) {
+            writeTruncateTable(writer, session, table);
+            failure = executeTruncationStatement(writer.toString(), session, failure);
+        } catch (IOException ex) {
+            // StringWriter is never expected to fail.
+            throw ValidationException.tablesTruncationFailed(ex);
+        }
+        return failure;
+    }
+
+    /**
+     * INTERNAL:
+     * Issue the {@code DELETE FROM} statement for the table, recording the
+     * first failure instead of throwing it so that the remaining tables are
+     * attempted too.
+     * @param table the table to empty
+     * @param session the session executing the statement
+     * @param failure the failure recorded so far, may be {@code null}
+     * @return the first failure of the sequence
+     */
+    protected DatabaseException deleteTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        try (StringWriter writer = new StringWriter()) {
+            writeDeleteTable(writer, session, table);
+            failure = executeTruncationStatement(writer.toString(), session, failure);
+        } catch (IOException ex) {
+            // StringWriter is never expected to fail.
+            throw ValidationException.tablesTruncationFailed(ex);
+        }
+        return failure;
+    }
+
+    /**
+     * INTERNAL:
+     * Execute a statement of a truncation sequence on the connection of the
+     * session, recording the first failure instead of throwing it. Every
+     * statement of a sequence runs on the same connection of the session.
+     * @param sql the statement to execute
+     * @param session the session executing the statement
+     * @param failure the failure recorded so far, may be {@code null}
+     * @return the first failure of the sequence
+     */
+    protected DatabaseException executeTruncationStatement(String sql, AbstractSession session, DatabaseException failure) {
+        try {
+            session.priviledgedExecuteNonSelectingCall(new SQLCall(sql));
+        } catch (DatabaseException ex) {
+            if (failure == null) {
+                failure = ex;
+            }
+        }
+        return failure;
+    }
+
+    /**
+     * INTERNAL:
+     * Returns the human readable name of a foreign key delete rule.
+     * @param deleteRule one of the {@code DatabaseMetaData.importedKey*} values
+     * @return the name of the rule
+     */
+    protected static String deleteRuleName(short deleteRule) {
+        switch (deleteRule) {
+            case DatabaseMetaData.importedKeyCascade:
+                return "CASCADE";
+            case DatabaseMetaData.importedKeySetNull:
+                return "SET NULL";
+            case DatabaseMetaData.importedKeySetDefault:
+                return "SET DEFAULT";
+            case DatabaseMetaData.importedKeyRestrict:
+                return "RESTRICT";
+            case DatabaseMetaData.importedKeyNoAction:
+                return "NO ACTION";
+            default:
+                return "UNKNOWN";
+        }
     }
 
 }

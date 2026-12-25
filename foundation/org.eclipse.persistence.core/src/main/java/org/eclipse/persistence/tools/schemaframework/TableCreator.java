@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.JDBCType;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -36,6 +38,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -358,6 +361,11 @@ public class TableCreator {
 
     /**
      * Truncate all tables in the database.
+     * <p>
+     * The tables are emptied by the strategy of the platform, see
+     * {@link DatabasePlatform#truncateTables(List, ForeignKeyReferences, AbstractSession)}.
+     * No constraint DDL is issued: foreign keys created outside of EclipseLink,
+     * with custom names or delete rules, survive the truncation as they are.
      *
      * @param session current database session
      * @param schemaManager database schema manager
@@ -366,27 +374,119 @@ public class TableCreator {
     void truncateTables(DatabaseSession session, SchemaManager schemaManager, boolean generateFKConstraints) {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
-        List<TableDefinition> tables = tableCreator.getTableDefinitions();
-        dropConstraints(session, schemaManager, false);
-        for (TableDefinition table : tables) {
-            if (!table.getName().equals(sequenceTableName)) {
-                try {
-                    Writer stmtWriter = new StringWriter();
-                    session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
-                    ((AbstractSession) session)
-                            .priviledgedExecuteNonSelectingCall(
-                                    new SQLCall(stmtWriter.toString()));
-                } catch (DatabaseException ex) {
-                    if (!shouldIgnoreDatabaseException()) {
-                        throw ex;
-                    }
-                // stmtWriter is StringWriter so this is not expected to happen
-                } catch (IOException ex) {
-                    throw ValidationException.tablesTruncationFailed(ex);
-                }
+        List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
+        for (TableDefinition table : tableCreator.getTableDefinitions()) {
+            // The sequence table may be schema-qualified while the mapped
+            // table is compared by its full name: a bare comparison would
+            // miss it and clear the sequence counters.
+            if (!isSequenceTable(table, sequenceTableName)) {
+                tables.add(table);
             }
         }
-        createConstraints(tables, session, schemaManager, false);
+        if (tables.isEmpty()) {
+            return;
+        }
+        session.getPlatform().truncateTables(tables, readForeignKeyReferences(session, tables), (AbstractSession) session);
+    }
+
+    /**
+     * Whether the mapped table is the default sequence table, comparing the
+     * qualified names identifier by identifier from the table name back: a
+     * qualifier or catalog that one side lacks matches any, an undelimited
+     * identifier matches in any case and a delimited one exactly.
+     */
+    private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName) {
+        if (qualifiedSequenceTableName == null || table.getFullName() == null) {
+            return false;
+        }
+        java.util.List<String> sequenceParts = splitQualifiedName(qualifiedSequenceTableName);
+        java.util.List<String> tableParts = splitQualifiedName(table.getFullName());
+        int sequence = sequenceParts.size() - 1;
+        int current = tableParts.size() - 1;
+        while (sequence >= 0 && current >= 0) {
+            if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current))) {
+                return false;
+            }
+            sequence--;
+            current--;
+        }
+        return true;
+    }
+
+    /** Splits a qualified name on the dots outside of delimiters, keeping them. */
+    private static java.util.List<String> splitQualifiedName(String qualifiedName) {
+        java.util.List<String> parts = new ArrayList<>();
+        StringBuilder part = new StringBuilder();
+        char delimiter = 0;
+        for (int i = 0; i < qualifiedName.length(); i++) {
+            char c = qualifiedName.charAt(i);
+            if (delimiter != 0) {
+                part.append(c);
+                if (c == delimiter) {
+                    if (i + 1 < qualifiedName.length() && qualifiedName.charAt(i + 1) == delimiter) {
+                        part.append(qualifiedName.charAt(++i));
+                    } else {
+                        delimiter = 0;
+                    }
+                }
+            } else if (c == '"' || c == '`' || c == '[') {
+                delimiter = c == '[' ? ']' : c;
+                part.append(c);
+            } else if (c == '.') {
+                parts.add(part.toString());
+                part.setLength(0);
+            } else {
+                part.append(c);
+            }
+        }
+        parts.add(part.toString());
+        return parts;
+    }
+
+    private static boolean identifierMatches(String first, String second) {
+        boolean firstDelimited = isDelimitedIdentifier(first);
+        boolean secondDelimited = isDelimitedIdentifier(second);
+        String firstValue = stripIdentifierDelimiters(first);
+        String secondValue = stripIdentifierDelimiters(second);
+        return firstDelimited || secondDelimited ? firstValue.equals(secondValue) : firstValue.equalsIgnoreCase(secondValue);
+    }
+
+    private static boolean isDelimitedIdentifier(String identifier) {
+        return identifier != null && identifier.length() >= 2
+                && ((identifier.startsWith("\"") && identifier.endsWith("\""))
+                        || (identifier.startsWith("`") && identifier.endsWith("`"))
+                        || (identifier.startsWith("[") && identifier.endsWith("]")));
+    }
+
+    private static String stripIdentifierDelimiters(String identifier) {
+        if (!isDelimitedIdentifier(identifier)) {
+            return identifier;
+        }
+        String end = String.valueOf(identifier.charAt(identifier.length() - 1));
+        return identifier.substring(1, identifier.length() - 1).replace(end + end, end);
+    }
+
+    // Read the foreign key constraints of the tables from the database. They
+    // decide the order and the statement of the truncation, so they must be
+    // the real ones, not the ones the mapping would generate.
+    private static ForeignKeyReferences readForeignKeyReferences(DatabaseSession session, List<TableDefinition> tables) {
+        if (!(((AbstractSession) session).getAccessor() instanceof DatabaseAccessor)) {
+            // No JDBC metadata to read: treat the tables as if no constraint referenced them.
+            return ForeignKeyReferences.empty();
+        }
+        DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
+        // The metadata read needs a connection: with external connection
+        // pooling the accessor holds none until the call count is raised,
+        // exactly as for getTableInfo() and getColumnInfo().
+        accessor.incrementCallCount((AbstractSession) session);
+        try {
+            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(),
+                    accessor.getSchema(), tables, session.getPlatform());
+        } catch (SQLException ex) {
+            throw DatabaseException.sqlException(ex, accessor, (AbstractSession) session, false);
+        } finally {
+            accessor.decrementCallCount();
+        }
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

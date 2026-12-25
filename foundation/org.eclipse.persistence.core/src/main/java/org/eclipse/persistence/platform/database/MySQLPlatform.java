@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -40,6 +41,7 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
@@ -58,6 +60,7 @@ import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
@@ -82,6 +85,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Vector;
 
 /**
  * <p><b>Purpose</b>: Provides MySQL specific behavior.
@@ -1004,7 +1008,42 @@ public class MySQLPlatform extends DatabasePlatform {
         return isFractionalTimeSupported;
     }
 
+    /**
+     * INTERNAL:
+     * MySQL stores the database name in the JDBC catalog, not the schema. Use
+     * the table qualifier (or the connection catalog) as the catalog argument
+     * for foreign-key metadata during truncation.
+     */
+    @Override
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog) {
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? connectionCatalog : qualifier;
+    }
 
+    @Override
+    public String truncationMetaDataSchema(TableDefinition table) {
+        return null;
+    }
+
+    @Override
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog) {
+        return truncationMetaDataCatalog(table, connectionCatalog);
+    }
+
+    @Override
+    public String truncationSchemaKeyFromMetaData(String catalog, String schema) {
+        return catalog != null && !catalog.isEmpty() ? catalog : schema;
+    }
+
+    @Override
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog) {
+        return schemaKey != null && !schemaKey.isEmpty() ? schemaKey : connectionCatalog;
+    }
+
+    @Override
+    public String truncationNullabilitySchema(String schemaKey) {
+        return null;
+    }
 
     /**
      * INTERNAL:
