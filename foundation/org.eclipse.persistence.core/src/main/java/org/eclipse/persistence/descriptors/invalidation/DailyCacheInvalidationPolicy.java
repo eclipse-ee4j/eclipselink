@@ -298,25 +298,9 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         }
         // New box, same snapshot. setExpiryTime on either side must not move the other.
         clone.expiry = new AtomicReference<>(snapshot);
-        clone.expiryTime = detachedCalendar(next);
-        clone.previousExpiry = detachedCalendar(previous);
+        clone.expiryTime = next == null ? null : (Calendar) next.clone();
+        clone.previousExpiry = previous == null ? null : (Calendar) previous.clone();
         return clone;
-    }
-
-    /**
-     * {@link Calendar#clone()} shares the time zone. A caller can change that zone
-     * on one policy and move the other.
-     */
-    private static Calendar detachedCalendar(Calendar calendar) {
-        if (calendar == null) {
-            return null;
-        }
-        Calendar copy = (Calendar) calendar.clone();
-        TimeZone zone = calendar.getTimeZone();
-        if (zone != null) {
-            copy.setTimeZone((TimeZone) zone.clone());
-        }
-        return copy;
     }
 
     /**
