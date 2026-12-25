@@ -197,7 +197,7 @@ mvn clean install -Ptest1 \
         <spotbugs.version>4.10.5</spotbugs.version>
         <findsecbugs.version>1.14.0</findsecbugs.version>
         <!--Groovy of gmavenplus-plugin-->
-        <groovy.version>5.0.6</groovy.version>
+        <groovy.version>6.0.2</groovy.version>
 
         <!--Documentation Dependencies version-->
         <asciidoctorj.version>3.1.0</asciidoctorj.version>
