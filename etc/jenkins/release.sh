@@ -1,5 +1,6 @@
 #!/bin/bash -e
 #
+# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
 # Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
@@ -96,14 +97,14 @@ fi
 
 echo '-[ Build project mvn clean install ]-----------------------------'
 #This step is needed to populate local Maven repository with required but not deployed artifacts
-mvn --no-transfer-progress -DskipTests clean install -Dbuild.type=RELEASE -Pstaging
+mvn --no-transfer-progress -DskipTests clean install -Pstaging
 #Deploy selected artifacts. There is Maven property -Ddeploy to control which modules will be deployed
 echo '-[ Deploy artifacts to staging repository ]-----------------------------'
 # Verify, sign and deploy release
 (cd ${ECLIPSELINK_DIR} && \
   mvn --no-transfer-progress -U -C -B -V \
       -Poss-release,staging,central-release -DskipTests \
-      -Dbuild.type=RELEASE -Ddoclint=none \
+      -Ddoclint=none \
       -DstagingDescription="${ECLIPSELINK_STAGING_DESC}" \
       -Ddeploy \
       clean ${MVN_DEPLOY_ARGS})

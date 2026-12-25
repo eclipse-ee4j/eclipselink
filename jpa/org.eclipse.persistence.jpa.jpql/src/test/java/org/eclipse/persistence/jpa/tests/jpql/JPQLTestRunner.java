@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -283,22 +284,22 @@ public class JPQLTestRunner extends ParentRunner<Runner> {
         }
 
         if (multipleHelpers.size() > 1) {
-            for (Class<? extends Annotation> firstHelperKey : multipleHelpers) {
-                for (Class<? extends Annotation> secondHelperKey : multipleHelpers) {
-                    if (firstHelperKey != secondHelperKey) {
-                        for (Object firstHelper : descriptionHelper.helpers.get(firstHelperKey)) {
-                            for (Object secondHelper : descriptionHelper.helpers.get(secondHelperKey)) {
-                                Map<Class<? extends Annotation>, Object> copy = new HashMap<>();
-                                copy.putAll(singleHelpers);
-                                copy.put(firstHelperKey,  firstHelper);
-                                copy.put(secondHelperKey, secondHelper);
+            // Visit each pair of helpers once, (A, B) and (B, A) would run the same tests twice
+            List<Class<? extends Annotation>> helperKeys = new ArrayList<>(multipleHelpers);
+            for (int first = 0; first < helperKeys.size(); first++) {
+                Class<? extends Annotation> firstHelperKey = helperKeys.get(first);
+                for (Class<? extends Annotation> secondHelperKey : helperKeys.subList(first + 1, helperKeys.size())) {
+                    for (Object firstHelper : descriptionHelper.helpers.get(firstHelperKey)) {
+                        for (Object secondHelper : descriptionHelper.helpers.get(secondHelperKey)) {
+                            Map<Class<? extends Annotation>, Object> copy = new HashMap<>(singleHelpers);
+                            copy.put(firstHelperKey,  firstHelper);
+                            copy.put(secondHelperKey, secondHelper);
 
-                                List<Class<? extends Annotation>> keys = new ArrayList<>();
-                                keys.add(firstHelperKey);
-                                keys.add(secondHelperKey);
+                            List<Class<? extends Annotation>> keys = new ArrayList<>();
+                            keys.add(firstHelperKey);
+                            keys.add(secondHelperKey);
 
-                                suiteHelpers.add(new SuiteHelper(suiteHelper, copy, keys));
-                            }
+                            suiteHelpers.add(new SuiteHelper(suiteHelper, copy, keys));
                         }
                     }
                 }
@@ -307,8 +308,7 @@ public class JPQLTestRunner extends ParentRunner<Runner> {
         else if (multipleHelpers.size() == 1) {
             for (Class<? extends Annotation> firstHelperKey : multipleHelpers) {
                 for (Object firstHelper : descriptionHelper.helpers.get(firstHelperKey)) {
-                    Map<Class<? extends Annotation>, Object> copy = new HashMap<>();
-                    copy.putAll(singleHelpers);
+                    Map<Class<? extends Annotation>, Object> copy = new HashMap<>(singleHelpers);
                     copy.put(firstHelperKey, firstHelper);
 
                     List<Class<? extends Annotation>> keys = new ArrayList<>();

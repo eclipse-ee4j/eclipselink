@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -113,6 +114,9 @@ public class MetadataLogger {
 
     public static final String IGNORE_ATTRIBUTE_OVERRIDE = "metadata_warning_ignore_attribute_override";
     public static final String IGNORE_ASSOCIATION_OVERRIDE = "metadata_warning_ignore_association_override";
+
+    public static final String RECORD_AS_ENTITY = "metadata_warning_record_as_entity";
+    public static final String RECORD_AS_MAPPED_SUPERCLASS = "metadata_warning_record_as_mapped_superclass";
 
     public static final String IGNORE_VERSION_LOCKING = "metadata_warning_ignore_version_locking";
 
@@ -261,6 +265,9 @@ public class MetadataLogger {
         addContextString(IGNORE_SERIALIZED);
         addContextString(IGNORE_CONVERTS);
         addContextString(IGNORE_AUTO_APPLY_CONVERTER);
+        addContextString(RECORD_AS_ENTITY);
+        addContextString(RECORD_AS_MAPPED_SUPERCLASS);
+
         addContextString(IGNORE_VERSION_LOCKING);
 
         addContextString(IGNORE_CACHEABLE_FALSE);

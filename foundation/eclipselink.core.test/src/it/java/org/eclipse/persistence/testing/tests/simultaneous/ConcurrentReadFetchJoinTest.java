@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,7 @@ import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.UnitOfWork;
 import org.eclipse.persistence.testing.framework.AutoVerifyTestCase;
 import org.eclipse.persistence.testing.framework.TestErrorException;
+import org.eclipse.persistence.testing.framework.ThreadStates;
 import org.eclipse.persistence.testing.tests.unitofwork.ConcurrentPerson;
 import org.eclipse.persistence.testing.tests.unitofwork.ConcurrentPhoneNumber;
 
@@ -72,6 +74,8 @@ public class ConcurrentReadFetchJoinTest extends AutoVerifyTestCase{
         Thread thread1 = new Thread(new PersonReader(getSession().acquireUnitOfWork(), personId));
 
         Thread thread2 = new Thread(new PhoneNumberReader(getSession().acquireUnitOfWork(), personId, NUMBER_TYPE));
+        // a reading thread pauses until the other one waits for its locks
+        ConcurrentPerson.pause = () -> ThreadStates.pause(10000, thread1, thread2);
         thread1.start();
         thread2.start();
         try {
@@ -98,6 +102,7 @@ public class ConcurrentReadFetchJoinTest extends AutoVerifyTestCase{
 
     @Override
     public void reset(){
+        ConcurrentPerson.pause = null;
         ConcurrentPerson.RUNNING_TEST = ConcurrentPerson.NONE;
         UnitOfWork uow = getSession().acquireUnitOfWork();
         uow.deleteObject(person.getPhoneNumbers().get(0));

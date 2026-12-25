@@ -114,7 +114,7 @@ public class JoinFetchLabeled {
         }
     }
 
-    @Entity
+    @Entity(name = "JoinFetchTarget")
     @Table(name = "JOIN_FETCH_TARGET")
     public static class Target {
 

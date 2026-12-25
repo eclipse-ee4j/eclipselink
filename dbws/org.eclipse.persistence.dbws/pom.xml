@@ -182,51 +182,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <!--This plugin sql-maven-plugin must be after maven-surefire-plugin to call dbteardown*.sql scripts after tests-->
-            <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>sql-maven-plugin</artifactId>
-                <configuration>
-                    <!--all executions are ignored if -Dmaven.test.skip=true-->
-                    <skip>${test-skip-dbws}</skip>
-                </configuration>
-                <executions>
-                    <!-- create db tables after test -->
-                    <execution>
-                        <id>create-tables-before-test</id>
-                        <phase>pre-integration-test</phase>
-                        <goals>
-                            <goal>execute</goal>
-                        </goals>
-                        <configuration>
-                            <autocommit>true</autocommit>
-                            <delimiter>|</delimiter>
-                            <onError>continue</onError>
-                            <srcFiles>
-                                <srcFile>${integration.test.resources.directory}/sql/dbsetup_keymappings.sql</srcFile>
-                                <srcFile>${integration.test.resources.directory}/sql/dbsetup_relationships.sql</srcFile>
-                            </srcFiles>
-                        </configuration>
-                    </execution>
-                    <!-- drop db tables after test -->
-                    <execution>
-                        <id>drop-tables-after-test</id>
-                        <phase>post-integration-test</phase>
-                        <goals>
-                            <goal>execute</goal>
-                        </goals>
-                        <configuration>
-                            <autocommit>true</autocommit>
-                            <delimiter>|</delimiter>
-                            <onError>continue</onError>
-                            <srcFiles>
-                                <srcFile>${integration.test.resources.directory}/sql/dbteardown_keymappings.sql</srcFile>
-                                <srcFile>${integration.test.resources.directory}/sql/dbteardown_relationships.sql</srcFile>
-                            </srcFiles>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
 
@@ -235,13 +190,6 @@
             <id>oracle</id>
             <build>
                 <plugins>
-                    <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>sql-maven-plugin</artifactId>
-                    <configuration>
-                            <skip>true</skip>
-                        </configuration>
-                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
@@ -254,15 +202,12 @@
         </profile>
         <profile>
             <id>pgsql</id>
+            <properties>
+                <!--Tests are skipped, no database needed-->
+                <test.db.unused>true</test.db.unused>
+            </properties>
             <build>
                 <plugins>
-                    <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>sql-maven-plugin</artifactId>
-                    <configuration>
-                            <skip>true</skip>
-                        </configuration>
-                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>

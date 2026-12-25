@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -74,7 +75,7 @@ public class StaticInnerEntitiesTest extends AbstractSuite {
 
     public void testQueryInnerTeamEntity() {
         InnerEntitiesContainer.InnerTeamEntity innerTeamEntity = emf.callInTransaction(em -> em
-                .createQuery("SELECT e FROM InnerEntitiesContainer$InnerTeamEntity e WHERE e.innerPK=:innerPK",
+                .createQuery("SELECT e FROM InnerTeamEntity e WHERE e.innerPK=:innerPK",
                         InnerEntitiesContainer.InnerTeamEntity.class)
                 .setParameter("innerPK", ENTITIES[1].getInnerPK())
                 .getSingleResult());

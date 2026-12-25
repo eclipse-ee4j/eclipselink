@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -141,7 +142,6 @@ import org.eclipse.persistence.annotations.VirtualAccessMethods;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
-import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
@@ -1064,7 +1064,7 @@ public class EntityAccessor extends MappedSuperclassAccessor {
         }
 
         if (m_entityName == null || m_entityName.isEmpty()) {
-            m_entityName = Helper.getShortClassName(getJavaClassName());
+            m_entityName = getJavaClass().getUnqualifiedName();
             getLogger().logConfigMessage(MetadataLogger.ALIAS, getDescriptor(), m_entityName);
         }
 

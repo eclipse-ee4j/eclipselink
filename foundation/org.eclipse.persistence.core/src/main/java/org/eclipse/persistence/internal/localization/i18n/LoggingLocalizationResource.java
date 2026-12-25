@@ -295,6 +295,9 @@ Current thread (id: {3} name: {4}) stack trace:
         { "metadata_warning_ignore_auto_apply_converter", "Ignoring the auto-apply converter for element [{1}] within entity class [{0}] since EclipseLink convert metadata is specified." },
         { "metadata_warning_ignore_version_locking", "Optimistic locking metadata is already defined on the descriptor for the entity [{0}]. Ignoring version specification on element [{1}]." },
 
+        { "metadata_warning_record_as_entity", "The record [{0}] is used as an entity. The Jakarta Persistence specification does not allow a record to be an entity." },
+        { "metadata_warning_record_as_mapped_superclass", "The record [{0}] is used as a mapped superclass, but no entity can extend a record." },
+
         { "metadata_warning_ignore_cacheable_false", "Ignoring the explicit cacheable=false set for the entity class [{0}] since a caching type of ALL has been specified in the persistence.xml file." },
         { "metadata_warning_ignore_cacheable_true", "Ignoring the explicit cacheable=true set for the entity class [{0}] since a caching type of NONE has been specified in the persistence.xml file." },
 

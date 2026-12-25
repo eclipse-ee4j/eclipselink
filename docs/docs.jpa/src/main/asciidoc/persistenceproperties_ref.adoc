@@ -3932,6 +3932,29 @@ one, or one opened directly on the connection), EclipseLink therefore
 does not drop the schema, and logs at INFO level that it was kept. Drop
 it outside a transaction if it is no longer needed.
 
+*Truncating tables*
+
+The Jakarta Persistence `SchemaManager.truncate()` empties the tables that
+the persistence unit maps, and keeps the tables themselves:
+
+* Each table is addressed by its mapped schema and name, delimited where
+the mapping asks for it. A table of the same name in another schema is
+not touched. Mapped tables that do not exist are skipped.
+* The counters of sequences are kept. A table that holds the counter of a
+table generator in use, or that may hold it because the names match, is
+not emptied, even if an entity also maps it.
+* The foreign key constraints that the persistence unit maps are dropped
+first and created again afterwards.
+* If the database refuses `TRUNCATE TABLE`, for example because a table
+that the persistence unit does not map refers to the table, EclipseLink
+uses `DELETE FROM` instead. Foreign keys with `ON DELETE CASCADE` then
+also delete the referring rows. If the database refuses the `DELETE` too,
+the table keeps its rows and no exception is thrown.
+* On MySQL and MariaDB, tables mapped with a schema (catalog) or a
+delimited name are currently skipped and keep their rows.
+* The SQL load script (`jakarta.persistence.sql-load-script-source`), if
+one is specified, runs after the tables are emptied.
+
 *Schema operations and transactions*
 
 Run schema generation, and the Jakarta Persistence `SchemaManager`

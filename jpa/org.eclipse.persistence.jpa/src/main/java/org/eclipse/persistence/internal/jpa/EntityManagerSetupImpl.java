@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -4267,12 +4268,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
         for (ManagedType manType : model.getManagedTypes()) {
-            boolean classInitialized = false;
-            String className = MetadataHelper.getQualifiedCanonicalName(manType.getJavaType().getName(), getSession());
-            try {
-                Class<?> clazz = this.getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
-                classInitialized=true;
-                this.getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", className);
+            Class<?> clazz = getCanonicalMetamodelClass(manType.getJavaType().getName());
+            if (clazz != null) {
                 String fieldName = "";
 
                 // The canonical metamodel holds the managed type itself in "class_", alongside one
@@ -4281,7 +4278,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // declare it. Missing fields are tolerated the same way the attribute loop below
                 // tolerates them, for hand-written or older canonical classes that lack it.
                 try {
-                    PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, false).set(clazz, manType);
+                    PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, true).set(clazz, manType);
                 } catch (NoSuchFieldException nsfe) {
                     // Canonical class without a class_ field; nothing to populate.
                 } catch (Exception e) {
@@ -4293,7 +4290,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 for (Object attribute : manType.getDeclaredAttributes()) {
                     try {
                         fieldName = ((Attribute) attribute).getName();
-                        Field field = PrivilegedAccessHelper.getDeclaredField(clazz, fieldName, false);
+                        // The metamodel class of a non-public class is not public either.
+                        Field field = PrivilegedAccessHelper.getDeclaredField(clazz, fieldName, true);
                         Object previous = field.get(null);
                         field.set(clazz, attribute);
                         if (previous instanceof AttributeProxyImpl proxy) {
@@ -4308,13 +4306,28 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                         throw v;
                     }
                 }
-            } catch (ConversionException exception){
-            }
-
-            if (!classInitialized) {
-                getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found", className);
             }
         }
+    }
+
+    /**
+     * Return the canonical metamodel class for the given model class, or null if there is none.
+     */
+    private Class<?> getCanonicalMetamodelClass(String modelClassName) {
+        Class<?> clazz = MetadataHelper.getCanonicalMetamodelClass(modelClassName, getSession(), className -> {
+            try {
+                return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
+            } catch (ConversionException exception) {
+                return null;
+            }
+        });
+        if (clazz != null) {
+            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", clazz.getName());
+        } else {
+            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found",
+                    MetadataHelper.getQualifiedCanonicalName(modelClassName, getSession()));
+        }
+        return clazz;
     }
 
     /**
@@ -4477,18 +4490,18 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
         for (ManagedType manType : metaModel.getManagedTypes()) {
-            boolean classInitialized = false;
-            String className = MetadataHelper.getQualifiedCanonicalName(((ManagedTypeImpl)manType).getJavaTypeName(), getSession());
+            Class<?> clazz = getCanonicalMetamodelClass(((ManagedTypeImpl)manType).getJavaTypeName());
+            if (clazz == null) {
+                continue;
+            }
             try {
-                Class<?> clazz = this.getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
-                classInitialized=true;
-                this.getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", className);
                 Field[] fields = null;
 
                 fields = PrivilegedAccessHelper.getDeclaredFields(clazz);
 
                 for(Field attribute : fields) {
                     if (Attribute.class.isAssignableFrom(attribute.getType())){
+                        attribute.setAccessible(true);
                         Object assignedAttribute = PrivilegedAccessHelper.getValueFromField(attribute, null);
 
                         AttributeProxyImpl proxy = null;
@@ -4505,7 +4518,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                                 proxy = new CollectionAttributeProxyImpl();
                             }
                             if (proxy != null){
-                                attribute.setAccessible(true);
                                 attribute.set(null, proxy);
                             }
                         } else if (assignedAttribute instanceof AttributeProxyImpl){
@@ -4518,10 +4530,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 }
             } catch (IllegalAccessException pae){
                 getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
-            } catch (ConversionException ce){
-            }
-            if (!classInitialized) {
-                getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found", className);
             }
         }
     }

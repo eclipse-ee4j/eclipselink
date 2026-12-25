@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2020, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -13,6 +14,7 @@
 package org.eclipse.persistence.internal.helper.type;
 
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.localization.TraceLocalization;
 
 import java.io.Serializable;
 import java.util.Date;
@@ -47,6 +49,7 @@ public class ReadLockAcquisitionMetadata implements Serializable {
 
     /**
      * If enabled we will trace the exact code location that did the increment of number of readers.
+     * It is null if no stack trace was taken.
      */
     private final String currentThreadStackTraceInformation;
 
@@ -90,9 +93,15 @@ public class ReadLockAcquisitionMetadata implements Serializable {
         return numberOfReadersOnCacheKeyBeforeIncrementingByOne;
     }
 
-    /** Getter for {@link #currentThreadStackTraceInformation} */
+    /**
+     * Getter for {@link #currentThreadStackTraceInformation}
+     *
+     * @return the stack trace, or a message which says that none was taken
+     */
     public String getCurrentThreadStackTraceInformation() {
-        return currentThreadStackTraceInformation;
+        // PERF: the message is only needed for a report, so it is not built when the lock is acquired
+        return currentThreadStackTraceInformation != null ? currentThreadStackTraceInformation
+                : TraceLocalization.buildMessage("concurrency_util_read_lock_acquisition_metadata");
     }
 
 
@@ -133,7 +142,7 @@ public class ReadLockAcquisitionMetadata implements Serializable {
                 + "\n, dateOfReadLockAcquisition=" + dateOfReadLockAcquisition
                 + "\n, cacheKeyWhoseNumberOfReadersThreadIsIncrementing=" + cacheKeyWhoseNumberOfReadersThreadIsIncrementing
                 + "\n, numberOfReadersOnCacheKeyBeforeIncrementingByOne=" + numberOfReadersOnCacheKeyBeforeIncrementingByOne
-                + "\n, currentThreadStackTraceInformation=" + currentThreadStackTraceInformation
+                + "\n, currentThreadStackTraceInformation=" + getCurrentThreadStackTraceInformation()
                 + "\n, currentThreadStackTraceInformationCpuTimeCostMs=" + currentThreadStackTraceInformationCpuTimeCostMs + "]\n";
     }
 }

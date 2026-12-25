@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,10 +22,14 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.UnitOfWork;
 import org.eclipse.persistence.testing.framework.AutoVerifyTestCase;
+import org.eclipse.persistence.testing.framework.ThreadStates;
 import org.eclipse.persistence.testing.models.employee.domain.Address;
 import org.eclipse.persistence.testing.models.employee.domain.Employee;
 import org.eclipse.persistence.testing.models.employee.domain.Project;
 import org.eclipse.persistence.testing.models.employee.domain.SmallProject;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 //see bug 305611
 
@@ -55,16 +60,17 @@ public class AppendLockTest extends AutoVerifyTestCase {
 
     @Override
     protected void test() throws Throwable {
-        // TODO Auto-generated method stub
         super.test();
-        Thread locker = new Thread(new Locker(getSession(), address));
-        Thread writer1 = new Thread(new Writer1(getSession(), emp, project, address));
-        Thread writer2 = new Thread (new Writer2(getSession(), project));
+        Steps steps = new Steps();
+        Thread locker = new Thread(new Locker(getSession(), address, steps));
+        Thread writer1 = new Thread(new Writer1(getSession(), emp, project, address, steps));
+        Thread writer2 = new Thread (new Writer2(getSession(), project, steps));
+        steps.writer1 = writer1;
+        steps.writer2 = writer2;
         locker.start();
         writer1.start();
         writer2.start();
         writer2.join(60000);
-        try{
         if (writer2.isAlive()){
             try{
             writer2.interrupt();
@@ -74,11 +80,7 @@ public class AppendLockTest extends AutoVerifyTestCase {
             }
             fail("Bug 9484687 - deadlock occured.");
         }
-
-    } catch (Exception e) {
-        e.printStackTrace();
     }
-          }
 
     @Override
     public void reset() throws Throwable {
@@ -93,17 +95,40 @@ public class AppendLockTest extends AutoVerifyTestCase {
         uow.commit();
     }
 
+    /**
+     * The order of the steps of the threads: writer1 prepares its commit, the locker locks the address,
+     * writer1 commits and waits for the lock on the address, writer2 refreshes the project, and the locker
+     * releases the address once the refresh waits.
+     */
+    static class Steps {
+        final CountDownLatch writer1Ready = new CountDownLatch(1);
+        final CountDownLatch addressLocked = new CountDownLatch(1);
+        final CountDownLatch refreshStarted = new CountDownLatch(1);
+        volatile Thread writer1;
+        volatile Thread writer2;
+
+        static void await(CountDownLatch latch, long millis) {
+            try {
+                latch.await(millis, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     public static class Writer1 implements Runnable{
         protected Project project;
         protected Employee emp;
         protected Session session;
         protected Address address;
+        protected Steps steps;
 
-        public Writer1(Session session, Employee emp, Project project, Address address){
+        Writer1(Session session, Employee emp, Project project, Address address, Steps steps){
             this.session = session;
             this.project = project;
             this.emp = emp;
             this.address =address;
+            this.steps = steps;
         }
 
         @Override
@@ -116,18 +141,9 @@ public class AppendLockTest extends AutoVerifyTestCase {
             p.setDescription("SomeBigLongDescription");
             ((AbstractSession)this.session).getIdentityMapAccessorInstance().getCacheKeyForObject(this.project).setObject(null);
             ((UnitOfWorkImpl)uow).getCloneToOriginals().remove(p);
-            synchronized (this.session) {
-                try {
-                    this.session.notifyAll();
-                    this.session.wait(20000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
+            steps.writer1Ready.countDown();
+            Steps.await(steps.addressLocked, 20000);
             uow.commit();
-            synchronized (this.session) {
-                    this.session.notifyAll();
-            }
         }
 
     }
@@ -135,33 +151,24 @@ public class AppendLockTest extends AutoVerifyTestCase {
     public static class Locker implements Runnable{
         protected Address address;
         protected Session session;
+        protected Steps steps;
 
-        public Locker(Session session, Address address){
+        Locker(Session session, Address address, Steps steps){
             this.session = session;
             this.address = address;
+            this.steps = steps;
         }
 
         @Override
         public void run() {
-            CacheKey cacheKey = null;
-            synchronized (this.session) {
-                try {
-                    this.session.wait(20000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
+            Steps.await(steps.writer1Ready, 20000);
+            CacheKey cacheKey = ((AbstractSession)this.session).getIdentityMapAccessorInstance().acquireLock(this.address.getId(), this.address.getClass(), this.session.getClassDescriptor(this.address), false);
             try{
-                 cacheKey = ((AbstractSession)this.session).getIdentityMapAccessorInstance().acquireLock(this.address.getId(), this.address.getClass(), this.session.getClassDescriptor(this.address), false);
-                synchronized (this.session) {
-                    this.session.notifyAll();
-                    try {
-                        this.session.wait(5000);
-                    } catch (InterruptedException e) {
-                        //TODO Auto-generated catch block
-                        e.printStackTrace();
-                    }
-                }
+                steps.addressLocked.countDown();
+                // keep the lock until the refresh of writer2 waits, at most 5 seconds
+                long deadline = System.currentTimeMillis() + 5000;
+                Steps.await(steps.refreshStarted, 5000);
+                ThreadStates.awaitWaitingForLock(steps.writer2, Math.max(0, deadline - System.currentTimeMillis()));
             }finally{
                 cacheKey.release();
             }
@@ -172,43 +179,23 @@ public class AppendLockTest extends AutoVerifyTestCase {
     public static class Writer2 implements Runnable{
         protected Session session;
         protected Project project;
+        protected Steps steps;
 
-
-        public Writer2(Session session, Project project){
+        Writer2(Session session, Project project, Steps steps){
             this.session = session;
             this.project = project;
+            this.steps = steps;
         }
 
         @Override
         public void run() {
-            synchronized (this.session) {
-                try {
-                    this.session.wait(20000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
-            synchronized (this.session) {
-                try {
-                    this.session.wait(20000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
-            synchronized (this.session) {
-                try {
-                    this.session.wait(20000);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            }
+            Steps.await(steps.addressLocked, 20000);
+            // wait until writer1 commits and waits for the lock on the address
+            ThreadStates.awaitWaitingForLock(steps.writer1, 20000);
             UnitOfWork uow = this.session.acquireUnitOfWork();
             try{
-            this.project = (Project) uow.refreshObject(this.project); // should block
-
-                synchronized (this.session) {
-                        this.session.notifyAll();
-                }
+                steps.refreshStarted.countDown();
+                this.project = (Project) uow.refreshObject(this.project); // should block
                 uow.release();
             }catch(Exception ex){
                 System.out.println("Thread was interrupted");

@@ -306,7 +306,7 @@ public class TestPessimisticLockContention {
         Assume.assumeFalse("FOR UPDATE in a sub-select is not supported on " + platform, platform.isOracle());
         // Known gaps, not covered by this test: DB2Platform suppresses FOR UPDATE for every statement
         // (shouldPrintForUpdateClause() returns false) and appends it only to the top-level query, so a locking
-        // sub-select loses its lock there (#3123). Derby prints the clause but does not hold the row (#3060).
+        // sub-select loses its lock there (#3123). Derby prints the clause but does not hold the row.
         Assume.assumeFalse("a locking sub-select does not lock on " + platform,
                 platform.isDB2() || platform.isDerby());
         Assert.assertTrue("a locking sub-select must lock the row it selects",

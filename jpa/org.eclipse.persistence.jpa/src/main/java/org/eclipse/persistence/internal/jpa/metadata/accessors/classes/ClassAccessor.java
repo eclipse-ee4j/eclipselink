@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -82,6 +83,7 @@ package org.eclipse.persistence.internal.jpa.metadata.accessors.classes;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 
@@ -170,6 +172,7 @@ import org.eclipse.persistence.platform.database.oracle.annotations.PLSQLTable;
 import org.eclipse.persistence.platform.database.oracle.annotations.PLSQLTables;
 
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.EL_ACCESS_VIRTUAL;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ACCESS;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ACCESS_FIELD;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ACCESS_PROPERTY;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_ASSOCIATION_OVERRIDE;
@@ -350,6 +353,19 @@ public abstract class ClassAccessor extends MetadataAccessor {
                 // process themselves correctly.
                 accessor.initXMLMappingAccessor(this);
 
+                // XML overrides the mapping of an attribute, but the access
+                // type from its annotations remains, unless XML sets it too.
+                MetadataAnnotatedElement annotatedElement = accessor.hasAccessMethods() || accessor.usesVirtualAccess() ? null : getInverseAccessElement(accessor.getName());
+                if (annotatedElement != null) {
+                    String annotatedAccess = annotatedElement instanceof MetadataMethod ? JPA_ACCESS_PROPERTY : JPA_ACCESS_FIELD;
+
+                    if (! accessor.hasAccess()) {
+                        accessor.setAccess(annotatedAccess);
+                    } else if (! accessor.getAccess().equals(annotatedAccess)) {
+                        annotatedElement = null;
+                    }
+                }
+
                 // To load the accessible object we must check the access type
                 // on the individual accessors. If no type is defined we will
                 // ask the class accessor which can either return an explicit
@@ -357,6 +373,8 @@ public abstract class ClassAccessor extends MetadataAccessor {
                 // from a parent class)
                 if (accessor.usesVirtualAccess()) {
                     accessibleObject = getAccessibleVirtualMethod(accessor);
+                } else if (annotatedElement != null) {
+                    accessibleObject = getAccessibleElement(accessor, annotatedElement);
                 } else if (accessor.usesPropertyAccess()) {
                     accessibleObject = getAccessibleMethod(accessor);
                 } else {
@@ -434,8 +452,8 @@ public abstract class ClassAccessor extends MetadataAccessor {
                     // Access type is property and we processed the access
                     // methods for this field, however the field has been tagged
                     // as access field. We must therefore overwrite the previous
-                    // accessor with this explicit one.
-                    if (! getDescriptor().hasMappingAccessor(metadataField.getAttributeName()) || (getDescriptor().hasMappingAccessor(metadataField.getAttributeName()) && processingInverse)) {
+                    // accessor with this explicit one, unless it is from XML.
+                    if (! getDescriptor().hasMappingAccessor(metadataField.getAttributeName()) || (processingInverse && ! isMappedInXML(metadataField.getAttributeName()))) {
                         addAccessor(buildAccessor(metadataField));
                     }
                 }
@@ -447,6 +465,25 @@ public abstract class ClassAccessor extends MetadataAccessor {
         if (hasAccess() && ! processingInverse) {
             addAccessorMethods(true);
         }
+
+        if (! processingInverse) {
+            validateFieldAccess();
+        }
+    }
+
+    /**
+     * An Access(PROPERTY) annotation belongs on the getter method. A field with
+     * it can't be mapped, unless the getter is mapped or XML sets another access
+     * or makes the attribute transient.
+     */
+    private void validateFieldAccess() {
+        for (MetadataField metadataField : getJavaClass().getFields().values()) {
+            MappingAccessor accessor = getDescriptor().getMappingAccessor(metadataField.getAttributeName());
+
+            if (accessor != null && ! accessor.isTransient() && accessor.getAccessibleObject() == metadataField && accessor.hasAccess() && accessor.usesPropertyAccess() && ! accessor.hasAccessMethods()) {
+                throw ValidationException.invalidExplicitAccessTypeSpecified(metadataField, getJavaClass(), JPA_ACCESS_FIELD);
+            }
+        }
     }
 
     /**
@@ -457,7 +494,7 @@ public abstract class ClassAccessor extends MetadataAccessor {
      * setting.
      */
     protected void addAccessorMethods(boolean processingInverse) {
-        for (MetadataMethod metadataMethod : getJavaClass().getMethods().values()) {
+        for (MetadataMethod metadataMethod : getJavaClass().getPropertyMethods()) {
             if ( metadataMethod.isAnnotationPresent(JPA_TRANSIENT, this)) {
                 if (!metadataMethod.areAnnotationsCompatibleWithTransient(this)) {
                     throw ValidationException.mappingAnnotationsAppliedToTransientAttribute(metadataMethod);
@@ -469,8 +506,9 @@ public abstract class ClassAccessor extends MetadataAccessor {
                     // or because of an explicit access type setting. E.G.
                     // Access type is field however the user indicated the we
                     // should use its access methods. We must therefore
-                    // overwrite the previous accessor with this explicit one.
-                    if (! getDescriptor().hasMappingAccessor(metadataMethod.getAttributeName()) || (getDescriptor().hasMappingAccessor(metadataMethod.getAttributeName()) && processingInverse)) {
+                    // overwrite the previous accessor with this explicit one,
+                    // unless it is from XML.
+                    if (! getDescriptor().hasMappingAccessor(metadataMethod.getAttributeName()) || (processingInverse && ! isMappedInXML(metadataMethod.getAttributeName()))) {
                         addAccessor(buildAccessor(metadataMethod));
                     }
                 }
@@ -482,6 +520,61 @@ public abstract class ClassAccessor extends MetadataAccessor {
         if (hasAccess() && ! processingInverse) {
             addAccessorFields(true);
         }
+    }
+
+    /**
+     * Return the field or method of the attribute whose annotations set the
+     * access type which is the inverse of the one of its class. The attribute
+     * may be inherited from a mapped superclass. Null is returned if there is
+     * no such field or method.
+     */
+    private MetadataAnnotatedElement getInverseAccessElement(String attributeName) {
+        MetadataAnnotatedElement element = getDeclaredInverseAccessElement(attributeName);
+
+        for (MappedSuperclassAccessor mappedSuperclass : getMappedSuperclasses()) {
+            if (element != null) {
+                break;
+            }
+
+            element = ((ClassAccessor) mappedSuperclass).getDeclaredInverseAccessElement(attributeName);
+        }
+
+        return element;
+    }
+
+    /**
+     * This finds the same fields and methods as the processing of the inverse
+     * access type in addAccessorFields and addAccessorMethods.
+     */
+    private MetadataAnnotatedElement getDeclaredInverseAccessElement(String attributeName) {
+        if (! hasAccess() || usesVirtualAccess() || ignoreAnnotations()) {
+            return null;
+        }
+
+        String inverseAccess = usesPropertyAccess() ? JPA_ACCESS_FIELD : JPA_ACCESS_PROPERTY;
+        Collection<? extends MetadataAnnotatedElement> elements = usesPropertyAccess() ? getJavaClass().getFields().values() : getJavaClass().getPropertyMethods();
+
+        for (MetadataAnnotatedElement element : elements) {
+            if (attributeName.equals(element.getAttributeName()) && ! element.isAnnotationPresent(JPA_TRANSIENT)) {
+                MetadataAnnotation access = element.getAnnotation(JPA_ACCESS);
+
+                if (access != null && inverseAccess.equals(access.getAttributeString("value"))) {
+                    return element;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Return true if XML maps the attribute of this class or makes it transient.
+     * An attribute with the same name of an embeddable or of a parent entity
+     * doesn't count, it belongs to another descriptor.
+     */
+    private boolean isMappedInXML(String attributeName) {
+        MappingAccessor accessor = getDescriptor().getMappingAccessor(attributeName);
+        return accessor != null && accessor.loadedFromXML() && accessor.getDescriptor() == getDescriptor();
     }
 
     /**
@@ -648,6 +741,9 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
         // Clear any accessors previously gathered.
         getDescriptor().clearMappingAccessors();
+
+        // Release the names registered by the previous processing.
+        getProject().releaseNamedMetadata(this);
     }
 
     /**
@@ -706,6 +802,16 @@ public abstract class ClassAccessor extends MetadataAccessor {
 
             return null;
         }
+    }
+
+    /**
+     * Return the given field or method for the mapping accessor, with the same
+     * validation as in getAccessibleField and getAccessibleMethod.
+     */
+    private MetadataAnnotatedElement getAccessibleElement(MappingAccessor accessor, MetadataAnnotatedElement element) {
+        boolean valid = accessor.isTransient() || (element instanceof MetadataMethod method
+                ? method.isValidPersistenceMethod(this, true) : ((MetadataField) element).isValidPersistenceField(this, true));
+        return valid ? element : null;
     }
 
     /**

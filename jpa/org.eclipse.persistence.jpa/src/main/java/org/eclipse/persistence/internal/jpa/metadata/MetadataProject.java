@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -501,9 +502,15 @@ public class MetadataProject {
      * INTERNAL:
      * Add an entity accessor to this project. Assumes the entity needs to be
      * added. That is, does not check if it already exists and cause a merge.
-     * The caller is responsible for that.
+     * The caller is responsible for that. An existing accessor for the same
+     * class is replaced and its named metadata is released.
      */
     public void addEntityAccessor(EntityAccessor accessor) {
+        if (accessor.getJavaClass().isRecord()) {
+            m_logger.logWarningMessage(MetadataLogger.RECORD_AS_ENTITY, accessor.getJavaClassName());
+        }
+        releaseNamedMetadata(m_entityAccessors.get(accessor.getJavaClassName()));
+
         // Add accessor will apply persistence unit defaults.
         addAccessor(accessor);
         // Grab the implemented interfaces (used when defaulting v1-1 mappings)
@@ -565,6 +572,11 @@ public class MetadataProject {
      * model processor will populate all mapped superclasses in this map.
      */
     public void addMappedSuperclass(MappedSuperclassAccessor mappedSuperclass) {
+        if (mappedSuperclass.getJavaClass().isRecord()) {
+            m_logger.logWarningMessage(MetadataLogger.RECORD_AS_MAPPED_SUPERCLASS, mappedSuperclass.getJavaClassName());
+        }
+        releaseNamedMetadata(m_mappedSuperclasseAccessors.get(mappedSuperclass.getJavaClassName()));
+
         // Process and set the parent class (if one is available).
         mappedSuperclass.processParentClass();
 
@@ -2130,8 +2142,35 @@ public class MetadataProject {
      * a mapped superclass or embeddable.
      */
     public void removeEntityAccessor(MetadataClass metadataClass) {
+        releaseNamedMetadata(m_entityAccessors.get(metadataClass.getName()));
         m_allAccessors.remove(metadataClass.getName());
         m_entityAccessors.remove(metadataClass.getName());
+    }
+
+    /**
+     * INTERNAL:
+     * Release the entity name and the named queries, entity graphs and SQL
+     * result set mappings registered by the given accessor. The canonical model
+     * generator keeps this project between compile rounds and has to process a
+     * class again, either with a new or with the same accessor. Without this,
+     * the class would conflict with its own metadata from the previous round.
+     */
+    public void releaseNamedMetadata(ClassAccessor accessor) {
+        if (accessor == null) {
+            return;
+        }
+
+        Map<String, ClassDescriptor> aliases = m_session.getProject().getAliasDescriptors();
+        if (aliases != null) {
+            // The name may belong to another entity, leave it alone then.
+            ClassDescriptor descriptor = accessor.getDescriptor().getClassDescriptor();
+            aliases.remove(descriptor.getAlias(), descriptor);
+        }
+
+        m_queries.values().removeIf(query -> query.getAccessibleObject() == accessor.getAccessibleObject());
+        m_sqlResultSetMappings.values().removeIf(mapping -> mapping.getAccessibleObject() == accessor.getAccessibleObject());
+        m_entityGraphs.values().forEach(graphs -> graphs.removeIf(graph -> graph.getEntityAccessor() == accessor));
+        m_entityGraphs.values().removeIf(List::isEmpty);
     }
 
     /**
@@ -2141,6 +2180,7 @@ public class MetadataProject {
      * superclass to either an entity or embeddable.
      */
     public void removeMappedSuperclassAccessor(MetadataClass metadataClass) {
+        releaseNamedMetadata(m_mappedSuperclasseAccessors.get(metadataClass.getName()));
         m_mappedSuperclasseAccessors.remove(metadataClass.getName());
     }
 

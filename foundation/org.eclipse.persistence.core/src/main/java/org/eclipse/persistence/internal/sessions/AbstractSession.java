@@ -36,6 +36,8 @@
 //     11/27/2026-6.0 Doug Clarke
 //       - Bounded cache-key waits and exception-safe lock release (follow-up to issue 2861),
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Sebastien Tardif
+//       - Release the deferred lock when an object build gives up (issue 2962)
 package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.config.MergeManagerOperationMode;
@@ -67,6 +69,7 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
+import org.eclipse.persistence.internal.helper.DeferredBuildRetry;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.QueryCounter;
@@ -5328,6 +5331,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
        // PERF: Only use deferred locking if required.
        // CR#3876308 If joining is used, deferred locks are still required.
        if (query.requiresDeferredLocks()) {
+           DeferredBuildRetry.Snapshot before = DeferredBuildRetry.capture();
            cacheKey = this.getIdentityMapAccessorInstance().acquireDeferredLock(primaryKey, concreteDescriptor.getJavaClass(), concreteDescriptor, query.isCacheCheckComplete() || query.shouldRetrieveBypassCache());
 
            if (cacheKey.getActiveThread() != Thread.currentThread()) {
@@ -5350,7 +5354,14 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    counter++;
                }
                if (counter == 1000) {
-                   throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(cacheKey.getActiveThread(), Thread.currentThread());
+                   Thread owner = cacheKey.getActiveThread();
+                   // An isolated key can still get here without a deferred-lock manager change.
+                   // UnitOfWorkIdentityMap.acquireDeferredLock returns it at depth 0, so
+                   // getActiveThread() is null and this loop runs. Do not restore.
+                   if (cacheKey.isIsolated()) {
+                       throw ConcurrencyException.maxTriesLockOnBuildObjectExceded(owner, Thread.currentThread());
+                   }
+                   throw DeferredBuildRetry.restoredGiveUp(before, owner);
                }
            }
        } else {

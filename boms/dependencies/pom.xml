@@ -44,8 +44,7 @@
         <servlet.version>6.2.0-M2</servlet.version>
         <transaction.version>2.0.1</transaction.version>
         <validation.version>4.0.0-M1</validation.version>
-        <!--Temporary JDK 25 compatibility pin until https://github.com/jakartaee/jaxb-api/issues/409 is resolved.-->
-        <jaxb.api.version>4.0.6</jaxb.api.version>
+        <jaxb.api.version>4.1.0-M2</jaxb.api.version>
         <soap.api.version>3.0.2</soap.api.version>
         <ws-api.version>4.0.3</ws-api.version>
         <ws-rs.version>4.0.0</ws-rs.version>
@@ -94,7 +93,7 @@
         <osgi.version>6.0.0</osgi.version>
 
         <!--JDBC Drivers-->
-        <h2.version>2.5.252</h2.version>
+        <h2.version>2.6.260</h2.version>
         <mysql.version>26.10.0</mysql.version>
         <mariadb.version>4.0.0</mariadb.version>
         <derby.version>10.17.1.0</derby.version>
@@ -139,8 +138,8 @@
                 <version>${ejb.version}</version>
             </dependency>
             <dependency>
-                <groupId>jakarta.enterprise</groupId>
-                <artifactId>jakarta.enterprise.cdi-api</artifactId>
+                <groupId>jakarta.cdi</groupId>
+                <artifactId>jakarta.cdi-api</artifactId>
                 <version>${cdi.version}</version>
             </dependency>
             <dependency>
@@ -515,6 +514,11 @@
                 <groupId>org.mariadb.jdbc</groupId>
                 <artifactId>mariadb-java-client</artifactId>
                 <version>${mariadb.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.derby</groupId>
+                <artifactId>derby</artifactId>
+                <version>${derby.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.derby</groupId>

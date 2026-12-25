@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -43,6 +44,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
@@ -52,6 +54,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataC
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataFactory;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.visitors.ElementVisitor;
+import org.eclipse.persistence.internal.jpa.modelgen.visitors.TypeVisitor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
@@ -81,7 +84,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
     // This is a hash set of metadata classes per compile round. This set is
     // cleared for each compile round.
     private final Set<MetadataClass> roundMetadataClasses;
-    private final Set<Element> processedElements;
 
     private ProcessingEnvironment processingEnv;
 
@@ -100,7 +102,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
         roundMetadataClasses = new HashSet<>();
         persistenceUnits = new HashMap<>();
         metadataProjects = new HashMap<>();
-        processedElements = new HashSet<>();
     }
 
     /**
@@ -215,11 +216,34 @@ public class MetadataMirrorFactory extends MetadataFactory {
                 // are the only classes we really care about. This is acting like a
                 // catch all for any jdk classes we didn't visit and just returns a
                 // MetadataClass with the same class name.
-                addMetadataClass(new MetadataClass(this, className));
+                MetadataClass metadataClass = new MetadataClass(this, className);
+
+                // A mapping file can also name a class which isn't compiled in
+                // this round, or use the binary name of a nested class. Those
+                // were not visited yet, or have a different name.
+                TypeElement element = metadataClass.isJDK() ? null : getTypeElement(className);
+                if (element != null) {
+                    return getMetadataClass(element);
+                }
+
+                addMetadataClass(metadataClass);
             }
 
             return getMetadataClasses().get(className);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the element for the given qualified or binary class name, or null
+     * if there is no such class.
+     */
+    public TypeElement getTypeElement(String className) {
+        TypeElement element = processingEnv.getElementUtils().getTypeElement(className);
+        if (element == null && className.indexOf('$') > 0) {
+            element = processingEnv.getElementUtils().getTypeElement(className.replace('$', '.'));
+        }
+        return element;
     }
 
     /**
@@ -234,8 +258,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
             // This case hits when we are passed a TypeMirror of <none>. Not
             // 100% on the whole story here, either way we create a metadata
             // class with that name and carry on. The case also hits when we
-            // ask for a metadata class for array types.
-            return getMetadataClass(typeMirror.toString());
+            // ask for a metadata class for array types and wildcards.
+            return getMetadataClass(TypeVisitor.getName(typeMirror));
         } else {
             return getMetadataClass(element);
         }
@@ -293,14 +317,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
         return roundMetadataClasses.contains(cls);
     }
 
-    void addProcessed(Element name) {
-        processedElements.add(name);
-    }
-
-    boolean isProcessed(Element name) {
-        return processedElements.contains(name);
-    }
-
     @Override
     public boolean isInterface(MetadataClass metadataClass) {
         TypeElement element = processingEnv.getElementUtils().getTypeElement(metadataClass.getName());
@@ -315,21 +331,30 @@ public class MetadataMirrorFactory extends MetadataFactory {
         // resolve anything here. No work is good work!
     }
 
+    private void addRoundElements(TypeElement element) {
+        if (element.getKind().isClass()) {
+            roundElements.put(element, null);
+        }
+        ElementFilter.typesIn(element.getEnclosedElements()).forEach(this::addRoundElements);
+    }
+
     /**
      * INTERNAL:
      * Our processor will not visit generated elements, there is no need for
      * us to do this.
      */
     public void setEnvironments(ProcessingEnvironment processingEnvironment, RoundEnvironment roundEnvironment) {
+        if (processingEnv != processingEnvironment) {
+            // The static factory is used for a new compilation. The classes may
+            // have changed since the last one, so build them again when they
+            // are needed. The visitor belongs to the last compilation as well.
+            getMetadataClasses().values().removeIf(cls -> ! cls.isPrimitive() && ! cls.isJDK());
+            elementVisitor = new ElementVisitor<>(processingEnvironment);
+        }
+
         processingEnv = processingEnvironment;
         roundElements.clear();
         roundMetadataClasses.clear();
-        processedElements.clear();
-
-        // Initialize the element visitor if it is null.
-        if (elementVisitor == null) {
-            elementVisitor = new ElementVisitor<>(processingEnv);
-        }
 
         // Go through the root elements and gather the round elements that
         // we care about. It is crucial to not call getMetadataClass(element)
@@ -337,8 +362,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
         // trigger the visiting of elements which has a dependency on round
         // elements.
         for (Element element : roundEnvironment.getRootElements()) {
-            // Look at only class elements.
-            if (element.getKind().isClass()) {
+            // Look at only class elements, an interface may contain some.
+            if (element.getKind().isClass() || element.getKind() == ElementKind.INTERFACE) {
                 // Don't look at the generated classes. We must look at all the
                 // classes and not only those decorated with @Entity,
                 // @MappedSuperclass or @Embeddable, since it may be a class
@@ -354,7 +379,7 @@ public class MetadataMirrorFactory extends MetadataFactory {
                     }
                 }
                 if (!isGenerated) {
-                    roundElements.put(element, null);
+                    addRoundElements((TypeElement) element);
                 }
             }
         }

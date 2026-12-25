@@ -17,13 +17,16 @@
 package org.eclipse.persistence.internal.jpa.modelgen.visitors;
 
 import java.util.regex.Pattern;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ErrorType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.NoType;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
@@ -56,7 +59,7 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
      */
     @Override
     public MetadataAnnotatedElement visitArray(ArrayType arrayType, MetadataAnnotatedElement annotatedElement) {
-        annotatedElement.setType(getName(arrayType.getComponentType()) + "[]");
+        annotatedElement.setType(getName(arrayType));
         return annotatedElement;
     }
 
@@ -111,7 +114,8 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
 
         // Set the parameters.
         for (TypeMirror parameter : executableType.getParameterTypes()) {
-            method.addParameter(factory.getMetadataClass(parameter).getType());
+            // The type of an array must be the same as for the getter, see visitArray.
+            method.addParameter(parameter.getKind() == TypeKind.ARRAY ? getName(parameter) : factory.getMetadataClass(parameter).getType());
         }
 
         // Visit the return type (will set the type and generic types).
@@ -176,15 +180,37 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
      */
     @Override
     public MetadataAnnotatedElement visitWildcard(WildcardType wildcardType, MetadataAnnotatedElement annotatedElement) {
-        annotatedElement.setType(wildcardType.toString());
+        annotatedElement.setType(getName(wildcardType));
         return annotatedElement;
     }
 
-    private static String getName(TypeMirror type) {
+    /**
+     * INTERNAL:
+     * Return the name of the type without type arguments and annotations. The
+     * string value of a type can not be used, it depends on the compiler.
+     */
+    public static String getName(TypeMirror type) {
+        if (type.getKind() == TypeKind.WILDCARD) {
+            WildcardType wildcard = (WildcardType) type;
+            boolean isUpper = wildcard.getExtendsBound() != null;
+            TypeMirror bound = isUpper ? wildcard.getExtendsBound() : wildcard.getSuperBound();
+            if (bound == null) {
+                return "?";
+            }
+            // The same type as in visitError if the bound is not known.
+            return bound.getKind() == TypeKind.ERROR ? GENERIC_TYPE : (isUpper ? "? extends " : "? super ") + getName(bound);
+        }
         String name = switch (type.getKind()) {
-            case ARRAY -> getName(((ArrayType) type).getComponentType()) + "[]";
-            case TYPEVAR -> ((TypeVariable) type).asElement().toString();
+            case ARRAY -> {
+                TypeMirror component = ((ArrayType) type).getComponentType();
+                yield (component.getKind() == TypeKind.ERROR ? getSourceName((ErrorType) component) : getName(component)) + "[]";
+            }
+            // the name of a type variable is unknown outside of its class, use its (first) bound
+            case TYPEVAR -> getName(((TypeVariable) type).getUpperBound());
+            case INTERSECTION -> getName(((IntersectionType) type).getBounds().get(0));
             case DECLARED -> ((DeclaredType) type).asElement().toString();
+            // the package of an unknown class may be unknown too
+            case ERROR -> "java.lang.Object";
             default ->
                 // type.getKind().isPrimitive()
                     type.toString();
@@ -198,6 +224,16 @@ public class TypeVisitor<R, P> extends SimpleTypeVisitor14<MetadataAnnotatedElem
         String[] items = PATTERN.split(name);
         // variable name we're looking for is always the last item in the array
         return items[items.length - 1];
+    }
+
+    /**
+     * Return the name of an unknown class. Depending on the compiler it is the one from the source or the qualified one.
+     * Another processor may generate the class later, the name is resolved when the metamodel class is written.
+     */
+    private static String getSourceName(ErrorType type) {
+        String name = type.asElement().toString();
+        // On JDK 21 the name of a class with type arguments is not known. The metamodel class must not depend on the JDK.
+        return type.getTypeArguments().isEmpty() && SourceVersion.isName(name) ? name : "java.lang.Object";
     }
 
 }
