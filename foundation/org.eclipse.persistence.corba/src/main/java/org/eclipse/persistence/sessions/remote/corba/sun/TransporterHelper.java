@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -13,10 +13,6 @@
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.sessions.remote.corba.sun;
-
-import java.util.Map;
-
-import org.eclipse.persistence.queries.DatabaseQuery;
 
 /**
 * INTERNAL:
@@ -72,54 +68,29 @@ abstract public class TransporterHelper {
     }
 
     public static org.eclipse.persistence.internal.sessions.remote.Transporter read(org.omg.CORBA.portable.InputStream istream) {
-        org.eclipse.persistence.internal.sessions.remote.Transporter value = new org.eclipse.persistence.internal.sessions.remote.Transporter();
-
         int length = istream.read_long();
+        if (length < 0 || length > org.eclipse.persistence.internal.sessions.remote.Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
+        }
 
         byte[] bytes = new byte[length];
         istream.read_octet_array(bytes, 0, length);
 
-        java.io.ByteArrayInputStream byteIn = new java.io.ByteArrayInputStream(bytes);
-        Object anObject = null;
-        Map descriptors = null;
-        DatabaseQuery query = null;
         if (bytes.length == 0) {
             return null;
         }
-        try {
-            java.io.ObjectInputStream objectIn = new java.io.ObjectInputStream(byteIn);
-            anObject = objectIn.readObject();
-            descriptors = (Map)objectIn.readObject();
-            query = (DatabaseQuery)objectIn.readObject();
-
-        } catch (Exception exception) {
-            exception.printStackTrace();
-        }
-
-        value.object = anObject;
+        org.eclipse.persistence.internal.sessions.remote.Transporter value =
+                org.eclipse.persistence.internal.sessions.remote.Transporter.readRemoteValues(bytes);
         value.wasOperationSuccessful = istream.read_boolean();
-        value.setQuery(query);
-        value.setObjectDescriptors(descriptors);
         return value;
     }
 
     public static void write(org.omg.CORBA.portable.OutputStream ostream, org.eclipse.persistence.internal.sessions.remote.Transporter value) {
-        java.io.ByteArrayOutputStream byteOut = new java.io.ByteArrayOutputStream();
-        try {
-            java.io.ObjectOutputStream objectOut = new java.io.ObjectOutputStream(byteOut);
-
-            objectOut.writeObject(value.getObject());
-            objectOut.writeObject(value.getObjectDescriptors());
-            objectOut.writeObject(value.getQuery());
-
-            objectOut.flush();
-            ostream.write_long(byteOut.size());
-
-            ostream.write_octet_array(byteOut.toByteArray(), 0, byteOut.size());
-
-            ostream.write_boolean(value.wasOperationSuccessful);
-
-        } catch (java.io.IOException exception) {
-        }
+        byte[] bytes = org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, null,
+                value.getObject(), value.getObjectDescriptors(), value.getQuery());
+        ostream.write_long(bytes.length);
+        ostream.write_octet_array(bytes, 0, bytes.length);
+        ostream.write_boolean(value.wasOperationSuccessful);
     }
 }

@@ -24,6 +24,7 @@ import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.TypeConversionConverter;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
+import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.coordination.Command;
 
@@ -42,6 +43,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * A column uses {@link #createForColumn}. That read keeps the class rules and
  * {@code jdk.serialFilter}, and does not apply the remote array-length cap.
  * The command-root filter is {@link #createForCommand}.
+ * A remote-session read may accept a {@code byte[]} up to the number of bytes
+ * already buffered for that read. Other arrays keep the one million element limit.
+ * A sessionless remote read trusts registered data classes, platform types, and the
+ * mapped classes of one remote endpoint. Two live endpoints do not combine.
+ * Mapping a class in one project does not authorize an unrelated remote read.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
 
@@ -78,6 +84,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      */
     private final boolean columnRead;
     private volatile Set<Class<?>> sessionClasses;
+    private long byteArrayCap = MAX_ARRAY_LENGTH;
 
     private EclipseLinkSerialFilter(Session session, boolean commandRoot, boolean columnRead) {
         this.session = session;
@@ -86,10 +93,34 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     /**
+     * Let a {@code byte[]} be as long as the bytes already buffered for this read.
+     * Other primitive arrays and command streams keep the one million element limit.
+     *
+     * @return the previous cap, or {@code -1} when this filter does not raise it
+     */
+    public long useBufferedBytes(int bufferedBytes) {
+        if (commandRoot || bufferedBytes < 0) {
+            return -1L;
+        }
+        long previous = byteArrayCap;
+        byteArrayCap = Math.max(MAX_ARRAY_LENGTH, bufferedBytes);
+        return previous;
+    }
+
+    /**
+     * Restore the cap from {@link #useBufferedBytes(int)}. A negative value is a no-op.
+     */
+    public void restoreBufferedBytes(long previous) {
+        if (previous >= 0) {
+            byteArrayCap = previous;
+        }
+    }
+
+    /**
      * Remote session bytes. Applies the remote array-length cap.
      */
     public static ObjectInputFilter create(Session session) {
-        return new EclipseLinkSerialFilter(session, false, false);
+        return new EclipseLinkSerialFilter(session == null ? RemoteEndpointTrust.resolve() : session, false, false);
     }
 
     /**
@@ -98,7 +129,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * appear inside that command.
      */
     public static ObjectInputFilter createForCommand(Session session) {
-        return new EclipseLinkSerialFilter(session, true, false);
+        return new EclipseLinkSerialFilter(session == null ? RemoteEndpointTrust.resolve() : session, true, false);
     }
 
     /**
@@ -161,7 +192,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
         }
         // The cap is for remote communication. A column keeps whatever limit
         // jdk.serialFilter already configured, including no limit.
-        if (!columnRead && info.arrayLength() >= 0 && info.arrayLength() > MAX_ARRAY_LENGTH) {
+        // A remote byte[] may use the buffered size. Other arrays stay at one million.
+        if (!columnRead && info.arrayLength() >= 0 && info.arrayLength() > arrayLimit(info)) {
             return Status.REJECTED;
         }
         Class<?> serialClass = info.serialClass();
@@ -258,7 +290,27 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     private boolean isTrusted(Class<?> type) {
-        return dataClasses.contains(type) || sessionClasses().contains(type);
+        if (dataClasses.contains(type)) {
+            return true;
+        }
+        if (session != null) {
+            return sessionClasses().contains(type);
+        }
+        return false;
+    }
+
+    /**
+     * A {@code byte[]} in a remote-session payload may use the buffered-byte cap.
+     * Every other array, and every command stream, keeps the one million element limit.
+     */
+    private long arrayLimit(FilterInfo info) {
+        if (commandRoot) {
+            return MAX_ARRAY_LENGTH;
+        }
+        if (info.serialClass() == byte[].class) {
+            return byteArrayCap;
+        }
+        return MAX_ARRAY_LENGTH;
     }
 
     private static void addDataType(Class<?> type, Set<Class<?>> visiting) {
@@ -292,17 +344,25 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
             return cached;
         }
         Set<Class<?>> found = new HashSet<>();
-        if (session instanceof AbstractSession abstractSession && abstractSession.getProject() != null) {
-            Map<Class<?>, ClassDescriptor> descriptors = abstractSession.getProject().getDescriptors();
-            if (descriptors != null) {
-                Set<ClassDescriptor> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-                for (ClassDescriptor descriptor : descriptors.values()) {
-                    addDescriptorTypes(found, descriptor, visited);
-                }
-            }
+        if (session instanceof AbstractSession abstractSession) {
+            addProjectClasses(found, abstractSession.getProject());
         }
         sessionClasses = found;
         return found;
+    }
+
+    private static void addProjectClasses(Set<Class<?>> found, Project project) {
+        if (project == null) {
+            return;
+        }
+        Map<Class<?>, ClassDescriptor> descriptors = project.getDescriptors();
+        if (descriptors == null) {
+            return;
+        }
+        Set<ClassDescriptor> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (ClassDescriptor descriptor : descriptors.values()) {
+            addDescriptorTypes(found, descriptor, visited);
+        }
     }
 
     private static void addDescriptorTypes(Set<Class<?>> trusted, ClassDescriptor descriptor, Set<ClassDescriptor> visited) {

@@ -20,6 +20,7 @@ import jakarta.persistence.LockModeType;
 import org.eclipse.persistence.sessions.coordination.Command;
 
 import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.sql.BatchUpdateException;
 import java.sql.SQLException;
@@ -66,6 +67,42 @@ public final class FilterTypes {
         @Override
         public void executeWithSession(AbstractSession session) {
             called = true;
+        }
+    }
+
+    /**
+     * Application superclass of a command. Registration of the subclass
+     * keeps this name readable on a command stream. A data read must reject
+     * it before {@code readObject}.
+     */
+    public static class CallbackCommandParent extends Command {
+        private static final long serialVersionUID = 1L;
+        public static int reads;
+
+        private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+            in.defaultReadObject();
+            reads++;
+        }
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
+        }
+    }
+
+    /**
+     * Registered only as a command. Its {@code readObject} must not run on a data read.
+     */
+    public static class CallbackCommand extends CallbackCommandParent {
+        private static final long serialVersionUID = 1L;
+        public static int reads;
+
+        private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+            in.defaultReadObject();
+            reads++;
+        }
+
+        @Override
+        public void executeWithSession(AbstractSession session) {
         }
     }
 

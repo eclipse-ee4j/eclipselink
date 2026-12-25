@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -52,9 +52,11 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
                 org.omg.CORBA_2_3.portable.InputStream in = null;
                 try {
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)_request("processCommand", true);
-                    out.write_value(remoteTransporter, Transporter.class);
+                    out.write_value(Transporter.filterRemote(remoteTransporter), Transporter.class);
                     in = (org.omg.CORBA_2_3.portable.InputStream)_invoke(out);
-                    return (Transporter)in.read_value(Transporter.class);
+                    // ValueHandlerImpl creates IIOPInputStream. That stream overrides
+                    // readObject and does not consult an ObjectInputFilter.
+                    return (Transporter) in.read_value(Transporter.class);
                 } catch (ApplicationException ex) {
                     in = (org.omg.CORBA_2_3.portable.InputStream)ex.getInputStream();
                     String id = in.read_string();
@@ -769,24 +771,17 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
+        if (length < 0 || length > Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
+        }
 
         byte[] bytes = new byte[length];
         stream.read_octet_array(bytes, 0, length);
 
-        java.io.ByteArrayInputStream byteIn = new java.io.ByteArrayInputStream(bytes);
-        org.eclipse.persistence.internal.sessions.remote.Transporter transporter = null;
         if (bytes.length == 0) {
             return null;
         }
-        try {
-            java.io.ObjectInputStream objectIn = new java.io.ObjectInputStream(byteIn);
-            transporter = (org.eclipse.persistence.internal.sessions.remote.Transporter)objectIn.readObject();
-        } catch (Exception exception) {
-            exception.printStackTrace();
-            return null;
-        }
-
-        return transporter;
+        return Transporter.readRemote(bytes);
     }
 
     @Override
@@ -1436,14 +1431,9 @@ public class _RMIRemoteSessionController_Stub extends Stub implements RMIRemoteS
      * @param transporter org.eclipse.persistence.internal.sessions.remote.Transporter
      */
     public static void writeTransporter(org.eclipse.persistence.internal.sessions.remote.Transporter transporter, org.omg.CORBA.portable.OutputStream stream) {
-        java.io.ByteArrayOutputStream byteOut = new java.io.ByteArrayOutputStream();
-        try {
-            java.io.ObjectOutputStream objectOut = new java.io.ObjectOutputStream(byteOut);
-            objectOut.writeObject(transporter);
-            objectOut.flush();
-            stream.write_ulong(byteOut.size());
-            stream.write_octet_array(byteOut.toByteArray(), 0, byteOut.size());
-        } catch (java.io.IOException exception) {
-        }
+        byte[] bytes = (byte[]) org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, transporter, null);
+        stream.write_ulong(bytes.length);
+        stream.write_octet_array(bytes, 0, bytes.length);
     }
 }
