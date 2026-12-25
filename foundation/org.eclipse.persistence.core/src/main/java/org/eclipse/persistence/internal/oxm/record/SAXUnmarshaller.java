@@ -132,11 +132,6 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
         if (null == saxParserFactory) {
             try {
                 saxParserFactory = XMLHelper.createParserFactory(isSecureProcessingDisabled());
-                if (XMLHelper.restrictExternalDtdAccess(isSecureProcessingDisabled())) {
-                    saxParserFactory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-                    saxParserFactory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-                    saxParserFactory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-                }
                 saxParserFactory.setFeature(XMLReader.NAMESPACE_PREFIXES_FEATURE, true);
                 try {
                     saxParserFactory.setFeature(XMLReader.REPORT_IGNORED_ELEMENT_CONTENT_WHITESPACE_FEATURE, true);
@@ -904,15 +899,6 @@ public class SAXUnmarshaller implements PlatformUnmarshaller {
     @Override
     public Object unmarshal(org.xml.sax.XMLReader xmlReader, InputSource inputSource) {
         try {
-            if (XMLHelper.restrictExternalDtdAccess(isSecureProcessingDisabled())) {
-                try {
-                    xmlReader.setFeature("http://xml.org/sax/features/external-general-entities", false);
-                    xmlReader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-                    xmlReader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-                } catch (SAXException ignored) {
-                    // This reader does not accept the feature. Factory settings still apply.
-                }
-            }
             Context xmlContext = xmlUnmarshaller.getContext();
             if (xmlContext.hasDocumentPreservation()) {
                 SAXDocumentBuilder saxDocumentBuilder = new SAXDocumentBuilder();

@@ -21,7 +21,6 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Node;
 import org.xml.sax.ContentHandler;
 
-import javax.xml.XMLConstants;
 import javax.xml.transform.ErrorListener;
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Result;
@@ -154,10 +153,6 @@ public class JAXPTransformer implements XMLTransformer {
     public void transform(Document sourceDocument, Node resultParentNode, URL stylesheet) throws XMLPlatformException {
         try {
             TransformerFactory transformerFactory = XMLHelper.createTransformerFactory(false);
-            if (XMLHelper.restrictExternalDtdAccess(false)) {
-                transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-                transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
-            }
             transformerFactory.setErrorListener(new TransformErrorListener());
             StreamSource stylesheetSource = new StreamSource(stylesheet.openStream());
             Transformer transformer = transformerFactory.newTransformer(stylesheetSource);
@@ -183,12 +178,7 @@ public class JAXPTransformer implements XMLTransformer {
     public Transformer getTransformer() {
         if (transformer == null) {
             try {
-                TransformerFactory factory = TransformerFactoryHelper.getTransformerFactory();
-                if (XMLHelper.restrictExternalDtdAccess(false)) {
-                    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-                    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
-                }
-                transformer = factory.newTransformer();
+                transformer = TransformerFactoryHelper.getTransformerFactory().newTransformer();
                 if (formatted) {
                     transformer.setOutputProperty(OutputKeys.INDENT, YES);
                 } else {

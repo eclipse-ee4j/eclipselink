@@ -15,7 +15,6 @@
 package org.eclipse.persistence.internal.oxm.record;
 
 import org.eclipse.persistence.internal.core.sessions.CoreAbstractSession;
-import org.eclipse.persistence.internal.helper.XMLHelper;
 import org.eclipse.persistence.internal.oxm.Constants;
 import org.eclipse.persistence.internal.oxm.ConversionManager;
 import org.eclipse.persistence.internal.oxm.MediaType;
@@ -71,15 +70,6 @@ public class XMLReader implements org.xml.sax.XMLReader {
     public XMLReader(org.xml.sax.XMLReader internalReader) {
         this();
         this.reader = internalReader;
-        if (XMLHelper.restrictExternalDtdAccess(false)) {
-            try {
-                this.reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
-                this.reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-                this.reader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-            } catch (SAXException ignored) {
-                // This reader does not accept the feature.
-            }
-        }
     }
 
     public XMLReader() {

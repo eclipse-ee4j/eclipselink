@@ -41,7 +41,6 @@ import org.xml.sax.SAXParseException;
 
 import oracle.xml.jaxp.JXDocumentBuilderFactory;
 
-import org.eclipse.persistence.internal.helper.XMLHelper;
 import org.eclipse.persistence.platform.xml.XMLParser;
 import org.eclipse.persistence.platform.xml.XMLPlatformException;
 
@@ -67,14 +66,6 @@ public class XDKParser implements XMLParser {
         externalResolver = new XdkExternalResolver();
         documentBuilderFactory.setNamespaceAware(true);
         documentBuilderFactory.setIgnoringElementContentWhitespace(true);
-        if (XMLHelper.restrictExternalDtdAccess(false)) {
-            try {
-                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-            } catch (ParserConfigurationException ex) {
-                // JXDocumentBuilderFactory rejects some JAXP features.
-            }
-        }
     }
 
     @Override
