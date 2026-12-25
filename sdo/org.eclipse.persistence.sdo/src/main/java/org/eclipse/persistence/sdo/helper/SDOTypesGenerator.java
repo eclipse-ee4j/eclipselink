@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -2176,8 +2176,14 @@ public class SDOTypesGenerator {
      */
     public Schema getSchema(Source xsdSource, SchemaResolver schemaResolver, boolean closeStream) {
         // Create a resolver wrapper that will prevent schemas from being processed
-        // multiple times (such as in the case of circular includes/imports)
-        return getSchema(xsdSource, new SchemaResolverWrapper(schemaResolver), closeStream);
+        // multiple times (such as in the case of circular includes/imports).
+        // Close it here so a nested include keeps the same wrapper and definition.
+        SchemaResolverWrapper wrapper = new SchemaResolverWrapper(schemaResolver);
+        try {
+            return getSchema(xsdSource, wrapper, closeStream);
+        } finally {
+            wrapper.close();
+        }
     }
 
     /**
@@ -2196,7 +2202,12 @@ public class SDOTypesGenerator {
 
        XMLContext context = new XMLContext(getSchemaProject());
        XMLUnmarshaller unmarshaller = context.createUnmarshaller();
-       unmarshaller.setEntityResolver(schemaResolverWrapper.getSchemaResolver());
+       // Supplying the bytes from the default resolver skips the parser's external DTD
+       // and entity rules. Imports and includes are resolved after this parse.
+       SchemaResolver resolver = schemaResolverWrapper.getSchemaResolver();
+       if (!(resolver instanceof DefaultSchemaResolver defaultResolver) || defaultResolver.resolvesParserEntities()) {
+           unmarshaller.setEntityResolver(resolver);
+       }
 
        Schema schema = (Schema) unmarshaller.unmarshal(xsdSource);
        if(closeStream){
