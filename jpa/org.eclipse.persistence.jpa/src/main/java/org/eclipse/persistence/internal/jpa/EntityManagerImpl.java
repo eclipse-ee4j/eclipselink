@@ -387,7 +387,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             @Override
             void process(String name, Object value, EntityManagerImpl em) {
                 // Property used to create ConnectionPolicy has changed - already existing ConnectionPolicy should be removed.
-                // A new one will be created when the new active persistence context is created.
+                // A new one will be created when the new active persistence context or read-only session is created.
                 em.connectionPolicy = null;
                 if (em.hasActivePersistenceContext()) {
                     em.extendedPersistenceContext.log(SessionLog.WARNING, SessionLog.PROPERTIES, "entity_manager_sets_property_while_context_is_active", new Object[]{name});
@@ -421,7 +421,7 @@ public class EntityManagerImpl implements JpaEntityManager {
                         String sessionName = it.next();
                         if (em.connectionPolicies.containsKey(sessionName)) {
                             // Property used to create ConnectionPolicy has changed - already existing ConnectionPolicy should be removed.
-                            // A new one will be created when the new active persistence context is created.
+                            // A new one will be created when the new active persistence context or read-only session is created.
                             em.connectionPolicies.put(sessionName, null);
                         }
                     }
@@ -540,7 +540,7 @@ public class EntityManagerImpl implements JpaEntityManager {
     protected void initialize(Map<String, Object> properties) {
         detectTransactionWrapper();
         // Cache default ConnectionPolicy. If ConnectionPolicy property(ies) specified
-        // then connectionPolicy will be set to null and re-created when when active persistence context is created.
+        // then connectionPolicy will be set to null and re-created when active persistence context or read-only session is created.
         if(this.databaseSession.isServerSession()) {
             this.connectionPolicy = ((ServerSession)this.databaseSession).getDefaultConnectionPolicy();
         } else if (this.databaseSession.isBroker()) {
@@ -1807,11 +1807,17 @@ public class EntityManagerImpl implements JpaEntityManager {
             return this.readOnlySession;
         }
         if (this.databaseSession.isServerSession()) {
+            createConnectionPolicy();
             this.readOnlySession = ((ServerSession)this.databaseSession).acquireClientSession(connectionPolicy, properties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else if(this.databaseSession.isBroker()) {
-            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
+            Map mapOfProperties = null;
+            if (this.properties != null) {
+                mapOfProperties = (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+            }
+            createConnectionPolicies(mapOfProperties);
+            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, mapOfProperties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else {
