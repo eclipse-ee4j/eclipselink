@@ -825,6 +825,20 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * INTERNAL:
+     * Build and return a backup clone of the attribute.
+     */
+    @Override
+    protected Object buildBackupClonePart(Object attributeValue, UnitOfWorkImpl unitOfWork) {
+        // PERF: Change detection, revert and locking only read the backup, so it can have the same immutable record.
+        if (attributeValue instanceof Record && getReferenceDescriptor().getCopyPolicy() instanceof RecordCopyPolicy policy
+                && policy.isImmutable()) {
+            return attributeValue;
+        }
+        return super.buildBackupClonePart(attributeValue, unitOfWork);
+    }
+
+    /**
+     * INTERNAL:
      * Build a clone of the given element in a unitOfWork
      */
     @Override

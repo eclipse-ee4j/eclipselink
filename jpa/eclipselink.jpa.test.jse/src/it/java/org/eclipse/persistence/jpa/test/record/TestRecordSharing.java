@@ -1,0 +1,530 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+package org.eclipse.persistence.jpa.test.record;
+
+import jakarta.persistence.Access;
+import jakarta.persistence.AccessType;
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OrderColumn;
+import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+import jakarta.persistence.Version;
+
+import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.jpa.test.framework.DDLGen;
+import org.eclipse.persistence.jpa.test.framework.Emf;
+import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.function.Function;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
+
+/**
+ * Each persistence context has its own copy of an embedded record. Only the backup of an entity has the same instance,
+ * if nothing in the record can change.
+ */
+@RunWith(EmfRunner.class)
+public class TestRecordSharing {
+
+    public enum Currency { EUR, USD }
+
+    @Embeddable
+    public record Money(BigDecimal amount, @Enumerated(EnumType.STRING) Currency currency) {
+    }
+
+    @Embeddable
+    public record Price(@Embedded Money money, LocalDate validFrom, int quantity, @Transient String note) {
+    }
+
+    @Embeddable
+    public record WithArray(byte[] bytes) {
+    }
+
+    @Embeddable
+    public record WithDate(Date createdOn) {
+    }
+
+    @Embeddable
+    public static class Mutable {
+        private String text;
+    }
+
+    @Embeddable
+    public record WithClass(@Embedded Mutable mutable) {
+    }
+
+    @Embeddable
+    public record WithCollection(@ElementCollection @CollectionTable(name = "REC_SHARE_NAMES") List<String> names) {
+    }
+
+    @Embeddable
+    public record WithEntity(@ManyToOne SharingTarget target) {
+    }
+
+    /** One of the nested records can change, so the whole record is copied. */
+    @Embeddable
+    public record WithNested(@Embedded Tag tag, @Embedded WithNestedArray array) {
+    }
+
+    @Embeddable
+    public record WithNestedArray(byte[] nestedBytes) {
+    }
+
+    @Embeddable
+    public record Tag(String tag) {
+    }
+
+    @Entity(name = "SharingTarget")
+    @Table(name = "REC_SHARE_TARGET")
+    public static class SharingTarget {
+        @Id
+        private long id;
+    }
+
+    @Entity(name = "SharingEntity")
+    @Table(name = "REC_SHARE")
+    public static class SharingEntity {
+        @Id
+        private long id;
+        @Version
+        private int version;
+        @Embedded
+        private Price price;
+        @Embedded
+        @AttributeOverride(name = "amount", column = @Column(name = "FEE_AMOUNT"))
+        @AttributeOverride(name = "currency", column = @Column(name = "FEE_CURRENCY"))
+        private Money fee;
+        @Embedded
+        @AttributeOverride(name = "amount", column = @Column(name = "TAX_AMOUNT"))
+        @AttributeOverride(name = "currency", column = @Column(name = "TAX_CURRENCY"))
+        private Money tax;
+        @Embedded
+        private WithArray array;
+        @Embedded
+        private WithDate date;
+        @Embedded
+        private WithClass clazz;
+        @Embedded
+        private WithCollection collection;
+        @Embedded
+        private WithEntity entity;
+        @Embedded
+        private WithNested nested;
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_TAGS")
+        @OrderColumn(name = "TAG_POS")
+        private List<Tag> tags = new ArrayList<>();
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_FEES")
+        private List<Money> fees = new ArrayList<>();
+    }
+
+    /** The getter returns a constant instead of null. */
+    @Entity(name = "DefaultEntity")
+    @Table(name = "REC_SHARE_DEFAULT")
+    @Access(AccessType.FIELD)
+    public static class DefaultEntity {
+        @Id
+        private long id;
+        @Transient
+        private Money fee;
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_DEFAULT_FEES")
+        private List<Money> fees = new ArrayList<>();
+
+        @Embedded
+        @Access(AccessType.PROPERTY)
+        public Money getFee() {
+            return fee == null ? ONE : fee;
+        }
+
+        public void setFee(Money fee) {
+            this.fee = fee;
+        }
+    }
+
+    private static final Money ONE = new Money(BigDecimal.ONE, Currency.EUR);
+    private static final Money TWO = new Money(BigDecimal.valueOf(2), Currency.USD);
+
+    @Emf(createTables = DDLGen.DROP_CREATE, classes = {SharingEntity.class, SharingTarget.class, DefaultEntity.class, Money.class, Price.class, WithArray.class,
+            WithDate.class, Mutable.class, WithClass.class, WithCollection.class, WithEntity.class, WithNested.class, WithNestedArray.class, Tag.class})
+    private EntityManagerFactory emf;
+
+    @Test
+    public void testBackupHasTheSameImmutableRecord() {
+        persist(1);
+        try (EntityManager em = emf.createEntityManager()) {
+            SharingEntity entity = em.find(SharingEntity.class, 1L);
+            SharingEntity backup = (SharingEntity) em.unwrap(UnitOfWorkImpl.class).getBackupClone(entity);
+            assertNotSame(entity, backup);
+            assertNotNull(entity.price);
+            assertSame(entity.price, backup.price);
+            assertSame(entity.fee, backup.fee);
+            assertNotSame(entity.array, backup.array);
+            assertNotSame(entity.array.bytes(), backup.array.bytes());
+            assertNotSame(entity.date, backup.date);
+            assertNotSame(entity.clazz, backup.clazz);
+            assertNotSame(entity.clazz.mutable(), backup.clazz.mutable());
+            assertNotSame(entity.collection, backup.collection);
+            assertNotSame(entity.entity, backup.entity);
+            assertNotSame(entity.nested, backup.nested);
+            assertNotSame(entity.nested.array().nestedBytes(), backup.nested.array().nestedBytes());
+        }
+    }
+
+    @Test
+    public void testRecordsAreCopiedForEachContext() {
+        persist(2);
+        emf.getCache().evictAll();
+        assertCopied(2, entity -> entity.price);
+        assertCopied(2, entity -> entity.price.money());
+        assertCopied(2, entity -> entity.fee);
+        assertCopied(2, entity -> entity.array);
+        assertCopied(2, entity -> entity.array.bytes());
+        assertCopied(2, entity -> entity.date);
+        assertCopied(2, entity -> entity.clazz);
+        assertCopied(2, entity -> entity.clazz.mutable());
+        assertCopied(2, entity -> entity.collection);
+        assertCopied(2, entity -> entity.entity);
+        assertCopied(2, entity -> entity.nested);
+        assertCopied(2, entity -> entity.nested.array().nestedBytes());
+        SharingEntity found = find(2);
+        assertEquals(new Price(TWO, LocalDate.of(2026, 12, 25), 3, null), found.price);
+        assertEquals(ONE, found.fee);
+    }
+
+    /** A change in the record itself is only found if the backup has a copy. */
+    @Test
+    public void testChangeInRecordIsSaved() {
+        persist(16);
+        emf.runInTransaction(em -> em.find(SharingEntity.class, 16L).clazz.mutable().text = "changed");
+        for (int i = 0; i < 2; i++) {
+            assertEquals("changed", find(16).clazz.mutable().text);
+            emf.getCache().evictAll();
+        }
+    }
+
+    @Test
+    public void testChangesInCopiedRecordsStayInTheContext() {
+        persist(3);
+        try (EntityManager em = emf.createEntityManager()) {
+            SharingEntity entity = em.find(SharingEntity.class, 3L);
+            entity.array.bytes()[0] = 9;
+            entity.nested.array().nestedBytes()[0] = 9;
+            entity.clazz.mutable().text = "changed";
+        }
+        SharingEntity entity = find(3);
+        assertArrayEquals(new byte[] {1, 2}, entity.array.bytes());
+        assertArrayEquals(new byte[] {3, 4}, entity.nested.array().nestedBytes());
+        assertEquals("text", entity.clazz.mutable().text);
+    }
+
+    @Test
+    public void testReplacedRecord() {
+        persist(4);
+        Price old = find(4).price;
+        Price replacement = new Price(ONE, LocalDate.of(2027, 1, 1), 5, null);
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.find(SharingEntity.class, 4L).price = replacement;
+            em.flush();
+            em.getTransaction().rollback();
+        }
+        assertEquals(old, find(4).price);
+
+        emf.runInTransaction(em -> em.find(SharingEntity.class, 4L).price = replacement);
+        assertEquals(replacement, find(4).price);
+        emf.getCache().evictAll();
+        assertEquals(replacement, find(4).price);
+    }
+
+    @Test
+    public void testRefresh() {
+        persist(5);
+        try (EntityManager em = emf.createEntityManager()) {
+            SharingEntity entity = em.find(SharingEntity.class, 5L);
+            emf.runInTransaction(other -> other.createNativeQuery("UPDATE REC_SHARE SET FEE_AMOUNT = 7 WHERE ID = 5").executeUpdate());
+            em.refresh(entity);
+            assertEquals(0, new BigDecimal(7).compareTo(entity.fee.amount()));
+            assertEquals(Currency.EUR, entity.fee.currency());
+            assertEquals(TWO, entity.price.money());
+        }
+    }
+
+    /** The same instance in two attributes with different columns and in two entities. */
+    @Test
+    public void testOneInstanceInSeveralAttributes() {
+        for (long id : new long[] {6, 7}) {
+            persist(id);
+            emf.runInTransaction(em -> {
+                SharingEntity entity = em.find(SharingEntity.class, id);
+                entity.fee = ONE;
+                entity.tax = ONE;
+            });
+        }
+        emf.runInTransaction(em -> {
+            em.find(SharingEntity.class, 6L).tax = TWO;
+            SharingEntity second = em.find(SharingEntity.class, 7L);
+            second.fee = TWO;
+            second.price = new Price(second.tax, null, 0, null);
+        });
+        for (int i = 0; i < 2; i++) {
+            SharingEntity first = find(6);
+            SharingEntity second = find(7);
+            assertEquals(ONE, first.fee);
+            assertEquals(TWO, first.tax);
+            assertEquals(TWO, second.fee);
+            assertEquals(ONE, second.tax);
+            assertEquals(ONE, second.price.money());
+            emf.getCache().evictAll();
+        }
+    }
+
+    /** Elements are deleted one by one, and an instance that was already deleted is skipped. So two owners need two instances. */
+    @Test
+    public void testOneInstanceInSeveralElementCollections() {
+        Tag tag = new Tag("same");
+        for (long id : new long[] {8, 9}) {
+            persist(id);
+            emf.runInTransaction(em -> {
+                SharingEntity entity = em.find(SharingEntity.class, id);
+                entity.tags.add(tag);
+                entity.fees.add(ONE);
+                entity.fees.add(TWO);
+            });
+        }
+        emf.runInTransaction(em -> {
+            for (long id : new long[] {8, 9}) {
+                SharingEntity entity = em.find(SharingEntity.class, id);
+                entity.tags.remove(tag);
+                entity.fees.remove(ONE);
+            }
+        });
+        for (int i = 0; i < 2; i++) {
+            for (long id : new long[] {8, 9}) {
+                SharingEntity entity = find(id);
+                assertEquals(List.of(), new ArrayList<>(entity.tags));
+                assertEquals(List.of(TWO), new ArrayList<>(entity.fees));
+            }
+            emf.getCache().evictAll();
+        }
+    }
+
+    /** The entities got one instance from the application, each one adds its own value to its collection. */
+    @Test
+    public void testEmbeddedRecordBecomesElement() {
+        for (long id : new long[] {10, 11}) {
+            persist(id);
+        }
+        emf.runInTransaction(em -> {
+            for (long id : new long[] {10, 11}) {
+                SharingEntity entity = em.find(SharingEntity.class, id);
+                entity.tax = ONE;
+                assertEquals(ONE, entity.fee);
+            }
+        });
+        emf.runInTransaction(em -> {
+            for (long id : new long[] {10, 11}) {
+                SharingEntity entity = em.find(SharingEntity.class, id);
+                entity.fees.add(entity.fee);
+                entity.fees.add(entity.tax);
+            }
+        });
+        assertFees(List.of(ONE, ONE), 10, 11);
+    }
+
+    /** The second transaction reads the instance that the first one moved from one entity to the other. */
+    @Test
+    public void testAssignedRecordBecomesElement() {
+        persist(12);
+        persist(13);
+        emf.getCache().evictAll();
+        emf.runInTransaction(em -> em.find(SharingEntity.class, 12L).tax = em.find(SharingEntity.class, 13L).fee);
+        emf.runInTransaction(em -> {
+            SharingEntity first = em.find(SharingEntity.class, 12L);
+            SharingEntity second = em.find(SharingEntity.class, 13L);
+            first.fees.add(first.tax);
+            second.fees.add(second.fee);
+        });
+        assertFees(List.of(ONE), 12, 13);
+    }
+
+    @Test
+    public void testMergedRecordBecomesElement() {
+        persist(14);
+        persist(15);
+        SharingEntity[] detached = {find(14), find(15)};
+        for (SharingEntity entity : detached) {
+            entity.fee = TWO;
+        }
+        emf.runInTransaction(em -> {
+            for (SharingEntity entity : detached) {
+                SharingEntity managed = em.merge(entity);
+                managed.fees.add(managed.fee);
+            }
+        });
+        assertFees(List.of(TWO), 14, 15);
+    }
+
+    /** The application keeps a record from an earlier context, whose entity adds its own value at the same time. */
+    @Test
+    public void testRecordFromOtherContextBecomesElement() {
+        persist(17);
+        persist(18);
+        Money kept = find(17).fee;
+        emf.runInTransaction(em -> {
+            SharingEntity first = em.find(SharingEntity.class, 17L);
+            first.fees.add(first.fee);
+            em.find(SharingEntity.class, 18L).fees.add(kept);
+        });
+        assertFees(List.of(ONE), 17, 18);
+    }
+
+    @Test
+    public void testDefaultOfGetterBecomesElement() {
+        for (long id : new long[] {1, 2}) {
+            emf.runInTransaction(em -> {
+                DefaultEntity entity = new DefaultEntity();
+                entity.id = id;
+                em.persist(entity);
+            });
+        }
+        emf.runInTransaction(em -> em.createNativeQuery("UPDATE REC_SHARE_DEFAULT SET AMOUNT = NULL, CURRENCY = NULL").executeUpdate());
+        emf.getCache().evictAll();
+        findDefault(1);
+        findDefault(2);
+        emf.runInTransaction(em -> {
+            for (long id : new long[] {1, 2}) {
+                DefaultEntity entity = em.find(DefaultEntity.class, id);
+                entity.fees.add(entity.getFee());
+            }
+        });
+        emf.getCache().evictAll();
+        assertEquals(List.of(ONE), findDefault(1));
+        assertEquals(List.of(ONE), findDefault(2));
+    }
+
+    private List<Money> findDefault(long id) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return new ArrayList<>(em.find(DefaultEntity.class, id).fees);
+        }
+    }
+
+    /** Changes are found by instance, so an entity with the same constant must not be taken for a changed one. */
+    @Test
+    public void testUninvolvedEntityIsNotUpdated() {
+        // The order in which the entities are compared varies, so one round could pass by chance.
+        for (long id = 100; id < 160; id += 3) {
+            long source = id;
+            for (long i = id; i < id + 3; i++) {
+                persist(i);
+            }
+            emf.runInTransaction(em -> em.find(SharingEntity.class, source + 2).fee = TWO);
+            int version = find(source + 1).version;
+            emf.runInTransaction(em -> {
+                SharingEntity changed = em.find(SharingEntity.class, source + 2);
+                em.find(SharingEntity.class, source + 1);
+                changed.fee = em.find(SharingEntity.class, source).fee;
+            });
+            assertEquals(version, find(source + 1).version);
+            assertEquals(ONE, find(source + 2).fee);
+        }
+    }
+
+    @Test
+    public void testOwnerOfAssignedRecordIsNotUpdated() {
+        // See above, one round could pass by chance.
+        for (long id = 200; id < 240; id += 2) {
+            long source = id;
+            persist(id);
+            persist(id + 1);
+            emf.runInTransaction(em -> em.find(SharingEntity.class, source + 1).fee = TWO);
+            SharingEntity earlier = find(source);
+            emf.runInTransaction(em -> {
+                em.find(SharingEntity.class, source);
+                em.find(SharingEntity.class, source + 1).fee = earlier.fee;
+            });
+            assertEquals(earlier.version, find(source).version);
+            assertEquals(ONE, find(source + 1).fee);
+        }
+    }
+
+    private void assertFees(List<Money> expected, long... ids) {
+        for (int i = 0; i < 2; i++) {
+            for (long id : ids) {
+                assertEquals(expected, new ArrayList<>(find(id).fees));
+            }
+            emf.getCache().evictAll();
+        }
+    }
+
+    private void persist(long id) {
+        emf.runInTransaction(em -> {
+            SharingTarget target = new SharingTarget();
+            target.id = id;
+            em.persist(target);
+            SharingEntity entity = new SharingEntity();
+            entity.id = id;
+            entity.price = new Price(TWO, LocalDate.of(2026, 12, 25), 3, null);
+            entity.fee = ONE;
+            entity.array = new WithArray(new byte[] {1, 2});
+            entity.date = new WithDate(new Date(1_000_000L));
+            Mutable mutable = new Mutable();
+            mutable.text = "text";
+            entity.clazz = new WithClass(mutable);
+            entity.collection = new WithCollection(new ArrayList<>(List.of("a")));
+            entity.entity = new WithEntity(target);
+            entity.nested = new WithNested(new Tag("t"), new WithNestedArray(new byte[] {3, 4}));
+            em.persist(entity);
+        });
+    }
+
+    private SharingEntity find(long id) {
+        try (EntityManager em = emf.createEntityManager()) {
+            SharingEntity entity = em.find(SharingEntity.class, id);
+            entity.tags.size();
+            entity.fees.size();
+            return entity;
+        }
+    }
+
+    private void assertCopied(long id, Function<SharingEntity, Object> attribute) {
+        find(id);
+        Object first = attribute.apply(find(id));
+        assertNotNull(first);
+        assertNotSame(first, attribute.apply(find(id)));
+    }
+}
