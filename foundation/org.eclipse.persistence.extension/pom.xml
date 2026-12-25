@@ -74,7 +74,7 @@
         <dependency>
             <groupId>com.esotericsoftware</groupId>
             <artifactId>kryo</artifactId>
-            <version>4.0.3</version>
+            <version>5.7.1</version>
             <scope>test</scope>
         </dependency>
         <!--Coordination tests build a real change set and query result on in-memory H2.-->
