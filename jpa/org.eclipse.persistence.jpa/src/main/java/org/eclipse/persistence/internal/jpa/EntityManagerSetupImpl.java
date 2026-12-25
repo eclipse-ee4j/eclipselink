@@ -375,12 +375,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     // session != null
     public static final String STATE_PREDEPLOYED    = "Predeployed";
 
-    // factoryCount>0; session != null; session stored in SessionManager
+    // factoryCount>0; session != null; session stored in SessionManager unless its metadata has expired
     // for compositeMember factoryCount is always 0; session is never stored in SessionBroker
     // the session has not yet connected for the first time or failed to connect for the first time
     public static final String STATE_HALF_DEPLOYED  = "HalfDeployed";
 
-    // factoryCount>0; session != null; session stored in SessionManager
+    // factoryCount>0; session != null; session stored in SessionManager unless its metadata has expired
     // for compositeMember factoryCount is always 0; session is never stored in SessionBroker
     // the session has connected for the first time
     public static final String STATE_DEPLOYED       = "Deployed";
@@ -489,7 +489,13 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * EntityManagerSetupImpl has been refreshed.  This means this EntityManagerSetupImpl
      * will no longer be associated with new EntityManagerFactories
      */
-    protected boolean isMetadataExpired = false;
+    protected volatile boolean isMetadataExpired = false;
+
+    /**
+     * Guards the registration of the session against the expiry of its metadata.
+     * No other lock may be taken while holding it.
+     */
+    private final Object registrationLock = new Object();
 
     /**
      * Used to distinguish the various DDL options.
@@ -1008,16 +1014,24 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Put the given session into the session manager so it can be looked up later
+     * Put the given session into the session manager so it can be looked up later.
+     * A session with expired metadata stays out, its name belongs to the session that replaced it.
      */
     protected void addSessionToGlobalSessionManager() {
-        SessionManager sm = SessionManager.getManager();
-        ConcurrentMap<String,Session> sessions = sm.getSessions();
-        AbstractSession oldSession = (AbstractSession) sessions.get(session.getName());
-        if(oldSession != null) {
-            throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+        // The metadata expires under the same lock, see refreshMetadata.
+        synchronized (registrationLock) {
+            if (isMetadataExpired) {
+                return;
+            }
+            SessionManager sm = SessionManager.getManager();
+            ConcurrentMap<String,Session> sessions = sm.getSessions();
+            AbstractSession oldSession = (AbstractSession) sessions.get(session.getName());
+            // A failed refresh puts the session back, even if it has not been deployed yet.
+            if (oldSession != null && oldSession != session) {
+                throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+            }
+            sm.addSession(session);
         }
-        sm.addSession(session);
     }
 
     /**
@@ -4697,17 +4711,30 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             newSetupImpl.predeploy(getPersistenceUnitInfo(), refreshProperties);
         }
         synchronized (EntityManagerFactoryProvider.emSetupImpls) {
-            SessionManager.getManager().getSessions().remove(sessionName, getSession());
+            synchronized (registrationLock) {
+                SessionManager.getManager().getSessions().remove(sessionName, getSession());
+                setIsMetadataExpired(true);
+            }
             if (EntityManagerFactoryProvider.emSetupImpls.get(sessionName).equals(this)){
                 EntityManagerFactoryProvider.emSetupImpls.remove(sessionName);
             }
-            setIsMetadataExpired(true);
             //stop this EntityManagerSetupImpl's session from processing refresh commands. The new session should listen instead.
             getSession().setRefreshMetadataListener(null);
 
             EntityManagerFactoryProvider.addEntityManagerSetupImpl(sessionName, newSetupImpl);
         }
         return newSetupImpl;
+    }
+
+    /**
+     * Return true if the metadata has expired and the session of a newer version is already registered.
+     */
+    private boolean isReplacedByRegisteredSession() {
+        if (!isMetadataExpired) {
+            return false;
+        }
+        Session registered = SessionManager.getManager().getSessions().get(session.getName());
+        return registered != null && registered != session;
     }
 
     /**
@@ -4727,6 +4754,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate the DDL per the properties specified.
      */
     private void writeDDL(Map<String, ?> props, ClassLoader classLoader) {
+        // The tables belong to the newer version, an old one that is deployed late must not drop them.
+        // A newer version that registers only after this check is not noticed.
+        if (isReplacedByRegisteredSession()) {
+            session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_expired_metadata", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
+            return;
+        }
         DatabaseSessionImpl schemaSession = getDatabaseSession(props);
         try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
                 && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
