@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2010 Frank Schwarz. All rights reserved.
  *
@@ -38,6 +39,7 @@ import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.Association;
 import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -552,6 +554,25 @@ public class MapContainerPolicy extends InterfaceContainerPolicy {
     @Override
     public Object iteratorFor(Object container) {
         return new MapContainerPolicyIterator((Map)container);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key for the backup of an element. The application can read it as the old key,
+     * so it must not be the record that the element had.
+     */
+    @Override
+    protected Object oldKeyFrom(Object backup, AbstractSession session) {
+        Object key = keyFrom(backup, session);
+        if (key instanceof Record) {
+            // Only the mapping knows whether the element can have the same instance.
+            for (DatabaseMapping mapping : session.getDescriptor(backup).getMappings()) {
+                if (mapping instanceof AggregateObjectMapping aggregateMapping && mapping.getAttributeValueFromObject(backup) == key) {
+                    return aggregateMapping.copySharedRecord(key, session);
+                }
+            }
+        }
+        return key;
     }
 
     /**

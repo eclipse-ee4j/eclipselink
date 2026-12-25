@@ -29,7 +29,10 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MapKey;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
@@ -52,8 +55,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -205,6 +213,103 @@ public class TestRecordSharing {
         private List<Tag> tags = new ArrayList<>();
     }
 
+    /** A class with an immutable record. The old value of an attribute of this type has the backup's record in it. */
+    @Embeddable
+    public static class FeeDetails {
+        @Embedded
+        private Money money;
+        private String description;
+
+        public FeeDetails() {
+        }
+
+        FeeDetails(Money money, String description) {
+            this.money = money;
+            this.description = description;
+        }
+    }
+
+    @Entity(name = "DetailsEntity")
+    @Table(name = "REC_SHARE_DETAILS")
+    public static class DetailsEntity {
+        @Id
+        private long id;
+        @Embedded
+        private FeeDetails details;
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_DETAILS_LIST")
+        private List<FeeDetails> list = new ArrayList<>();
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_LIST_FEES")
+        private List<Money> fees = new ArrayList<>();
+    }
+
+    /** A record that a converter creates. It is no embeddable, so the backup never shares it. */
+    public record Code(String text) {
+    }
+
+    @Converter
+    public static class CodeConverter implements AttributeConverter<Code, String> {
+        @Override
+        public String convertToDatabaseColumn(Code code) {
+            return code == null ? null : code.text();
+        }
+
+        @Override
+        public Code convertToEntityAttribute(String text) {
+            return text == null ? null : new Code(text);
+        }
+    }
+
+    @Entity(name = "KeyParent")
+    @Table(name = "REC_SHARE_KEY_PARENT")
+    public static class KeyParent {
+        @Id
+        private long id;
+        @OneToMany
+        @JoinColumn(name = "PARENT_ID")
+        @MapKey(name = "price")
+        private Map<Price, KeyChild> children = new HashMap<>();
+        @OneToMany
+        @JoinColumn(name = "ISSUED_PARENT_ID")
+        @MapKey(name = "issued")
+        private Map<Tag, KeyChild> byIssued = new HashMap<>();
+        @OneToMany
+        @JoinColumn(name = "CODE_PARENT_ID")
+        @MapKey(name = "code")
+        private Map<Code, KeyChild> byCode = new HashMap<>();
+        @OneToMany
+        @JoinColumn(name = "POLICY_PARENT_ID")
+        @MapKey(name = "custom")
+        private Map<WithCopyPolicy, KeyChild> byCustom = new HashMap<>();
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_KEY_FEES")
+        private List<Money> fees = new ArrayList<>();
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_KEY_PRICES")
+        private List<Price> prices = new ArrayList<>();
+    }
+
+    @Entity(name = "KeyChild")
+    @Table(name = "REC_SHARE_KEY_CHILD")
+    public static class KeyChild {
+        @Id
+        private long id;
+        @Embedded
+        private Price price;
+        /** The name starts like the name of a getter. */
+        @Embedded
+        private Tag issued;
+        @Convert(converter = CodeConverter.class)
+        private Code code;
+        @Embedded
+        private WithCopyPolicy custom;
+        /** Without it, a woven entity tracks its changes and has no backup. */
+        @ElementCollection
+        @CollectionTable(name = "REC_SHARE_KEY_CHILD_TAGS")
+        private List<Tag> tags = new ArrayList<>();
+    }
+
     @Entity(name = "SharingTarget")
     @Table(name = "REC_SHARE_TARGET")
     public static class SharingTarget {
@@ -279,7 +384,8 @@ public class TestRecordSharing {
 
     @Emf(createTables = DDLGen.DROP_CREATE, classes = {SharingEntity.class, SharingTarget.class, DefaultEntity.class, Money.class, Price.class, WithArray.class,
             WithDate.class, Mutable.class, WithClass.class, WithCollection.class, WithEntity.class, WithNested.class, WithNestedArray.class, Tag.class,
-            WithNote.class, WithNestedNote.class, NotedConverter.class, NotedEntity.class, WithCopyPolicy.class, CopyPolicyEntity.class})
+            WithNote.class, WithNestedNote.class, NotedConverter.class, NotedEntity.class, WithCopyPolicy.class, CopyPolicyEntity.class,
+            FeeDetails.class, DetailsEntity.class, KeyParent.class, KeyChild.class, CodeConverter.class})
     private EntityManagerFactory emf;
 
     @Test
@@ -556,6 +662,142 @@ public class TestRecordSharing {
             second.fees.add(old);
         });
         assertFees(List.of(TWO), 22, 23);
+    }
+
+    /** The application keeps the record of a class embeddable and reads the old value after a change next to it. */
+    @Test
+    public void testRecordInOldClassEmbeddableBecomesElement() {
+        persistDetails(1, 2);
+        emf.runInTransaction(em -> {
+            DetailsEntity first = em.find(DetailsEntity.class, 1L);
+            Money saved = first.details.money;
+            first.details.description = "changed";
+            FeeDetails old = (FeeDetails) changeOf(em, first, "details").getOldValue();
+            assertEquals("text", old.description);
+            assertEquals(ONE, old.money);
+            first.fees.add(saved);
+            em.find(DetailsEntity.class, 2L).fees.add(old.money);
+        });
+        assertDetailsFees(List.of(ONE), 1, 2);
+    }
+
+    @Test
+    public void testRecordInOldElementBecomesElement() {
+        persistDetails(3, 4);
+        emf.runInTransaction(em -> {
+            DetailsEntity first = em.find(DetailsEntity.class, 3L);
+            Money saved = first.list.get(0).money;
+            first.list.get(0).description = "changed";
+            ObjectChangeSet changes = em.unwrap(UnitOfWork.class).getCurrentChanges().getObjectChangeSetForClone(first);
+            List<?> old = (List<?>) changes.getChangesForAttributeNamed("list").getOldValue();
+            Money oldMoney = ((FeeDetails) old.get(0)).money;
+            assertEquals(TWO, oldMoney);
+            first.fees.add(saved);
+            em.find(DetailsEntity.class, 4L).fees.add(oldMoney);
+        });
+        assertDetailsFees(List.of(TWO), 3, 4);
+    }
+
+    private void persistDetails(long... ids) {
+        emf.runInTransaction(em -> {
+            for (long id : ids) {
+                DetailsEntity entity = new DetailsEntity();
+                entity.id = id;
+                entity.details = new FeeDetails(ONE, "text");
+                entity.list.add(new FeeDetails(TWO, "element"));
+                em.persist(entity);
+            }
+        });
+    }
+
+    private void assertDetailsFees(List<Money> expected, long... ids) {
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            for (long id : ids) {
+                assertEquals(expected, new ArrayList<>(em.find(DetailsEntity.class, id).fees));
+            }
+        }
+    }
+
+    /** The old key of a map comes from the backup of the value. */
+    @Test
+    public void testOldMapKeyBecomesElement() {
+        Price price = new Price(ONE, LocalDate.of(2026, 12, 25), 1, null);
+        emf.runInTransaction(em -> {
+            KeyChild child = new KeyChild();
+            child.id = 1;
+            child.price = price;
+            em.persist(child);
+            KeyParent parent = new KeyParent();
+            parent.id = 1;
+            parent.children.put(price, child);
+            em.persist(parent);
+        });
+        emf.runInTransaction(em -> {
+            KeyParent parent = em.find(KeyParent.class, 1L);
+            KeyChild child = parent.children.remove(price);
+            Price saved = child.price;
+            child.price = new Price(TWO, null, 2, null);
+            parent.children.put(child.price, child);
+            Price oldKey = (Price) em.unwrap(UnitOfWork.class).getCurrentChanges().getObjectChangeSetForClone(child).getOldKey();
+            assertEquals(price, oldKey);
+            parent.prices.add(saved);
+            parent.prices.add(oldKey);
+            parent.fees.add(saved.money());
+            parent.fees.add(oldKey.money());
+        });
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            KeyParent parent = em.find(KeyParent.class, 1L);
+            assertEquals(List.of(price, price), new ArrayList<>(parent.prices));
+            assertEquals(List.of(ONE, ONE), new ArrayList<>(parent.fees));
+            assertEquals(1, parent.children.size());
+            assertEquals(TWO, parent.children.keySet().iterator().next().money());
+        }
+    }
+
+    /** Only a key that the backup shares is copied. The merge into the shared cache removes the entry with the old key. */
+    @Test
+    public void testOldMapKeyIsCopiedOnlyIfShared() {
+        assertOldKey(2, true, new Tag("a"), new Tag("b"), parent -> parent.byIssued, child -> child.issued, (child, key) -> child.issued = key);
+        assertOldKey(3, false, new Code("a"), new Code("b"), parent -> parent.byCode, child -> child.code, (child, key) -> child.code = key);
+        assertOldKey(4, false, new WithCopyPolicy("a"), new WithCopyPolicy("b"), parent -> parent.byCustom, child -> child.custom,
+                (child, key) -> child.custom = key);
+    }
+
+    private <K> void assertOldKey(long id, boolean shared, K before, K after, Function<KeyParent, Map<K, KeyChild>> map,
+            Function<KeyChild, K> getter, BiConsumer<KeyChild, K> setter) {
+        emf.runInTransaction(em -> {
+            KeyChild child = new KeyChild();
+            child.id = id;
+            setter.accept(child, before);
+            em.persist(child);
+            KeyParent parent = new KeyParent();
+            parent.id = id;
+            map.apply(parent).put(before, child);
+            em.persist(parent);
+        });
+        emf.runInTransaction(em -> {
+            Map<K, KeyChild> children = map.apply(em.find(KeyParent.class, id));
+            KeyChild child = children.remove(before);
+            K had = getter.apply(child);
+            K backup = getter.apply((KeyChild) em.unwrap(UnitOfWorkImpl.class).getBackupClone(child));
+            setter.accept(child, after);
+            children.put(after, child);
+            Object oldKey = em.unwrap(UnitOfWork.class).getCurrentChanges().getObjectChangeSetForClone(child).getOldKey();
+            assertEquals(before, oldKey);
+            if (shared) {
+                assertNotSame(had, oldKey);
+            } else {
+                assertSame(backup, oldKey);
+            }
+        });
+        for (int i = 0; i < 2; i++) {
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals(Set.of(after), new HashSet<>(map.apply(em.find(KeyParent.class, id)).keySet()));
+            }
+            emf.getCache().evictAll();
+        }
     }
 
     private static AggregateChangeRecord changeOf(EntityManager em, Object entity, String attribute) {

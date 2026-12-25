@@ -830,10 +830,19 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     @Override
     protected Object buildBackupClonePart(Object attributeValue, UnitOfWorkImpl unitOfWork) {
         // PERF: Change detection, revert and locking only read the backup, so it can have the same immutable record.
-        if (isImmutableRecord(attributeValue)) {
+        // The backup of a class embeddable is the old value of its attribute, so the application can read the records in it.
+        if (!this.descriptor.isDescriptorTypeAggregate() && isImmutableRecord(attributeValue)) {
             return attributeValue;
         }
         return super.buildBackupClonePart(attributeValue, unitOfWork);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a copy of a value from a backup if the entity can have the same instance.
+     */
+    public Object copySharedRecord(Object value, AbstractSession session) {
+        return isImmutableRecord(value) ? getReferenceDescriptor().getCopyPolicy().buildClone(value, session) : value;
     }
 
     private boolean isImmutableRecord(Object attributeValue) {
@@ -852,7 +861,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         if (changeRecord instanceof AggregateChangeRecord aggregateRecord && isImmutableRecord(aggregateRecord.getOldValue())) {
             // The application can read the old value. It must not get the instance that the entity had before the change,
             // because the commit manager works by instance and would insert only one of the two into an element collection.
-            aggregateRecord.setOldValue(getReferenceDescriptor().getCopyPolicy().buildClone(aggregateRecord.getOldValue(), session));
+            aggregateRecord.setOldValue(copySharedRecord(aggregateRecord.getOldValue(), session));
         }
         return changeRecord;
     }
