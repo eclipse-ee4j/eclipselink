@@ -35,7 +35,7 @@ public class ReadLockAcquisitionMetadata implements Serializable {
     /**
      * Date when this event of trying to acquire a read lock has take place.
      */
-    private final Date dateOfReadLockAcquisition = new Date();
+    private final long timeOfReadLockAcquisition = System.currentTimeMillis();
 
     /**
      * This is the cache key whose number of readers is about to be incremented
@@ -78,9 +78,9 @@ public class ReadLockAcquisitionMetadata implements Serializable {
         return readLockGlobalAcquisitionNumber;
     }
 
-    /** Getter for {@link #dateOfReadLockAcquisition} */
+    /** Getter for {@link #timeOfReadLockAcquisition} */
     public Date getDateOfReadLockAcquisition() {
-        return dateOfReadLockAcquisition;
+        return new Date(timeOfReadLockAcquisition);
     }
 
     /** Getter for {@link #cacheKeyWhoseNumberOfReadersThreadIsIncrementing} */
@@ -139,7 +139,7 @@ public class ReadLockAcquisitionMetadata implements Serializable {
     @Override
     public String toString() {
         return "ReadLockAcquisitionMetadataDto [\nreadLockGlobalAcquisitionNumber=" + readLockGlobalAcquisitionNumber
-                + "\n, dateOfReadLockAcquisition=" + dateOfReadLockAcquisition
+                + "\n, dateOfReadLockAcquisition=" + getDateOfReadLockAcquisition()
                 + "\n, cacheKeyWhoseNumberOfReadersThreadIsIncrementing=" + cacheKeyWhoseNumberOfReadersThreadIsIncrementing
                 + "\n, numberOfReadersOnCacheKeyBeforeIncrementingByOne=" + numberOfReadersOnCacheKeyBeforeIncrementingByOne
                 + "\n, currentThreadStackTraceInformation=" + getCurrentThreadStackTraceInformation()

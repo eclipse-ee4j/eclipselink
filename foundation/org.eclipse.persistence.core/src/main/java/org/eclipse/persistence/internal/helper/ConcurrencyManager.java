@@ -80,9 +80,9 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public class ConcurrencyManager implements Serializable {
 
-    // The value computed for this class before methods were added for issue 2861, so that instances serialized by an
-    // earlier build can still be read.
-    private static final long serialVersionUID = 5280095389599310426L;
+    // Not the value of 6.0.0-M1 and earlier releases (5280095389599310426L): the diagnostics have other fields since then,
+    // so reading an instance across these builds has to fail instead of leaving fields empty.
+    private static final long serialVersionUID = 1L;
 
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
@@ -102,15 +102,17 @@ public class ConcurrencyManager implements Serializable {
     // Unique ID assigned each time when a new instance of a concurrency manager is created
     private final long concurrencyManagerId = CONCURRENCY_MANAGER_ID.incrementAndGet();
     // Creation date
-    private final Date concurrencyManagerCreationDate = new Date();
+    // PERF: every cache key is a ConcurrencyManager, so its diagnostics are plain values, not objects of their own.
+    private final long concurrencyManagerCreationTime = System.currentTimeMillis();
     // In case if two threads are working on the exact same entity that leads to both threads wanting to release the same cache key
     // there is tracking each increment of number of readers and their release.
-    private final AtomicLong totalNumberOfKeysAcquiredForReading = new AtomicLong(0);
-    // Same as totalNumberOfKeysAcquiredForReading but incremented each time the cache key is suffering to release cache key.
-    private final AtomicLong totalNumberOfKeysReleasedForReading = new AtomicLong(0);
+    // The three counters are only changed while the instance lock is held. They are volatile for the diagnostics.
+    private volatile long numberOfKeysAcquiredForReading;
+    // Same as numberOfKeysAcquiredForReading but incremented each time the cache key is suffering to release cache key.
+    private volatile long numberOfKeysReleasedForReading;
      // Total number of times the cache key caused a blow up because it suffered a release of cache key when the counter
      // was set to 0. It should happen if an entity being shared by two threads.
-    private final AtomicLong totalNumberOfKeysReleasedForReadingBlewUpExceptionDueToCacheKeyHavingReachedCounterZero = new AtomicLong(0);
+    private volatile long numberOfFailedReleasesForReading;
 
     private final Lock instanceLock  = new ReentrantLock();
     private final Condition instanceLockCondition = instanceLock.newCondition();
@@ -164,20 +166,27 @@ public class ConcurrencyManager implements Serializable {
     public void acquire(boolean forMerge) throws ConcurrencyException {
         instanceLock.lock();
         try {
-            //Flag the time when we start the while loop
-            final long whileStartTimeMillis = System.currentTimeMillis();
             Thread currentThread = Thread.currentThread();
-            DeferredLockManager lockManager = getDeferredLockManager(currentThread);
-            ReadLockManager readLockManager = getReadLockManager(currentThread);
 
             // Waiting to acquire cache key will now start on the while loop
             // NOTE: this step bares no influence in acquiring or not acquiring locks
             // is just storing debug metadata that we can use when we detect the system is frozen in a dead lock
             final boolean currentThreadWillEnterTheWhileWait = ((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != currentThread);
+            // PERF: only a thread that waits needs these, see the loop.
+            long whileStartTimeMillis = 0L;
+            DeferredLockManager lockManager = null;
+            ReadLockManager readLockManager = null;
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_METHOD_NAME);
             }
             while (((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != Thread.currentThread())) {
+                // Not decided by the flag above: setActiveThread does not take the instance lock, so an owner can appear late.
+                if (whileStartTimeMillis == 0L) {
+                    //Flag the time when we start the while loop
+                    whileStartTimeMillis = System.currentTimeMillis();
+                    lockManager = getDeferredLockManager(currentThread);
+                    readLockManager = getReadLockManager(currentThread);
+                }
                 // This must be in a while as multiple threads may be released, or another thread may rush the acquire after one is released.
                 try {
                     this.numberOfWritersWaiting.incrementAndGet();
@@ -396,15 +405,23 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
-            final long whileStartTimeMillis = System.currentTimeMillis();
-            DeferredLockManager lockManager = getDeferredLockManager(currentThread);
-            ReadLockManager readLockManager = getReadLockManager(currentThread);
             final boolean currentThreadWillEnterTheWhileWait = (this.activeThread != null) && (this.activeThread != currentThread);
+            // PERF: only a thread that waits needs these, see the loop.
+            long whileStartTimeMillis = 0L;
+            DeferredLockManager lockManager = null;
+            ReadLockManager readLockManager = null;
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
             }
             // Cannot check for starving writers as will lead to deadlocks.
             while ((this.activeThread != null) && (this.activeThread != Thread.currentThread())) {
+                // Not decided by the flag above: setActiveThread does not take the instance lock, so an owner can appear late.
+                if (whileStartTimeMillis == 0L) {
+                    //Flag the time when we start the while loop
+                    whileStartTimeMillis = System.currentTimeMillis();
+                    lockManager = getDeferredLockManager(currentThread);
+                    readLockManager = getReadLockManager(currentThread);
+                }
                 try {
                     failIfThisWaitClosesACycle(true);
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
@@ -432,7 +449,7 @@ public class ConcurrencyManager implements Serializable {
                 addReadLockToReadLockManager();
             } finally {
                 this.numberOfReaders.incrementAndGet();
-                this.totalNumberOfKeysAcquiredForReading.incrementAndGet();
+                this.numberOfKeysAcquiredForReading++;
             }
         } finally {
             instanceLock.unlock();
@@ -909,7 +926,7 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             if (this.numberOfReaders.get() == 0) {
-                this.totalNumberOfKeysReleasedForReadingBlewUpExceptionDueToCacheKeyHavingReachedCounterZero.incrementAndGet();
+                this.numberOfFailedReleasesForReading++;
                 try {
                     removeReadLockFromReadLockManager();
                 } catch (Exception e) {
@@ -921,7 +938,7 @@ public class ConcurrencyManager implements Serializable {
                     removeReadLockFromReadLockManager();
                 } finally {
                     this.numberOfReaders.decrementAndGet();
-                    this.totalNumberOfKeysReleasedForReading.incrementAndGet();
+                    this.numberOfKeysReleasedForReading++;
                 }
             }
             if (this.numberOfReaders.get() == 0) {
@@ -1176,24 +1193,24 @@ public class ConcurrencyManager implements Serializable {
         return concurrencyManagerId;
     }
 
-    /** Getter for {@link #concurrencyManagerCreationDate} */
+    /** Getter for {@link #concurrencyManagerCreationTime} */
     public Date getConcurrencyManagerCreationDate() {
-        return concurrencyManagerCreationDate;
+        return new Date(concurrencyManagerCreationTime);
     }
 
-    /** Getter for {@link #totalNumberOfKeysAcquiredForReading} */
+    /** Getter for {@link #numberOfKeysAcquiredForReading} */
     public long getTotalNumberOfKeysAcquiredForReading() {
-        return totalNumberOfKeysAcquiredForReading.get();
+        return numberOfKeysAcquiredForReading;
     }
 
-    /** Getter for {@link #totalNumberOfKeysReleasedForReading} */
+    /** Getter for {@link #numberOfKeysReleasedForReading} */
     public long getTotalNumberOfKeysReleasedForReading() {
-        return totalNumberOfKeysReleasedForReading.get();
+        return numberOfKeysReleasedForReading;
     }
 
-    /** Getter for {@link #totalNumberOfKeysReleasedForReadingBlewUpExceptionDueToCacheKeyHavingReachedCounterZero} */
+    /** Getter for {@link #numberOfFailedReleasesForReading} */
     public long getTotalNumberOfKeysReleasedForReadingBlewUpExceptionDueToCacheKeyHavingReachedCounterZero() {
-        return totalNumberOfKeysReleasedForReadingBlewUpExceptionDueToCacheKeyHavingReachedCounterZero.get();
+        return numberOfFailedReleasesForReading;
     }
 
     /** Getter for {@link #THREADS_TO_WAIT_ON_ACQUIRE} */
@@ -1248,7 +1265,10 @@ public class ConcurrencyManager implements Serializable {
         if (readLockManager != null) {
             ConcurrencyManager concurrencyManagerCacheKey = this;
             readLockManager.removeReadLock(concurrencyManagerCacheKey);
-            removeReadLockManagerIfEmpty(currentThread);
+            // Like the static map of deferred locks, the map of read locks only keeps threads which hold one.
+            if (readLockManager.isEmpty()) {
+                getReadLockManagers().remove(currentThread);
+            }
         } else {
             // We have a problem we do not want ever see a decrement on the number of readers if we
             // are not tracing one or more predecessor add read lock keys.
@@ -1270,31 +1290,12 @@ public class ConcurrencyManager implements Serializable {
      */
     protected static ReadLockManager getReadLockManagerEnsureResultIsNotNull(Thread thread) {
         Map<Thread, ReadLockManager> readLockManagers = getReadLockManagers();
-        if (!readLockManagers.containsKey(thread)) {
-            ReadLockManager  readLockManager = new ReadLockManager();
-            readLockManagers.putIfAbsent(thread, readLockManager);
-            return readLockManager;
+        ReadLockManager readLockManager = readLockManagers.get(thread);
+        if (readLockManager == null) {
+            readLockManager = new ReadLockManager();
+            readLockManagers.put(thread, readLockManager);
         }
-        return readLockManagers.get(thread);
-    }
-
-    /**
-     * Just like we see that the satic map of deffered locks is cleared of cache values for
-     * the current thread we also want to try to keep the static map of acquired read locks by a thread light weight by
-     * removing the association between the current thread and a read lock manager whenever the read lock manager
-     * becomes empty.
-     *
-     * @param thread
-     *            the thread that wants its read lock manager destroyed if it is empty.
-     */
-    protected static void removeReadLockManagerIfEmpty(Thread thread) {
-        Map<Thread, ReadLockManager> readLockManagers = getReadLockManagers();
-        if (readLockManagers.containsKey(thread)) {
-            ReadLockManager readLockManager = readLockManagers.get(thread);
-            if (readLockManager.isEmpty()) {
-                readLockManagers.remove(thread);
-            }
-        }
+        return readLockManager;
     }
 
     /**
