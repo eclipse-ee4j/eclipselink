@@ -66,9 +66,16 @@ public class H2PlatformTest {
         H2Platform platform = new H2Platform();
         DatabaseMetaData metaData = proxy(DatabaseMetaData.class, (proxy, method, args) -> method.getName().equals(storedAs));
         Connection connection = proxy(Connection.class, (proxy, method, args) -> metaData);
-        for (String name : new String[] {"My_Id", "`My_Id`", "[My_Id]"}) {
+        for (String name : new String[] {"My_Id", "`My_Id`"}) {
             assertEquals(expected, platform.getGeneratedKeyColumnName(new DatabaseField(name), connection));
         }
+        // a doubled backtick is one backtick, and the name changes case like one without quotes
+        assertEquals(expected.replace('_', '`'), platform.getGeneratedKeyColumnName(new DatabaseField("`My``Id`"), connection));
+        // brackets keep the case, like double quotes
+        assertEquals("My_Id", platform.getGeneratedKeyColumnName(new DatabaseField("[My_Id]"), connection));
+        assertEquals("My\"Id", platform.getGeneratedKeyColumnName(new DatabaseField("[My\"Id]"), connection));
+        // too short to be in quotes
+        assertEquals("``", platform.getGeneratedKeyColumnName(new DatabaseField("``"), connection));
         DatabaseField delimited = new DatabaseField("Id");
         delimited.setUseDelimiters(true);
         assertEquals("Id", platform.getGeneratedKeyColumnName(delimited, connection));

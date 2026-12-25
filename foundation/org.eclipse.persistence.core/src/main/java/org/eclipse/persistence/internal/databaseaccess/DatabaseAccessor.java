@@ -1708,18 +1708,32 @@ public class DatabaseAccessor extends DatasourceAccessor {
      */
     private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session, Connection connection)
             throws SQLException {
-        ClassDescriptor descriptor = call.getQuery() == null ? null : call.getQuery().getDescriptor();
-        DatabaseField field = descriptor == null ? null : descriptor.getSequenceNumberField();
+        DatabaseField field = generatedKeyField(call);
         String name = field == null ? null : session.getPlatform().getGeneratedKeyColumnName(field, connection);
         return name == null ? null : new String[] {name};
     }
 
     /**
+     * The field of the IDENTITY column that an INSERT returns, or null if the query has no sequence number field.
+     */
+    private static DatabaseField generatedKeyField(DatabaseCall call) {
+        ClassDescriptor descriptor = call.getQuery() == null ? null : call.getQuery().getDescriptor();
+        return descriptor == null ? null : descriptor.getSequenceNumberField();
+    }
+
+    /**
      * The key of a call in the statement cache. A statement that returns generated keys can't be used for a call
-     * with the same SQL that doesn't, or the other way around.
+     * with the same SQL that doesn't, or the other way around. It also can't be used for a call that asks for
+     * another column: two descriptors can map the same table and give the same SQL, with another id column.
+     * The cache belongs to one connection, so the field gives the same column name each time.
      */
     private static String statementCacheKey(String sql, DatabaseCall call) {
-        return call != null && call.shouldReturnGeneratedKeys() ? sql + " /* generated keys */" : sql;
+        if (call == null || !call.shouldReturnGeneratedKeys()) {
+            return sql;
+        }
+        DatabaseField field = generatedKeyField(call);
+        return field == null ? sql + " /* generated keys */"
+                : sql + " /* generated key " + (field.shouldUseDelimiters() ? "\"" + field.getName() + "\"" : field.getName()) + " */";
     }
 
     /**

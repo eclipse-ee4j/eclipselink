@@ -108,7 +108,7 @@ public class TestIdentityGeneratedKey {
     @Emf(name = "generatedKeyPostgres", createTables = DDLGen.NONE, classes = {Schema.class, Returning.class})
     private EntityManagerFactory postgresEmf;
 
-    @Emf(name = "generatedKeyExisting", createTables = DDLGen.NONE, classes = {Existing.class, NonAscii.class, Backticks.class, QuoteInName.class})
+    @Emf(name = "generatedKeyExisting", createTables = DDLGen.NONE, classes = {Existing.class, NonAscii.class, Backticks.class, QuoteInName.class, DoubledBacktick.class})
     private EntityManagerFactory existingEmf;
 
     @Emf(name = "generatedKeyExistingUnbound", createTables = DDLGen.NONE, classes = {Existing.class},
@@ -122,7 +122,8 @@ public class TestIdentityGeneratedKey {
     private EntityManagerFactory statementsEmf;
 
     @Emf(name = "generatedKeyMapped", createTables = DDLGen.NONE,
-            classes = {History.class, StatementInsert.class, Owner.class, Detail.class, OtherCase.class}, properties = {
+            classes = {History.class, StatementInsert.class, Owner.class, Detail.class, OtherCase.class,
+                    AltKeyFirst.class, AltKeyPrimary.class}, properties = {
             @Property(name = "eclipselink.jdbc.cache-statements", value = "true"),
             @Property(name = "eclipselink.jdbc.exclusive-connection.mode", value = "Always")})
     private EntityManagerFactory mappedEmf;
@@ -149,14 +150,14 @@ public class TestIdentityGeneratedKey {
             @Property(name = "jakarta.persistence.jdbc.password", value = "")})
     private EntityManagerFactory h2LegacyEmf;
 
-    @Emf(name = "generatedKeyH2Lower", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class}, properties = {
+    @Emf(name = "generatedKeyH2Lower", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class, DoubledBacktick.class}, properties = {
             @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
             @Property(name = "jakarta.persistence.jdbc.url", value = "jdbc:h2:mem:keylower;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"),
             @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
             @Property(name = "jakarta.persistence.jdbc.password", value = "")})
     private EntityManagerFactory h2LowerEmf;
 
-    @Emf(name = "generatedKeyH2AsWritten", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class}, properties = {
+    @Emf(name = "generatedKeyH2AsWritten", createTables = DDLGen.NONE, classes = {OtherCase.class, Backticks.class, DoubledBacktick.class}, properties = {
             @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
             @Property(name = "jakarta.persistence.jdbc.url", value = "jdbc:h2:mem:keywritten;DATABASE_TO_UPPER=FALSE;DB_CLOSE_DELAY=-1"),
             @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
@@ -171,6 +172,30 @@ public class TestIdentityGeneratedKey {
             @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
             @Property(name = "jakarta.persistence.jdbc.password", value = "")})
     private EntityManagerFactory h2PostgresModeEmf;
+
+    @Emf(name = "generatedKeyH2SqlServerMode", createTables = DDLGen.NONE, classes = {Brackets.class}, properties = {
+            @Property(name = "jakarta.persistence.jdbc.driver", value = "org.h2.Driver"),
+            @Property(name = "jakarta.persistence.jdbc.url", value = "jdbc:h2:mem:keymssql;MODE=MSSQLServer;DB_CLOSE_DELAY=-1"),
+            @Property(name = "jakarta.persistence.jdbc.user", value = "sa"),
+            @Property(name = "jakarta.persistence.jdbc.password", value = "")})
+    private EntityManagerFactory h2SqlServerModeEmf;
+
+    @Emf(name = "generatedKeyHistory", createTables = DDLGen.NONE, classes = {History.class, HistoryRoot.class, HistoryLeaf.class, HistoryBothRoot.class, HistoryBothLeaf.class, HistorySecondary.class}, properties = {
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "true")})
+    private EntityManagerFactory historyEmf;
+
+    @Emf(name = "generatedKeyHistoryUncached", createTables = DDLGen.NONE, classes = {History.class, HistoryRoot.class, HistoryLeaf.class, HistoryBothRoot.class, HistoryBothLeaf.class, HistorySecondary.class}, properties = {
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "false")})
+    private EntityManagerFactory historyUncachedEmf;
+
+    @Emf(name = "generatedKeyHistoryUnbound", createTables = DDLGen.NONE, classes = {History.class, HistoryRoot.class, HistoryLeaf.class, HistoryBothRoot.class, HistoryBothLeaf.class, HistorySecondary.class}, properties = {
+            @Property(name = "eclipselink.jdbc.bind-parameters", value = "false")})
+    private EntityManagerFactory historyUnboundEmf;
+
+    @Emf(name = "generatedKeyHistoryBatch", createTables = DDLGen.NONE, classes = {History.class, HistoryRoot.class, HistoryLeaf.class, HistoryBothRoot.class, HistoryBothLeaf.class, HistorySecondary.class}, properties = {
+            @Property(name = "eclipselink.jdbc.batch-writing", value = "JDBC"),
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "true")})
+    private EntityManagerFactory historyBatchEmf;
 
     private static final List<PreparedStatement> INSERTS = new CopyOnWriteArrayList<>();
 
@@ -255,9 +280,9 @@ public class TestIdentityGeneratedKey {
     @Test
     public void testSchemaQualifiedTable() {
         assumePostgreSQL();
+        createSentinel("KEY_SCHEMA");
         inTransaction(postgresEmf, em -> {
-            em.createNativeQuery("DROP SCHEMA IF EXISTS KEY_SCHEMA CASCADE").executeUpdate();
-            em.createNativeQuery("CREATE SCHEMA KEY_SCHEMA").executeUpdate();
+            em.createNativeQuery("DROP TABLE IF EXISTS KEY_SCHEMA.KEY_IN_SCHEMA").executeUpdate();
             em.createNativeQuery("CREATE TABLE KEY_SCHEMA.KEY_IN_SCHEMA (NAME VARCHAR(255), "
                     + "ID BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)").executeUpdate();
         });
@@ -265,8 +290,9 @@ public class TestIdentityGeneratedKey {
             createTrigger(postgresEmf, "KEY_SCHEMA.KEY_IN_SCHEMA");
             persistAndFind(postgresEmf, Schema.class, Schema::new, e -> e.id, e -> e.name);
         } finally {
-            inTransaction(postgresEmf, em -> em.createNativeQuery("DROP SCHEMA KEY_SCHEMA CASCADE").executeUpdate());
+            inTransaction(postgresEmf, em -> em.createNativeQuery("DROP TABLE KEY_SCHEMA.KEY_IN_SCHEMA").executeUpdate());
         }
+        assertSentinelKept("KEY_SCHEMA");
     }
 
     /** With a ReturningPolicy the INSERT already has a RETURNING clause, and must not get another. */
@@ -378,8 +404,7 @@ public class TestIdentityGeneratedKey {
     public void testHistoryPolicy() {
         DatabasePlatform platform = platform(emf);
         Assume.assumeFalse("Oracle uses a sequence object", platform.isOracle());
-        Assume.assumeFalse("The history INSERT reads the key again with @@IDENTITY", platform.isSQLServer());
-        String timestamp = platform.isMySQL() || platform.isMariaDB() ? "DATETIME(6)" : "TIMESTAMP";
+        String timestamp = platform.isMySQL() || platform.isMariaDB() ? "DATETIME(6)" : platform.isSQLServer() ? "DATETIME2" : "TIMESTAMP";
         dropTables("KEY_HISTORY", "KEY_HISTORY_H");
         execute("CREATE TABLE KEY_HISTORY (CODE BIGINT, NAME VARCHAR(255), " + idColumn(500) + ")");
         execute("CREATE TABLE KEY_HISTORY_H (CODE BIGINT, NAME VARCHAR(255), ID BIGINT, ROW_START " + timestamp
@@ -419,9 +444,9 @@ public class TestIdentityGeneratedKey {
     @Test
     public void testReplication() {
         assumePostgreSQL();
-        execute("DROP SCHEMA IF EXISTS key_second CASCADE");
         dropTables("KEY_REPLICATED");
-        execute("CREATE SCHEMA key_second");
+        createSentinel("key_second");
+        execute("DROP TABLE IF EXISTS key_second.KEY_REPLICATED");
         execute("CREATE TABLE KEY_REPLICATED (NAME VARCHAR(255), " + idColumn(1) + ")");
         execute("CREATE TABLE key_second.KEY_REPLICATED (NAME VARCHAR(255), " + idColumn(1000) + ")");
         for (int i = 0; i < 4; i++) {
@@ -435,8 +460,24 @@ public class TestIdentityGeneratedKey {
                         + entity.name + "'").getResultList());
             }
         }
-        execute("DROP SCHEMA key_second CASCADE");
+        execute("DROP TABLE key_second.KEY_REPLICATED");
         dropTables("KEY_REPLICATED");
+        assertSentinelKept("key_second");
+    }
+
+    /** The tests use fixed schema names. A table that something else keeps there, and its row, must survive them. */
+    private void createSentinel(String schema) {
+        execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+        execute("DROP TABLE IF EXISTS " + schema + ".KEY_SENTINEL");
+        execute("CREATE TABLE " + schema + ".KEY_SENTINEL (NAME VARCHAR(20))");
+        execute("INSERT INTO " + schema + ".KEY_SENTINEL (NAME) VALUES ('kept')");
+    }
+
+    private void assertSentinelKept(String schema) {
+        try (EntityManager em = existingEmf.createEntityManager()) {
+            assertEquals(List.of("kept"), em.createNativeQuery("SELECT NAME FROM " + schema + ".KEY_SENTINEL").getResultList());
+        }
+        execute("DROP TABLE " + schema + ".KEY_SENTINEL");
     }
 
     /** Each row goes to the pool that the policy chooses, and the entity has the id of that row. */
@@ -606,6 +647,311 @@ public class TestIdentityGeneratedKey {
         inTransaction(h2PostgresModeEmf, em -> em.createNativeQuery(
                 "CREATE TABLE KEY_EXISTING (NAME VARCHAR(255), ID BIGSERIAL PRIMARY KEY)").executeUpdate());
         persistAndFind(h2PostgresModeEmf, Existing.class, Existing::new, e -> e.id, e -> e.name);
+    }
+
+    /**
+     * HistoryPolicy inserts the history rows with the same query, through another mechanism. A key that the database
+     * generates for a history table must not become the id of the object, and a history table needs no column with the
+     * name of the id. Each shape runs with cached, uncached, unbound and batched statements, and is then updated.
+     * A row with id 700 must keep its name: a history key of 700 would make the entity, and its child rows, use it.
+     */
+    @Test
+    public void testHistoryTablesWithTheirOwnKeys() {
+        DatabasePlatform platform = platform(emf);
+        Assume.assumeFalse("Oracle uses a sequence object", platform.isOracle());
+        List<String> failures = new ArrayList<>();
+        for (EntityManagerFactory factory : List.of(historyEmf, historyUncachedEmf, historyUnboundEmf, historyBatchEmf)) {
+            String unit = factory.unwrap(EntityManagerFactoryImpl.class).getDatabaseSession().getName();
+            unit = unit.substring(unit.lastIndexOf('_') + 1);
+            for (boolean ownKeys : new boolean[] {false, true}) {
+                String label = unit + (ownKeys ? " with" : " without") + " history keys";
+                createHistoryTables(ownKeys);
+                List<Runnable> shapes = List.of(
+                        () -> checkHistory(factory, label, "KEY_HISTORY", History::new, e -> e.id, History::rename, History.class,
+                                new String[][] {{"KEY_HISTORY_H", "ID", "NAME"}}, null),
+                        () -> checkHistory(factory, label, "KEY_HROOT", HistoryLeaf::new, e -> e.id, HistoryLeaf::rename,
+                                HistoryLeaf.class, new String[][] {{"KEY_HLEAF_H", "PARENT_ID", "DETAIL"}},
+                                new String[] {"KEY_HLEAF", "PARENT_ID", "DETAIL"}),
+                        () -> checkHistory(factory, label, "KEY_HBROOT", HistoryBothLeaf::new, e -> e.id, HistoryBothLeaf::rename,
+                                HistoryBothLeaf.class, new String[][] {{"KEY_HBROOT_H", "ID", "NAME"}, {"KEY_HBLEAF_H", "PARENT_ID", "DETAIL"}},
+                                new String[] {"KEY_HBLEAF", "PARENT_ID", "DETAIL"}),
+                        () -> checkHistory(factory, label, "KEY_HSEC", HistorySecondary::new, e -> e.id, HistorySecondary::rename,
+                                HistorySecondary.class, new String[][] {{"KEY_HSEC_H", "ID", "NAME"}, {"KEY_HSEC_D_H", "ID", "DETAIL"}},
+                                new String[] {"KEY_HSEC_D", "ID", "DETAIL"}));
+                for (Runnable shape : shapes) {
+                    try {
+                        shape.run();
+                    } catch (RuntimeException | AssertionError failed) {
+                        failures.add(failed.getMessage());
+                    }
+                }
+            }
+        }
+        dropHistoryTables();
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    /**
+     * Persist three entities, check every row that has the id, then update each one. Tables: the root table, then
+     * for each history table its name, id column and a column that has the name; then the other table of the entity.
+     */
+    private <T> void checkHistory(EntityManagerFactory factory, String label, String rootTable, Function<String, T> create,
+            Function<T, Long> id, java.util.function.BiConsumer<T, String> rename, Class<T> type, String[][] histories,
+            String[] other) {
+        try {
+            checkHistoryRows(factory, label, rootTable, create, id, rename, type, histories, other);
+        } catch (RuntimeException failed) {
+            Throwable cause = failed;
+            while (cause.getCause() != null && cause.getCause() != cause) {
+                cause = cause.getCause();
+            }
+            throw new AssertionError(label + ", " + rootTable + ": " + cause, failed);
+        } catch (AssertionError failed) {
+            throw new AssertionError(label + ", " + rootTable + ": " + failed.getMessage(), failed);
+        }
+    }
+
+    private <T> void checkHistoryRows(EntityManagerFactory factory, String label, String rootTable, Function<String, T> create,
+            Function<T, Long> id, java.util.function.BiConsumer<T, String> rename, Class<T> type, String[][] histories,
+            String[] other) {
+        List<T> entities = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        inTransaction(factory, em -> {
+            for (int i = 0; i < 3; i++) {
+                String name = rootTable + "_" + names.size();
+                T entity = create.apply(name);
+                names.add(name);
+                entities.add(entity);
+                em.persist(entity);
+            }
+        });
+        for (int i = 0; i < entities.size(); i++) {
+            long rowId = number("SELECT ID FROM " + rootTable + " WHERE NAME = '" + names.get(i) + "'");
+            assertEquals(label + ": id of " + rootTable, rowId, id.apply(entities.get(i)).longValue());
+            if (other != null) {
+                assertEquals(label + ": id in " + other[0], rowId,
+                        number("SELECT " + other[1] + " FROM " + other[0] + " WHERE " + other[2] + " = '" + names.get(i) + "'"));
+            }
+            for (String[] history : histories) {
+                assertEquals(label + ": id in " + history[0], rowId,
+                        number("SELECT " + history[1] + " FROM " + history[0] + " WHERE " + history[2] + " = '" + names.get(i) + "'"));
+            }
+        }
+        factory.getCache().evictAll();
+        inTransaction(factory, em -> {
+            for (int i = 0; i < entities.size(); i++) {
+                rename.accept(em.find(type, id.apply(entities.get(i))), names.get(i) + "u");
+            }
+        });
+        for (int i = 0; i < entities.size(); i++) {
+            long rowId = id.apply(entities.get(i));
+            assertEquals(label + ": updated row of " + rootTable, rowId,
+                    number("SELECT ID FROM " + rootTable + " WHERE NAME = '" + names.get(i) + "u'"));
+            for (String[] history : histories) {
+                assertEquals(label + ": versions in " + history[0], 2,
+                        number("SELECT COUNT(*) FROM " + history[0] + " WHERE " + history[1] + " = " + rowId));
+            }
+        }
+        assertEquals(label + ": row 700 of " + rootTable, List.of("sentinel"),
+                nativeList("SELECT NAME FROM " + rootTable + " WHERE ID = 700"));
+    }
+
+    private void createHistoryTables(boolean ownKeys) {
+        DatabasePlatform platform = platform(emf);
+        String timestamp = platform.isMySQL() || platform.isMariaDB() ? "DATETIME(6)" : platform.isSQLServer() ? "DATETIME2" : "TIMESTAMP";
+        String period = ", ROW_START " + timestamp + ", ROW_END " + timestamp;
+        // a history table with its own IDENTITY starts at 700, the id of a row that must keep its name
+        String key = ownKeys ? ", " + idColumn(700).replaceFirst("ID ", "AUDIT_ID ") : "";
+        String options = ownKeys && (platform.isMySQL() || platform.isMariaDB()) ? " AUTO_INCREMENT = 700" : "";
+        dropHistoryTables();
+        execute("CREATE TABLE KEY_HISTORY (CODE BIGINT, NAME VARCHAR(255), " + idColumn(500) + ")");
+        execute("CREATE TABLE KEY_HISTORY_H (CODE BIGINT, NAME VARCHAR(255), ID BIGINT" + period + key + ")" + options);
+        execute("CREATE TABLE KEY_HROOT (NAME VARCHAR(255), DTYPE VARCHAR(31), " + idColumn(500) + ")");
+        execute("CREATE TABLE KEY_HLEAF (PARENT_ID BIGINT NOT NULL PRIMARY KEY REFERENCES KEY_HROOT (ID), DETAIL VARCHAR(255))");
+        // as in the review: the history table of the child has an IDENTITY with the name of the id, and no PARENT_ID key
+        execute("CREATE TABLE KEY_HLEAF_H (PARENT_ID BIGINT, DETAIL VARCHAR(255)" + period
+                + (ownKeys ? ", " + idColumn(700) : "") + ")" + options);
+        execute("CREATE TABLE KEY_HBROOT (NAME VARCHAR(255), DTYPE VARCHAR(31), " + idColumn(500) + ")");
+        execute("CREATE TABLE KEY_HBLEAF (PARENT_ID BIGINT NOT NULL PRIMARY KEY REFERENCES KEY_HBROOT (ID), DETAIL VARCHAR(255))");
+        execute("CREATE TABLE KEY_HBROOT_H (NAME VARCHAR(255), DTYPE VARCHAR(31), ID BIGINT" + period + key + ")" + options);
+        execute("CREATE TABLE KEY_HBLEAF_H (PARENT_ID BIGINT, DETAIL VARCHAR(255)" + period + key + ")" + options);
+        execute("CREATE TABLE KEY_HSEC (NAME VARCHAR(255), " + idColumn(500) + ")");
+        execute("CREATE TABLE KEY_HSEC_D (ID BIGINT NOT NULL PRIMARY KEY REFERENCES KEY_HSEC (ID), DETAIL VARCHAR(255))");
+        execute("CREATE TABLE KEY_HSEC_H (NAME VARCHAR(255), ID BIGINT" + period + key + ")" + options);
+        execute("CREATE TABLE KEY_HSEC_D_H (ID BIGINT, DETAIL VARCHAR(255)" + period + key + ")" + options);
+        insertWithId("KEY_HISTORY", "INSERT INTO KEY_HISTORY (ID, NAME) VALUES (700, 'sentinel')");
+        insertWithId("KEY_HROOT", "INSERT INTO KEY_HROOT (ID, NAME, DTYPE) VALUES (700, 'sentinel', 'KeyHistoryRoot')");
+        insertWithId("KEY_HBROOT", "INSERT INTO KEY_HBROOT (ID, NAME, DTYPE) VALUES (700, 'sentinel', 'KeyHistoryBothRoot')");
+        insertWithId("KEY_HSEC", "INSERT INTO KEY_HSEC (ID, NAME) VALUES (700, 'sentinel')");
+    }
+
+    private void dropHistoryTables() {
+        dropTables("KEY_HISTORY", "KEY_HISTORY_H", "KEY_HLEAF", "KEY_HROOT", "KEY_HLEAF_H", "KEY_HBLEAF", "KEY_HBROOT",
+                "KEY_HBROOT_H", "KEY_HBLEAF_H", "KEY_HSEC_D", "KEY_HSEC", "KEY_HSEC_H", "KEY_HSEC_D_H");
+    }
+
+    private void insertWithId(String table, String insert) {
+        execute(platform(emf).isSQLServer() ? "SET IDENTITY_INSERT " + table + " ON; " + insert + "; SET IDENTITY_INSERT "
+                + table + " OFF" : insert);
+    }
+
+    /**
+     * Two descriptors map one table with the same INSERT, but have another id column. With cached statements, the
+     * second must not get the statement that asks the database for the column of the first.
+     */
+    @Test
+    public void testSameSqlWithOtherKeyColumn() {
+        DatabasePlatform platform = platform(emf);
+        Assume.assumeFalse("Oracle uses a sequence object", platform.isOracle());
+        // only H2 and PostgreSQL ask for the column by name, so only there the other column can be the key
+        boolean byName = platform.isH2() || platform.isPostgreSQL();
+        dropTables("KEY_ALT");
+        try {
+            execute("DROP SEQUENCE KEY_ALT_SEQ");
+        } catch (RuntimeException notThere) {
+            // nothing to drop
+        }
+        String alternate = "0";
+        if (byName || platform.isSQLServer()) {
+            execute("CREATE SEQUENCE KEY_ALT_SEQ START WITH 10001");
+            alternate = platform.isPostgreSQL() ? "nextval('key_alt_seq')" : "(NEXT VALUE FOR KEY_ALT_SEQ)";
+        }
+        execute("CREATE TABLE KEY_ALT (NAME VARCHAR(255), " + idColumn(1) + ", ALT_ID BIGINT DEFAULT " + alternate + ")");
+        List<AltKeyFirst> firsts = new ArrayList<>();
+        List<AltKeyPrimary> primaries = new ArrayList<>();
+        for (boolean firstBeforePrimary : new boolean[] {true, false}) {
+            inTransaction(mappedEmf, em -> {
+                for (int i = 0; i < 2; i++) {
+                    AltKeyFirst first = new AltKeyFirst("first" + firsts.size());
+                    AltKeyPrimary primary = new AltKeyPrimary("primary" + primaries.size());
+                    firsts.add(first);
+                    primaries.add(primary);
+                    em.persist(firstBeforePrimary ? first : primary);
+                    em.flush();
+                    em.persist(firstBeforePrimary ? primary : first);
+                    em.flush();
+                }
+            });
+        }
+        for (AltKeyPrimary primary : primaries) {
+            assertEquals(primary.name, number("SELECT ID FROM KEY_ALT WHERE NAME = '" + primary.name + "'"), primary.id.longValue());
+        }
+        if (byName) {
+            for (AltKeyFirst first : firsts) {
+                assertEquals(first.name, number("SELECT ALT_ID FROM KEY_ALT WHERE NAME = '" + first.name + "'"), first.id.longValue());
+            }
+        }
+        dropTables("KEY_ALT");
+        if (byName || platform.isSQLServer()) {
+            execute("DROP SEQUENCE KEY_ALT_SEQ");
+        }
+    }
+
+    /** In the SQL Server mode H2 keeps the case of a name in brackets. Another column has the name in upper case. */
+    @Test
+    public void testH2Brackets() {
+        Assume.assumeTrue("Tests H2", platform(emf).isH2());
+        inTransaction(h2SqlServerModeEmf, em -> em.createNativeQuery("CREATE TABLE KEY_BRACKETS (NAME VARCHAR(255), "
+                + "[My_Id] BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 500) PRIMARY KEY, MY_ID BIGINT DEFAULT 7)").executeUpdate());
+        persistAndFind(h2SqlServerModeEmf, Brackets.class, Brackets::new, e -> e.id, e -> e.name);
+    }
+
+    /** A doubled backtick in a name in backticks is one backtick. */
+    @Test
+    public void testDoubledBacktick() {
+        DatabasePlatform platform = platform(emf);
+        Assume.assumeTrue("Tests H2 and MySQL", platform.isH2() || platform.isMySQL() || platform.isMariaDB());
+        String create = "CREATE TABLE KEY_TICKS (NAME VARCHAR(255), " + idColumn(500).replaceFirst("ID ", "`My``Id` ") + ")";
+        dropTables("KEY_TICKS");
+        execute(create);
+        persistAndFind(existingEmf, DoubledBacktick.class, DoubledBacktick::new, e -> e.id, e -> e.name);
+        dropTables("KEY_TICKS");
+        if (platform.isH2()) {
+            for (EntityManagerFactory factory : List.of(h2LowerEmf, h2AsWrittenEmf)) {
+                inTransaction(factory, em -> em.createNativeQuery(create).executeUpdate());
+                persistAndFind(factory, DoubledBacktick.class, DoubledBacktick::new, e -> e.id, e -> e.name);
+            }
+        }
+    }
+
+    /**
+     * Each H2 mode and name setting, with each way to write the id column. Columns that differ from it only in case,
+     * or in a quote character, have a default. The name must be the one that H2 stored, and give the IDENTITY value.
+     */
+    @Test
+    public void testH2NameMatrix() throws Exception {
+        Assume.assumeTrue("Tests H2", platform(emf).isH2());
+        String[] modes = {"", ";MODE=LEGACY", ";MODE=MSSQLServer", ";MODE=MySQL", ";MODE=MariaDB", ";MODE=PostgreSQL",
+                ";MODE=Oracle", ";MODE=DB2", ";MODE=Derby", ";MODE=HSQLDB", ";MODE=STRICT"};
+        String[] settings = {"", ";DATABASE_TO_LOWER=TRUE", ";DATABASE_TO_UPPER=FALSE", ";CASE_INSENSITIVE_IDENTIFIERS=TRUE"};
+        String[] spellings = {"My_Id", "`My_Id`", "`My``Id`", "[My_Id]", "[My\"Id]", "`My\"Id`", "\"My_Id\"", "\"My\"\"Id\"",
+                "\u00dcBER_id", "`\u00fcber_Id`", "[\u00dcber_Id]", "[my_id]", "[MY_ID]", "`MY_ID`"};
+        String[] namesakes = {"\"MY_ID\"", "\"my_id\"", "\"My_Id\"", "\"MY`ID\"", "\"my`id\"", "\"My`Id\"", "\"MY\"\"ID\"",
+                "\"my\"\"id\"", "\"My\"\"Id\"", "\"\u00dcBER_ID\"", "\"\u00fcber_id\"", "\"\u00dcber_Id\"", "\"\u00fcber_Id\""};
+        org.eclipse.persistence.platform.database.H2Platform platform = new org.eclipse.persistence.platform.database.H2Platform();
+        List<String> failures = new ArrayList<>();
+        int cases = 0;
+        int database = 0;
+        for (String mode : modes) {
+            for (String setting : settings) {
+                for (String spelling : spellings) {
+                    String url = "jdbc:h2:mem:keynames" + database++ + mode + setting;
+                    try (Connection connection = java.sql.DriverManager.getConnection(url, "sa", "");
+                         java.sql.Statement statement = connection.createStatement()) {
+                        try {
+                            statement.execute("CREATE TABLE T (" + spelling
+                                    + " BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 500) PRIMARY KEY, NAME VARCHAR(10))");
+                        } catch (java.sql.SQLException invalid) {
+                            continue; // the mode doesn't accept this name
+                        }
+                        String stored;
+                        try (java.sql.ResultSet rows = statement.executeQuery("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                                + "WHERE TABLE_NAME IN ('T', 't') AND IS_IDENTITY = 'YES'")) {
+                            assertTrue(rows.next());
+                            stored = rows.getString(1);
+                        }
+                        for (String namesake : namesakes) {
+                            try {
+                                statement.execute("ALTER TABLE T ADD COLUMN " + namesake + " BIGINT DEFAULT 7");
+                            } catch (java.sql.SQLException sameName) {
+                                // the id column, or a name that the setting makes the same
+                            }
+                        }
+                        org.eclipse.persistence.internal.helper.DatabaseField field = spelling.startsWith("\"")
+                                ? new org.eclipse.persistence.internal.helper.DatabaseField(spelling, "\"", "\"")
+                                : new org.eclipse.persistence.internal.helper.DatabaseField(spelling);
+                        String name = platform.getGeneratedKeyColumnName(field, connection);
+                        String key;
+                        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO T (NAME) VALUES ('x')", new String[] {name})) {
+                            insert.executeUpdate();
+                            try (java.sql.ResultSet keys = insert.getGeneratedKeys()) {
+                                key = keys.next() ? keys.getString(1) : "no key";
+                            }
+                        } catch (java.sql.SQLException failed) {
+                            key = "error " + failed.getErrorCode();
+                        }
+                        cases++;
+                        if (!stored.equals(name) || !"500".equals(key)) {
+                            failures.add(mode + setting + " " + spelling + ": stored " + stored + ", asked for " + name + ", got " + key);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("Only " + cases + " cases", cases > 400);
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    private long number(String sql) {
+        List<?> rows = nativeList(sql);
+        assertEquals(sql, 1, rows.size());
+        return ((Number) rows.get(0)).longValue();
+    }
+
+    private List<?> nativeList(String sql) {
+        try (EntityManager em = existingEmf.createEntityManager()) {
+            return em.createNativeQuery(sql).getResultList();
+        }
     }
 
     private String idColumn(int start) {
@@ -873,6 +1219,10 @@ public class TestIdentityGeneratedKey {
         History(String name) {
             this.name = name;
         }
+
+        void rename(String name) {
+            this.name = name;
+        }
     }
 
     @Entity(name = "KeyStatementInsert")
@@ -1041,6 +1391,220 @@ public class TestIdentityGeneratedKey {
 
         Detail(String detail) {
             this.detail = detail;
+        }
+    }
+
+    @Entity(name = "KeyHistoryRoot")
+    @Table(name = "KEY_HROOT")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    public static class HistoryRoot {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+
+        String name;
+
+        void rename(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyHistoryLeaf")
+    @Table(name = "KEY_HLEAF")
+    @PrimaryKeyJoinColumn(name = "PARENT_ID")
+    @Customizer(HistoryLeafCustomizer.class)
+    public static class HistoryLeaf extends HistoryRoot {
+        String detail;
+
+        public HistoryLeaf() {
+        }
+
+        HistoryLeaf(String name) {
+            this.name = name;
+            this.detail = name;
+        }
+
+        @Override
+        void rename(String name) {
+            super.rename(name);
+            this.detail = name;
+        }
+    }
+
+    @Entity(name = "KeyHistoryBothRoot")
+    @Table(name = "KEY_HBROOT")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    @Customizer(HistoryBothCustomizer.class)
+    public static class HistoryBothRoot {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+
+        String name;
+
+        void rename(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyHistoryBothLeaf")
+    @Table(name = "KEY_HBLEAF")
+    @PrimaryKeyJoinColumn(name = "PARENT_ID")
+    @Customizer(HistoryBothCustomizer.class)
+    public static class HistoryBothLeaf extends HistoryBothRoot {
+        String detail;
+
+        public HistoryBothLeaf() {
+        }
+
+        HistoryBothLeaf(String name) {
+            this.name = name;
+            this.detail = name;
+        }
+
+        @Override
+        void rename(String name) {
+            super.rename(name);
+            this.detail = name;
+        }
+    }
+
+    @Entity(name = "KeyHistorySecondary")
+    @Table(name = "KEY_HSEC")
+    @SecondaryTable(name = "KEY_HSEC_D")
+    @Customizer(HistorySecondaryCustomizer.class)
+    public static class HistorySecondary {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+
+        String name;
+
+        @Column(table = "KEY_HSEC_D")
+        String detail;
+
+        public HistorySecondary() {
+        }
+
+        HistorySecondary(String name) {
+            this.name = name;
+            this.detail = name;
+        }
+
+        void rename(String name) {
+            this.name = name;
+            this.detail = name;
+        }
+    }
+
+    @Entity(name = "KeyAltFirst")
+    @Table(name = "KEY_ALT")
+    public static class AltKeyFirst {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "ALT_ID")
+        Long id;
+
+        String name;
+
+        public AltKeyFirst() {
+        }
+
+        AltKeyFirst(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyAltPrimary")
+    @Table(name = "KEY_ALT")
+    public static class AltKeyPrimary {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "ID")
+        Long id;
+
+        String name;
+
+        public AltKeyPrimary() {
+        }
+
+        AltKeyPrimary(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyBrackets")
+    @Table(name = "KEY_BRACKETS")
+    public static class Brackets {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "[My_Id]")
+        Long id;
+
+        String name;
+
+        public Brackets() {
+        }
+
+        Brackets(String name) {
+            this.name = name;
+        }
+    }
+
+    @Entity(name = "KeyDoubledBacktick")
+    @Table(name = "KEY_TICKS")
+    public static class DoubledBacktick {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "`My``Id`")
+        Long id;
+
+        String name;
+
+        public DoubledBacktick() {
+        }
+
+        DoubledBacktick(String name) {
+            this.name = name;
+        }
+    }
+
+    /** History for the table of the child only. */
+    public static class HistoryLeafCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            HistoryPolicy policy = new HistoryPolicy();
+            policy.addHistoryTableName("KEY_HLEAF", "KEY_HLEAF_H");
+            policy.addStartFieldName("ROW_START");
+            policy.addEndFieldName("ROW_END");
+            descriptor.setHistoryPolicy(policy);
+        }
+    }
+
+    /** History for each table of the root, and of the child. */
+    public static class HistoryBothCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            HistoryPolicy policy = new HistoryPolicy();
+            policy.addHistoryTableName("KEY_HBROOT", "KEY_HBROOT_H");
+            if (HistoryBothLeaf.class.equals(descriptor.getJavaClass())) {
+                policy.addHistoryTableName("KEY_HBLEAF", "KEY_HBLEAF_H");
+            }
+            policy.addStartFieldName("ROW_START");
+            policy.addEndFieldName("ROW_END");
+            descriptor.setHistoryPolicy(policy);
+        }
+    }
+
+    public static class HistorySecondaryCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            HistoryPolicy policy = new HistoryPolicy();
+            policy.addHistoryTableName("KEY_HSEC", "KEY_HSEC_H");
+            policy.addHistoryTableName("KEY_HSEC_D", "KEY_HSEC_D_H");
+            policy.addStartFieldName("ROW_START");
+            policy.addEndFieldName("ROW_END");
+            descriptor.setHistoryPolicy(policy);
         }
     }
 
