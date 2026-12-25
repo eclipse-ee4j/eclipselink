@@ -661,13 +661,17 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
             // Set the query, as prepare can be called directly.
             if (knownFailure.getQuery() == null) {
                 knownFailure.setQuery(this);
+            }
+            if (knownFailure.getSession() == null) {
                 knownFailure.setSession(session);
             }
             throw knownFailure;
         } catch (EclipseLinkException knownFailure) {
             throw knownFailure;
         } catch (RuntimeException unexpectedFailure) {
-            throw QueryException.prepareFailed(unexpectedFailure, this);
+            QueryException exception = QueryException.prepareFailed(unexpectedFailure, this);
+            exception.setSession(session);
+            throw exception;
         }
     }
 
@@ -1986,7 +1990,9 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
         }
 
         if (argumentFields.size() != argumentValues.size()) {
-            throw QueryException.argumentSizeMismatchInQueryAndQueryDefinition(this);
+            QueryException exception = QueryException.argumentSizeMismatchInQueryAndQueryDefinition(this);
+            exception.setSession(session);
+            throw exception;
         }
 
         int argumentsSize = argumentFields.size();

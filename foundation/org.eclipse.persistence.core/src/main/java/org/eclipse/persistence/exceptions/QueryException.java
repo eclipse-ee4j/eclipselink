@@ -35,6 +35,7 @@ import org.eclipse.persistence.internal.helper.DatabaseType;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.querykeys.ManyToManyQueryKey;
 import org.eclipse.persistence.queries.Call;
@@ -564,11 +565,22 @@ public class QueryException extends ValidationException {
      */
     @Override
     public String getMessage() {
-        if (getQuery() == null) {
-            return super.getMessage();
-        } else {
-            return super.getMessage() + cr() + getIndentationString() + ExceptionMessageGenerator.getHeader("QueryHeader") + getQuery().toString();
+        if (getSession() != null && getSession().shouldLog(SessionLog.SEVERE, SessionLog.SQL) && getQuery() != null) {
+            return super.getMessage() + cr() + getIndentationString() + ExceptionMessageGenerator.getHeader("QueryHeader")
+                    + describeQuery(getQuery(), getSession());
         }
+        return super.getMessage();
+    }
+
+    static String describeQuery(DatabaseQuery query, AbstractSession session) {
+        if (!query.isObjectLevelModifyQuery() || session.shouldDisplayData()) {
+            return query.toString();
+        }
+        // Keep the entity type without invoking its toString(), which can reveal hidden values.
+        String queryName = query.getClass().getSimpleName();
+        Class<?> referenceClass = query.getReferenceClass();
+        String entityName = referenceClass == null ? "" : referenceClass.getSimpleName();
+        return entityName.isEmpty() ? queryName : queryName + "(" + entityName + ")";
     }
 
     /**

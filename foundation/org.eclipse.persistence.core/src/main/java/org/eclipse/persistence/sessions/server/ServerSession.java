@@ -674,7 +674,14 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
         if (query == null) {
             throw QueryException.queryNotDefined();
         }
-        query.checkDescriptor(this);
+        try {
+            query.checkDescriptor(this);
+        } catch (QueryException exception) {
+            if (exception.getSession() == null) {
+                exception.setSession(this);
+            }
+            throw exception;
+        }
         ClassDescriptor descriptor = query.getDescriptor();
         AbstractRecord row = query.rowFromArguments(argumentValues, this);
         if (query.isObjectBuildingQuery() && descriptor != null && !descriptor.getCachePolicy().isSharedIsolation()) {
