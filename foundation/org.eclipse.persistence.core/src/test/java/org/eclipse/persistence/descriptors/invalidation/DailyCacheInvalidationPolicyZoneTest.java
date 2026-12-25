@@ -63,6 +63,30 @@ public class DailyCacheInvalidationPolicyZoneTest {
     }
 
     @Test
+    public void customZoneIsNotSharedWithExportedOrProtectedCalendars() {
+        SimpleTimeZone zone = new SimpleTimeZone(19_800_000, "TenantZone");
+        withDefaults(Locale.US, zone, () -> {
+            Calendar expected = hourAhead();
+            DailyCacheInvalidationPolicy policy = policyFrom(expected);
+            DailyCacheInvalidationPolicy copy = (DailyCacheInvalidationPolicy) policy.clone();
+
+            copy.getExpiryTime().getTimeZone().setRawOffset(0);
+            assertSameInstant(expected, policy);
+            assertSameInstant(expected, copy);
+
+            policy.expiryTime.getTimeZone().setRawOffset(0);
+            assertEquals(zone.getRawOffset(), policy.previousExpiry.getTimeZone().getRawOffset());
+            policy.previousExpiry.getTimeZone().setRawOffset(0);
+            assertSameInstant(expected, policy);
+            assertSameInstant(expected, copy);
+
+            int protectedOffset = policy.expiryTime.getTimeZone().getRawOffset();
+            copy.expiryTime.getTimeZone().setRawOffset(0);
+            assertEquals(protectedOffset, policy.expiryTime.getTimeZone().getRawOffset());
+        });
+    }
+
+    @Test
     public void customDaylightRulesMoveTheInstant() {
         SimpleTimeZone zone = new SimpleTimeZone(0, "TenantDst");
         zone.setDSTSavings(3_600_000);

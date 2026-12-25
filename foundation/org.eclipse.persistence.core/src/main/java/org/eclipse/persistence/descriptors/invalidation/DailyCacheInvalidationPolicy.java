@@ -86,7 +86,7 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         TimeZone timeZone = configuredTimeZone();
         ZoneId zone = standardZoneId(timeZone);
         if (zone == null) {
-            Calendar calendar = new GregorianCalendar(timeZone);
+            Calendar calendar = new GregorianCalendar((TimeZone) timeZone.clone());
             calendar.setTimeInMillis(now);
             Calendar previous = (Calendar) calendar.clone();
             previous.add(Calendar.DAY_OF_YEAR, -1);
@@ -298,9 +298,25 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         }
         // New box, same snapshot. setExpiryTime on either side must not move the other.
         clone.expiry = new AtomicReference<>(snapshot);
-        clone.expiryTime = next == null ? null : (Calendar) next.clone();
-        clone.previousExpiry = previous == null ? null : (Calendar) previous.clone();
+        clone.expiryTime = detachedCalendar(next);
+        clone.previousExpiry = detachedCalendar(previous);
         return clone;
+    }
+
+    /**
+     * {@link Calendar#clone()} shares the time zone. A caller can change that zone
+     * on one policy and move the other.
+     */
+    private static Calendar detachedCalendar(Calendar calendar) {
+        if (calendar == null) {
+            return null;
+        }
+        Calendar copy = (Calendar) calendar.clone();
+        TimeZone zone = calendar.getTimeZone();
+        if (zone != null) {
+            copy.setTimeZone((TimeZone) zone.clone());
+        }
+        return copy;
     }
 
     /**
@@ -328,7 +344,7 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
         minute = timeOfDay[1];
         second = timeOfDay[2];
         millisecond = timeOfDay[3];
-        Calendar anchor = new GregorianCalendar(stored);
+        Calendar anchor = new GregorianCalendar((TimeZone) stored.clone());
         anchor.setTimeInMillis(nowMillis);
         int dayShift = 0;
         long candidate = customLocalMillis(anchor, dayShift, hour, minute, second, millisecond);
@@ -529,7 +545,7 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
 
     private static Calendar boundaryCalendar(Expiry snapshot, long millis) {
         TimeZone timeZone = snapshot.customZone != null
-                ? snapshot.customZone
+                ? (TimeZone) snapshot.customZone.clone()
                 : TimeZone.getTimeZone(snapshot.zone);
         Calendar calendar = new GregorianCalendar(timeZone);
         calendar.setTimeInMillis(millis);
@@ -556,11 +572,11 @@ public class DailyCacheInvalidationPolicy extends CacheInvalidationPolicy {
     }
 
     private static Calendar customCalendarForExport(Expiry snapshot) {
-        Calendar anchor = new GregorianCalendar(snapshot.customZone);
+        Calendar anchor = new GregorianCalendar((TimeZone) snapshot.customZone.clone());
         anchor.setTimeInMillis(snapshot.nextMillis);
         Calendar exported = null;
         for (int step = 0; step <= MAX_EXPORT_GAP_STEPS; step++) {
-            exported = gregorianExport(snapshot.customZone,
+            exported = gregorianExport((TimeZone) snapshot.customZone.clone(),
                     anchor.get(Calendar.YEAR),
                     anchor.get(Calendar.MONTH),
                     anchor.get(Calendar.DAY_OF_MONTH),
