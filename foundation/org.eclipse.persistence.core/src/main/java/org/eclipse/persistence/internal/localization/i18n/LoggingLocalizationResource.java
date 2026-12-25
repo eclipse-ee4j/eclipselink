@@ -510,7 +510,8 @@ Current thread (id: {3} name: {4}) stack trace:
         { "cache_key_null_identity_map", "CacheKey instance: {0}, stored into the identity map, has a null primary key." },
         { "schema_drop_database_schema_kept_in_transaction", "Database schema {0} was not dropped: the schema generation ran inside a transaction, and on this database a refused DROP SCHEMA rolls back the whole transaction. Drop the schema outside a transaction if it is no longer needed." },
         { "post_commit_cache_merge_failed", "The transaction was committed to the database, but merging its changes into the shared cache failed. The affected cached objects have been invalidated and will be read from the database again. No action is needed. Cause: {0}" },
-        { "post_commit_cache_merge_recovery_failed", "The transaction was committed to the database, but merging its changes into the shared cache failed, and the shared cache could not be fully repaired. It may return old data until it is cleared. Cause: {0}" }
+        { "post_commit_cache_merge_recovery_failed", "The transaction was committed to the database, but merging its changes into the shared cache failed, and the shared cache could not be fully repaired. It may return old data until it is cleared. Cause: {0}" },
+        { "schema_generation_skipped_expired_metadata", "Schema generation was skipped for an old version of the persistence unit [{0}]: refreshMetadata replaced it, and the session [{1}] of the newer version is already registered." }
     };
 
     /**
