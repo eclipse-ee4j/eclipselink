@@ -69,6 +69,12 @@ public class TestExtractTimeComparison {
                     @Property(name = "eclipselink.jdbc.property.useServerPrepStmts", value = "true")})
     private EntityManagerFactory serverPreparedEmf;
 
+    @Emf(name = "nativeLiterals", createTables = DDLGen.NONE, classes = {DateTimeQueryEntity.class},
+            properties = {@Property(name = "eclipselink.cache.shared.default", value = "false"),
+                    @Property(name = "eclipselink.jdbc.native-sql", value = "true"),
+                    @Property(name = "eclipselink.jdbc.bind-parameters", value = "false")})
+    private EntityManagerFactory nativeEmf;
+
     @Emf(name = "timeInDateTimeColumn", createTables = DDLGen.NONE, classes = {TimeInDateTimeColumn.class},
             properties = {@Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory dateTimeColumnEmf;
@@ -113,6 +119,36 @@ public class TestExtractTimeComparison {
     @Test
     public void testExtractWithUnboundParameter() {
         assertComparisons(emf, true);
+    }
+
+    /** The value is printed as a MySQL literal, not in the JDBC escape syntax, and must keep its fraction. */
+    @Test
+    public void testExtractWithNativeLiteral() {
+        assertComparisons(nativeEmf, false);
+    }
+
+    /** Without the fraction, the DELETE would remove the row of the whole second. */
+    @Test
+    public void testNativeLiteralsKeepFraction() {
+        LocalDateTime dateTime = LocalDateTime.of(LocalDate.of(2022, 3, 9), TIMES[1]);
+        try (EntityManager em = nativeEmf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                em.persist(new DateTimeQueryEntity(5, TIMES[1], dateTime.toLocalDate(), dateTime));
+                em.flush();
+                em.clear();
+                assertEquals(TIMES[1], em.find(DateTimeQueryEntity.class, 5).getTimeValue());
+                assertEquals(dateTime, em.find(DateTimeQueryEntity.class, 5).getDatetimeValue());
+                assertEquals(List.of(1, 5), em.createQuery("SELECT e.id FROM DateTimeQueryEntity e WHERE e.datetimeValue = :d ORDER BY e.id",
+                        Integer.class).setParameter("d", dateTime).getResultList());
+                assertEquals(1, em.createQuery("DELETE FROM DateTimeQueryEntity e WHERE " + TIME + " = :t")
+                        .setParameter("t", TIMES[3]).executeUpdate());
+                assertEquals(List.of(0, 1, 2, 4, 5),
+                        em.createQuery("SELECT e.id FROM DateTimeQueryEntity e ORDER BY e.id", Integer.class).getResultList());
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
     }
 
     private void assertComparisons(EntityManagerFactory factory, boolean unbound) {

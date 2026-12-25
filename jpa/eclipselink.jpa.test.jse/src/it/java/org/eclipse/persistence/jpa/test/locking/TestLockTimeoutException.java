@@ -11,11 +11,15 @@
  */
 package org.eclipse.persistence.jpa.test.locking;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -26,8 +30,13 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.LockTimeoutException;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.MapKeyColumn;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PessimisticLockException;
 import jakarta.persistence.PessimisticLockScope;
@@ -70,6 +79,10 @@ public class TestLockTimeoutException {
             @Property(name = "eclipselink.cache.shared.default", value = "false"),
             @Property(name = "eclipselink.jdbc.batch-writing", value = "JDBC")})
     private EntityManagerFactory batchEmf;
+
+    @Emf(name = "lockTimeoutJoinTables", createTables = DDLGen.DROP_CREATE, classes = {LinkOwner.class, LinkTarget.class},
+            properties = {@Property(name = "eclipselink.cache.shared.default", value = "false")})
+    private EntityManagerFactory linkEmf;
 
     @Emf(name = "lockTimeoutTagged", createTables = DDLGen.DROP_CREATE, classes = {Tagged.class},
             properties = {@Property(name = "eclipselink.cache.shared.default", value = "false")})
@@ -181,6 +194,96 @@ public class TestLockTimeoutException {
         }
     }
 
+    /**
+     * The rows of a join table are locked by another query than the owner. If it fails, the owner is only partly built,
+     * so the transaction can't go on. If it could, the same EntityManager would return the owner without its targets.
+     */
+    @Test
+    public void testLockedJoinTable() {
+        try (EntityManager em = linkEmf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.createQuery("SELECT o FROM LinkOwner o", LinkOwner.class).getResultList().forEach(em::remove);
+            em.flush();
+            em.createQuery("DELETE FROM LinkTarget t").executeUpdate();
+            LinkOwner owner = new LinkOwner(1);
+            for (int i = 1; i <= 5; i++) {
+                em.persist(new LinkTarget(i));
+            }
+            owner.eagerMany.add(em.find(LinkTarget.class, 1));
+            owner.lazyMany.add(em.find(LinkTarget.class, 2));
+            owner.eagerOneToMany.add(em.find(LinkTarget.class, 3));
+            owner.eagerOne = em.find(LinkTarget.class, 4);
+            owner.eagerMap.put("key", em.find(LinkTarget.class, 5));
+            em.persist(owner);
+            em.persist(new LinkOwner(2));
+            em.getTransaction().commit();
+        }
+        List<String> wrong = new ArrayList<>();
+        for (PessimisticLockScope scope : List.of(PessimisticLockScope.EXTENDED, PessimisticLockScope.FETCHED)) {
+            for (String table : List.of("LINK_EAGER_MANY", "LINK_LAZY_MANY", "LINK_ONE_TO_MANY", "LINK_ONE", "LINK_MAP")) {
+                for (String read : List.of("find", "query", "batch")) {
+                    String failure = lockOwner(scope, table, read);
+                    if (failure != null) {
+                        wrong.add(scope + " " + table + " " + read + ": " + failure);
+                    }
+                }
+            }
+        }
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    private String lockOwner(PessimisticLockScope scope, String table, String read) {
+        String outcome;
+        try (EntityManager holder = linkEmf.createEntityManager(); EntityManager em = linkEmf.createEntityManager()) {
+            holder.getTransaction().begin();
+            em.getTransaction().begin();
+            try {
+                holder.createNativeQuery("SELECT OWNER_ID FROM " + table + " FOR UPDATE").getResultList();
+                em.createNativeQuery("SET SESSION innodb_lock_wait_timeout=1").executeUpdate();
+                em.createNativeQuery("UPDATE LINK_OWNER SET NAME = 'before' WHERE ID = 2").executeUpdate();
+                try {
+                    readOwner(em, scope, read);
+                    outcome = "no failure";
+                } catch (PersistenceException e) {
+                    outcome = e.getClass().getSimpleName();
+                }
+                boolean rollbackOnly = em.getTransaction().getRollbackOnly();
+                holder.getTransaction().rollback();
+                if (rollbackOnly) {
+                    return outcome.equals("PessimisticLockException") ? null : outcome + " with rollback";
+                }
+                LinkOwner owner = em.find(LinkOwner.class, 1);
+                String links = Stream.of(owner.eagerMany, owner.lazyMany, owner.eagerOneToMany,
+                        owner.eagerOne == null ? null : Set.of(owner.eagerOne), owner.eagerMap == null ? null : owner.eagerMap.values())
+                        .map(targets -> targets == null ? "null" : String.valueOf(targets.size())).collect(Collectors.joining(" "));
+                return links.equals("1 1 1 1 1") ? null : outcome + ", then the links are " + links;
+            } finally {
+                em.getTransaction().rollback();
+                if (holder.getTransaction().isActive()) {
+                    holder.getTransaction().rollback();
+                }
+            }
+        }
+    }
+
+    private static void readOwner(EntityManager em, PessimisticLockScope scope, String read) {
+        if (read.equals("find")) {
+            em.find(LinkOwner.class, 1, LockModeType.PESSIMISTIC_WRITE, Map.of("jakarta.persistence.lock.timeout", 1000,
+                    "jakarta.persistence.lock.scope", scope));
+            return;
+        }
+        TypedQuery<LinkOwner> query = em.createQuery("SELECT o FROM LinkOwner o WHERE o.id = 1", LinkOwner.class)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .setHint("jakarta.persistence.lock.timeout", 1000)
+                .setHint("jakarta.persistence.lock.scope", scope);
+        if (read.equals("batch")) {
+            for (String attribute : List.of("eagerMany", "lazyMany", "eagerOneToMany", "eagerOne", "eagerMap")) {
+                query.setHint("eclipselink.batch", "o." + attribute);
+            }
+        }
+        query.getResultList();
+    }
+
     private void assertTransactionGoesOn(Integer timeout) {
         if (rollsBackTransaction(timeout)) {
             assertTransactionIsRolledBack(timeout);
@@ -280,6 +383,62 @@ public class TestLockTimeoutException {
         Tagged(int id, String tag) {
             this.id = id;
             this.tags.add(tag);
+        }
+    }
+
+    @Entity(name = "LinkTarget")
+    @Table(name = "LINK_TARGET")
+    public static class LinkTarget {
+        @Id
+        private int id;
+
+        public LinkTarget() {
+        }
+
+        LinkTarget(int id) {
+            this.id = id;
+        }
+    }
+
+    @Entity(name = "LinkOwner")
+    @Table(name = "LINK_OWNER")
+    public static class LinkOwner {
+        @Id
+        private int id;
+
+        private String name;
+
+        @ManyToMany(fetch = FetchType.EAGER)
+        @JoinTable(name = "LINK_EAGER_MANY", joinColumns = @JoinColumn(name = "OWNER_ID"),
+                inverseJoinColumns = @JoinColumn(name = "TARGET_ID"))
+        private Set<LinkTarget> eagerMany = new HashSet<>();
+
+        @ManyToMany
+        @JoinTable(name = "LINK_LAZY_MANY", joinColumns = @JoinColumn(name = "OWNER_ID"),
+                inverseJoinColumns = @JoinColumn(name = "TARGET_ID"))
+        private Set<LinkTarget> lazyMany = new HashSet<>();
+
+        @OneToMany(fetch = FetchType.EAGER)
+        @JoinTable(name = "LINK_ONE_TO_MANY", joinColumns = @JoinColumn(name = "OWNER_ID"),
+                inverseJoinColumns = @JoinColumn(name = "TARGET_ID"))
+        private Set<LinkTarget> eagerOneToMany = new HashSet<>();
+
+        @OneToOne
+        @JoinTable(name = "LINK_ONE", joinColumns = @JoinColumn(name = "OWNER_ID"),
+                inverseJoinColumns = @JoinColumn(name = "TARGET_ID"))
+        private LinkTarget eagerOne;
+
+        @ManyToMany(fetch = FetchType.EAGER)
+        @JoinTable(name = "LINK_MAP", joinColumns = @JoinColumn(name = "OWNER_ID"),
+                inverseJoinColumns = @JoinColumn(name = "TARGET_ID"))
+        @MapKeyColumn(name = "LINK_KEY")
+        private Map<String, LinkTarget> eagerMap = new HashMap<>();
+
+        public LinkOwner() {
+        }
+
+        LinkOwner(int id) {
+            this.id = id;
         }
     }
 }

@@ -237,13 +237,14 @@ public class MySQLPlatform extends DatabasePlatform {
 
     /**
      * Appends an MySQL specific Timestamp, if usesNativeSQL is true otherwise use the ODBC format.
-     * Native Format: 'YYYY-MM-DD HH:MM:SS'
+     * Native Format: 'YYYY-MM-DD HH:MM:SS', with up to 6 fraction digits if the server supports them.
      */
     @Override
     protected void appendTimestamp(java.sql.Timestamp timestamp, Writer writer) throws IOException {
         if (usesNativeSQL()) {
             writer.write("'");
             writer.write(Helper.printTimestampWithoutNanos(timestamp));
+            appendFraction(timestamp.getNanos() / 1000, writer);
             writer.write("'");
         } else {
             super.appendTimestamp(timestamp, writer);
@@ -252,16 +253,23 @@ public class MySQLPlatform extends DatabasePlatform {
 
     /**
      * Appends an MySQL specific Timestamp, if usesNativeSQL is true otherwise use the ODBC format.
-     * Native Format: 'YYYY-MM-DD HH:MM:SS'
+     * Native Format: 'YYYY-MM-DD HH:MM:SS', with up to 3 fraction digits if the server supports them.
      */
     @Override
     protected void appendCalendar(Calendar calendar, Writer writer) throws IOException {
         if (usesNativeSQL()) {
             writer.write("'");
             writer.write(Helper.printCalendarWithoutNanos(calendar));
+            appendFraction(calendar.get(Calendar.MILLISECOND) * 1000, writer);
             writer.write("'");
         } else {
             super.appendCalendar(calendar, writer);
+        }
+    }
+
+    private void appendFraction(int micros, Writer writer) throws IOException {
+        if (micros != 0 && supportsFractionalTime()) {
+            writer.write("." + Helper.buildZeroPrefixAndTruncTrailZeros(micros, 6));
         }
     }
 
