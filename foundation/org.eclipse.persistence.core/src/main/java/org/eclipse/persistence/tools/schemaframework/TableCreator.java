@@ -376,7 +376,10 @@ public class TableCreator {
         String sequenceTableName = tableCreator.getSequenceTableName(session);
         List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
         for (TableDefinition table : tableCreator.getTableDefinitions()) {
-            if (!table.getName().equals(sequenceTableName)) {
+            // The sequence table may be schema-qualified while the mapped
+            // table is compared by its full name: a bare comparison would
+            // miss it and clear the sequence counters.
+            if (!isSequenceTable(table, sequenceTableName)) {
                 tables.add(table);
             }
         }
@@ -384,6 +387,83 @@ public class TableCreator {
             return;
         }
         session.getPlatform().truncateTables(tables, readForeignKeyReferences(session, tables), (AbstractSession) session);
+    }
+
+    /**
+     * Whether the mapped table is the default sequence table, comparing the
+     * qualified names identifier by identifier from the table name back: a
+     * qualifier or catalog that one side lacks matches any, an undelimited
+     * identifier matches in any case and a delimited one exactly.
+     */
+    private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName) {
+        if (qualifiedSequenceTableName == null || table.getFullName() == null) {
+            return false;
+        }
+        java.util.List<String> sequenceParts = splitQualifiedName(qualifiedSequenceTableName);
+        java.util.List<String> tableParts = splitQualifiedName(table.getFullName());
+        int sequence = sequenceParts.size() - 1;
+        int current = tableParts.size() - 1;
+        while (sequence >= 0 && current >= 0) {
+            if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current))) {
+                return false;
+            }
+            sequence--;
+            current--;
+        }
+        return true;
+    }
+
+    /** Splits a qualified name on the dots outside of delimiters, keeping them. */
+    private static java.util.List<String> splitQualifiedName(String qualifiedName) {
+        java.util.List<String> parts = new ArrayList<>();
+        StringBuilder part = new StringBuilder();
+        char delimiter = 0;
+        for (int i = 0; i < qualifiedName.length(); i++) {
+            char c = qualifiedName.charAt(i);
+            if (delimiter != 0) {
+                part.append(c);
+                if (c == delimiter) {
+                    if (i + 1 < qualifiedName.length() && qualifiedName.charAt(i + 1) == delimiter) {
+                        part.append(qualifiedName.charAt(++i));
+                    } else {
+                        delimiter = 0;
+                    }
+                }
+            } else if (c == '"' || c == '`' || c == '[') {
+                delimiter = c == '[' ? ']' : c;
+                part.append(c);
+            } else if (c == '.') {
+                parts.add(part.toString());
+                part.setLength(0);
+            } else {
+                part.append(c);
+            }
+        }
+        parts.add(part.toString());
+        return parts;
+    }
+
+    private static boolean identifierMatches(String first, String second) {
+        boolean firstDelimited = isDelimitedIdentifier(first);
+        boolean secondDelimited = isDelimitedIdentifier(second);
+        String firstValue = stripIdentifierDelimiters(first);
+        String secondValue = stripIdentifierDelimiters(second);
+        return firstDelimited || secondDelimited ? firstValue.equals(secondValue) : firstValue.equalsIgnoreCase(secondValue);
+    }
+
+    private static boolean isDelimitedIdentifier(String identifier) {
+        return identifier != null && identifier.length() >= 2
+                && ((identifier.startsWith("\"") && identifier.endsWith("\""))
+                        || (identifier.startsWith("`") && identifier.endsWith("`"))
+                        || (identifier.startsWith("[") && identifier.endsWith("]")));
+    }
+
+    private static String stripIdentifierDelimiters(String identifier) {
+        if (!isDelimitedIdentifier(identifier)) {
+            return identifier;
+        }
+        String end = String.valueOf(identifier.charAt(identifier.length() - 1));
+        return identifier.substring(1, identifier.length() - 1).replace(end + end, end);
     }
 
     // Read the foreign key constraints of the tables from the database. They

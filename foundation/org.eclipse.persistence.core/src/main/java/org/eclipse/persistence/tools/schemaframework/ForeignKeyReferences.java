@@ -177,10 +177,43 @@ public class ForeignKeyReferences {
     // (parent) table, including self references and constraints declared by
     // tables outside of the set.
     private final Map<String, List<ForeignKey>> exportedKeys;
+    // Whether the imported keys of the tables of the set agree with the
+    // exported keys read for them: when they do not, the metadata of the
+    // connection account is incomplete and the foreign key graph cannot be
+    // trusted to decide a safe order of emptying.
+    private final boolean metadataComplete;
+    // Keys built from a physical row of DatabaseMetaData.getTables: their
+    // schema and name are exact, so a case-insensitive match must never be
+    // used for them, or a case-only namesake would be taken for the table.
+    private final Set<String> resolvedKeys;
 
     private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys) {
+        this(knownTables, exportedKeys, true, Set.of());
+    }
+
+    private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys,
+                                 boolean metadataComplete) {
+        this(knownTables, exportedKeys, metadataComplete, Set.of());
+    }
+
+    private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys,
+                                 boolean metadataComplete, Set<String> resolvedKeys) {
         this.knownTables = knownTables;
         this.exportedKeys = exportedKeys;
+        this.metadataComplete = metadataComplete;
+        this.resolvedKeys = resolvedKeys;
+    }
+
+    /**
+     * INTERNAL:
+     * Returns whether the foreign key metadata read for the tables of the
+     * set is complete enough to decide a safe order of emptying: every
+     * foreign key a table of the set declares to another table of the set
+     * was also reported among the exported keys of the referenced table.
+     * @return {@code true} when the metadata agrees with itself
+     */
+    public boolean isMetadataComplete() {
+        return metadataComplete;
     }
 
     /**
@@ -205,37 +238,51 @@ public class ForeignKeyReferences {
     public static ForeignKeyReferences read(DatabaseMetaData metaData, String connectionCatalog, String connectionSchema,
                                             List<TableDefinition> tables, DatabasePlatform platform) throws SQLException {
         Map<String, String> knownTables = new HashMap<>(tables.size());
-        // Resolved key, JDBC catalog/schema, physical name and delimited flag
-        // used to read the exported keys of each table.
+        Set<String> resolvedKeySet = new HashSet<>();
+        // Resolved key, JDBC catalog/schema and physical name used to read
+        // the exported keys of each table.
         List<String> resolvedKeys = new ArrayList<>(tables.size());
         List<String> mdCatalogs = new ArrayList<>(tables.size());
         List<String> mdSchemas = new ArrayList<>(tables.size());
         List<String> resolvedNames = new ArrayList<>(tables.size());
-        List<Boolean> resolvedDelimited = new ArrayList<>(tables.size());
         List<Boolean> resolvedByMetaData = new ArrayList<>(tables.size());
         List<String> resolvedSchemaKeys = new ArrayList<>(tables.size());
         for (TableDefinition table : tables) {
             boolean delimited = isDelimitedName(table.getName());
             String physicalName = stripDelimiters(table.getName());
             String mdCatalog = platform.truncationMetaDataCatalog(table, connectionCatalog);
-            String mdSchema = platform.truncationMetaDataSchema(table);
-            String schemaKey = platform.truncationSchemaKey(table, connectionCatalog);
+            // The qualifier may be written with delimiters; metadata calls
+            // take the physical name.
+            boolean schemaDelimited = isDelimitedName(platform.truncationMetaDataSchema(table));
+            String mdSchema = stripDelimiters(platform.truncationMetaDataSchema(table));
+            String schemaKey = stripDelimiters(platform.truncationSchemaKey(table, connectionCatalog));
             ResolvedTable resolved = resolveTable(metaData, mdCatalog, mdSchema, connectionSchema,
-                    physicalName, delimited, platform);
+                    physicalName, delimited, schemaDelimited, platform);
             resolvedByMetaData.add(resolved != null);
             if (resolved != null) {
                 mdCatalog = resolved.catalog;
                 mdSchema = resolved.schema;
                 schemaKey = resolved.schemaKey;
                 physicalName = resolved.name;
+            } else {
+                // The metadata calls below take the stored name, which an
+                // undelimited identifier has folded.
+                if (!delimited) {
+                    physicalName = foldIdentifier(physicalName, metaData);
+                }
+                if (!schemaDelimited && mdSchema != null && !mdSchema.isEmpty()) {
+                    mdSchema = foldIdentifier(mdSchema, metaData);
+                }
             }
-            String key = knownTableKey(schemaKey, physicalName, delimited);
+            String key = knownTableKey(schemaKey, physicalName);
             knownTables.put(key, platform.getTruncationTableName(table));
+            if (resolved != null) {
+                resolvedKeySet.add(key);
+            }
             resolvedKeys.add(key);
             mdCatalogs.add(mdCatalog);
             mdSchemas.add(mdSchema);
             resolvedNames.add(physicalName);
-            resolvedDelimited.add(delimited);
             resolvedSchemaKeys.add(schemaKey);
         }
         Map<String, List<ForeignKey>> exportedKeys = new HashMap<>();
@@ -256,7 +303,7 @@ public class ForeignKeyReferences {
                     }
                     if (resolvedSchemaKeys.get(i) != null && !resolvedSchemaKeys.get(i).isEmpty()
                             && pkSchema != null && !pkSchema.isEmpty()
-                            && !stripDelimiters(resolvedSchemaKeys.get(i)).equalsIgnoreCase(stripDelimiters(pkSchema))) {
+                            && !samePhysicalSchema(resolvedSchemaKeys.get(i), pkSchema, resolvedByMetaData.get(i))) {
                         continue;
                     }
                     ForeignKey foreignKey = new ForeignKey(
@@ -274,7 +321,61 @@ public class ForeignKeyReferences {
             }
         }
         resolveSelfReferenceNullability(metaData, connectionCatalog, platform, exportedKeys);
-        return new ForeignKeyReferences(knownTables, exportedKeys);
+        ForeignKeyReferences references = new ForeignKeyReferences(knownTables, exportedKeys, true, resolvedKeySet);
+        boolean complete = references.isMetadataComplete(metaData, platform, mdCatalogs, mdSchemas, resolvedNames);
+        return complete ? references : new ForeignKeyReferences(knownTables, exportedKeys, false, resolvedKeySet);
+    }
+
+    // Every foreign key a table of the set declares to another table of the
+    // set must also appear among the exported keys read for the referenced
+    // table: when it does not, the two metadata calls disagree about the
+    // same constraint (for example because the account cannot see it from
+    // one side), and no order of emptying can be trusted to be safe.
+    private boolean isMetadataComplete(DatabaseMetaData metaData, DatabasePlatform platform,
+                                       List<String> catalogs, List<String> schemas, List<String> names) throws SQLException {
+        for (int i = 0; i < names.size(); i++) {
+            try (ResultSet keys = metaData.getImportedKeys(catalogs.get(i), schemas.get(i), names.get(i))) {
+                while (keys.next()) {
+                    String pkSchema = platform.truncationSchemaKeyFromMetaData(
+                            keys.getString("PKTABLE_CAT"), keys.getString("PKTABLE_SCHEM"));
+                    String parentKey = resolveKnownKey(pkSchema, keys.getString("PKTABLE_NAME"));
+                    if (parentKey == null) {
+                        continue;
+                    }
+                    List<ForeignKey> exported = exportedKeys.get(parentKey);
+                    boolean found = false;
+                    if (exported != null) {
+                        for (ForeignKey foreignKey : exported) {
+                            if (foreignKey.getForeignKeyTable() != null
+                                    && foreignKey.getForeignKeyTable().equalsIgnoreCase(keys.getString("FKTABLE_NAME"))
+                                    && foreignKey.getForeignKeyColumn() != null
+                                    && foreignKey.getForeignKeyColumn().equalsIgnoreCase(keys.getString("FKCOLUMN_NAME"))
+                                    && sameName(foreignKey.getForeignKeyName(), keys.getString("FK_NAME"))) {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!found) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameName(String first, String second) {
+        return first == null ? second == null : first.equalsIgnoreCase(second);
+    }
+
+    // Physical schema names come from the database: an exact comparison
+    // keeps a case-only namesake out. Only when the table could not be
+    // resolved does a case-insensitive comparison apply, as a last resort.
+    private static boolean samePhysicalSchema(String first, String second, boolean resolvedByMetaData) {
+        String firstStripped = stripDelimiters(first);
+        String secondStripped = stripDelimiters(second);
+        return resolvedByMetaData ? firstStripped.equals(secondStripped) : firstStripped.equalsIgnoreCase(secondStripped);
     }
 
     /** A table as the database reports it in {@link DatabaseMetaData#getTables}. */
@@ -300,19 +401,29 @@ public class ForeignKeyReferences {
      */
     private static ResolvedTable resolveTable(DatabaseMetaData metaData, String catalog, String schema,
                                               String connectionSchema, String physicalName, boolean delimited,
-                                              DatabasePlatform platform) throws SQLException {
+                                              boolean schemaDelimited, DatabasePlatform platform) throws SQLException {
         List<String> schemasToTry = new ArrayList<>(2);
         if (schema != null) {
             schemasToTry.add(schema);
+            if (!schemaDelimited) {
+                String folded = foldIdentifier(schema, metaData);
+                if (!folded.equals(schema)) {
+                    schemasToTry.add(folded);
+                }
+            }
         }
         if (schema == null && connectionSchema != null && !connectionSchema.isEmpty()) {
             schemasToTry.add(connectionSchema);
         }
         schemasToTry.add(null);
+        // An undelimited name is stored folded by the database, and the
+        // metadata pattern is matched against the stored name: search for
+        // the folded form, as with the exact match in selectResolvedTable.
+        String pattern = delimited ? physicalName : foldIdentifier(physicalName, metaData);
         for (String schemaToTry : schemasToTry) {
             List<ResolvedTable> candidates = new ArrayList<>();
             try (ResultSet tablesInDatabase = metaData.getTables(catalog, schemaToTry,
-                    escapePattern(physicalName), new String[] {"TABLE"})) {
+                    escapePattern(pattern, metaData), new String[] {"TABLE"})) {
                 while (tablesInDatabase.next()) {
                     String name = tablesInDatabase.getString("TABLE_NAME");
                     if (name != null) {
@@ -358,8 +469,10 @@ public class ForeignKeyReferences {
             }
         }
         // One candidate only: the driver reports the physical name in its own
-        // case, and there is nothing else it could be.
-        return candidates.size() == 1 ? candidates.get(0) : null;
+        // case, and there is nothing else it could be, but a name that differs
+        // in more than case is a different table.
+        return candidates.size() == 1 && candidates.get(0).name.equalsIgnoreCase(physicalName)
+                ? candidates.get(0) : null;
     }
 
     /** Whether a database-reported name is the resolved physical name of a mapped table. */
@@ -389,9 +502,24 @@ public class ForeignKeyReferences {
         return identifier;
     }
 
-    /** Escapes {@code %}, {@code _} and the escape character itself for metadata patterns. */
-    private static String escapePattern(String literal) {
-        return literal.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    /**
+     * Escapes {@code %}, {@code _} and the escape character itself for
+     * metadata patterns, with the escape character the driver reports.
+     * A driver that reports no escape character (Derby) cannot escape the
+     * wildcards: the literal is passed as is and the caller selects the
+     * exact physical name among the matches.
+     */
+    private static String escapePattern(String literal, DatabaseMetaData metaData) {
+        String escape;
+        try {
+            escape = metaData.getSearchStringEscape();
+        } catch (SQLException ignored) {
+            escape = null;
+        }
+        if (escape == null || escape.isEmpty()) {
+            return literal;
+        }
+        return literal.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
     }
 
     private static boolean isDelimitedName(String name) {
@@ -744,7 +872,8 @@ public class ForeignKeyReferences {
                             foreignKey.getForeignKeySchema(), connectionCatalog);
                     String schema = platform.truncationNullabilitySchema(foreignKey.getForeignKeySchema());
                     try (ResultSet columns = metaData.getColumns(catalog, schema,
-                            escapePattern(foreignKey.getForeignKeyTable()), escapePattern(foreignKey.getForeignKeyColumn()))) {
+                            escapePattern(foreignKey.getForeignKeyTable(), metaData),
+                            escapePattern(foreignKey.getForeignKeyColumn(), metaData))) {
                         Boolean exact = null;
                         Boolean folded = null;
                         while (columns.next()) {
@@ -773,34 +902,36 @@ public class ForeignKeyReferences {
         if (tableName == null) {
             return null;
         }
-        // Physical names as reported by the database: try the exact case
-        // first (a delimited table), then the folded form (undelimited).
-        String exact = knownTableKey(schema, tableName, true);
+        // Physical names as reported by the database, case included: a
+        // distinct table whose name or schema differs only in case is not
+        // the mapped table, so the exact key is tried first.
+        String exact = knownTableKey(schema, tableName);
         if (knownTables.containsKey(exact)) {
             return exact;
         }
-        String folded = knownTableKey(schema, tableName.toLowerCase(Locale.ROOT), false);
-        if (!folded.equals(exact) && knownTables.containsKey(folded)) {
-            return folded;
-        }
-        if (schema == null || schema.isEmpty()) {
-            // Driver omitted the schema: accept only when the simple name is unique
-            // among the truncated tables.
-            String match = null;
-            String nameKey = tableName.toLowerCase(Locale.ROOT);
-            for (String key : knownTables.keySet()) {
-                int separator = key.indexOf('\0');
-                String knownName = separator < 0 ? key : key.substring(separator + 1);
-                if (knownName.equalsIgnoreCase(nameKey)) {
-                    if (match != null) {
-                        return null;
-                    }
-                    match = key;
-                }
+        // A table that could not be resolved from metadata keeps the
+        // spelling of the mapping: accept a case-insensitive match only
+        // when it is unique, so a case-only namesake stays outside. A
+        // resolved key already carries the physical case, so it is never
+        // matched case-insensitively.
+        String match = null;
+        for (String key : knownTables.keySet()) {
+            if (resolvedKeys.contains(key)) {
+                continue;
             }
-            return match;
+            int separator = key.indexOf('\0');
+            String knownSchema = separator < 0 ? "" : key.substring(0, separator);
+            String knownName = separator < 0 ? key : key.substring(separator + 1);
+            if ((schema == null || schema.isEmpty() || knownSchema.isEmpty()
+                    || knownSchema.equalsIgnoreCase(stripDelimiters(schema)))
+                    && knownName.equalsIgnoreCase(tableName)) {
+                if (match != null) {
+                    return null;
+                }
+                match = key;
+            }
         }
-        return null;
+        return match;
     }
 
     private String resolveKey(String statementOrName) {
@@ -817,13 +948,16 @@ public class ForeignKeyReferences {
     }
 
     /**
-     * Key of a table in the set: the schema (delimiters stripped, lowercased)
-     * and the physical name, preserving the case of a delimited name and
-     * folding an undelimited one, so a case-only namesake keeps its own key.
+     * Key of a table in the set: the exact physical schema and name, as the
+     * database reports them. No case folding happens here: a delimited name
+     * and an undelimited name that differ only in case are distinct tables,
+     * and folding either part would merge them. A case-insensitive match is
+     * only tried, uniquely, when an exact match fails, see
+     * {@link #resolveKnownKey(String, String)}.
      */
-    private static String knownTableKey(String schema, String physicalName, boolean preserveCase) {
-        String schemaPart = schema == null ? "" : stripDelimiters(schema).toLowerCase(Locale.ROOT);
-        String namePart = physicalName == null ? "" : (preserveCase ? physicalName : physicalName.toLowerCase(Locale.ROOT));
+    private static String knownTableKey(String schema, String physicalName) {
+        String schemaPart = schema == null ? "" : stripDelimiters(schema);
+        String namePart = physicalName == null ? "" : stripDelimiters(physicalName);
         return schemaPart + '\0' + namePart;
     }
 

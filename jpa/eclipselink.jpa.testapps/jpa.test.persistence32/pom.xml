@@ -32,6 +32,16 @@
         <eclipselink.skip.unsupported.version.test>false</eclipselink.skip.unsupported.version.test>
     </properties>
 
+    <dependencies>
+        <!-- SchemaManagerTruncatePreservationTest runs against its own in-memory H2 database -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${h2.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
     <build>
         <plugins>
             <plugin>

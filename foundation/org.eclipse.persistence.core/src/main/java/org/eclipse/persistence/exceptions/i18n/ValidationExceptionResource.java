@@ -379,6 +379,7 @@ public final class ValidationExceptionResource extends ListResourceBundle {
                                            { "7367", "Unable to truncate: foreign key cycle {0} cannot be emptied in child-first order"},
                                            { "7368", "Unable to truncate: table {0} references itself through NOT NULL column {1} and its rows can never all be deleted"},
                                            { "7369", "Unable to truncate: {0} references a truncated table from a table outside the truncated set with update rule {1}; detaching the self-referencing column would change rows outside the set"},
+                                          { "7370", "Unable to truncate: the foreign key metadata of the connection account is incomplete, so a foreign key referencing a truncated table may be invisible"},
  };
 
     /**

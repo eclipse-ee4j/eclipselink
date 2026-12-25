@@ -486,6 +486,7 @@ public class ValidationException extends EclipseLinkException {
     public static final int TRUNCATE_FOREIGN_KEY_CYCLE = 7367;
     public static final int TRUNCATE_NOT_NULL_SELF_REFERENCE = 7368;
     public static final int TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY = 7369;
+    public static final int TRUNCATE_METADATA_INCOMPLETE = 7370;
 
     /* Code values in range <7500;7599> reserved for {@link org.eclipse.persistence.jaxb.BeanValidationException}. */
 
@@ -3154,6 +3155,20 @@ public class ValidationException extends EclipseLinkException {
 
         ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY, args));
         validationException.setErrorCode(TRUNCATE_EXTERNAL_UPDATE_FOREIGN_KEY);
+        return validationException;
+    }
+
+    /**
+     * Reject the truncation of a set of tables because the foreign key
+     * metadata of the connection account does not agree with itself: a
+     * foreign key referencing one of the tables may be invisible, so no
+     * statement sequence can be shown safe.
+     * @return the exception
+     */
+    public static ValidationException truncateMetadataIncomplete() {
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(
+                ValidationException.class, TRUNCATE_METADATA_INCOMPLETE, new Object[0]));
+        validationException.setErrorCode(TRUNCATE_METADATA_INCOMPLETE);
         return validationException;
     }
 }

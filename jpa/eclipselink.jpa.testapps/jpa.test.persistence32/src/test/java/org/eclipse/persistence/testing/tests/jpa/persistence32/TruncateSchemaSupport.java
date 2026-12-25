@@ -82,7 +82,7 @@ final class TruncateSchemaSupport {
         // Drop the optional namesake-outside schema first: it references PARENT
         // and would block the plain DROP TABLE PARENT of the shared fixture.
         dropTableIfExists(emf, "EL_T_NS." + CHILD);
-        dropSchemaIfExists(emf, "EL_T_NS");
+        dropSchemaIfExists(emf, "EL_T_NS", CHILD);
         for (String statement : STATEMENTS) {
             if (statement.startsWith("DROP TABLE IF EXISTS ")) {
                 dropTableIfExists(emf, statement.substring("DROP TABLE IF EXISTS ".length()));
@@ -103,13 +103,51 @@ final class TruncateSchemaSupport {
         }
     }
 
-    /** Drops a schema whether or not it exists, in the forms the databases accept. */
-    static void dropSchemaIfExists(JpaEntityManagerFactory emf, String schema) {
+    /**
+     * Drops a schema whether or not it exists, in the forms the databases
+     * accept — but only when the schema holds nothing but the fixture's own
+     * tables. A schema that also holds unrelated tables is left alone, so a
+     * schema-wide drop can never remove objects the test did not create.
+     */
+    static void dropSchemaIfExists(JpaEntityManagerFactory emf, String schema, String... fixtureTables) {
+        if (!schemaHoldsOnly(emf, schema, fixtureTables)) {
+            return;
+        }
         statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
         statementRejected(emf, "DROP SCHEMA " + schema + " CASCADE");
         statementRejected(emf, "DROP SCHEMA " + schema + " RESTRICT");
         statementRejected(emf, "DROP SCHEMA " + schema);
+    }
+
+    /**
+     * Whether the schema is absent or holds only the given tables. On MySQL a
+     * schema is a catalog; elsewhere it is looked up by schema name.
+     */
+    private static boolean schemaHoldsOnly(JpaEntityManagerFactory emf, String schema, String... fixtureTables) {
+        return emf.callInTransaction(em -> {
+            try {
+                Connection connection = em.unwrap(Connection.class);
+                String catalog = emf.getDatabaseSession().getPlatform().isMySQL() ? schema : connection.getCatalog();
+                String schemaArg = emf.getDatabaseSession().getPlatform().isMySQL() ? null : schema;
+                java.util.Set<String> fixture = new java.util.HashSet<>();
+                for (String table : fixtureTables) {
+                    fixture.add(table.toUpperCase(java.util.Locale.ROOT));
+                }
+                try (ResultSet tables = connection.getMetaData().getTables(catalog, schemaArg, "%", new String[] {"TABLE"})) {
+                    while (tables.next()) {
+                        String table = tables.getString("TABLE_NAME");
+                        if (table != null && !fixture.contains(table.toUpperCase(java.util.Locale.ROOT))) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            } catch (SQLException e) {
+                // Ownership cannot be established: keep the schema.
+                return false;
+            }
+        });
     }
 
     /**
@@ -152,7 +190,7 @@ final class TruncateSchemaSupport {
         final String schema = "EL_T_NS";
         final String namesake = schema + "." + CHILD;
         dropTableIfExists(emf, namesake);
-        dropSchemaIfExists(emf, schema);
+        dropSchemaIfExists(emf, schema, CHILD);
         // IF NOT EXISTS keeps re-runs and databases without plain CREATE SCHEMA happy.
         if (statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + schema)
                 && statementRejected(emf, "CREATE SCHEMA " + schema)) {

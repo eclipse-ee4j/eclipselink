@@ -37,7 +37,7 @@ final class TruncateQualifiedSchemaSupport {
         // Create the schema first: DROP TABLE schema.table fails when the schema
         // does not exist yet (H2), and that must not look like "schema unsupported".
         TruncateSchemaSupport.dropTableIfExists(emf, TABLE);
-        TruncateSchemaSupport.dropSchemaIfExists(emf, SCHEMA);
+        TruncateSchemaSupport.dropSchemaIfExists(emf, SCHEMA, TABLE);
         if (TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + SCHEMA)
                 && TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA " + SCHEMA)) {
             return false;

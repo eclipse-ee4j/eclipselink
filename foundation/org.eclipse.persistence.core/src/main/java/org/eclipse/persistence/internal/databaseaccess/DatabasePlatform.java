@@ -3561,9 +3561,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @return the table name used in truncation statements
      */
     public String getTruncationTableName(TableDefinition table) {
-        if (table.getTable() != null) {
-            return table.getTable().getQualifiedNameDelimited(this);
-        }
+        // The full name carries the qualifier and the name delimited as
+        // declared, each on its own account: a table mapped to schema
+        // {@code store} with a quoted name, or to a quoted schema with an
+        // unquoted name, must not be delimited as a whole.
         return table.getFullName();
     }
 
@@ -3644,7 +3645,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * statement while any referencing table still has rows, including one
      * the metadata cannot see. Elsewhere a {@code DELETE FROM} relies on the
      * metadata read, which only reports the foreign keys the connection
-     * account may see.
+     * account may see: a cascading foreign key from a table the account
+     * cannot see cannot be detected by any portable metadata read, so on
+     * those platforms the caller must be able to see every foreign key
+     * referencing the truncated tables.
      * <p>
      * The truncation of the whole set is attempted even if a statement failed:
      * the tables that can be emptied are emptied, then the first failure is
@@ -3696,7 +3700,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
                 // when it fails.
                 failure = truncateTable(table, session, failure);
             } else {
-                failure = deleteTable(table, session, failure);
+                failure = truncateOrDeleteTable(table, session, failure);
             }
         }
         if (failure != null) {
@@ -3753,6 +3757,12 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @throws ValidationException if the request must be rejected
      */
     protected void checkTruncateRequest(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
+        if (!foreignKeys.isMetadataComplete()) {
+            // The metadata of the connection account does not agree with
+            // itself, so a foreign key referencing one of the tables may be
+            // invisible: no statement sequence can be shown safe.
+            throw ValidationException.truncateMetadataIncomplete();
+        }
         checkExternalTruncateReferences(tables, foreignKeys);
         List<String> cycle = foreignKeys.findCycle();
         if (cycle != null) {
@@ -3799,6 +3809,26 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @param failure the failure recorded so far, may be {@code null}
      * @return the first failure of the sequence
      */
+    /**
+     * Empty a table referenced by a foreign key, trying the database-enforced
+     * {@code TRUNCATE TABLE} first: on a platform that accepts it once the
+     * referencing tables are empty, a referencing table the metadata cannot
+     * see still blocks the statement instead of being cascaded into. Only
+     * when the statement is refused (as most platforms refuse it for a
+     * referenced table regardless of its rows) is the table emptied with a
+     * {@code DELETE FROM}, which relies on the metadata read.
+     * @param table the table to empty
+     * @param session the session executing the statements
+     * @param failure the failure recorded so far, may be {@code null}
+     * @return the first failure of the sequence
+     */
+    protected DatabaseException truncateOrDeleteTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        if (truncateTable(table, session, null) == null) {
+            return failure;
+        }
+        return deleteTable(table, session, failure);
+    }
+
     protected DatabaseException truncateTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
         try (StringWriter writer = new StringWriter()) {
             writeTruncateTable(writer, session, table);
