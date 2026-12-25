@@ -229,6 +229,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.Vector;
+import java.util.function.Consumer;
 
 /**
  * Test the EntityManager API using the advanced model.
@@ -332,6 +333,8 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
         tests.add("testNullifyAddressIn");
         tests.add("testQueryOnClosedEM");
         tests.add("testIncorrectBatchQueryHint");
+        tests.add("testQueryHintExceptionMessageRespectsSqlLogging");
+        tests.add("testNativeSqlDisabledExceptionMessageRespectsSqlLogging");
         tests.add("testFetchQueryHint");
         tests.add("testBatchQueryHint");
         tests.add("testQueryHints");
@@ -6340,6 +6343,72 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
             errorMsg.insert(0, queryName + ":\n");
         }
         return errorMsg.toString();
+    }
+
+    /**
+     * Bug #1408
+     * A QueryException thrown while applying a query hint must respect the SQL logging level.
+     */
+    public void testQueryHintExceptionMessageRespectsSqlLogging() {
+        if (isOnServer()) {
+            return;
+        }
+        Consumer<EntityManager> action = em -> em.createNamedQuery("findAllSQLAddresses")
+                .setHint(QueryHints.QUERY_REDIRECTOR, "nonexistent.Something");
+        int errorCode = QueryException.CLASS_NOT_FOUND_WHILE_USING_QUERY_HINT;
+
+        String fine = getExceptionMessage(SessionLog.FINE, action, errorCode);
+        assertTrue("Query name and SQL should be included at FINE: " + fine, fine.contains("findAllSQLAddresses") && fine.contains("CMP3_ADDRESS"));
+        String off = getExceptionMessage(SessionLog.OFF, action, errorCode);
+        assertFalse("SQL should be suppressed at OFF: " + off, off.contains("CMP3_ADDRESS"));
+    }
+
+    /**
+     * Bug #1408
+     * The QueryException thrown when native SQL queries are disabled must respect the SQL logging level.
+     */
+    public void testNativeSqlDisabledExceptionMessageRespectsSqlLogging() {
+        if (isOnServer()) {
+            return;
+        }
+        String sql = "select * from CMP3_ADDRESS";
+        Consumer<EntityManager> action = em -> em.createNativeQuery(sql).getResultList();
+        int errorCode = QueryException.NATIVE_SQL_QUERIES_ARE_DISABLED;
+        boolean originalAllowNativeSQL = getServerSession().getProject().allowNativeSQLQueries();
+        try {
+            getServerSession().getProject().setAllowNativeSQLQueries(false);
+            String fine = getExceptionMessage(SessionLog.FINE, action, errorCode);
+            assertTrue("SQL should be included at FINE: " + fine, fine.contains(sql));
+            String off = getExceptionMessage(SessionLog.OFF, action, errorCode);
+            assertFalse("SQL should be suppressed at OFF: " + off, off.contains(sql));
+        } finally {
+            getServerSession().getProject().setAllowNativeSQLQueries(originalAllowNativeSQL);
+        }
+    }
+
+    /**
+     * Runs the action at the given SQL logging level and returns the message of the thrown exception as
+     * the user sees it. The QueryException may be wrapped (e.g. in a PersistenceException), whose message
+     * is fixed at wrapping time, so the outer message is returned.
+     */
+    private String getExceptionMessage(int sqlLogLevel, Consumer<EntityManager> action, int expectedErrorCode) {
+        SessionLog log = getServerSession().getSessionLog();
+        int originalLevel = log.getLevel(SessionLog.SQL);
+        EntityManager em = createEntityManager();
+        try {
+            log.setLevel(sqlLogLevel, SessionLog.SQL);
+            action.accept(em);
+            fail("QueryException " + expectedErrorCode + " expected.");
+            return null;
+        } catch (RuntimeException exception) {
+            Throwable queryException = (exception instanceof QueryException) ? exception : exception.getCause();
+            assertTrue("Unexpected exception: " + exception, queryException instanceof QueryException);
+            assertEquals("Incorrect Exception thrown", expectedErrorCode, ((QueryException) queryException).getErrorCode());
+            return exception.getMessage();
+        } finally {
+            log.setLevel(originalLevel, SessionLog.SQL);
+            closeEntityManager(em);
+        }
     }
 
     /**
