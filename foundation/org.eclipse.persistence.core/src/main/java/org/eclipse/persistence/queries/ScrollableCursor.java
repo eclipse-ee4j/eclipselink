@@ -435,6 +435,12 @@ public class ScrollableCursor extends Cursor implements ListIterator {
         }
     }
 
+    private QueryException readBeyondStream() {
+        QueryException exception = QueryException.readBeyondStream(this.query);
+        exception.setSession(this.session);
+        return exception;
+    }
+
     /**
      * PUBLIC:
      * This method differs slightly from conventional read() operation on a Java stream.  This
@@ -449,7 +455,7 @@ public class ScrollableCursor extends Cursor implements ListIterator {
     public Object next() throws DatabaseException, QueryException {
         loadNext();
         if (this.nextObject == null) {
-            throw QueryException.readBeyondStream(this.query);
+            throw readBeyondStream();
         }
         Object next = this.nextObject;
         clearNextAndPreviousObject();
@@ -504,7 +510,7 @@ public class ScrollableCursor extends Cursor implements ListIterator {
     public Object previous() throws DatabaseException, QueryException {
         loadPrevious();
         if (this.previousObject == null) {
-            throw QueryException.readBeyondStream(this.query);
+            throw readBeyondStream();
         }
         Object previous = this.previousObject;
         clearNextAndPreviousObject();

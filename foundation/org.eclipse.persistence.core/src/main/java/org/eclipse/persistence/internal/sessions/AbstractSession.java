@@ -1870,7 +1870,10 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             if (! query.shouldAllowNativeSQLQuery(getProject().allowNativeSQLQueries())) {
                 // If the session/project says no to SQL queries and the database
                 // query doesn't ask to bypass this decision then throw an exception.
-                throw QueryException.nativeSQLQueriesAreDisabled(query, PersistenceUnitProperties.ALLOW_NATIVE_SQL_QUERIES, QueryHints.ALLOW_NATIVE_SQL_QUERY);
+                QueryException exception = QueryException.nativeSQLQueriesAreDisabled(query, PersistenceUnitProperties.ALLOW_NATIVE_SQL_QUERIES, QueryHints.ALLOW_NATIVE_SQL_QUERY);
+                // Thrown before query execution, so attach the session for SQL logging aware message formatting.
+                exception.setSession(this);
+                throw exception;
             }
         }
 
