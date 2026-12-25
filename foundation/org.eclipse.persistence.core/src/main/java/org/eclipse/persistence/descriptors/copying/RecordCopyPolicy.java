@@ -32,9 +32,27 @@ import org.eclipse.persistence.mappings.ManyToManyMapping;
 import org.eclipse.persistence.mappings.ObjectReferenceMapping;
 import org.eclipse.persistence.mappings.OneToManyMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
+import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
 import org.eclipse.persistence.sessions.Session;
 
 import java.lang.reflect.RecordComponent;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.MonthDay;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.Period;
+import java.time.Year;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * <p><b>Purpose</b>: This is the copy policy for {@code java.lang.Record}.
@@ -61,8 +79,24 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     private static final long serialVersionUID = -2974884101866255026L;
 
+    /** Types without mutable state. A value of any other type, except enums and primitives, may change. */
+    private static final Set<Class<?>> IMMUTABLE_TYPES = Set.of(
+            Boolean.class, Byte.class, Character.class, Short.class, Integer.class, Long.class, Float.class, Double.class,
+            String.class, BigInteger.class, BigDecimal.class, UUID.class,
+            Instant.class, LocalDate.class, LocalTime.class, LocalDateTime.class, OffsetTime.class, OffsetDateTime.class,
+            ZonedDateTime.class, ZoneOffset.class, Year.class, YearMonth.class, MonthDay.class, Duration.class, Period.class);
+
+    /** Whether nothing in the records can change, null if not known yet. */
+    private transient volatile Boolean immutable;
+
     public RecordCopyPolicy() {
         super();
+    }
+
+    @Override
+    public void setDescriptor(ClassDescriptor descriptor) {
+        super.setDescriptor(descriptor);
+        this.immutable = null;
     }
 
     @Override
@@ -127,6 +161,57 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException("Record clone failed: " + e, e);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * PERF: Return whether nothing in a record can change, because it holds only immutable values and embedded records
+     * for which the same is true. The working copy of an entity and its backup can have the same instance of such a record.
+     * <p>
+     * It must not be used to share a record between persistence contexts or with the shared cache. Change sets and the
+     * commit manager work by instance, so an application that gives the record to a second entity could lose a row.
+     * <p>
+     * A subclass can copy records in its own way, so this returns false for it unless it overrides this method.
+     */
+    public boolean isImmutable() {
+        Boolean result = this.immutable;
+        if (result == null) {
+            if (getClass() != RecordCopyPolicy.class) {
+                return false;
+            }
+            if (this.descriptor == null || !this.descriptor.isFullyInitialized()) {
+                return false;
+            }
+            result = hasOnlyImmutableComponents();
+            this.immutable = result;
+        }
+        return result;
+    }
+
+    private boolean hasOnlyImmutableComponents() {
+        for (RecordComponent component : RecordInstantiationPolicy.getRecordComponents(this.descriptor.getJavaClass())) {
+            Class<?> type = component.getType();
+            DatabaseMapping mapping = this.descriptor.getMappingForAttributeName(component.getName());
+            // The value can be of a subclass with mutable state, for example of BigDecimal.
+            if (isMutable(mapping)) {
+                return false;
+            }
+            if (!type.isPrimitive() && !type.isEnum() && !IMMUTABLE_TYPES.contains(type)
+                    && !isImmutableEmbeddable(mapping)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isMutable(DatabaseMapping mapping) {
+        return mapping instanceof AbstractDirectMapping direct && direct.isMutable()
+                || mapping instanceof AbstractTransformationMapping transformation && transformation.isMutable();
+    }
+
+    private static boolean isImmutableEmbeddable(DatabaseMapping mapping) {
+        return mapping != null && mapping.isAggregateObjectMapping()
+                && mapping.getReferenceDescriptor().getCopyPolicy() instanceof RecordCopyPolicy policy && policy.isImmutable();
     }
 
     /**

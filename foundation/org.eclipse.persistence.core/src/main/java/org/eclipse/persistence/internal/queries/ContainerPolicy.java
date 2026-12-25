@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -505,7 +506,7 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
                         }
 
                         ObjectChangeSet changeSet = referenceDescriptor.getObjectBuilder().createObjectChangeSet(firstObject, (UnitOfWorkChangeSet) changeRecord.getOwner().getUOWChangeSet(), session);
-                        changeSet.setOldKey(keyFrom(backUpVersion, session));
+                        changeSet.setOldKey(oldKeyFrom(backUpVersion, session));
                         changeSet.setNewKey(keyFrom(firstObject, session));
                         cloneKeyValues.put(key, firstObject);
                     }
@@ -561,6 +562,14 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
         changeRecord.addRemoveChange(originalKeyValues, this, (UnitOfWorkChangeSet) changeRecord.getOwner().getUOWChangeSet(), session);
         changeRecord.setIsDeferred(false);
         changeRecord.setLatestCollection(null);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key for the backup of an element. The application can read it as the old key.
+     */
+    protected Object oldKeyFrom(Object backup, AbstractSession session) {
+        return keyFrom(backup, session);
     }
 
     public void buildChangeSetForNewObjectInCollection(Object object, ClassDescriptor referenceDescriptor, UnitOfWorkChangeSet uowChangeSet, AbstractSession session){
