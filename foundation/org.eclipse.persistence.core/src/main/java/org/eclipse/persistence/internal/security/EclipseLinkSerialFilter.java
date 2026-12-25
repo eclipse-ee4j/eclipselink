@@ -45,7 +45,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * The command-root filter is {@link #createForCommand}.
  * A remote-session read may accept a {@code byte[]} up to the number of bytes
  * already buffered for that read. Other arrays keep the one million element limit.
- * A sessionless remote read trusts only registered data classes and platform types.
+ * A sessionless remote read trusts registered data classes, platform types, and the
+ * mapped classes of one remote endpoint. Two live endpoints do not combine.
  * Mapping a class in one project does not authorize an unrelated remote read.
  */
 public final class EclipseLinkSerialFilter implements ObjectInputFilter {
@@ -119,7 +120,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * Remote session bytes. Applies the remote array-length cap.
      */
     public static ObjectInputFilter create(Session session) {
-        return new EclipseLinkSerialFilter(session, false, false);
+        return new EclipseLinkSerialFilter(session == null ? RemoteEndpointTrust.resolve() : session, false, false);
     }
 
     /**
@@ -128,7 +129,7 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * appear inside that command.
      */
     public static ObjectInputFilter createForCommand(Session session) {
-        return new EclipseLinkSerialFilter(session, true, false);
+        return new EclipseLinkSerialFilter(session == null ? RemoteEndpointTrust.resolve() : session, true, false);
     }
 
     /**

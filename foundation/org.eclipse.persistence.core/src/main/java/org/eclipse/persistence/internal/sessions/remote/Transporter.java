@@ -28,7 +28,8 @@ import java.util.Map;
  * A frame longer than {@link #MAX_REMOTE_FRAME_BYTES} is rejected before the buffer is allocated.
  * A class mapped by the read's session does not need
  * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#registerRemoteDataClass}
- * to appear in that frame. A sessionless read does not inherit every live project's classes.
+ * to appear in that frame. A sessionless read trusts one remote endpoint,
+ * not every live project. Two endpoints stay separate.
  * The one million element limit on remote commands does not apply to a {@code byte[]} in this frame.
  */
 public class Transporter implements Serializable {

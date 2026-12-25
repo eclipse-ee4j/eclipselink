@@ -52,6 +52,9 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
     @Override
     @SuppressWarnings({"fallthrough"})
     public OutputStream _invoke(String method, InputStream _in, ResponseHandler reply) throws SystemException {
+        org.eclipse.persistence.internal.security.RemoteEndpointTrust.Binding remoteTrust =
+                org.eclipse.persistence.internal.security.RemoteEndpointTrust.enter(serverSession());
+        try {
         try {
             org.omg.CORBA_2_3.portable.InputStream in = (org.omg.CORBA_2_3.portable.InputStream)_in;
             switch (method.length()) {
@@ -326,6 +329,16 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
         } catch (Throwable ex) {
             throw new UnknownException(ex);
         }
+        } finally {
+            org.eclipse.persistence.internal.security.RemoteEndpointTrust.exit(remoteTrust);
+        }
+    }
+
+    private org.eclipse.persistence.sessions.Session serverSession() {
+        if (target == null || target.getServerSession() == null) {
+            return null;
+        }
+        return target.getServerSession();
     }
 
     @Override

@@ -144,6 +144,13 @@ public class RMIRemoteSessionControllerDispatcher extends PortableRemoteObject i
     }
 
     /**
+     * The server session whose mapped classes this dispatch may read.
+     */
+    public AbstractSession getServerSession() {
+        return controller == null ? null : controller.getSession();
+    }
+
+    /**
      * Extract descriptor from the session
      */
     @Override

@@ -14,6 +14,7 @@
 //     EclipseLink contributors - initial API and implementation
 package org.eclipse.persistence.internal.security;
 
+import example.endpoint.EndpointTypes;
 import example.model.FilterTypes;
 import example.outside.Outside;
 import jakarta.example.ProjectCommand;
@@ -29,6 +30,7 @@ import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
+import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DirectMapMapping;
@@ -668,15 +670,96 @@ class EclipseLinkSerialFilterTest {
 
     @Test
     void registeredExceptionRoundTripsWhenSessionIsNull() {
-        JavaSerializer.registerRemoteDataClass(FilterTypes.FailureHolder.class);
-        JavaSerializer.registerRemoteDataClass(FilterTypes.MappedFailure.class);
-        FilterTypes.FailureHolder holder = new FilterTypes.FailureHolder();
-        holder.failure = new FilterTypes.MappedFailure("kept");
+        JavaSerializer.registerRemoteDataClass(EndpointTypes.RegisteredHolder.class);
+        JavaSerializer.registerRemoteDataClass(EndpointTypes.RegisteredFailure.class);
+        EndpointTypes.RegisteredHolder holder = new EndpointTypes.RegisteredHolder();
+        holder.failure = new EndpointTypes.RegisteredFailure("kept");
         byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, holder, null);
-        FilterTypes.FailureHolder read = assertInstanceOf(FilterTypes.FailureHolder.class,
+        EndpointTypes.RegisteredHolder read = assertInstanceOf(EndpointTypes.RegisteredHolder.class,
                 JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
-        assertInstanceOf(FilterTypes.MappedFailure.class, read.failure);
+        assertInstanceOf(EndpointTypes.RegisteredFailure.class, read.failure);
         assertEquals("kept", read.failure.getMessage());
+    }
+
+    @Test
+    void registeredNestedExceptionSurvivesVendorSqlRewrite() {
+        JavaSerializer.registerRemoteDataClass(EndpointTypes.RegisteredDetail.class);
+        JavaSerializer.registerRemoteDataClass(EndpointTypes.RegisteredReason.class);
+        EndpointTypes.VendorSql head = new EndpointTypes.VendorSql();
+        EndpointTypes.RegisteredDetail detail = new EndpointTypes.RegisteredDetail();
+        detail.product = 17;
+        head.setNextException(detail);
+        head.initCause(new EndpointTypes.RegisteredReason());
+        SQLException read = roundTripSql(head);
+        assertEquals(SQLException.class, read.getClass());
+        assertInstanceOf(EndpointTypes.RegisteredDetail.class, read.getNextException());
+        assertEquals(17, ((EndpointTypes.RegisteredDetail) read.getNextException()).product);
+        assertInstanceOf(EndpointTypes.RegisteredReason.class, read.getCause());
+    }
+
+    @Test
+    void unregisteredNestedCauseIsStillRewritten() {
+        EndpointTypes.VendorSql head = new EndpointTypes.VendorSql();
+        head.initCause(new EndpointTypes.PlainReason());
+        SQLException read = roundTripSql(head);
+        assertInstanceOf(SQLException.class, read.getCause());
+        assertEquals(SQLException.class, read.getCause().getClass());
+    }
+
+    @Test
+    void soleRemoteEndpointAllowsItsMappedClass() {
+        DatabaseSessionImpl session = newSession();
+        addEntity(session, EndpointTypes.FirstEntity.class);
+        RemoteSessionController controller = new RemoteSessionController(session);
+        try {
+            EndpointTypes.FirstEntity entity = new EndpointTypes.FirstEntity();
+            entity.id = 10;
+            byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, entity, null);
+            EndpointTypes.FirstEntity read = assertInstanceOf(EndpointTypes.FirstEntity.class,
+                    JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+            assertEquals(10, read.id);
+            assertTrue(controller.getSession() == session);
+        } finally {
+            RemoteEndpointTrust.unregister(session);
+        }
+    }
+
+    @Test
+    void mappedClassWithoutRemoteEndpointIsRejected() {
+        DatabaseSessionImpl session = newSession();
+        addEntity(session, EndpointTypes.FirstEntity.class);
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, new EndpointTypes.FirstEntity(), null);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+    }
+
+    @Test
+    void twoRemoteEndpointsDoNotShareMappedClasses() {
+        DatabaseSessionImpl first = newSession();
+        DatabaseSessionImpl second = newSession();
+        addEntity(first, EndpointTypes.FirstEntity.class);
+        addEntity(second, EndpointTypes.SecondEntity.class);
+        RemoteSessionController firstController = new RemoteSessionController(first);
+        RemoteSessionController secondController = new RemoteSessionController(second);
+        try {
+            byte[] firstBytes = (byte[]) JavaSerializer.serializeRemote(
+                    JavaSerializer.instance, new EndpointTypes.FirstEntity(), null);
+            rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
+            RemoteEndpointTrust.Binding binding = RemoteEndpointTrust.enter(first);
+            try {
+                assertInstanceOf(EndpointTypes.FirstEntity.class,
+                        JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
+                byte[] secondBytes = (byte[]) JavaSerializer.serializeRemote(
+                        JavaSerializer.instance, new EndpointTypes.SecondEntity(), null);
+                rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, secondBytes, null));
+                assertTrue(firstController.getSession() == first);
+                assertTrue(secondController.getSession() == second);
+            } finally {
+                RemoteEndpointTrust.exit(binding);
+            }
+        } finally {
+            RemoteEndpointTrust.unregister(first);
+            RemoteEndpointTrust.unregister(second);
+        }
     }
 
     @Test
@@ -1332,6 +1415,12 @@ class EclipseLinkSerialFilterTest {
                 ? ObjectInputFilter.Status.REJECTED
                 : ObjectInputFilter.Status.UNDECIDED;
         ObjectInputFilter.Config.setSerialFilter(denyMarked);
+    }
+
+    private static void addEntity(DatabaseSessionImpl session, Class<?> type) {
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(type);
+        session.getProject().addDescriptor(descriptor);
     }
 
     private static void addDescriptor(DatabaseSessionImpl session, Class<?> entity, Class<?> attribute) {

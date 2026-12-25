@@ -466,7 +466,7 @@ public class JavaSerializer extends AbstractSerializer {
             if (already != null) {
                 return already;
             }
-            if (isPlatformType(sql.getClass())) {
+            if (isPlatformType(sql.getClass()) || isTrusted(sql.getClass())) {
                 replaced.put(sql, sql);
                 return sql;
             }
@@ -484,7 +484,9 @@ public class JavaSerializer extends AbstractSerializer {
             if (cause != null && cause != sql && cause != sql.getNextException()) {
                 Throwable plainCause = cause instanceof SQLException nested
                         ? plainSql(nested)
-                        : (isPlatformType(cause.getClass()) ? cause : new SQLException(cause.toString()));
+                        : (isPlatformType(cause.getClass()) || isTrusted(cause.getClass())
+                                ? cause
+                                : new SQLException(cause.toString()));
                 if (plainCause != null && plain.getCause() == null) {
                     plain.initCause(plainCause);
                 }

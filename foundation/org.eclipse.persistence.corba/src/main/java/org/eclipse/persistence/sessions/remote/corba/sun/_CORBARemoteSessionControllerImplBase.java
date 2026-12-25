@@ -68,8 +68,18 @@ public abstract class _CORBARemoteSessionControllerImplBase extends org.omg.CORB
         _methods.put("beginEarlyTransaction", 59);
     }
 
+    /**
+     * The server session for this servant. The generated base has none.
+     */
+    protected org.eclipse.persistence.sessions.Session remoteEndpointSession() {
+        return null;
+    }
+
     @Override
     public org.omg.CORBA.portable.OutputStream _invoke(String method, org.omg.CORBA.portable.InputStream in, org.omg.CORBA.portable.ResponseHandler rh) {
+        org.eclipse.persistence.internal.security.RemoteEndpointTrust.Binding remoteTrust =
+                org.eclipse.persistence.internal.security.RemoteEndpointTrust.enter(remoteEndpointSession());
+        try {
         org.omg.CORBA.portable.OutputStream out = null;
         Integer __method = _methods.get(method);
         if (__method == null) {
@@ -352,6 +362,9 @@ public abstract class _CORBARemoteSessionControllerImplBase extends org.omg.CORB
         }
 
         return out;
+        } finally {
+            org.eclipse.persistence.internal.security.RemoteEndpointTrust.exit(remoteTrust);
+        }
     }
     // _invoke
 

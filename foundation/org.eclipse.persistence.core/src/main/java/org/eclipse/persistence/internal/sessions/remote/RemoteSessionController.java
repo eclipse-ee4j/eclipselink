@@ -21,6 +21,7 @@ import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.CollectionContainerPolicy;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
+import org.eclipse.persistence.internal.security.RemoteEndpointTrust;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -29,6 +30,8 @@ import org.eclipse.persistence.queries.CursorPolicy;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ScrollableCursor;
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.coordination.CommandManager;
 
 import java.rmi.server.ObjID;
@@ -522,6 +525,17 @@ public class RemoteSessionController {
         setRemoteValueHolders(new Hashtable(3));
         setRemoteCursors(new Hashtable(3));
         setIsInTransaction(false);
+        // This session's mapped classes may cross a sessionless remote read.
+        // Another live endpoint is not added to that trust.
+        RemoteEndpointTrust.register(session);
+        if (session.getEventManager() != null) {
+            session.getEventManager().addListener(new SessionEventAdapter() {
+                @Override
+                public void postLogout(SessionEvent event) {
+                    RemoteEndpointTrust.unregister(session);
+                }
+            });
+        }
     }
 
     /**
