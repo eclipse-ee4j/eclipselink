@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -42,7 +43,7 @@ public class ReadLockManager {
      * We have seen that the read locks vector we have is very insufficient. We keep it for now due to the tracing code
      * that is making use of it. But we also want to have a new tracing map with a lot more metadata
      */
-    private final Map<Long, List<ReadLockAcquisitionMetadata>> mapThreadToReadLockAcquisitionMetadata = new HashMap<>();
+    private final Map<Long, List<ReadLockAcquisitionMetadata>> mapThreadToReadLockAcquisitionMetadata = new HashMap<>(2);
 
     /**
      * This is a field that will never be cleared. It will be getting ADDs if any problem is detected when we try remove
@@ -68,11 +69,11 @@ public class ReadLockManager {
                 }
             }
             this.readLocks.add(FIRST_INDEX_OF_COLLECTION, concurrencyManager);
-            if (!mapThreadToReadLockAcquisitionMetadata.containsKey(currentThreadId)) {
-                List<ReadLockAcquisitionMetadata> newList = Collections.synchronizedList(new ArrayList<>());
-                mapThreadToReadLockAcquisitionMetadata.put(currentThreadId, newList);
-            }
             List<ReadLockAcquisitionMetadata> acquiredReadLocksInCurrentTransactionList = mapThreadToReadLockAcquisitionMetadata.get(currentThreadId);
+            if (acquiredReadLocksInCurrentTransactionList == null) {
+                acquiredReadLocksInCurrentTransactionList = Collections.synchronizedList(new ArrayList<>(1));
+                mapThreadToReadLockAcquisitionMetadata.put(currentThreadId, acquiredReadLocksInCurrentTransactionList);
+            }
             acquiredReadLocksInCurrentTransactionList.add(FIRST_INDEX_OF_COLLECTION, readLockAcquisitionMetadata);
         } finally {
             instanceLock.unlock();
@@ -92,15 +93,14 @@ public class ReadLockManager {
         try {
             final Thread currentThread = Thread.currentThread();
             final long currentThreadId = currentThread.getId();
-            boolean readLockManagerHasTracingAboutAddedReadLocksForCurrentThread = mapThreadToReadLockAcquisitionMetadata.containsKey(currentThreadId);
+            List<ReadLockAcquisitionMetadata> readLocksAcquiredDuringCurrentThread = mapThreadToReadLockAcquisitionMetadata.get(currentThreadId);
 
-            if (!readLockManagerHasTracingAboutAddedReadLocksForCurrentThread) {
+            if (readLocksAcquiredDuringCurrentThread == null) {
                 String errorMessage = ConcurrencyUtil.SINGLETON.readLockManagerProblem02ReadLockManageHasNoEntriesForThread(concurrencyManager, currentThreadId);
                 removeReadLockProblemsDetected.add(errorMessage);
                 return;
             }
 
-            List<ReadLockAcquisitionMetadata> readLocksAcquiredDuringCurrentThread = mapThreadToReadLockAcquisitionMetadata.get(currentThreadId);
             ReadLockAcquisitionMetadata readLockAquisitionMetadataToRemove = null;
             for (ReadLockAcquisitionMetadata currentReadLockAcquisitionMetadata : readLocksAcquiredDuringCurrentThread) {
                 ConcurrencyManager currentCacheKeyObjectToCheck = currentReadLockAcquisitionMetadata.getCacheKeyWhoseNumberOfReadersThreadIsIncrementing();
