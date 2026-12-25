@@ -59,7 +59,10 @@ public class TestEntityManagerCredentialOverride {
         url = "jdbc:h2:mem:" + databaseName;
         try (Connection connection = DriverManager.getConnection(url + ";DB_CLOSE_DELAY=-1", "sa", "");
                 Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE CREDENTIAL_ITEM (ID INT PRIMARY KEY)");
+            statement.execute("INSERT INTO CREDENTIAL_ITEM VALUES (1)");
             statement.execute("CREATE USER CLEAR_USER PASSWORD 'clear-secret'");
+            statement.execute("GRANT SELECT ON CREDENTIAL_ITEM TO CLEAR_USER");
             statement.execute("CREATE USER HEX_USER PASSWORD '" + HEX_PASSWORD + "'");
             statement.execute("CREATE USER JCE_USER PASSWORD 'jce-secret'");
             statement.execute("CREATE USER CUSTOM_USER PASSWORD 'custom-secret'");
@@ -140,6 +143,121 @@ public class TestEntityManagerCredentialOverride {
         }
     }
 
+    @Test(timeout = 20000)
+    public void cachedProjectUsesConfiguredEncryptorOnRestart() throws Exception {
+        java.nio.file.Path project = java.nio.file.Files.createTempDirectory("cached-login").resolve("project.bin");
+        try {
+            Map<String, String> properties = Map.of(
+                    PersistenceUnitProperties.PROJECT_CACHE, "java-serialization",
+                    PersistenceUnitProperties.PROJECT_CACHE_FILE, project.toString(),
+                    PersistenceUnitProperties.JDBC_USER, "CUSTOM_USER",
+                    PersistenceUnitProperties.JDBC_PASSWORD, "enc:custom-secret");
+            for (int boot = 0; boot < 2; boot++) {
+                try (EntityManagerFactory factory = factory("cache-restart", PrefixEncryptor.class.getName(), properties);
+                        EntityManager manager = factory.createEntityManager()) {
+                    Assert.assertEquals("CUSTOM_USER", currentUser(manager));
+                }
+                Assert.assertTrue(java.nio.file.Files.size(project) > 0);
+                if (boot == 0) {
+                    java.nio.file.Files.setLastModifiedTime(project, java.nio.file.attribute.FileTime.fromMillis(10000));
+                }
+            }
+            Assert.assertEquals("The second boot must reuse the cached project", 10000L,
+                    java.nio.file.Files.getLastModifiedTime(project).toMillis());
+        } finally {
+            java.nio.file.Files.deleteIfExists(project);
+            java.nio.file.Files.deleteIfExists(project.getParent());
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void legacyOverrideWithSameUserUsesTheDestinationPassword() throws Exception {
+        String target = "jdbc:h2:mem:" + UUID.randomUUID();
+        try (Connection keepOpen = DriverManager.getConnection(target, "sa", "other-secret");
+                EntityManagerFactory factory = factory("switch-url", null);
+                EntityManager manager = factory.createEntityManager(Map.of(
+                        "eclipselink.jdbc.url", target,
+                        "eclipselink.jdbc.user", "sa",
+                        "eclipselink.jdbc.password", "other-secret"))) {
+            var login = manager.unwrap(org.eclipse.persistence.sessions.UnitOfWork.class).getParent().getLogin();
+            Assert.assertEquals(target, login.getConnectionString());
+            try (var direct = (Connection) login.connectToDatasource(null, null)) {
+                Assert.assertEquals(current(keepOpen), current(direct));
+            }
+            assertDestination(manager, keepOpen);
+        }
+    }
+
+    private static void assertDestination(EntityManager manager, Connection expected) throws Exception {
+        manager.getTransaction().begin();
+        try (var statement = expected.createStatement();
+                var results = statement.executeQuery("SELECT CURRENT_CATALOG")) {
+            results.next();
+            Assert.assertEquals(results.getString(1), manager.createNativeQuery("SELECT CURRENT_CATALOG").getSingleResult());
+        } finally {
+            manager.getTransaction().rollback();
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void legacyMemberCredentialsGoToTheRequestedUrl() throws Exception {
+        String target = "jdbc:h2:mem:" + UUID.randomUUID();
+        try (Connection keepOpen = DriverManager.getConnection(target, "CLEAR_USER", "clear-secret");
+                EntityManagerFactory member = factory("member", null)) {
+            var broker = new org.eclipse.persistence.sessions.broker.SessionBroker();
+            broker.registerSession("member", member.unwrap(org.eclipse.persistence.jpa.JpaEntityManagerFactory.class).getServerSession());
+            Map<String, String> overrides = Map.of(
+                    "eclipselink.jdbc.user", "CLEAR_USER", "eclipselink.jdbc.password", "clear-secret",
+                    "eclipselink.jdbc.url", target, "eclipselink.jdbc.driver", "org.h2.Driver");
+            try (EntityManager manager = new org.eclipse.persistence.internal.jpa.EntityManagerImpl(
+                    broker, Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES, Map.of("member", overrides)),
+                    jakarta.persistence.SynchronizationType.SYNCHRONIZED)) {
+                var parent = (org.eclipse.persistence.sessions.broker.SessionBroker)
+                        manager.unwrap(org.eclipse.persistence.sessions.UnitOfWork.class).getParent();
+                var login = parent.getSessionForName("member").getLogin();
+                Assert.assertEquals("CLEAR_USER", login.getUserName());
+                Assert.assertEquals(target, login.getConnectionString());
+            }
+        }
+    }
+
+    @jakarta.persistence.Entity(name = "CredentialItem")
+    @jakarta.persistence.Table(name = "CREDENTIAL_ITEM")
+    @org.eclipse.persistence.annotations.ReadOnly
+    public static class CredentialItem {
+        @jakarta.persistence.Id
+        public int id;
+    }
+
+    @Test(timeout = 20000)
+    public void firstReadOnlyFindWithLegacyProperties() {
+        try (EntityManagerFactory factory = factory("read-only", null);
+                EntityManager manager = factory.createEntityManager(Map.of(
+                        "eclipselink.jdbc.user", "CLEAR_USER", "eclipselink.jdbc.password", "clear-secret"))) {
+            Assert.assertNotNull(manager.find(CredentialItem.class, 1, Map.of()));
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void customEncryptedOverrideViaSetProperty() {
+        try (EntityManagerFactory factory = factory("set-custom", PrefixEncryptor.class.getName());
+                EntityManager manager = factory.createEntityManager()) {
+            manager.setProperty(EntityManagerProperties.JDBC_USER, "CUSTOM_USER");
+            manager.setProperty(EntityManagerProperties.JDBC_PASSWORD, "enc:custom-secret");
+            Assert.assertEquals("CUSTOM_USER", currentUser(manager));
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void currentPropertyNamesTakePrecedence() {
+        try (EntityManagerFactory factory = factory("mixed-names", null);
+                EntityManager manager = factory.createEntityManager(Map.of(
+                        "eclipselink.jdbc.user", "IGNORED", "eclipselink.jdbc.password", "ignored",
+                        EntityManagerProperties.JDBC_USER, "CLEAR_USER", EntityManagerProperties.JDBC_PASSWORD, "clear-secret"))) {
+            Assert.assertEquals("CLEAR_USER", currentUser(manager));
+        }
+    }
+
     private static void assertConnectedUser(String name, String user, String password, String encryptor) {
         try (EntityManagerFactory factory = factory(name, encryptor)) {
             Map<String, Object> override = new HashMap<>();
@@ -161,6 +279,10 @@ public class TestEntityManagerCredentialOverride {
     }
 
     private static EntityManagerFactory factory(String name, String encryptor) {
+        return factory(name, encryptor, Map.of());
+    }
+
+    private static EntityManagerFactory factory(String name, String encryptor, Map<String, String> overrides) {
         SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
         info.setPersistenceUnitName(name);
         info.setPersistenceProviderClassName(PersistenceProvider.class.getName());
@@ -170,6 +292,9 @@ public class TestEntityManagerCredentialOverride {
         info.setNewTempClassLoader(TestEntityManagerCredentialOverride.class.getClassLoader());
         info.setPersistenceUnitRootUrl(TestEntityManagerCredentialOverride.class.getProtectionDomain().getCodeSource().getLocation());
         info.setExcludeUnlistedClasses(true);
+        if ("read-only".equals(name)) {
+            info.setManagedClassNames(java.util.List.of(CredentialItem.class.getName()));
+        }
         Properties unit = new Properties();
         unit.setProperty(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver");
         unit.setProperty(PersistenceUnitProperties.JDBC_URL, url);
@@ -182,6 +307,7 @@ public class TestEntityManagerCredentialOverride {
         if (encryptor != null) {
             unit.setProperty(PersistenceUnitProperties.LOGIN_ENCRYPTOR, encryptor);
         }
+        unit.putAll(overrides);
         info.setProperties(unit);
         Map<String, Object> properties = new HashMap<>();
         properties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);

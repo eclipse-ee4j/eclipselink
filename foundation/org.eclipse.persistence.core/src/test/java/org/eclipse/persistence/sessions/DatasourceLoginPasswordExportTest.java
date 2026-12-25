@@ -86,6 +86,36 @@ public class DatasourceLoginPasswordExportTest {
     }
 
     @Test
+    public void rejectedKeyDoesNotRevealTheLoginInAnXmlError() {
+        checkXmlError(false);
+    }
+
+    @Test
+    public void rejectedKeyDoesNotRevealTheNamingPasswordInAnXmlError() {
+        checkXmlError(true);
+    }
+
+    private void checkXmlError(boolean jndi) {
+        String clear = marker();
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, hexKey());
+        DatabaseLoginConfig login = new DatabaseLoginConfig();
+        JNDINamingServiceConfig naming = jndi ? naming(clear) : null;
+        if (!jndi) {
+            login.setPassword(clear);
+        }
+        String stored = jndi ? naming.getExportablePassword() : login.getExportablePassword();
+        String xml = sessionXml(login, naming).replace(stored, clear);
+        assertTrue(xml.contains(clear));
+        withRejectedKey(() -> {
+            var reader = new XMLContext(new XMLSessionConfigProject_11_1_1()).createUnmarshaller();
+            RuntimeException failure = assertThrows(RuntimeException.class, () -> reader.unmarshal(new StringReader(xml)));
+            StringWriter trace = new StringWriter();
+            failure.printStackTrace(new java.io.PrintWriter(trace));
+            assertFalse(trace.toString().contains(clear));
+        });
+    }
+
+    @Test
     public void clearPasswordIsOmittedFromProjectOutput() {
         String marker = marker();
         Project project = project(marker);

@@ -15,6 +15,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.config.SystemProperties;
+import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.security.Securable;
@@ -22,6 +25,8 @@ import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EntityManagerSetupImplJdbcPasswordTest {
     private static final String HEX_64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -44,12 +49,49 @@ class EntityManagerSetupImplJdbcPasswordTest {
         assertEquals(1, EchoEncryptor.decrypts);
     }
 
+    @Test
+    void changingTheProviderOnAnInitializedLoginUsesTheNewProvider() {
+        EchoEncryptor.decrypts = 0;
+        DatabaseLogin login = new DatabaseLogin();
+        login.setPassword("initial");
+        passwordAfterUpdateLogins("replacement", EchoEncryptor.class.getName(), login);
+        assertEquals(1, EchoEncryptor.decrypts);
+    }
+
+    @Test
+    void rejectedKeyDoesNotRevealPoolPassword() {
+        String clear = "Synthetic" + java.util.UUID.randomUUID();
+        var setup = new EntityManagerSetupImpl("pool", "pool");
+        var server = new ServerSession(new DatabaseLogin());
+        setup.session = server;
+        var log = new java.io.StringWriter();
+        server.setLog(log);
+        String previous = System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, "invalid");
+        try {
+            var failure = assertThrows(ValidationException.class, () -> setup.updateConnectionSettings(server,
+                    Map.of(PersistenceUnitProperties.CONNECTION_POOL + "read.password", clear)));
+            var trace = new java.io.StringWriter();
+            failure.printStackTrace(new java.io.PrintWriter(trace));
+            assertFalse(trace.toString().contains(clear));
+            assertFalse(log.toString().contains(clear));
+        } finally {
+            if (previous == null) {
+                System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+            } else {
+                System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previous);
+            }
+        }
+    }
+
     private static String passwordAfterUpdateLogins(String password, String encryptor) {
+        return passwordAfterUpdateLogins(password, encryptor, new DatabaseLogin());
+    }
+
+    private static String passwordAfterUpdateLogins(String password, String encryptor, DatabaseLogin login) {
         EntityManagerSetupImpl setup = new EntityManagerSetupImpl("jdbc-password", "jdbc-password");
         SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
         info.setPersistenceUnitName("jdbc-password");
         setup.persistenceUnitInfo = info;
-        DatabaseLogin login = new DatabaseLogin();
         setup.session = new DatabaseSessionImpl(login);
         Map<String, Object> properties = new HashMap<>();
         properties.put(PersistenceUnitProperties.JDBC_PASSWORD, password);

@@ -41,6 +41,7 @@ import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.text.MessageFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -541,7 +542,12 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
      * Sets the encryption class name
      */
     public void setEncryptionClassName(String encryptionClassName) {
-        getSecurableObjectHolder().setEncryptionClassName(encryptionClassName);
+        // A deserialized login must be configured before its provider is resolved.
+        // A provider resolved for another class must not decrypt the next password.
+        if (securableObjectHolder == null
+                || !Objects.equals(encryptionClassName, securableObjectHolder.getEncryptionClassName())) {
+            securableObjectHolder = new SecurableObjectHolder(encryptionClassName);
+        }
     }
 
     /**

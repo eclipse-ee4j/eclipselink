@@ -1782,7 +1782,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     }
                 }
             } catch (RuntimeException exception) {
-                this.session.handleException(ValidationException.invalidValueForProperty(entry.getValue(), entry.getKey(), exception));
+                Object value = PersistenceUnitProperties.CONNECTION_POOL_PASSWORD.equals(attribute)
+                        ? "xxxxxx" : entry.getValue();
+                this.session.handleException(ValidationException.invalidValueForProperty(value, entry.getKey(), exception));
             }
         }
     }

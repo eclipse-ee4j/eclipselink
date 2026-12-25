@@ -1808,11 +1808,14 @@ public class EntityManagerImpl implements JpaEntityManager {
             return this.readOnlySession;
         }
         if (this.databaseSession.isServerSession()) {
+            createConnectionPolicy();
             this.readOnlySession = ((ServerSession)this.databaseSession).acquireClientSession(connectionPolicy, properties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else if(this.databaseSession.isBroker()) {
-            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
+            Map memberProperties = properties == null ? null : (Map) properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+            createConnectionPolicies(memberProperties);
+            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, memberProperties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else {
@@ -2725,8 +2728,8 @@ public class EntityManagerImpl implements JpaEntityManager {
 
         String user = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_USER, "eclipselink.jdbc.user");
         String password = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_PASSWORD, "eclipselink.jdbc.password");
-        String driver = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_DRIVER, properties, serverSession, false);
-        String connectionString = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_URL, properties, serverSession, false);
+        String driver = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_DRIVER, "eclipselink.jdbc.driver");
+        String connectionString = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_URL, "eclipselink.jdbc.url");
 
         // find the jta datasource
         Object jtaDataSourceObj = EntityManagerFactoryProvider.getConfigPropertyLogDebug(EntityManagerProperties.JTA_DATASOURCE, properties, serverSession, false);
@@ -2809,7 +2812,6 @@ public class EntityManagerImpl implements JpaEntityManager {
             // newValue substitute oldValue by newValue; FALSE - remove
             // oldValue.
             Boolean isNewUserRequired = isPropertyValueToBeUpdated(login.getUserName(), user);
-            // if isNewUserRequired==null then isNewPasswordRequired==null, too:
             // don't create a new ConnectionPolicy if the same user/password passed to both createEMF and createEM
             Boolean isNewPasswordRequired = null;
             // if user name should be removed from properties then password
@@ -2846,6 +2848,10 @@ public class EntityManagerImpl implements JpaEntityManager {
                     isNewDriverRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getDriverClassName(), driver);
                     isNewConnectionStringRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getConnectionString(), connectionString);
                 }
+            }
+            // The same user may have a different password at another JDBC URL.
+            if (Boolean.TRUE.equals(isNewConnectionStringRequired) && isNewUserRequired == null && password != null) {
+                isNewPasswordRequired = !password.isEmpty();
             }
             Boolean isNewDataSourceRequired = null;
             if (isNewJNDIConnectorRequired) {
