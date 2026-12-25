@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -36,6 +36,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import oracle.xml.jaxp.JXDocumentBuilderFactory;
+import org.eclipse.persistence.internal.helper.XMLHelper;
 import org.eclipse.persistence.platform.xml.XMLParser;
 import org.eclipse.persistence.platform.xml.XMLPlatformException;
 
@@ -56,6 +57,14 @@ public class XDKParser implements XMLParser {
         documentBuilderFactory = new JXDocumentBuilderFactory();
         setNamespaceAware(true);
         setWhitespacePreserving(false);
+        if (XMLHelper.restrictExternalDtdAccess(false)) {
+            try {
+                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            } catch (ParserConfigurationException ex) {
+                // JXDocumentBuilderFactory rejects some JAXP features.
+            }
+        }
     }
 
     @Override

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -26,6 +26,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -106,6 +107,14 @@ public class JAXPParser implements XMLParser {
         documentBuilderFactory = XMLHelper.createDocumentBuilderFactory(false);
         setNamespaceAware(true);
         setWhitespacePreserving(false);
+        if (XMLHelper.restrictExternalDtdAccess(false)) {
+            try {
+                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                documentBuilderFactory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            } catch (ParserConfigurationException ex) {
+                throw XMLPlatformException.xmlPlatformParseException(ex);
+            }
+        }
     }
 
     /**
@@ -384,6 +393,10 @@ public class JAXPParser implements XMLParser {
         try {
             if (null == transformerFactory) {
                 transformerFactory = XMLHelper.createTransformerFactory(false);
+                if (XMLHelper.restrictExternalDtdAccess(false)) {
+                    transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                    transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+                }
             }
             Transformer transformer = transformerFactory.newTransformer();
             SAXResult saxResult = new SAXResult();

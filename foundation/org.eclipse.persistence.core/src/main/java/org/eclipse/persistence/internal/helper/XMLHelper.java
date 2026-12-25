@@ -230,6 +230,15 @@ public class XMLHelper {
         }
     }
 
+    /**
+     * True when external DTD and entity access should be refused.
+     * An explicit {@code javax.xml.accessExternalDTD} value is left for the JDK.
+     */
+    public static boolean restrictExternalDtdAccess(boolean disableSecureProcessing) {
+        return !isXMLSecurityDisabled(disableSecureProcessing)
+                && PrivilegedAccessHelper.getSystemProperty(PROP_ACCESS_EXTERNAL_DTD) == null;
+    }
+
     public static SchemaFactory allowExternalAccess(SchemaFactory sf, String value, boolean disableSecureProcessing) {
         SessionLog logger = AbstractSessionLog.getLog();
         // if xml security (feature secure processing) disabled, nothing to do, no restrictions applied
