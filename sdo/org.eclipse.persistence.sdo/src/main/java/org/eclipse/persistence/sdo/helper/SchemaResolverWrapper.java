@@ -19,6 +19,7 @@ import java.util.List;
 import javax.xml.transform.Source;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
+import javax.xml.transform.stax.StAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import org.eclipse.persistence.sdo.SDOException;
@@ -87,13 +88,34 @@ public class SchemaResolverWrapper {
             if(null == domSource.getNode()) {
                 resolvedSchemaSource = resolveSchema(domSource.getSystemId());
             }
+        } else if(sourceXSD instanceof StAXSource) {
+            // The reader is the document. Its system id remains the base URI.
+            return sourceXSD;
         } else if(null != sourceXSD.getSystemId()) {
             resolvedSchemaSource = resolveSchema(sourceXSD.getSystemId());
         }
         if(resolvedSchemaSource != null) {
             return resolvedSchemaSource;
         }
-        return sourceXSD;
+        if (sourceHasContent(sourceXSD)) {
+            return sourceXSD;
+        }
+        return null;
+    }
+
+    private static boolean sourceHasContent(Source source) {
+        if (source instanceof StreamSource streamSource) {
+            return streamSource.getInputStream() != null || streamSource.getReader() != null;
+        }
+        if (source instanceof SAXSource saxSource) {
+            InputSource inputSource = saxSource.getInputSource();
+            return inputSource != null
+                    && (inputSource.getByteStream() != null || inputSource.getCharacterStream() != null);
+        }
+        if (source instanceof DOMSource domSource) {
+            return domSource.getNode() != null;
+        }
+        return false;
     }
 
 
@@ -133,6 +155,9 @@ public class SchemaResolverWrapper {
         try {
             InputSource inputSource = resolveCallerSource(publicId, systemId);
             if(inputSource != null) {
+                if (inputSource.getSystemId() == null) {
+                    inputSource.setSystemId(systemId);
+                }
                 return new SAXSource(inputSource);
             }
         } catch(Exception ex) {
@@ -149,7 +174,7 @@ public class SchemaResolverWrapper {
         if(schemaResolver instanceof DefaultSchemaResolver defaultResolver) {
             defaultResolver.setCallerSuppliedSchema(true);
             try {
-                return schemaResolver.resolveEntity(publicId, systemId);
+                return defaultResolver.openContainedSchema(publicId, systemId);
             } finally {
                 defaultResolver.setCallerSuppliedSchema(false);
             }

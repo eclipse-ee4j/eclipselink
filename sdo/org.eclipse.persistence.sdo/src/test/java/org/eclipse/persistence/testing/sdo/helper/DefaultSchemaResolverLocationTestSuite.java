@@ -27,6 +27,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import com.sun.net.httpserver.HttpServer;
@@ -140,7 +141,7 @@ public class DefaultSchemaResolverLocationTestSuite {
             Source result = resolver.resolveSchema(source(base), "urn:test", "sibling.xsd");
             String expected = "jar:" + archive.toUri().toASCIIString() + "!/types/sibling.xsd";
             assertAcceptedBody(result, externalForm(new URI(expected)));
-            assertEquals("sibling", new String(((StreamSource) result).getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals("sibling", new String(openedStream(result).readAllBytes(), StandardCharsets.UTF_8));
         } finally {
             deleteTree(dir);
         }
@@ -241,34 +242,28 @@ public class DefaultSchemaResolverLocationTestSuite {
     @Test
     public void resolveEntityDoesNotDeferOutsideLocations() throws Exception {
         DefaultSchemaResolver resolver = resolverWithBase(BASE);
-        assertBlocked(resolver.resolveEntity("public", "http://127.0.0.1/"));
-        assertBlocked(resolver.resolveEntity(null, "file:///"));
-        assertBlocked(resolver.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
-        assertBlocked(resolver.resolveEntity(null, "../escape.xsd"));
-        assertBlocked(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
+        assertNull(resolver.resolveEntity("public", "http://127.0.0.1/"));
+        assertNull(resolver.resolveEntity(null, "file:///"));
+        assertNull(resolver.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
+        assertNull(resolver.resolveEntity(null, "../escape.xsd"));
+        assertNull(resolver.resolveEntity(null, "http://example.com/schemas/application/x.xsd"));
         assertNull(resolver.resolveEntity(null, null));
 
         withHttpBase(base -> {
             DefaultSchemaResolver http = resolverWithBase(base);
-            // Controlled 404 for an in-directory sibling so the assertion does not depend on
-            // whatever an external host returns for the same path.
-            InputSource missing = http.resolveEntity(null,
-                    externalForm(new URI(base).resolve("missing-sibling.xsd")));
-            assertBlocked(missing);
-
-            InputSource sibling = http.resolveEntity(null, "sibling.xsd");
-            assertNotNull(sibling);
-            assertNotNull(sibling.getByteStream());
-            assertEquals(externalForm(new URI(base).resolve("sibling.xsd")), sibling.getSystemId());
+            assertNull(http.resolveEntity(null, externalForm(new URI(base).resolve("missing-sibling.xsd"))));
+            assertNull(http.resolveEntity(null, "sibling.xsd"));
+            Source sibling = http.resolveSchema(source(base), "urn:test", "sibling.xsd");
+            assertAcceptedBody(sibling, externalForm(new URI(base).resolve("sibling.xsd")));
         });
 
         DefaultSchemaResolver noBase = new DefaultSchemaResolver();
-        assertBlocked(noBase.resolveEntity(null, "http://127.0.0.1/"));
-        assertBlocked(noBase.resolveEntity(null, "file:///"));
-        assertBlocked(noBase.resolveEntity(null, "file:///C:/schemas/root.xsd"));
-        assertBlocked(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
-        assertBlocked(noBase.resolveEntity(null, "../escape.xsd"));
-        assertBlocked(noBase.resolveEntity(null, "sibling.xsd"));
+        assertNull(noBase.resolveEntity(null, "http://127.0.0.1/"));
+        assertNull(noBase.resolveEntity(null, "file:///"));
+        assertNull(noBase.resolveEntity(null, "file:///C:/schemas/root.xsd"));
+        assertNull(noBase.resolveEntity(null, "jar:file:/C:/other.jar!/evil.xsd"));
+        assertNull(noBase.resolveEntity(null, "../escape.xsd"));
+        assertNull(noBase.resolveEntity(null, "sibling.xsd"));
     }
 
     @Test
@@ -300,7 +295,7 @@ public class DefaultSchemaResolverLocationTestSuite {
             DefaultSchemaResolver resolver = resolverWithBase(base);
             Source result = resolver.resolveSchema(source(base), "urn:test", "nested/../sibling.xsd");
             assertAcceptedBody(result, externalForm(new URI(base).resolve("sibling.xsd")));
-            assertEquals("<ok/>", new String(((StreamSource) result).getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals("<ok/>", new String(openedStream(result).readAllBytes(), StandardCharsets.UTF_8));
             assertEquals(0, dotted.get());
             assertEquals(1, canonical.get());
         } finally {
@@ -326,8 +321,8 @@ public class DefaultSchemaResolverLocationTestSuite {
             DefaultSchemaResolver resolver = resolverWithBase(base);
             assertNotNull(resolver.resolveSchema(source(base), "urn:test", "sibling.xsd"));
             assertNotNull(resolver.resolveSchema(source(base), "urn:test", "sibling.xsd"));
-            assertNotNull(resolver.resolveEntity(null, externalForm(new URI(base).resolve("sibling.xsd"))));
-            assertEquals(1, reads.get());
+            assertNull(resolver.resolveEntity(null, externalForm(new URI(base).resolve("sibling.xsd"))));
+            assertEquals(2, reads.get());
         } finally {
             server.stop(0);
         }
@@ -476,20 +471,25 @@ public class DefaultSchemaResolverLocationTestSuite {
     }
 
     private static String systemId(Source result) {
-        if (result == null) {
-            return null;
+        return result == null ? null : result.getSystemId();
+    }
+
+    /** Bytes the resolver opened. A SAXSource keeps the included document's system id. */
+    private static InputStream openedStream(Source result) {
+        if (result instanceof SAXSource sax) {
+            InputSource input = sax.getInputSource();
+            return input == null ? null : input.getByteStream();
         }
-        if (!(result instanceof StreamSource stream)) {
-            throw new AssertionError("expected StreamSource, got " + result.getClass().getName());
+        if (result instanceof StreamSource stream) {
+            return stream.getInputStream();
         }
-        return stream.getSystemId();
+        return null;
     }
 
     /** A file or http(s) accept is the bytes the resolver opened, plus the system id. A jar id may have no body. */
     private static void assertAcceptedBody(Source result, String expectedId) {
         assertEquals(expectedId, systemId(result));
-        assertTrue(result instanceof StreamSource);
-        assertNotNull(((StreamSource) result).getInputStream());
+        assertNotNull(openedStream(result));
     }
 
     private static void withHttpBase(HttpBase check) throws Exception {
@@ -544,8 +544,7 @@ public class DefaultSchemaResolverLocationTestSuite {
         Source result = resolver.resolveSchema(source(base), "urn:test", location);
         String id = systemId(result);
         assertRoundTrip(id);
-        assertTrue(result instanceof StreamSource);
-        try (InputStream in = ((StreamSource) result).getInputStream()) {
+        try (InputStream in = openedStream(result)) {
             assertNotNull(in);
             assertEquals(body, new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }

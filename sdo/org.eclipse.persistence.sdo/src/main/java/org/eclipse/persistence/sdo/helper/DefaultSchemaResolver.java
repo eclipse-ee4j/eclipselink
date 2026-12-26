@@ -40,6 +40,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import org.eclipse.persistence.logging.AbstractSessionLog;
@@ -53,7 +54,7 @@ import org.xml.sax.InputSource;
  * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema of the current definition when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
  * <li> Jar entries are read from the archive path that already passed the containment check
  * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the percent-encoding of the path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
- * <li> Each define keeps that trusted directory, the caller-supplied flag, and the body cache on its own definition. Nested includes share it. Another define on the same resolver does not, including one that runs at the same time
+ * <li> Each define keeps that trusted directory, the caller-supplied flag, and the body cache on its own definition. Nested includes share it. Another define on the same resolver does not, including one that runs at the same time. The fallback direct instance does not retain those bytes
  * <li> A location is percent-decoded once. If a further decode would leave that directory, the location is rejected instead of opening a different resource. file://localhost is a local file. Any other file authority is rejected
  * <li> This class is not installed as the parser entity resolver. Imports and includes are opened here. External DTDs and entities stay with the parser and {@code javax.xml.accessExternalDTD}. A subclass that declares {@code resolveEntity} is still installed
  * </ul>
@@ -119,35 +120,29 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Open a schema document addressed by system id.
-     * {@code SDOTypesGenerator} does not install the stock resolver as the parser entity resolver,
-     * so an external DTD or entity is not given these bytes. A subclass that declares
-     * {@code resolveEntity} is installed and keeps that behavior.
-     * Null leaves an unhandled external entity to the parser and its access policy.
-     * For schema documents it is used only for a non-file, non-http(s), non-jar id that stays under the base,
-     * and for the caller-supplied root when that root is not file, http(s), or jar and no base is set.
-     * A raw fragment or query is an empty stream: the jar handler would open the text before '#',
-     * and a file URL query is not the path containment checked.
-     * File, http(s), and jar results are bytes only for a 2xx body, a file inside the real base
-     * directory, or a jar entry from the archive that was checked. Anything else for those schemes
-     * is an empty stream with a null system id.
-     *
-     * @param publicId
-     * @param systemId
-     * @return an allowed source, an empty source, or null when the parser may open the system id
+     * Parser callbacks, including a separate delegate that never opened a definition.
+     * Null leaves the entity to the parser and {@code javax.xml.accessExternalDTD}.
+     * Schema bytes are opened by {@link #openContainedSchema}.
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
+        return null;
+    }
+
+    /**
+     * Open a caller-supplied schema or an import that already passed containment.
+     * Not used for parser entity callbacks. A fragment, a query, or a denied
+     * document is null so the parser cannot treat an empty stream as success.
+     */
+    InputSource openContainedSchema(String publicId, String systemId) {
         Definition definition = state();
-        // An application resolver may delegate unhandled entities to super. Leave
-        // them to the parser so that its external access policy still applies.
-        if (systemId == null || (definition != direct && !definition.callerSuppliedSchema)) {
+        if (systemId == null) {
             return null;
         }
         try {
             URI location = new URI(systemId);
             if (location.getRawFragment() != null || location.getRawQuery() != null) {
-                return emptyEntity();
+                return null;
             }
             boolean callerRoot = definition.callerSuppliedSchema && getBaseSchemaLocation() == null;
             if (callerRoot && !isFileHttpOrJar(location)) {
@@ -157,24 +152,32 @@ public class DefaultSchemaResolver implements SchemaResolver {
             if (location.isAbsolute()) {
                 String boundary = baseLoc != null ? baseLoc : (callerRoot ? systemId : null);
                 if (boundary != null && (callerRoot || staysUnderBase(boundary, location))) {
-                    return entityFor(boundary, location);
+                    return contained(entityFor(boundary, location));
                 }
-                return emptyEntity();
+                return null;
             }
             if (baseLoc == null) {
-                return emptyEntity();
+                return null;
             }
             URI resolved = resolveRelative(baseLoc, systemId);
             if (resolved == null) {
-                return emptyEntity();
+                return null;
             }
             if (resolved.getRawFragment() != null || resolved.getRawQuery() != null || !staysUnderBase(baseLoc, resolved)) {
-                return emptyEntity();
+                return null;
             }
-            return entityFor(baseLoc, resolved);
+            return contained(entityFor(baseLoc, resolved));
         } catch (Exception e) {
-            return emptyEntity();
+            return null;
         }
+    }
+
+    /** An empty denial must not become a successful parse. */
+    private static InputSource contained(InputSource source) {
+        if (source == null || source.getSystemId() == null) {
+            return null;
+        }
+        return source;
     }
 
     private static InputSource emptyEntity() {
@@ -223,7 +226,11 @@ public class DefaultSchemaResolver implements SchemaResolver {
             return null;
         }
         if (live.body != null) {
-            return new StreamSource(new ByteArrayInputStream(live.body), external);
+            // StreamSource drops its system id once a stream is set, so a relative
+            // DTD in this document would resolve against the working directory.
+            InputSource inputSource = new InputSource(new ByteArrayInputStream(live.body));
+            inputSource.setSystemId(external);
+            return new SAXSource(inputSource);
         }
         return new StreamSource(external);
     }
@@ -271,8 +278,9 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * The caller owns a returned body. A connection opened and then rejected is closed here.
      */
     private Opened openIfRequired(String boundary, URI opened, String cacheKey) {
-        Map<String, byte[]> openedBodies = state().openedBodies;
-        if (cacheKey != null) {
+        Definition definition = state();
+        Map<String, byte[]> openedBodies = definition == direct ? null : definition.openedBodies;
+        if (openedBodies != null && cacheKey != null) {
             byte[] cached = openedBodies.get(cacheKey);
             if (cached != null) {
                 return Opened.body(cached);
@@ -292,7 +300,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
         } else {
             live = Opened.pass();
         }
-        if (!live.denied && live.body != null && cacheKey != null) {
+        if (openedBodies != null && !live.denied && live.body != null && cacheKey != null) {
             openedBodies.put(cacheKey, live.body);
         }
         return live;

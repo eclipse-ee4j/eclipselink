@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import javax.xml.transform.Source;
 import javax.xml.transform.stream.StreamSource;
 
 import com.sun.net.httpserver.HttpServer;
@@ -42,6 +43,7 @@ import commonj.sdo.Type;
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
 import org.eclipse.persistence.sdo.helper.SDOHelperContext;
 import org.eclipse.persistence.sdo.helper.SDOXSDHelper;
+import org.eclipse.persistence.sdo.helper.SchemaResolver;
 import org.junit.Assume;
 import org.junit.Test;
 import org.xml.sax.InputSource;
@@ -153,6 +155,45 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
     }
 
     @Test
+    public void delegatingResolverSeesTheUpdatedInclude() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-delegate-reuse");
+        try {
+            Path dir = Files.createDirectories(top.resolve("app"));
+            Files.writeString(dir.resolve("shared.xsd"), schema("FromFirst", null));
+            String root = dir.resolve("root.xsd").toUri().toASCIIString();
+            DefaultSchemaResolver delegate = new DefaultSchemaResolver();
+            SchemaResolver resolver = new SchemaResolver() {
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return delegate.resolveSchema(sourceXSD, namespace, schemaLocation);
+                }
+
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    return null;
+                }
+            };
+            assertEquals(Set.of("Host", "FromFirst"), namesFrom(resolver, root));
+            Files.writeString(dir.resolve("shared.xsd"), schema("FromSecond", null));
+            Set<String> secondNames = namesFrom(resolver, root);
+            assertEquals(Set.of("Host", "FromSecond"), secondNames);
+            assertFalse(secondNames.contains("FromFirst"));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    private static Set<String> namesFrom(SchemaResolver resolver, String root) {
+        Set<String> names = new TreeSet<>();
+        SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
+        StreamSource source = new StreamSource(new StringReader(schema("Host", "shared.xsd")), root);
+        for (Object type : helper.define(source, resolver)) {
+            names.add(((Type) type).getName());
+        }
+        return names;
+    }
+
+    @Test
     public void threeIncludesOfSameHttpSchemaMakeOneRequest() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
@@ -248,11 +289,7 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
             DefaultSchemaResolver resolver = new DefaultSchemaResolver();
             resolver.setBaseSchemaLocation(base);
             assertNull(resolver.resolveSchema(new StreamSource(base), "urn:review", "sibling.xsd"));
-            InputSource denied = resolver.resolveEntity(null, sibling);
-            assertNotNull(denied);
-            assertNull(denied.getSystemId());
-            assertNotNull(denied.getByteStream());
-            assertEquals(-1, denied.getByteStream().read());
+            assertNull(resolver.resolveEntity(null, sibling));
             assertEquals(Set.of("Host"), includeHttp(base, "sibling.xsd"));
             assertEquals(0, reads.get());
         } finally {
@@ -301,21 +338,14 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
             String id = fixture.jar + "outside.xsd#/../types/good.xsd";
             DefaultSchemaResolver resolver = new DefaultSchemaResolver();
             resolver.setBaseSchemaLocation(fixture.jarRoot);
-            InputSource denied = resolver.resolveEntity(null, id);
-            assertNotNull(denied);
-            assertNull(denied.getSystemId());
-            assertNotNull(denied.getByteStream());
-            assertEquals(-1, denied.getByteStream().read());
+            assertNull(resolver.resolveEntity(null, id));
             assertEquals(Set.of("Expected"),
                     fixture.define(new StreamSource(fixture.jar + "types/good.xsd"), fixture.jarRoot));
             try {
                 Set<String> loaded = fixture.define(new StreamSource(id), fixture.jarRoot);
                 assertFalse("Loaded the outside JAR entry " + loaded, loaded.contains("Outside"));
             } catch (org.eclipse.persistence.oxm.exceptions.XMLMarshalException ex) {
-                InputSource again = resolver.resolveEntity(null, id);
-                assertNotNull(again);
-                assertNull(again.getSystemId());
-                assertEquals(-1, again.getByteStream().read());
+                assertNull(resolver.resolveEntity(null, id));
             }
         } finally {
             fixture.delete();
@@ -434,11 +464,7 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
             String queried = directory + "good.xsd?x=1";
             DefaultSchemaResolver resolver = new DefaultSchemaResolver();
             resolver.setBaseSchemaLocation(directory);
-            InputSource denied = resolver.resolveEntity(null, queried);
-            assertNotNull(denied);
-            assertNull(denied.getSystemId());
-            assertNotNull(denied.getByteStream());
-            assertEquals(-1, denied.getByteStream().read());
+            assertNull(resolver.resolveEntity(null, queried));
         } finally {
             fixture.delete();
         }

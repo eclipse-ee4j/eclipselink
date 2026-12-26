@@ -25,8 +25,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
+import javax.xml.stream.XMLInputFactory;
 import javax.xml.transform.Source;
+import javax.xml.transform.stax.StAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import com.sun.net.httpserver.HttpServer;
@@ -39,6 +42,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.ext.EntityResolver2;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -160,30 +164,130 @@ public class DefaultSchemaResolverExternalEntityTestSuite {
         assertDelegatedReferenceDenied(server -> parameterEntityDocument(server.url("/schemas/app/parameters.dtd")), false);
     }
 
-    private static void assertDelegatedReferenceDenied(java.util.function.Function<Loopback, String> document,
-                                                       boolean stream) throws Exception {
-        withServer(server -> withDtdDenied(() -> {
-            AtomicInteger calls = new AtomicInteger();
-            DefaultSchemaResolver resolver = new DefaultSchemaResolver() {
+    @Test
+    public void staxStreamReaderUsesItsSystemIdAsTheBase() throws Exception {
+        assertStaxSourceUsesTheReader(false);
+    }
+
+    @Test
+    public void staxEventReaderUsesItsSystemIdAsTheBase() throws Exception {
+        assertStaxSourceUsesTheReader(true);
+    }
+
+    @Test
+    public void includedSchemaKeepsItsSystemIdForARelativeDtd() throws Exception {
+        withServer(server -> {
+            DefaultSchemaResolver delegate = new DefaultSchemaResolver();
+            delegate.setBaseSchemaLocation(server.base());
+            List<String> seen = new ArrayList<>();
+            SchemaResolver resolver = new SchemaResolver() {
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return delegate.resolveSchema(sourceXSD, namespace, schemaLocation);
+                }
+
                 @Override
                 public InputSource resolveEntity(String publicId, String systemId) {
-                    if ("urn:known".equals(publicId)) {
-                        return new InputSource(new StringReader("<!-- application DTD -->"));
+                    seen.add(systemId);
+                    if (systemId != null && systemId.endsWith("/schemas/app/types.dtd")) {
+                        return new InputSource(new StringReader("<!-- catalog -->"));
                     }
-                    calls.incrementAndGet();
-                    return super.resolveEntity(publicId, systemId);
+                    return null;
                 }
             };
-            resolver.setBaseSchemaLocation(server.base());
-            String schema = document.apply(server);
-            StreamSource source = stream
-                    ? new StreamSource(new ByteArrayInputStream(schema.getBytes(StandardCharsets.UTF_8)))
-                    : new StreamSource(new StringReader(schema));
-            SDOXSDHelper helper = (SDOXSDHelper) newContext().getXSDHelper();
-            assertThrows(RuntimeException.class, () -> helper.define(source, resolver));
-            assertTrue(calls.get() > 0);
-            assertEquals(0, server.requests.get());
+            String schema = """
+                    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:app">
+                      <xs:include schemaLocation="included-dtd.xsd"/>
+                    </xs:schema>
+                    """;
+            SDOHelperContext context = newContext();
+            ((SDOXSDHelper) context.getXSDHelper()).define(
+                    new StreamSource(new StringReader(schema), server.base()), resolver);
+            assertNotNull(context.getTypeHelper().getType("urn:app", "IncludedOrder"));
+            assertTrue(seen.contains(server.url("/schemas/app/types.dtd")));
+            for (String id : seen) {
+                assertFalse("types.dtd".equals(id));
+                assertFalse(id != null && id.startsWith("file:"));
+            }
+        });
+    }
+
+    private static void assertDelegatedReferenceDenied(Function<Loopback, String> document, boolean stream) throws Exception {
+        withServer(server -> withDtdDenied(() -> {
+            assertSubclassDelegationDenied(server, document, stream);
+            assertSeparateDelegateDenied(server, document, stream);
         }));
+    }
+
+    private static void assertSubclassDelegationDenied(Loopback server, Function<Loopback, String> document,
+                                                       boolean stream) {
+        int before = server.requests.get();
+        AtomicInteger calls = new AtomicInteger();
+        DefaultSchemaResolver resolver = new DefaultSchemaResolver() {
+            @Override
+            public InputSource resolveEntity(String publicId, String systemId) {
+                if ("urn:known".equals(publicId)) {
+                    return new InputSource(new StringReader("<!-- application DTD -->"));
+                }
+                calls.incrementAndGet();
+                return super.resolveEntity(publicId, systemId);
+            }
+        };
+        resolver.setBaseSchemaLocation(server.base());
+        defineDenied(server, document, stream, resolver);
+        assertTrue(calls.get() > 0);
+        assertEquals(before, server.requests.get());
+    }
+
+    private static void assertSeparateDelegateDenied(Loopback server, Function<Loopback, String> document,
+                                                     boolean stream) {
+        int before = server.requests.get();
+        AtomicInteger calls = new AtomicInteger();
+        DefaultSchemaResolver delegate = new DefaultSchemaResolver();
+        delegate.setBaseSchemaLocation(server.base());
+        SchemaResolver resolver = new SchemaResolver() {
+            @Override
+            public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                return null;
+            }
+
+            @Override
+            public InputSource resolveEntity(String publicId, String systemId) {
+                calls.incrementAndGet();
+                return delegate.resolveEntity(publicId, systemId);
+            }
+        };
+        defineDenied(server, document, stream, resolver);
+        assertTrue(calls.get() > 0);
+        assertEquals(before, server.requests.get());
+    }
+
+    private static void defineDenied(Loopback server, Function<Loopback, String> document, boolean stream,
+                                     SchemaResolver resolver) {
+        String schema = document.apply(server);
+        StreamSource source = stream
+                ? new StreamSource(new ByteArrayInputStream(schema.getBytes(StandardCharsets.UTF_8)))
+                : new StreamSource(new StringReader(schema));
+        SDOXSDHelper helper = (SDOXSDHelper) newContext().getXSDHelper();
+        assertThrows(RuntimeException.class, () -> helper.define(source, resolver));
+    }
+
+    private static void assertStaxSourceUsesTheReader(boolean events) throws Exception {
+        withServer(server -> {
+            String schema = """
+                    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:app">
+                      <xs:include schemaLocation="included.xsd"/>
+                    </xs:schema>
+                    """;
+            XMLInputFactory factory = XMLInputFactory.newFactory();
+            Source source = events
+                    ? new StAXSource(factory.createXMLEventReader(server.base(), new StringReader(schema)))
+                    : new StAXSource(factory.createXMLStreamReader(server.base(), new StringReader(schema)));
+            SDOHelperContext context = newContext();
+            ((SDOXSDHelper) context.getXSDHelper()).define(source, new DefaultSchemaResolver());
+            assertNotNull(context.getTypeHelper().getType("urn:app", "IncludedOrder"));
+            assertEquals(List.of("/schemas/app/included.xsd"), server.paths);
+        });
     }
 
     @Test
@@ -380,6 +484,19 @@ public class DefaultSchemaResolverExternalEntityTestSuite {
     }
 
     private static byte[] body(String path) {
+        if (path != null && path.endsWith("/included-dtd.xsd")) {
+            return """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE xs:schema SYSTEM "types.dtd">
+                    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:app">
+                      <xs:complexType name="IncludedOrder">
+                        <xs:sequence>
+                          <xs:element name="id" type="xs:string"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:schema>
+                    """.getBytes(StandardCharsets.UTF_8);
+        }
         if (path != null && path.endsWith("/included.xsd")) {
             return """
                     <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:app">
