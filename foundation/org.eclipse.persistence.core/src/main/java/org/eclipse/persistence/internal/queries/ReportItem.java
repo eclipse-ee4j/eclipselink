@@ -19,11 +19,17 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ReportQuery;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * <b>Purpose</b>: represents an item requested (i.e. field for SELECT)
@@ -57,6 +63,9 @@ public class ReportItem implements Cloneable, java.io.Serializable {
 
     /** Stores the row index for this item, given multiple results and joins */
     protected int resultIndex;
+
+    /** Additional columns selected for the relationships of an aggregate projection. */
+    private int aggregateOwnerFieldCount;
 
     public ReportItem() {
         super();
@@ -130,6 +139,40 @@ public class ReportItem implements Cloneable, java.io.Serializable {
 
     public DatabaseMapping getMapping() {
         return mapping;
+    }
+
+    /**
+     * A relationship in a projected aggregate may need the owner's keys to read its target.
+     * Select those fields alongside this occurrence, using its own table alias.
+     */
+    boolean addAggregateOwnerFields(QueryKeyExpression expression, List<Object> fields, boolean selectOwnerFields) {
+        if (!selectOwnerFields) {
+            aggregateOwnerFieldCount = 0;
+            return false;
+        }
+        Set<DatabaseField> keys = new LinkedHashSet<>();
+        collectOwnerFields(mapping.getReferenceDescriptor(), keys);
+        keys.removeAll(mapping.getFields());
+        for (DatabaseField key : keys) {
+            fields.add(new FieldExpression(key, expression.getBaseExpression()));
+        }
+        aggregateOwnerFieldCount = keys.size();
+        return !keys.isEmpty();
+    }
+
+    private static void collectOwnerFields(ClassDescriptor descriptor, Set<DatabaseField> keys) {
+        for (DatabaseMapping attribute : descriptor.getMappings()) {
+            if (attribute.isForeignReferenceMapping()) {
+                attribute.collectQueryParameters(keys);
+            } else if (attribute.isAggregateObjectMapping()) {
+                collectOwnerFields(attribute.getReferenceDescriptor(), keys);
+            }
+        }
+    }
+
+    /** Width of the aggregate's row, including its relationship source keys. */
+    public int getAggregateSelectionSize() {
+        return mapping.getFields().size() + aggregateOwnerFieldCount;
     }
 
     public String getName() {

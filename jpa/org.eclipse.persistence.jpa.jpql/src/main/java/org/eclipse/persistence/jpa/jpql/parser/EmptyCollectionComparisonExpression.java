@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2006, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -359,7 +360,12 @@ public final class EmptyCollectionComparisonExpression extends AbstractExpressio
 
         @Override
         public void visit(StateFieldPathExpression expression) {
-            this.expression = new CollectionValuedPathExpression(parent, expression.getText());
+            CollectionValuedPathExpression path = new CollectionValuedPathExpression(parent, expression.getText());
+            // An implicit root is absent from the text of an unqualified attribute.
+            if (expression.hasVirtualIdentificationVariable()) {
+                path.setVirtualIdentificationVariable(expression.getIdentificationVariable().toParsedText());
+            }
+            this.expression = path;
         }
     }
 }

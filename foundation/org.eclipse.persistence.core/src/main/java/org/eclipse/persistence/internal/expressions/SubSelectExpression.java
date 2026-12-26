@@ -106,7 +106,7 @@ public class SubSelectExpression extends BaseExpression {
                         subQuery.setExpressionBuilder(baseExpression.getBuilder());
                         subQuery.setReferenceClass(sourceClass);
                         if (mapping.isDirectCollectionMapping() || subQuery.getItems().isEmpty()) {
-                            subQuery.addCount(attribute, subQuery.getExpressionBuilder().anyOf(attribute), returnType);
+                            subQuery.addCount(attribute, baseExpression.anyOf(attribute), returnType);
                         }
                         return;
                     }
@@ -166,6 +166,11 @@ public class SubSelectExpression extends BaseExpression {
         }
         //has no effect but validateNode is here for consistency
         validateNode();
+        // A generated count may follow a relationship (e.g. friend.tags).
+        // Join the collection owner in the outer statement before it assigns aliases.
+        if (criteriaBase != null && baseExpression.isQueryKeyExpression()) {
+            setBaseExpression(baseExpression.normalize(normalizer));
+        }
         // Defer normalization of this expression until later.
         normalizer.addSubSelectExpression(this);
         normalizer.getStatement().setRequiresAliases(true);

@@ -765,7 +765,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
                             itemOffset += item.getDescriptor().getAllSelectionFields(query).size();
                         } else {
                             if (item.getMapping() != null && item.getMapping().isAggregateObjectMapping()) {
-                                itemOffset += item.getMapping().getFields().size(); // Aggregate object may consist out of 1..n fields
+                                itemOffset += item.getAggregateSelectionSize();
                             } else if (item.getMapping() != null && item.getMapping().isDirectCollectionMapping()
                                     && item.getAttributeExpression() instanceof MapEntryExpression entry
                                     && entry.shouldReturnMapEntry()) {
