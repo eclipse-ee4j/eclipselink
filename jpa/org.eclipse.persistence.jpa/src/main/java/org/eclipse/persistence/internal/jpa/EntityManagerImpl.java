@@ -298,7 +298,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         abstract void process(String name, Object value, EntityManagerImpl em);
     }
     /** Properties used to create connection policies. */
-    private static final Set<String> CONNECTION_PROPERTIES = Set.of(
+    static final Set<String> CONNECTION_PROPERTIES = Set.of(
             EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE,
             EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY,
             EntityManagerProperties.JTA_DATASOURCE,
@@ -3054,7 +3054,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
     }
 
-    private static void copyLegacyConnectionProperties(Map<String, Object> properties) {
+    static void copyLegacyConnectionProperties(Map<String, Object> properties) {
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.user", EntityManagerProperties.JDBC_USER);
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.password", EntityManagerProperties.JDBC_PASSWORD);
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.driver", EntityManagerProperties.JDBC_DRIVER);

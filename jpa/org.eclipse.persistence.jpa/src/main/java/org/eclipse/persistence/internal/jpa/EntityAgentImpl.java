@@ -67,6 +67,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
@@ -100,6 +101,7 @@ import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.transaction.AbstractTransactionController;
 
@@ -166,20 +168,24 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         factory.verifyOpen();
         this.jta = factory.getTransactionType() == PersistenceUnitTransactionType.JTA;
         this.properties.putAll(factory.getProperties());
-        if (supplied != null) {
-            supplied.forEach((key, value) -> {
-                if (key instanceof String name && QueryHintsHandler.getSupportedHints().contains(name)) {
-                    properties.put(name, value);
-                }
-            });
-        }
+        Map<String, Object> own = copyProperties(supplied);
+        EntityManagerImpl.copyLegacyConnectionProperties(own);
         AbstractSession shared = factory.getAbstractSession();
+        own.forEach((name, value) -> {
+            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
+                    || shared.getMultitenantContextProperties().contains(name)) {
+                properties.put(name, value);
+            }
+        });
         if (shared.isBroker()) {
-            SessionBroker broker = ((SessionBroker) shared).acquireClientSessionBroker();
+            SessionBroker broker = acquireClientSessionBroker((SessionBroker) shared,
+                    (Map<?, ?>) own.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
             this.session = broker;
             this.clients = broker.getSessionsByName().values().stream().map(ClientSession.class::cast).toList();
         } else {
-            ClientSession client = ((ServerSession) shared).acquireClientSession(properties);
+            ServerSession server = (ServerSession) shared;
+            // The session gets all supplied properties, as with an entity manager, for example those of a proxy connection.
+            ClientSession client = server.acquireClientSession(EntityManagerImpl.createConnectionPolicy(server, own), own);
             this.session = client;
             this.clients = List.of(client);
         }
@@ -198,6 +204,31 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             throw failure;
         }
+    }
+
+    /** Each member uses the connection properties that the supplied composite unit properties contain for it. */
+    private static SessionBroker acquireClientSessionBroker(SessionBroker shared, Map<?, ?> compositeUnitProperties) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        Map<String, Map<String, Object>> memberProperties = new HashMap<>();
+        shared.getSessionsByName().forEach((name, member) -> {
+            // The agent adds its own state to the properties of the member session, so never pass on the supplied map.
+            Map<String, Object> own = copyProperties(compositeUnitProperties == null ? null : (Map<?, ?>) compositeUnitProperties.get(name));
+            policies.put(name, EntityManagerImpl.createConnectionPolicy((ServerSession) member, own));
+            memberProperties.put(name, own);
+        });
+        return shared.acquireClientSessionBroker(policies, memberProperties);
+    }
+
+    private static Map<String, Object> copyProperties(Map<?, ?> supplied) {
+        Map<String, Object> copy = new HashMap<>();
+        if (supplied != null) {
+            supplied.forEach((key, value) -> {
+                if (key instanceof String name) {
+                    copy.put(name, value);
+                }
+            });
+        }
+        return copy;
     }
 
     /** Visits the owned session and, for a composite persistence unit, its members. */
