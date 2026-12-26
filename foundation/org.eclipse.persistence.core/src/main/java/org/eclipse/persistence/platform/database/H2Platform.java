@@ -62,6 +62,8 @@ import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.CallableStatement;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalTime;
@@ -79,6 +81,32 @@ public class H2Platform extends DatabasePlatform {
         super();
         setPingSQL("SELECT 1");
         setSupportsReturnGeneratedKeys(true);
+    }
+
+    /**
+     * INTERNAL:
+     * Return only the IDENTITY column. Without a name H2 returns each column that has a generated or default value,
+     * in table order. It looks for the exact name first, and then in any case. H2 also accepts names in backticks and,
+     * in the SQL Server mode, in brackets. These stay part of the field name. A name in brackets keeps its case, like
+     * one in double quotes. A name in backticks changes case like a name without quotes, and a doubled backtick in it
+     * is one backtick.
+     */
+    @Override
+    public String getGeneratedKeyColumnName(DatabaseField field, Connection connection) throws SQLException {
+        String name = field.getName();
+        if (field.shouldUseDelimiters()) {
+            return name.replace("\"\"", "\"");
+        }
+        if (name.length() > 2 && name.startsWith("[") && name.endsWith("]")) {
+            return name.substring(1, name.length() - 1);
+        }
+        if (name.length() > 2 && name.startsWith("`") && name.endsWith("`")) {
+            name = name.substring(1, name.length() - 1).replace("``", "`");
+        }
+        // upper case, unless the URL has DATABASE_TO_UPPER or DATABASE_TO_LOWER. H2 answers this without a query.
+        DatabaseMetaData metaData = connection.getMetaData();
+        return metaData.storesUpperCaseIdentifiers() ? name.toUpperCase(Locale.ROOT)
+                : metaData.storesLowerCaseIdentifiers() ? name.toLowerCase(Locale.ROOT) : name;
     }
 
     /**

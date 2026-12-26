@@ -33,6 +33,7 @@ package org.eclipse.persistence.internal.databaseaccess;
 
 // javase imports
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
@@ -655,6 +656,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
 
                     dbCall.setStatement(statement);
                     dbCall.setGeneratedKeys(resultSet);
+                    dbCall.setGeneratedKeysAccessor(this);
                     this.possibleFailure = false;
                     return dbCall;
                 }
@@ -907,7 +909,14 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 session.startOperationProfile(SessionProfiler.StatementExecute, null, SessionProfiler.ALL);
             }
             if ((call != null) && call.isDynamicCall(session)) {
-                rowCount = statement.executeUpdate(call.getSQLString());
+                if (call.shouldReturnGeneratedKeys()) {
+                    String[] keyColumns = generatedKeyColumns(call, session, statement.getConnection());
+                    rowCount = keyColumns == null
+                            ? statement.executeUpdate(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
+                            : statement.executeUpdate(call.getSQLString(), keyColumns);
+                } else {
+                    rowCount = statement.executeUpdate(call.getSQLString());
+                }
             } else {
                 rowCount = ((PreparedStatement)statement).executeUpdate();
             }
@@ -1695,6 +1704,57 @@ public class DatabaseAccessor extends DatasourceAccessor {
     }
 
     /**
+     * The column whose generated value an INSERT returns, or null to let the driver choose.
+     */
+    private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session, Connection connection)
+            throws SQLException {
+        DatabaseField field = generatedKeyField(call);
+        String name = field == null ? null : session.getPlatform().getGeneratedKeyColumnName(field, connection);
+        return name == null ? null : new String[] {name};
+    }
+
+    /**
+     * The field of the IDENTITY column that an INSERT returns, or null if the query has no sequence number field.
+     */
+    private static DatabaseField generatedKeyField(DatabaseCall call) {
+        ClassDescriptor descriptor = call.getQuery() == null ? null : call.getQuery().getDescriptor();
+        return descriptor == null ? null : descriptor.getSequenceNumberField();
+    }
+
+    /**
+     * The key of a call in the statement cache. A statement that returns generated keys can't be used for a call
+     * with the same SQL that doesn't, or the other way around. It also can't be used for a call that asks for
+     * another column: two descriptors can map the same table and give the same SQL, with another id column.
+     * The cache belongs to one connection, so the field gives the same column name each time.
+     */
+    private static String statementCacheKey(String sql, DatabaseCall call) {
+        if (call == null || !call.shouldReturnGeneratedKeys()) {
+            return sql;
+        }
+        DatabaseField field = generatedKeyField(call);
+        return field == null ? sql + " /* generated keys */"
+                : sql + " /* generated key " + (field.shouldUseDelimiters() ? "\"" + field.getName() + "\"" : field.getName()) + " */";
+    }
+
+    /**
+     * INTERNAL:
+     * Close the generated keys of an executed call and release its statement.
+     */
+    public void releaseGeneratedKeys(DatabaseCall call, AbstractSession session) {
+        try {
+            try {
+                if (call.getGeneratedKeys() != null) {
+                    call.getGeneratedKeys().close();
+                }
+            } finally {
+                releaseStatement(call.getStatement(), call.getSQLString(), call, session);
+            }
+        } catch (SQLException exception) {
+            throw DatabaseException.sqlException(exception, call, this, session, false);
+        }
+    }
+
+    /**
      * Prepare the SQL statement for the call.
      * First check if the statement is cached before building a new one.
      * Currently the SQL string is used as the cache key, this may have to be switched if it becomes a performance problem.
@@ -1715,11 +1775,8 @@ public class DatabaseAccessor extends DatasourceAccessor {
             // Check the cache by sql string, must synchronize check and removal.
             Map<String, Statement> statementCache = getStatementCache();
             synchronized (statementCache) {
-                statement = statementCache.get(call.getSQLString());
-                if (statement != null) {
-                    // Need to remove to allow concurrent statement execution.
-                    statementCache.remove(call.getSQLString());
-                }
+                // Need to remove to allow concurrent statement execution.
+                statement = statementCache.remove(statementCacheKey(call.getSQLString(), call));
             }
         }
 
@@ -1751,7 +1808,10 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 // PERF: Dynamic statements are used for dynamic SQL.
                 statement = allocateDynamicStatement(nativeConnection);
             } else if(call.shouldReturnGeneratedKeys()) {
-                statement = nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS);
+                String[] keyColumns = generatedKeyColumns(call, session, nativeConnection);
+                statement = keyColumns == null
+                        ? nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
+                        : nativeConnection.prepareStatement(call.getSQLString(), keyColumns);
             } else {
                 statement = nativeConnection.prepareStatement(call.getSQLString());
             }
@@ -1842,9 +1902,10 @@ public class DatabaseAccessor extends DatasourceAccessor {
         if (((call == null) && getPlatform().shouldCacheAllStatements())
                 || ((call != null) && call.usesBinding(session) && call.shouldCacheStatement(session))) {
             Map<String, Statement> statementCache = getStatementCache();
+            String cacheKey = statementCacheKey(sqlString, call);
             synchronized (statementCache) {
                 PreparedStatement preparedStatement = (PreparedStatement)statement;
-                if (!statementCache.containsKey(sqlString)) {// May already be there by other thread.
+                if (!statementCache.containsKey(cacheKey)) {// May already be there by other thread.
                     preparedStatement.clearParameters();
                     // Bug 5709179 - reset statement settings on cached statements (dminsky) - inclusion of reset
                     if (call != null) {
@@ -1857,7 +1918,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
                     } else {
                         decrementCallCount();
                     }
-                    statementCache.put(sqlString, preparedStatement);
+                    statementCache.put(cacheKey, preparedStatement);
                 } else {
                     // CR... Must close the statement if not cached.
                     closeStatement(statement, session, call);

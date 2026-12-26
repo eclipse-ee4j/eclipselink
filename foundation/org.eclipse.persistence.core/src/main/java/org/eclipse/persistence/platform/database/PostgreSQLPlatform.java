@@ -43,6 +43,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.CallableStatement;
 import java.sql.PreparedStatement;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -107,6 +108,7 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         super();
         this.cursorCode = 1111; //jdbc.Types.OTHER - PostGreSQL expects this for refCursor types
         this.pingSQL = "SELECT 1";
+        this.supportsReturnGeneratedKeys = true;
     }
 
     /**
@@ -418,12 +420,39 @@ public class PostgreSQLPlatform extends DatabasePlatform {
      * connected, the returned query used until the sequence is disconnected. If
      * the platform supportsIdentity then (at least) one of
      * buildSelectQueryForIdentity methods should return non-null query.
+     * <p>
+     * The value normally comes from the INSERT itself, see {@link #getGeneratedKeyColumnName}. This query is used
+     * when the INSERT can't return it: custom insert SQL, a ReturningPolicy, or {@code supportsReturnGeneratedKeys}
+     * set to false. {@code lastval()} is wrong if an insert trigger used another sequence.
      */
     @Override
     public ValueReadQuery buildSelectQueryForIdentity() {
         ValueReadQuery selectQuery = new ValueReadQuery();
         selectQuery.setSQLString("select lastval()");
         return selectQuery;
+    }
+
+    /**
+     * INTERNAL:
+     * Return only the IDENTITY column. Without a name the driver adds {@code RETURNING *}, which reads back the
+     * whole row and makes the first column of the table the generated key. The driver quotes the name, so it has
+     * to be in lower case unless the column was created with a quoted name.
+     */
+    @Override
+    public String getGeneratedKeyColumnName(DatabaseField field, Connection connection) {
+        if (field.shouldUseDelimiters()) {
+            // the driver doubles a quote inside the name again
+            return field.getName().replace("\"\"", "\"");
+        }
+        // PostgreSQL lowers only A to Z in a name without quotes, unless the database has a single-byte encoding
+        StringBuilder name = new StringBuilder(field.getName());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                name.setCharAt(i, (char) (c + ('a' - 'A')));
+            }
+        }
+        return name.toString();
     }
 
     /**

@@ -457,13 +457,23 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
     }
 
     /**
+     * INTERNAL:
+     * Only the query's own mechanism assigns the sequence number and reads the generated key. HistoryPolicy runs
+     * the same write query through another mechanism to insert the history rows, and a key that the database
+     * generates for a history table isn't the id of the object.
+     */
+    protected boolean shouldAssignSequenceNumber() {
+        return this.query.getQueryMechanism() == this;
+    }
+
+    /**
      * Insert the object.  Assume the call is correct.
      * @exception  DatabaseException - an error has occurred on the database
      */
     @Override
     public void insertObject() throws DatabaseException {
         ClassDescriptor descriptor = getDescriptor();
-        boolean usesSequencing = descriptor.usesSequenceNumbers()
+        boolean usesSequencing = descriptor.usesSequenceNumbers() && shouldAssignSequenceNumber()
                 && !"UPSERT".equals(getQuery().getProperty(EntityAgentProperties.OPERATION));
         boolean shouldAcquireValueAfterInsert = false;
         if (usesSequencing) {

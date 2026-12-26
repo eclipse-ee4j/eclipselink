@@ -45,6 +45,7 @@ import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.Array;
@@ -67,6 +68,10 @@ import java.util.concurrent.TimeUnit;
  * A call is an SQL string or procedure call with parameters.
  */
 public abstract class DatabaseCall extends DatasourceCall {
+    // The value computed for this class before it declared one
+    @Serial
+    private static final long serialVersionUID = -2977429479474008620L;
+
     /**
      * JPA 2.1 NamedStoredProcedureQuery execute API implementation.
      */
@@ -99,6 +104,9 @@ public abstract class DatabaseCall extends DatasourceCall {
 
     // The generated keys are cached for lookup later
     transient protected ResultSet generatedKeys;
+
+    // The accessor that has the open statement of the generated keys
+    private transient DatabaseAccessor generatedKeysAccessor;
 
     // The call may specify that its parameters should be bound.
     protected Boolean usesBinding;
@@ -943,6 +951,18 @@ public abstract class DatabaseCall extends DatasourceCall {
      */
     public void setGeneratedKeys(ResultSet generatedKeys) {
         this.generatedKeys = generatedKeys;
+    }
+
+    /**
+     * The accessor that executed the call and has the open statement of the generated keys. The query may no longer
+     * have it, and with partitioning it isn't always the accessor of the session.
+     */
+    public DatabaseAccessor getGeneratedKeysAccessor() {
+        return this.generatedKeysAccessor;
+    }
+
+    public void setGeneratedKeysAccessor(DatabaseAccessor generatedKeysAccessor) {
+        this.generatedKeysAccessor = generatedKeysAccessor;
     }
 
     /**

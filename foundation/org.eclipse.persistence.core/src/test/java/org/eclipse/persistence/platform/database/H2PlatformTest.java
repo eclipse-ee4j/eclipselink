@@ -17,15 +17,24 @@
 package org.eclipse.persistence.platform.database;
 
 import java.io.StringWriter;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.SQLException;
 
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,6 +58,33 @@ public class H2PlatformTest {
 
         SQLCall call = printFunctionOfValues(platform);
         assertFalse(call.isUsesBindingSet());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"storesUpperCaseIdentifiers, MY_ID", "storesLowerCaseIdentifiers, my_id", "storesMixedCaseIdentifiers, My_Id"})
+    public void testGeneratedKeyColumnName(String storedAs, String expected) throws SQLException {
+        H2Platform platform = new H2Platform();
+        DatabaseMetaData metaData = proxy(DatabaseMetaData.class, (proxy, method, args) -> method.getName().equals(storedAs));
+        Connection connection = proxy(Connection.class, (proxy, method, args) -> metaData);
+        for (String name : new String[] {"My_Id", "`My_Id`"}) {
+            assertEquals(expected, platform.getGeneratedKeyColumnName(new DatabaseField(name), connection));
+        }
+        // a doubled backtick is one backtick, and the name changes case like one without quotes
+        assertEquals(expected.replace('_', '`'), platform.getGeneratedKeyColumnName(new DatabaseField("`My``Id`"), connection));
+        // brackets keep the case, like double quotes
+        assertEquals("My_Id", platform.getGeneratedKeyColumnName(new DatabaseField("[My_Id]"), connection));
+        assertEquals("My\"Id", platform.getGeneratedKeyColumnName(new DatabaseField("[My\"Id]"), connection));
+        // too short to be in quotes
+        assertEquals("``", platform.getGeneratedKeyColumnName(new DatabaseField("``"), connection));
+        DatabaseField delimited = new DatabaseField("Id");
+        delimited.setUseDelimiters(true);
+        assertEquals("Id", platform.getGeneratedKeyColumnName(delimited, connection));
+        delimited.setName("Id\"\"No");
+        assertEquals("Id\"No", platform.getGeneratedKeyColumnName(delimited, connection));
+    }
+
+    private static <T> T proxy(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
     }
 
     /** Print UPPER(?), a function whose only argument is a parameter. */

@@ -901,7 +901,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
     protected void updateObjectAndRowWithSequenceNumber(DatabaseCall call) throws DatabaseException {
         WriteObjectQuery writeQuery = getWriteObjectQuery();
         AbstractSession session = writeQuery.getSession();
-        DatabaseAccessor dbAccessor = (DatabaseAccessor)writeQuery.getAccessor();
+        DatabaseAccessor dbAccessor = call.getGeneratedKeysAccessor();
 
         Object sequenceValue = null;
         boolean exceptionOccured = false;
@@ -936,11 +936,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                     resultSet.close();
                 }
                 if (call.getStatement() != null) {
-                    if (dbAccessor != null) {
-                        dbAccessor.releaseStatement(call.getStatement(), call.getSQLString(), call, session);
-                    } else {
-                        ((DatabaseAccessor)session.getAccessor()).releaseStatement(call.getStatement(), call.getSQLString(), call, session);
-                    }
+                    dbAccessor.releaseStatement(call.getStatement(), call.getSQLString(), call, session);
                 }
             } catch (SQLException cleanupSQLException) {
                 if (!exceptionOccured) {

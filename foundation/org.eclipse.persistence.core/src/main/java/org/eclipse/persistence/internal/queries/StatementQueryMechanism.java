@@ -104,7 +104,13 @@ public class StatementQueryMechanism extends CallQueryMechanism {
             if(!(this.sqlStatement instanceof SQLUpdateStatement)) {
                 // Some InsertQuerys spawn UpdateStatements that execute within the Insert scope
                 // ReturnGeneratedKeys is not applicable for UpdateStatements
-                call.setShouldReturnGeneratedKeys(this.query.shouldReturnGeneratedKeys());
+                // The generated key belongs to the first table, and it is only read from a call that returns
+                // nothing else. A call for a secondary table, for a history table or with a ReturningPolicy does
+                // not request it.
+                call.setShouldReturnGeneratedKeys(this.query.shouldReturnGeneratedKeys()
+                        && shouldAssignSequenceNumber()
+                        && call.isNothingReturned()
+                        && (!hasMultipleCalls() || getCalls().get(0) == call));
             }
         }
 
