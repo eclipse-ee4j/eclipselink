@@ -41,7 +41,6 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -267,20 +266,19 @@ public class WriteLockManager {
             if (mergeManager.isTransitionedToDeferredLocks()) {
                 return;
             }
+            DeferredLockManager before = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
             for (CacheKey cacheKey : mergeManager.getAcquiredLocks()){
                 cacheKey.transitionToDeferredLock();
+                mergeManager.noteDeferredRegistration(cacheKey);
+                if (before == null && mergeManager.getManagerCreatedByThisMerge() == null) {
+                    mergeManager.setManagerCreatedByThisMerge(
+                            ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+                }
             }
             mergeManager.transitionToDeferredLocks();
         }catch (RuntimeException ex){
-            for (CacheKey cacheKey : mergeManager.getAcquiredLocks()){
-                cacheKey.release();
-            }
-            DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-            if (lockManager != null) {
-                lockManager.setIsThreadComplete(true);
-                ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
-            }
-            mergeManager.getAcquiredLocks().clear();
+            // Records were taken as each key returned, so this retires those ids and leaves an outer manager in place.
+            mergeManager.cleanupFailedTransition();
             throw ex;
         }
     }
@@ -532,24 +530,6 @@ public class WriteLockManager {
 
     /**
      * INTERNAL:
-     * Whether the deferred lock manager lists the cache key as one of the current thread's active locks.
-     * Compared by identity: CacheKey.equals compares primary keys, and the deferred lock manager is shared
-     * by every session on the thread.
-     */
-    private static boolean isActiveLockOf(DeferredLockManager lockManager, CacheKey cacheKey) {
-        if (lockManager == null) {
-            return false;
-        }
-        for (ConcurrencyManager activeLock : lockManager.getActiveLocks()) {
-            if (activeLock == cacheKey) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * INTERNAL:
      * A merge that transitioned to deferred locks relies on the current thread's deferred lock manager to
      * release its keys. When that manager is gone, keys appended from here on are released directly by
      * releaseAllAcquiredLocks. Logged at SEVERE because this state used to orphan cache keys.
@@ -593,13 +573,16 @@ public class WriteLockManager {
             if (mergeManager.isTransitionedToDeferredLocks()){
                 DeferredLockManager deferredLockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
                 if (deferredLockManager != null) {
+                    // Track before any log. This arm does not increment thread depth, so the record is an active lock only.
+                    mergeManager.getAcquiredLocks().add(lockedCacheKey);
                     deferredLockManager.getActiveLocks().add(lockedCacheKey);
+                    mergeManager.noteActiveLockOnly(lockedCacheKey);
                 } else {
                     // The merge transitioned but this thread's DeferredLockManager is gone (its outermost
-                    // releaseDeferredLock already ran). Track the key on the merge manager; releaseAllAcquiredLocks
-                    // releases such keys with release(), since releaseDeferredLock() ignores them.
-                    logTransitionedMergeWithoutDeferredLockManager(session, "appendLock", lockedCacheKey);
+                    // releaseDeferredLock already ran). Track the key before the log: a closed writer throws
+                    // while building the thread dump, and the key still has to be on the merge.
                     mergeManager.getAcquiredLocks().add(lockedCacheKey);
+                    logTransitionedMergeWithoutDeferredLockManager(session, "appendLock", lockedCacheKey);
                 }
             }else{
                  mergeManager.getAcquiredLocks().add(lockedCacheKey);
@@ -659,40 +642,23 @@ public class WriteLockManager {
         if (!MergeManager.LOCK_ON_MERGE) {//lockOnMerge is a backdoor and not public
             return;
         }
-        List<CacheKey> acquiredLocks = mergeManager.getAcquiredLocks();
-        Iterator<CacheKey> locks = acquiredLocks.iterator();
-        RuntimeException exception = null;
-        final Thread currentThread = Thread.currentThread();
-        final boolean transitioned = mergeManager.isTransitionedToDeferredLocks();
-        final DeferredLockManager lockManager = transitioned ? ConcurrencyManager.getDeferredLockManager(currentThread) : null;
-        if (transitioned && lockManager == null && !acquiredLocks.isEmpty()) {
-            logTransitionedMergeWithoutDeferredLockManager(mergeManager.getSession(), "releaseAllAcquiredLocks", null);
-        }
-        while (locks.hasNext()) {
+        Throwable firstFailure = null;
+        DeferredLockManager currentManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (mergeManager.isTransitionedToDeferredLocks()
+                && currentManager == null
+                && !mergeManager.getAcquiredLocks().isEmpty()) {
             try {
-                CacheKey cacheKeyToRemove = locks.next();
-                if (cacheKeyToRemove.getObject() == null) {
-                    cacheKeyToRemove.removeFromOwningMap();
-                }
-                if (!transitioned) {
-                    cacheKeyToRemove.release();
-                } else if (isActiveLockOf(lockManager, cacheKeyToRemove)) {
-                    // Tracked by the deferred lock manager: its outermost releaseDeferredLock releases every active lock.
-                    cacheKeyToRemove.releaseDeferredLock();
-                } else if (cacheKeyToRemove.isAcquired() && cacheKeyToRemove.getActiveThread() == currentThread) {
-                    // Not tracked (appended after the deferred lock manager was removed): releaseDeferredLock()
-                    // would return without touching it, so release it directly.
-                    cacheKeyToRemove.release();
-                }
-            } catch (RuntimeException e){
-                if (exception == null){
-                    exception = e;
-                }
+                logTransitionedMergeWithoutDeferredLockManager(mergeManager.getSession(), "releaseAllAcquiredLocks", null);
+            } catch (RuntimeException | Error failure) {
+                firstFailure = failure;
             }
         }
-        acquiredLocks.clear();
-        if (exception != null){
-            throw exception;
+        firstFailure = mergeManager.releaseTrackedAcquisitions(firstFailure);
+        if (firstFailure instanceof Error) {
+            throw (Error) firstFailure;
+        }
+        if (firstFailure instanceof RuntimeException) {
+            throw (RuntimeException) firstFailure;
         }
     }
 

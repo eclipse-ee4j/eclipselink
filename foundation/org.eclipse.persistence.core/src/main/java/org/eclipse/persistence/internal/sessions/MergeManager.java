@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -27,6 +27,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Vector;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
@@ -36,6 +37,8 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.descriptors.PersistenceEntity;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.linkedlist.LinkedNode;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
@@ -70,6 +73,18 @@ public class MergeManager {
 
     /** Used to store the list of locks that this merge manager has acquired for this merge */
     protected ArrayList<CacheKey> acquiredLocks;
+
+    /** One record per write acquire this merge put on {@link #acquiredLocks}. Not cleared by {@link #acquiredLocks} alone. */
+    private final ArrayList<MergeLockAcquisition> acquisitions = new ArrayList<>();
+
+    /** Deferred-lock manager already on this thread when the merge started. Never removed here. */
+    private final DeferredLockManager baselineManager;
+
+    /** {@link DeferredLockManager#getThreadDepth()} of {@link #baselineManager} at construction, or 0. */
+    private final int baselineDepth;
+
+    /** Manager installed by this merge's transition, when the thread had none. */
+    private DeferredLockManager managerCreatedByThisMerge;
 
     /** If this variable is not null then the mergemanager is waiting on a particular primary key */
     protected Object writeLockQueued;
@@ -119,7 +134,10 @@ public class MergeManager {
         this.objectsAlreadyMerged = new IdentityHashMap<>();
         this.cascadePolicy = CASCADE_ALL_PARTS;
         this.mergePolicy = WORKING_COPY_INTO_ORIGINAL;
-        this.acquiredLocks = new ArrayList<>();
+        DeferredLockManager existing = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        this.baselineManager = existing;
+        this.baselineDepth = existing == null ? 0 : existing.getThreadDepth();
+        this.acquiredLocks = new TrackingLockList();
     }
 
     /**
@@ -145,6 +163,119 @@ public class MergeManager {
 
     public ArrayList<CacheKey> getAcquiredLocks() {
         return this.acquiredLocks;
+    }
+
+    /**
+     * Live acquisition records. Clearing this list is what lets the next acquire append a new id.
+     */
+    public ArrayList<MergeLockAcquisition> acquisitions() {
+        return this.acquisitions;
+    }
+
+    public DeferredLockManager getManagerCreatedByThisMerge() {
+        return this.managerCreatedByThisMerge;
+    }
+
+    public void setManagerCreatedByThisMerge(DeferredLockManager manager) {
+        this.managerCreatedByThisMerge = manager;
+    }
+
+    /**
+     * {@code transitionToDeferredLock} returned: one thread-depth increment and one active-lock add.
+     */
+    public void noteDeferredRegistration(CacheKey cacheKey) {
+        MergeLockAcquisition record = newestOpenRecord(cacheKey);
+        if (record == null) {
+            return;
+        }
+        if (record.manager == null) {
+            record.manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        }
+        record.activeLockAdds++;
+        record.deferredDepthIncrements++;
+    }
+
+    /**
+     * The transitioned append path added the key to {@code activeLocks} and did not increment thread depth.
+     */
+    public void noteActiveLockOnly(CacheKey cacheKey) {
+        for (int i = this.acquisitions.size() - 1; i >= 0; i--) {
+            MergeLockAcquisition record = this.acquisitions.get(i);
+            if (!record.released && record.cacheKey == cacheKey
+                    && record.activeLockAdds == 0 && record.deferredDepthIncrements == 0) {
+                record.manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                record.activeLockAdds = 1;
+                record.deferredDepthIncrements = 0;
+                return;
+            }
+        }
+    }
+
+    /**
+     * Release each recorded acquire once. A failure is remembered and does not retry an earlier key.
+     * Returns the first failure, or {@code firstFailure} when the loop itself added none.
+     */
+    public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            MergeLockAcquisition acquisition = this.acquisitions.get(i);
+            if (acquisition.released) {
+                continue;
+            }
+            acquisition.released = true;
+            try {
+                releaseOne(acquisition);
+            } catch (RuntimeException | Error failure) {
+                if (firstFailure == null) {
+                    firstFailure = failure;
+                }
+            }
+        }
+        try {
+            sweepManagerThisMergeCreated();
+        } catch (RuntimeException | Error failure) {
+            if (firstFailure == null) {
+                firstFailure = failure;
+            }
+        }
+        try {
+            restoreDeferredDepth();
+        } catch (RuntimeException | Error failure) {
+            if (firstFailure == null) {
+                firstFailure = failure;
+            }
+        }
+        clearTracking();
+        return firstFailure;
+    }
+
+    /**
+     * Transition failed after some keys were registered. Retire those ids, put thread depth back,
+     * and remove only a manager this merge created. The caller rethrows the transition failure.
+     */
+    public void cleanupFailedTransition() {
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            MergeLockAcquisition acquisition = this.acquisitions.get(i);
+            if (acquisition.released) {
+                continue;
+            }
+            acquisition.released = true;
+            try {
+                releaseOne(acquisition);
+            } catch (RuntimeException | Error failure) {
+                // Keep going so a later key and the depth restore still run. The transition failure is rethrown.
+            }
+        }
+        try {
+            restoreDeferredDepth();
+        } catch (RuntimeException | Error failure) {
+            // Do not skip removal of a manager this merge created.
+        }
+        try {
+            removeCreatedManagerIfExclusive();
+        } catch (RuntimeException | Error failure) {
+            // The list clear still has to run.
+        }
+        clearTracking();
     }
 
     public int getCascadePolicy() {
@@ -1351,5 +1482,209 @@ public class MergeManager {
      */
     public void setLockThread(Thread lockThread) {
         this.lockThread = lockThread;
+    }
+
+    private void onLockAdded(CacheKey key) {
+        if (key == null) {
+            return;
+        }
+        CacheKey locked = key.getWrappedCacheKey();
+        if (!locked.isIsolated() && locked.getActiveThread() != Thread.currentThread()) {
+            return;
+        }
+        int id = locked.newestOpenAcquisitionId();
+        if (id == 0) {
+            return;
+        }
+        if (!this.acquisitions.isEmpty()) {
+            MergeLockAcquisition last = this.acquisitions.get(this.acquisitions.size() - 1);
+            if (last.cacheKey == key && last.acquisitionId == id) {
+                return;
+            }
+        }
+        this.acquisitions.add(new MergeLockAcquisition(key, id));
+    }
+
+    private MergeLockAcquisition newestOpenRecord(CacheKey cacheKey) {
+        for (int i = this.acquisitions.size() - 1; i >= 0; i--) {
+            MergeLockAcquisition record = this.acquisitions.get(i);
+            if (!record.released && record.cacheKey == cacheKey) {
+                return record;
+            }
+        }
+        return null;
+    }
+
+    private void releaseOne(MergeLockAcquisition acquisition) {
+        CacheKey key = acquisition.cacheKey;
+        RuntimeException removeFailure = null;
+        try {
+            if (key.getObject() == null) {
+                key.removeFromOwningMap();
+            }
+        } catch (RuntimeException failure) {
+            removeFailure = failure;
+        }
+        boolean retired = false;
+        try {
+            retired = key.getWrappedCacheKey().releaseAcquisition(acquisition.acquisitionId);
+        } catch (RuntimeException | Error failure) {
+            if (removeFailure == null) {
+                throw failure;
+            }
+            throw removeFailure;
+        }
+        if (retired || acquisition.activeLockAdds > 0) {
+            detachOneActiveLock(acquisition);
+        }
+        if (removeFailure != null) {
+            throw removeFailure;
+        }
+    }
+
+    private void detachOneActiveLock(MergeLockAcquisition acquisition) {
+        DeferredLockManager manager = acquisition.manager;
+        if (manager == null) {
+            return;
+        }
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (manager != current && manager != this.managerCreatedByThisMerge) {
+            return;
+        }
+        Iterator<ConcurrencyManager> iterator = manager.getActiveLocks().iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next() == acquisition.cacheKey && acquisition.activeLockAdds > 0) {
+                iterator.remove();
+                acquisition.activeLockAdds--;
+                break;
+            }
+        }
+    }
+
+    private void sweepManagerThisMergeCreated() {
+        if (this.managerCreatedByThisMerge == null) {
+            return;
+        }
+        Thread currentThread = Thread.currentThread();
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(currentThread);
+        if (current != this.managerCreatedByThisMerge) {
+            return;
+        }
+        Vector<ConcurrencyManager> activeLocks = new Vector<>(current.getActiveLocks());
+        Throwable firstFailure = null;
+        for (int i = 0; i < activeLocks.size(); i++) {
+            ConcurrencyManager entry = activeLocks.get(i);
+            if (hasRecordFor(entry)) {
+                continue;
+            }
+            if (entry.isAcquired() && entry.getActiveThread() == currentThread) {
+                try {
+                    entry.release();
+                } catch (RuntimeException | Error failure) {
+                    if (firstFailure == null) {
+                        firstFailure = failure;
+                    }
+                }
+            }
+        }
+        if (!current.hasDeferredLock()) {
+            ConcurrencyManager.removeDeferredLockManager(currentThread);
+        }
+        if (firstFailure instanceof Error) {
+            throw (Error) firstFailure;
+        }
+        if (firstFailure instanceof RuntimeException) {
+            throw (RuntimeException) firstFailure;
+        }
+    }
+
+    private void restoreDeferredDepth() {
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (current == null || current != this.baselineManager) {
+            return;
+        }
+        int remaining = 0;
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            MergeLockAcquisition record = this.acquisitions.get(i);
+            if (record.manager == this.baselineManager) {
+                remaining += record.deferredDepthIncrements;
+            }
+        }
+        while (remaining > 0 && current.getThreadDepth() > this.baselineDepth) {
+            current.decrementDepth();
+            remaining--;
+        }
+    }
+
+    private void removeCreatedManagerIfExclusive() {
+        DeferredLockManager created = this.managerCreatedByThisMerge;
+        if (created == null) {
+            return;
+        }
+        Thread currentThread = Thread.currentThread();
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(currentThread);
+        if (current != created) {
+            return;
+        }
+        if (this.baselineManager != null && current == this.baselineManager) {
+            return;
+        }
+        if (created.hasDeferredLock()) {
+            return;
+        }
+        Vector<ConcurrencyManager> activeLocks = created.getActiveLocks();
+        for (int i = 0; i < activeLocks.size(); i++) {
+            if (!hasRecordFor(activeLocks.get(i))) {
+                return;
+            }
+        }
+        created.setIsThreadComplete(true);
+        ConcurrencyManager.removeDeferredLockManager(currentThread);
+    }
+
+    private boolean hasRecordFor(ConcurrencyManager entry) {
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            if (this.acquisitions.get(i).cacheKey == entry) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearTracking() {
+        this.acquisitions.clear();
+        this.acquiredLocks.clear();
+        // A later transition on this same merge has to be able to record the manager it creates.
+        this.managerCreatedByThisMerge = null;
+    }
+
+    /**
+     * One write acquire this merge placed on {@link #acquiredLocks}.
+     * {@code manager} is assigned when the key is registered with a deferred lock manager.
+     */
+    public static final class MergeLockAcquisition {
+        public final CacheKey cacheKey;
+        public final int acquisitionId;
+        public DeferredLockManager manager;
+        public int activeLockAdds;
+        public int deferredDepthIncrements;
+        public boolean released;
+
+        public MergeLockAcquisition(CacheKey cacheKey, int acquisitionId) {
+            this.cacheKey = cacheKey;
+            this.acquisitionId = acquisitionId;
+        }
+    }
+
+    /**
+     * Records the newest open id when a cache key is added. {@link #clear} does not release locks.
+     */
+    private final class TrackingLockList extends ArrayList<CacheKey> {
+        @Override
+        public boolean add(CacheKey key) {
+            boolean added = super.add(key);
+            onLockAdded(key);
+            return added;
+        }
     }
 }

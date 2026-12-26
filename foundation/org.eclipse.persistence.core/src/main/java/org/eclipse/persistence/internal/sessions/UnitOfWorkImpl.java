@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -1741,27 +1741,12 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // 272022: If the current thread and the active thread on the mutex do not match - switch them
             verifyMutexThreadIntegrityBeforeRelease();
             // exception occurred during the commit.
-            this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(this.lastUsedMergeManager);
-
-            // Fix for GitHub issue #2376: Release DeferredLockManager locks
-            // Safety-net cleanup for any DeferredLockManager that survived due to an exception during merge.
-            // We must strip locks already released by releaseAllAcquiredLocks() above to prevent double-release:
-            // transitionToDeferredLocks() duplicates getAcquiredLocks() entries into the DLM's activeLocks
-            // without removing them from getAcquiredLocks(), so both lists can contain the same cache keys.
-            Thread currentThread = Thread.currentThread();
-            org.eclipse.persistence.internal.helper.DeferredLockManager deferredLockManager =
-                    org.eclipse.persistence.internal.helper.ConcurrencyManager.getDeferredLockManager(currentThread);
-            if (deferredLockManager != null) {
-                // Remove any locks that were already released by releaseAllAcquiredLocks() above.
-                deferredLockManager.getActiveLocks().removeAll(this.lastUsedMergeManager.getAcquiredLocks());
-                if (!deferredLockManager.getActiveLocks().isEmpty()) {
-                    // Release only locks that are exclusively tracked by the DLM (appended after transition).
-                    deferredLockManager.releaseActiveLocksOnThread();
-                }
-                org.eclipse.persistence.internal.helper.ConcurrencyManager.removeDeferredLockManager(currentThread);
+            try {
+                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(this.lastUsedMergeManager);
+            } finally {
+                // A throwing release already retired every key it could. Do not run that batch again.
+                this.lastUsedMergeManager = null;
             }
-
-            this.lastUsedMergeManager = null;
         }
     }
 

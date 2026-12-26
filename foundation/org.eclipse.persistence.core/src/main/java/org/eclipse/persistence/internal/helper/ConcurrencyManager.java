@@ -66,6 +66,9 @@ public class ConcurrencyManager implements Serializable {
 
     protected AtomicInteger numberOfReaders;
     protected AtomicInteger depth;
+    // Transient: a deserialized manager must not retire a live depth with a stale id.
+    private transient ArrayList<Integer> openAcquisitionIds;
+    private transient int nextAcquisitionId;
     protected AtomicInteger numberOfWritersWaiting;
     protected volatile transient Thread activeThread;
 
@@ -180,6 +183,7 @@ public class ConcurrencyManager implements Serializable {
             }
             this.lockedByMergeManager = forMerge;
             this.depth.incrementAndGet();
+            insertNewestIdHoldingLock();
         } finally {
             instanceLock.unlock();
         }
@@ -640,20 +644,149 @@ public class ConcurrencyManager implements Serializable {
         try {
             if (this.depth.get() == 0) {
                 throw ConcurrencyException.signalAttemptedBeforeWait();
-            } else {
-                this.depth.decrementAndGet();
             }
-            if (this.depth.get() == 0) {
-                this.activeThread = null;
-                if (shouldTrackStack) {
-                    this.stack = null;
-                }
-                this.lockedByMergeManager = false;
-                instanceLockCondition.signalAll();
-            }
+            popNewestHoldingLock();
+            onWriteLockDecrement();
         } finally {
             instanceLock.unlock();
         }
+    }
+
+    /**
+     * Newest write acquire that is still open, or 0 when none is.
+     */
+    public int newestOpenAcquisitionId() {
+        instanceLock.lock();
+        try {
+            if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
+                return 0;
+            }
+            return this.openAcquisitionIds.get(0).intValue();
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
+     * Release one named write acquire. Returns false when that id is already gone,
+     * without changing the depth. Caller does not hold {@code instanceLock}.
+     */
+    public boolean releaseAcquisition(int acquisitionId) {
+        instanceLock.lock();
+        try {
+            int removedAt = discardOpenId(acquisitionId);
+            if (removedAt < 0) {
+                return false;
+            }
+            try {
+                onWriteLockDecrement();
+            } catch (RuntimeException | Error failure) {
+                restoreOpenId(acquisitionId, removedAt);
+                throw failure;
+            }
+            return true;
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
+     * Drop one write-lock depth. Caller holds {@code instanceLock}, because {@code signalAll} requires it.
+     */
+    protected void onWriteLockDecrement() {
+        if (this.depth.get() == 0) {
+            throw ConcurrencyException.signalAttemptedBeforeWait();
+        }
+        this.depth.decrementAndGet();
+        if (this.depth.get() == 0) {
+            this.activeThread = null;
+            if (shouldTrackStack) {
+                this.stack = null;
+            }
+            this.lockedByMergeManager = false;
+            instanceLockCondition.signalAll();
+        }
+    }
+
+    /**
+     * Isolated acquire does not take the write semaphore. The depth and the id still move together,
+     * because another thread can release this key without waiting for depth to hit 0.
+     */
+    protected final void acquireIsolatedWriteDepth() {
+        instanceLock.lock();
+        try {
+            this.depth.incrementAndGet();
+            insertNewestIdHoldingLock();
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
+     * Isolated form of {@link #acquireIfUnownedNoWait(boolean)}. Does not wait for depth to hit 0.
+     */
+    protected final boolean acquireIsolatedWriteDepthIfUnowned() {
+        instanceLock.lock();
+        try {
+            if (this.depth.get() > 0) {
+                return false;
+            }
+            this.depth.incrementAndGet();
+            insertNewestIdHoldingLock();
+            return true;
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
+     * Isolated release only adjusts the counter. It does not signal or reject a depth that is already 0.
+     */
+    protected final void releaseIsolatedWriteDepth() {
+        instanceLock.lock();
+        try {
+            popNewestHoldingLock();
+            this.depth.decrementAndGet();
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    private int insertNewestIdHoldingLock() {
+        if (this.openAcquisitionIds == null) {
+            this.openAcquisitionIds = new ArrayList<>(2);
+        }
+        int id = ++this.nextAcquisitionId;
+        this.openAcquisitionIds.add(0, id);
+        return id;
+    }
+
+    private void popNewestHoldingLock() {
+        if (this.openAcquisitionIds != null && !this.openAcquisitionIds.isEmpty()) {
+            this.openAcquisitionIds.remove(0);
+        }
+    }
+
+    private int discardOpenId(int acquisitionId) {
+        if (this.openAcquisitionIds == null) {
+            return -1;
+        }
+        for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
+            Integer id = this.openAcquisitionIds.get(i);
+            // intValue, not ==: ids above the Integer cache are different instances.
+            if (id != null && id.intValue() == acquisitionId) {
+                this.openAcquisitionIds.remove(i);
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void restoreOpenId(int acquisitionId, int index) {
+        if (this.openAcquisitionIds == null) {
+            this.openAcquisitionIds = new ArrayList<>(2);
+        }
+        this.openAcquisitionIds.add(index, Integer.valueOf(acquisitionId));
     }
 
     /**
