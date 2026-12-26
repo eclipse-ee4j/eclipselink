@@ -44,15 +44,21 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
+import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
+import org.eclipse.persistence.internal.expressions.CollectionExpression;
+import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.ExtractOperator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.LiteralExpression;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -76,7 +82,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Types;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -127,6 +135,48 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     protected boolean isUniqueConstraintViolation(SQLException exception) {
         return exception.getErrorCode() == 1062 || super.isUniqueConstraintViolation(exception);
+    }
+
+    /**
+     * Return true if the given exception reports a row lock that was not obtained, and the transaction can go on:
+     * 1205 (ER_LOCK_WAIT_TIMEOUT) when {@code innodb_lock_wait_timeout} expires, or
+     * 3572 (ER_LOCK_NOWAIT) when {@code FOR UPDATE NOWAIT} finds the row locked. MariaDB reports 1205 for both.
+     * It isn't a lock timeout if going on could lose data:
+     * <ul>
+     * <li>With {@code innodb_rollback_on_timeout=ON}, 1205 rolls back the whole transaction, not only the statement.</li>
+     * <li>If the failed statement isn't a query, it is a pending batch, which runs before the query. Its changes were
+     * lost.</li>
+     * <li>If the query of a relationship failed, the entity that was locked is only partly built.</li>
+     * </ul>
+     */
+    @Override
+    public boolean isLockTimeoutException(DatabaseException e) {
+        if (!(e.getInternalException() instanceof SQLException exception)
+                || exception.getErrorCode() != 1205 && exception.getErrorCode() != 3572) {
+            return false;
+        }
+        boolean select = e.getCall() instanceof DatasourceCall call && !call.isNothingReturned();
+        if (!select || e.getQuery() != null && e.getQuery().getSourceMapping() != null) {
+            return false;
+        }
+        return exception.getErrorCode() == 3572 || !isRolledBackOnLockTimeout(e.getAccessor());
+    }
+
+    /**
+     * Read {@code innodb_rollback_on_timeout} on the connection that failed. Other connections can use a server with
+     * another value. If it can't be read, assume that the transaction was rolled back.
+     */
+    private static boolean isRolledBackOnLockTimeout(Accessor accessor) {
+        Connection connection = accessor == null ? null : accessor.getConnection();
+        if (connection == null) {
+            return true;
+        }
+        try (Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT @@innodb_rollback_on_timeout")) {
+            return !result.next() || result.getInt(1) != 0;
+        } catch (SQLException failure) {
+            return true;
+        }
     }
 
     @Override
@@ -187,13 +237,14 @@ public class MySQLPlatform extends DatabasePlatform {
 
     /**
      * Appends an MySQL specific Timestamp, if usesNativeSQL is true otherwise use the ODBC format.
-     * Native Format: 'YYYY-MM-DD HH:MM:SS'
+     * Native Format: 'YYYY-MM-DD HH:MM:SS', with up to 6 fraction digits if the server supports them.
      */
     @Override
     protected void appendTimestamp(java.sql.Timestamp timestamp, Writer writer) throws IOException {
         if (usesNativeSQL()) {
             writer.write("'");
             writer.write(Helper.printTimestampWithoutNanos(timestamp));
+            appendFraction(timestamp.getNanos() / 1000, writer);
             writer.write("'");
         } else {
             super.appendTimestamp(timestamp, writer);
@@ -202,16 +253,23 @@ public class MySQLPlatform extends DatabasePlatform {
 
     /**
      * Appends an MySQL specific Timestamp, if usesNativeSQL is true otherwise use the ODBC format.
-     * Native Format: 'YYYY-MM-DD HH:MM:SS'
+     * Native Format: 'YYYY-MM-DD HH:MM:SS', with up to 3 fraction digits if the server supports them.
      */
     @Override
     protected void appendCalendar(Calendar calendar, Writer writer) throws IOException {
         if (usesNativeSQL()) {
             writer.write("'");
             writer.write(Helper.printCalendarWithoutNanos(calendar));
+            appendFraction(calendar.get(Calendar.MILLISECOND) * 1000, writer);
             writer.write("'");
         } else {
             super.appendCalendar(calendar, writer);
+        }
+    }
+
+    private void appendFraction(int micros, Writer writer) throws IOException {
+        if (micros != 0 && supportsFractionalTime()) {
+            writer.write("." + Helper.buildZeroPrefixAndTruncTrailZeros(micros, 6));
         }
     }
 
@@ -351,6 +409,12 @@ public class MySQLPlatform extends DatabasePlatform {
         addOperator(leftTrim2());
         addOperator(rightTrim2());
         addOperator(mysqlExtractOperator());
+        for (ExpressionOperator comparison : List.of(ExpressionOperator.equal(), ExpressionOperator.notEqual(),
+                ExpressionOperator.lessThan(), ExpressionOperator.lessThanEqual(),
+                ExpressionOperator.greaterThan(), ExpressionOperator.greaterThanEqual(),
+                ExpressionOperator.between(), ExpressionOperator.in(), ExpressionOperator.notIn())) {
+            addOperator(new TimeComparisonOperator(comparison));
+        }
     }
 
     /**
@@ -615,6 +679,91 @@ public class MySQLPlatform extends DatabasePlatform {
             printer.printString(TIME_STRINGS[0]);
             first.printJava(printer);
             printer.printString(TIME_STRINGS[1]);
+        }
+    }
+
+    /**
+     * Comparison that converts values compared with {@code EXTRACT(TIME FROM <date-time>)} to TIME.
+     * <p>
+     * A LocalTime is sent as a string, with a date and without trailing zeros in the fraction. MySQL converts
+     * a string that is compared with a column, but compares it as text with the result of a function, so it would
+     * never be equal to TIME(). In an IN list, MySQL also needs the same number of fraction digits on both sides.
+     * <p>
+     * A collection that is one parameter, {@code IN :times}, gets its values after the SQL is printed, so they
+     * are not converted.
+     */
+    private static final class TimeComparisonOperator extends ExpressionOperator {
+
+        private TimeComparisonOperator(ExpressionOperator comparison) {
+            comparison.copyTo(this);
+        }
+
+        @Override
+        public void printDuo(Expression first, Expression second, ExpressionSQLPrinter printer) {
+            if (getSelector() == ExpressionOperator.In || getSelector() == ExpressionOperator.NotIn) {
+                if (second instanceof CollectionExpression list && list.getValue() instanceof Collection<?> values
+                        && !values.isEmpty() && (isExtractTime(first) || values.stream().anyMatch(TimeComparisonOperator::isExtractTime))) {
+                    printIn(first, values, printer);
+                } else {
+                    super.printDuo(first, second, printer);
+                }
+            } else if (isExtractTime(first) || isExtractTime(second)) {
+                super.printCollection(List.of(asTime(first, printer), asTime(second, printer)), printer);
+            } else {
+                super.printDuo(first, second, printer);
+            }
+        }
+
+        @Override
+        public void printCollection(List<Expression> items, ExpressionSQLPrinter printer) {
+            if (items.stream().anyMatch(TimeComparisonOperator::isExtractTime)) {
+                super.printCollection(items.stream().map(item -> asTime(item, printer)).toList(), printer);
+            } else {
+                super.printCollection(items, printer);
+            }
+        }
+
+        private void printIn(Expression first, Collection<?> values, ExpressionSQLPrinter printer) {
+            printTimeCast(first, printer);
+            printer.printString(getDatabaseStrings()[0]);
+            String separator = "(";
+            for (Object value : values) {
+                printer.printString(separator);
+                printTimeCast(value instanceof Expression item ? item : new ConstantExpression(value, first), printer);
+                separator = ", ";
+            }
+            printer.printString(")");
+        }
+
+        private static void printTimeCast(Expression value, ExpressionSQLPrinter printer) {
+            printer.printString("CAST(");
+            value.printSQL(printer);
+            printer.printString(timeType(printer));
+        }
+
+        private static String timeType(ExpressionSQLPrinter printer) {
+            return ((MySQLPlatform) printer.getPlatform()).supportsFractionalTime() ? " AS TIME(6))" : " AS TIME)";
+        }
+
+        private static boolean isExtractTime(Object expression) {
+            return expression instanceof FunctionExpression function
+                    && function.getOperator().getSelector() == ExpressionOperator.Extract
+                    && function.getChildren().size() == 2
+                    && function.getChildren().get(1) instanceof LiteralExpression part
+                    && "TIME".equalsIgnoreCase(part.getValue());
+        }
+
+        // TIME(?) without a precision loses the fraction of a parameter in a MariaDB server-side prepared statement
+        private static Expression asTime(Expression expression, ExpressionSQLPrinter printer) {
+            if (!expression.isValueExpression()) {
+                return expression;
+            }
+            ExpressionOperator cast = new ExpressionOperator();
+            cast.setType(ExpressionOperator.FunctionOperator);
+            cast.printsAs(List.of("CAST(", timeType(printer)));
+            cast.bePrefix();
+            cast.setNodeClass(FunctionExpression.class);
+            return cast.expressionFor(expression);
         }
     }
 

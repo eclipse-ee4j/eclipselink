@@ -665,6 +665,8 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
         statement.normalize(session, null);
         lockRelationTableQuery.setSQLStatement(statement);
         lockRelationTableQuery.setSessionName(session.getName());
+        // A failure of this query leaves the source object partly built, see MySQLPlatform.isLockTimeoutException
+        lockRelationTableQuery.setSourceMapping(mapping);
     }
 
     /**

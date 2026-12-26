@@ -47,14 +47,16 @@ public class TestEntityAgentCallbackFetch {
     private EntityManagerFactory emf;
     private boolean supported;
     private boolean postgresql;
+    private boolean mysql;
 
     @Before
     public void prepare() {
         try (EntityAgent agent = emf.createEntityAgent()) {
             String product = agent.callWithConnection((Connection connection) -> connection.getMetaData().getDatabaseProductName());
             postgresql = "PostgreSQL".equals(product);
-            supported = postgresql || "H2".equals(product);
-            assumeTrue("Requires the owned H2 or PostgreSQL lock fixture", supported);
+            mysql = "MySQL".equals(product);
+            supported = postgresql || mysql || "H2".equals(product);
+            assumeTrue("Requires the owned H2, MySQL or PostgreSQL lock fixture", supported);
         }
         assertTrue(org.eclipse.persistence.internal.weaving.PersistenceWeaved.class.isAssignableFrom(AgentCallbackFetchOwner.class));
         cleanup();
@@ -109,7 +111,8 @@ public class TestEntityAgentCallbackFetch {
             try {
                 contender.runWithConnection((Connection connection) -> {
                     try (var statement = connection.createStatement()) {
-                        statement.execute(postgresql ? "SET LOCAL lock_timeout='200ms'" : "SET LOCK_TIMEOUT 200");
+                        statement.execute(postgresql ? "SET LOCAL lock_timeout='200ms'"
+                            : mysql ? "SET SESSION innodb_lock_wait_timeout=1" : "SET LOCK_TIMEOUT 200");
                     }
                 });
                 Runnable change = () -> contender.runWithConnection((Connection connection) -> {
@@ -124,7 +127,7 @@ public class TestEntityAgentCallbackFetch {
                     assertNotNull("A competing lock must fail in JDBC", cause);
                     SQLException database = (SQLException) cause;
                     assertTrue("Expected lock timeout", postgresql ? "55P03".equals(database.getSQLState())
-                            : database.getErrorCode() == 50200);
+                        : database.getErrorCode() == (mysql ? 1205 : 50200));
                 } else {
                     change.run();
                 }
