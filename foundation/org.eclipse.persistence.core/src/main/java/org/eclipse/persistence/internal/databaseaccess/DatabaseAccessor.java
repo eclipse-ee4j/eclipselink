@@ -1778,6 +1778,16 @@ public class DatabaseAccessor extends DatasourceAccessor {
      */
     public Statement prepareStatement(DatabaseCall call, AbstractSession session, boolean unwrapConnection) throws SQLException {
         Statement statement = null;
+        // Each execution has its own call, even when it reuses a prepared statement.
+        // Resolve the column before the cache lookup so multi-column results are read by name.
+        String[] keyColumns = null;
+        if (call.shouldReturnGeneratedKeys() && !call.isDynamicCall(session)) {
+            Connection connection = getConnection();
+            if (connection == null) {
+                throw DatabaseException.databaseAccessorConnectionIsNull(this, session);
+            }
+            keyColumns = generatedKeyColumns(call, session, connection);
+        }
         if (call.usesBinding(session) && call.shouldCacheStatement(session)) {
             // Check the cache by sql string, must synchronize check and removal.
             Map<String, Statement> statementCache = getStatementCache();
@@ -1815,7 +1825,6 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 // PERF: Dynamic statements are used for dynamic SQL.
                 statement = allocateDynamicStatement(nativeConnection);
             } else if(call.shouldReturnGeneratedKeys()) {
-                String[] keyColumns = generatedKeyColumns(call, session, nativeConnection);
                 statement = keyColumns == null
                         ? nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
                         : nativeConnection.prepareStatement(call.getSQLString(), keyColumns);

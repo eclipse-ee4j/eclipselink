@@ -127,6 +127,7 @@ import org.eclipse.persistence.sessions.coordination.CommandManager;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.MetadataRefreshListener;
 import org.eclipse.persistence.sessions.serializers.Serializer;
+import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.io.Serializable;
@@ -2170,12 +2171,14 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             if (this.eventManager != null) {
                 try {
                     this.eventManager.postExecuteCall(call, result);
-                } catch (RuntimeException failed) {
+                } catch (RuntimeException | Error failed) {
                     // The query never reads the generated keys, so close them and release their statement here.
                     try {
                         releaseGeneratedKeys(result);
-                    } catch (RuntimeException ignore) {
-                        // keep the listener's exception
+                    } catch (RuntimeException | Error cleanup) {
+                        if (cleanup != failed) {
+                            failed.addSuppressed(cleanup);
+                        }
                     }
                     throw failed;
                 }
@@ -2186,16 +2189,26 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
 
     /**
      * The connection whose generated keys a call returns when it runs on several connections. A read of the new
-     * object goes to the default connection pool, so take the key from that pool when the call runs there, and
-     * from the first connection otherwise.
+     * object goes to the pool of the session's connection policy, so take the key from that pool when the call runs
+     * there, and from the first connection otherwise. Null if the call returns no generated keys.
      */
-    private static Accessor generatedKeysAccessor(Call call, Collection<Accessor> accessors) {
-        Accessor first = accessors.iterator().next();
-        if (call instanceof DatabaseCall databaseCall && databaseCall.shouldReturnGeneratedKeys()) {
-            for (Accessor accessor : accessors) {
-                if (accessor.getPool() != null && ServerSession.DEFAULT_POOL.equals(accessor.getPool().getName())) {
-                    return accessor;
-                }
+    private Accessor generatedKeysAccessor(Call call, Collection<Accessor> accessors) {
+        if (!(call instanceof DatabaseCall databaseCall) || !databaseCall.shouldReturnGeneratedKeys()) {
+            return null;
+        }
+        String defaultPool = ServerSession.DEFAULT_POOL;
+        if (this instanceof ClientSession client && client.getConnectionPolicy() != null) {
+            defaultPool = client.getConnectionPolicy().getPoolName();
+        } else if (this instanceof ServerSession server) {
+            defaultPool = server.getDefaultConnectionPolicy().getPoolName();
+        }
+        Accessor first = null;
+        for (Accessor accessor : accessors) {
+            if (first == null) {
+                first = accessor;
+            }
+            if (defaultPool != null && accessor.getPool() != null && defaultPool.equals(accessor.getPool().getName())) {
+                return accessor;
             }
         }
         return first;

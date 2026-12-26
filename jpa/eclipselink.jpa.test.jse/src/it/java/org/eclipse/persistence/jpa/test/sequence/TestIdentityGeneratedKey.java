@@ -146,6 +146,18 @@ public class TestIdentityGeneratedKey {
             @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPool")})
     private EntityManagerFactory replicatedEmf;
 
+    @Emf(name = "generatedKeyConfiguredPool", createTables = DDLGen.NONE, classes = {Replicated.class, ReplicatedReversed.class}, properties = {
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "true"),
+            @Property(name = "eclipselink.cache.shared.default", value = "false"),
+            @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPoolAsDefault")})
+    private EntityManagerFactory configuredPoolEmf;
+
+    @Emf(name = "generatedKeyStarCached", createTables = DDLGen.NONE, classes = {Star.class}, properties = {
+            @Property(name = "eclipselink.jdbc.cache-statements", value = "true"),
+            @Property(name = "eclipselink.connection-pool.default.min", value = "1"),
+            @Property(name = "eclipselink.connection-pool.default.max", value = "1")})
+    private EntityManagerFactory starCachedEmf;
+
     @Emf(name = "generatedKeyPlacedUncached", createTables = DDLGen.NONE, classes = {Placed.class}, properties = {
             @Property(name = "eclipselink.jdbc.cache-statements", value = "false"),
             @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.sequence.TestIdentityGeneratedKey$SecondPool")})
@@ -553,44 +565,54 @@ public class TestIdentityGeneratedKey {
         dropTables("KEY_CODED");
         execute("CREATE TABLE KEY_CODED (NAME VARCHAR(255), " + idColumn(500) + ")");
         for (boolean cached : new boolean[] {false, true}) {
-            DatabaseSession session = codedSession("ID", cached);
-            boolean[] fail = {false};
-            session.getEventManager().addListener(new SessionEventAdapter() {
+            Throwable[] fail = {null};
+            SessionEventAdapter listener = new SessionEventAdapter() {
                 @Override
                 public void postExecuteCall(SessionEvent event) {
-                    if (fail[0] && event.getCall() instanceof DatabaseCall call && call.getSQLString().startsWith("INSERT")) {
-                        throw new IllegalStateException("listener failed");
+                    if (fail[0] != null && event.getCall() instanceof DatabaseCall call && call.getSQLString().startsWith("INSERT")) {
+                        if (fail[0] instanceof Error error) {
+                            throw error;
+                        }
+                        throw (RuntimeException) fail[0];
                     }
                 }
-            });
+            };
+            DatabaseSession session = codedSession("ID", cached);
+            session.getEventManager().addListener(listener);
             try {
-                boolean[] steps = {false, true, false};
+                // a good insert after each failure
+                Throwable[] steps = {null, new IllegalStateException("listener failed"), null,
+                        new AssertionError("listener failed"), null};
                 for (int step = 0; step < steps.length; step++) {
-                    boolean failing = steps[step];
+                    boolean failing = steps[step] != null;
                     INSERTS.clear();
                     KEYS.clear();
-                    fail[0] = failing;
+                    fail[0] = steps[step];
                     Coded entity = new Coded("listener" + step + cached);
                     UnitOfWork uow = session.acquireUnitOfWork();
                     uow.registerNewObject(entity);
-                    RuntimeException failure = null;
+                    Throwable failure = null;
                     try {
                         uow.commit();
-                    } catch (RuntimeException e) {
+                    } catch (RuntimeException | Error e) {
                         failure = e;
                     }
-                    String label = "failing " + failing + ", cached " + cached;
+                    // the unit of work rolls back only after an exception, not after an Error
+                    while (session.isInTransaction()) {
+                        session.rollbackTransaction();
+                    }
+                    String label = "step " + step + " " + steps[step] + ", cached " + cached;
                     if (failing) {
                         assertNotNull(label, failure);
                         Throwable cause = failure;
-                        while (cause != null && !"listener failed".equals(cause.getMessage())) {
+                        while (cause != null && cause != steps[step]) {
                             cause = cause.getCause();
                         }
                         assertNotNull(label + ": " + failure, cause);
                         assertEquals(label, 0L, number("SELECT COUNT(*) FROM KEY_CODED WHERE NAME = '" + entity.name + "'"));
                     } else {
                         if (failure != null) {
-                            throw failure;
+                            throw new AssertionError(label, failure);
                         }
                         assertEquals(label, 1L, number("SELECT COUNT(*) FROM KEY_CODED WHERE NAME = '" + entity.name + "'"));
                     }
@@ -629,6 +651,82 @@ public class TestIdentityGeneratedKey {
         inTransaction(existingEmf, em -> em.persist(entity));
         assertEquals(Long.valueOf(500), entity.id);
         persistAndFind(existingEmf, Star.class, Star::new, e -> e.id, e -> e.name);
+        dropTables("KEY_STAR");
+    }
+
+    /**
+     * The default connection policy and the read pool use the second pool. The entity has the id of its row there,
+     * in both orders of the replication. That pool has unrelated rows with the ids of the default pool.
+     */
+    @Test
+    public void testReplicationWithConfiguredPool() {
+        assumePostgreSQL();
+        createSentinel("key_second");
+        for (String table : new String[] {"KEY_REPLICATED", "KEY_REPLICATED_2"}) {
+            dropTables(table);
+            execute("DROP TABLE IF EXISTS key_second." + table);
+            execute("CREATE TABLE " + table + " (NAME VARCHAR(255), " + idColumn(1) + ")");
+            execute("CREATE TABLE key_second." + table + " (NAME VARCHAR(255), " + idColumn(1000) + ")");
+            execute("INSERT INTO key_second." + table + " (ID, NAME) VALUES (1, 'unrelated'), (2, 'unrelated')");
+        }
+        for (int i = 0; i < 2; i++) {
+            Replicated first = new Replicated();
+            first.name = "default first " + i;
+            ReplicatedReversed second = new ReplicatedReversed();
+            second.name = "second first " + i;
+            inTransaction(configuredPoolEmf, em -> {
+                em.persist(first);
+                em.persist(second);
+            });
+            assertEquals(List.of(1L + i), nativeList("SELECT ID FROM KEY_REPLICATED WHERE NAME = '" + first.name + "'"));
+            assertEquals(List.of(1000L + i), nativeList("SELECT ID FROM key_second.KEY_REPLICATED WHERE NAME = '" + first.name + "'"));
+            assertEquals(List.of(1L + i), nativeList("SELECT ID FROM KEY_REPLICATED_2 WHERE NAME = '" + second.name + "'"));
+            assertEquals(List.of(1000L + i), nativeList("SELECT ID FROM key_second.KEY_REPLICATED_2 WHERE NAME = '" + second.name + "'"));
+            assertEquals(Long.valueOf(1000L + i), first.id);
+            assertEquals(Long.valueOf(1000L + i), second.id);
+            try (EntityManager em = configuredPoolEmf.createEntityManager()) {
+                assertEquals(first.name, em.find(Replicated.class, first.id).name);
+                assertEquals(second.name, em.find(ReplicatedReversed.class, second.id).name);
+            }
+        }
+        for (String table : new String[] {"KEY_REPLICATED", "KEY_REPLICATED_2"}) {
+            execute("DROP TABLE key_second." + table);
+            dropTables(table);
+        }
+        assertSentinelKept("key_second");
+    }
+
+    /**
+     * The second insert reuses the cached statement of the first one, on the one connection of the pool. The driver
+     * returns the whole row, so the call must know the requested column also when the statement comes from the cache.
+     * Two inserts in one transaction, with a flush between them, and then one in each of two transactions.
+     */
+    @Test
+    public void testIdColumnStartingWithStarCached() {
+        DatabasePlatform platform = platform(emf);
+        Assume.assumeTrue("Tests H2 and PostgreSQL", platform.isH2() || platform.isPostgreSQL());
+        dropTables("KEY_STAR");
+        execute("CREATE TABLE KEY_STAR (CODE BIGINT DEFAULT 7, NAME VARCHAR(255), "
+                + "\"*Id\" BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 500) NOT NULL PRIMARY KEY)");
+        List<Star> stars = new ArrayList<>();
+        inTransaction(starCachedEmf, em -> {
+            for (int i = 0; i < 2; i++) {
+                Star star = new Star("flushed" + i);
+                stars.add(star);
+                em.persist(star);
+                em.flush();
+            }
+        });
+        for (int i = 0; i < 2; i++) {
+            Star star = new Star("committed" + i);
+            stars.add(star);
+            inTransaction(starCachedEmf, em -> em.persist(star));
+        }
+        for (int i = 0; i < stars.size(); i++) {
+            Star star = stars.get(i);
+            assertEquals(star.name, Long.valueOf(500L + i), star.id);
+            assertEquals(List.of(star.name), nativeList("SELECT NAME FROM KEY_STAR WHERE \"*Id\" = " + star.id));
+        }
         dropTables("KEY_STAR");
     }
 
@@ -1874,6 +1972,19 @@ public class TestIdentityGeneratedKey {
     }
 
     /** Adds a pool that uses another schema of the PostgreSQL database. */
+    /** The second pool, used for the default connection policy and for reads. */
+    public static class SecondPoolAsDefault extends SecondPool {
+        @Override
+        public void customize(Session session) {
+            super.customize(session);
+            ServerSession server = (ServerSession) session;
+            if (server.getConnectionPool("second") != null) {
+                server.getDefaultConnectionPolicy().setPoolName("second");
+                server.setReadConnectionPool(server.getConnectionPool("second"));
+            }
+        }
+    }
+
     public static class SecondPool implements SessionCustomizer {
         @Override
         public void customize(Session session) {
