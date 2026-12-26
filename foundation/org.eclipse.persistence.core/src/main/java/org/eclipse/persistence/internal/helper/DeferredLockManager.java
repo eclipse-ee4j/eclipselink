@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -34,6 +34,10 @@ public class DeferredLockManager {
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
     protected boolean isThreadComplete;
+    /** acquireDeferredLock calls waiting for the matching releaseDeferredLock. Index 0 is the newest. */
+    private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
+    /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
+    private final ArrayList<ConcurrencyManager> completedDeferredLocks = new ArrayList<ConcurrencyManager>(2);
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -145,5 +149,72 @@ public class DeferredLockManager {
      */
     public void setIsThreadComplete(boolean isThreadComplete) {
         this.isThreadComplete = isThreadComplete;
+    }
+
+    /**
+     * Remember one acquireDeferredLock so the matching releaseDeferredLock can undo that call only.
+     * {@code ownerAcquisitionId} is 0 when the call took the deferred branch and did not push a write id.
+     */
+    public void pushPairedAcquire(ConcurrencyManager key, int ownerAcquisitionId) {
+        this.pairedAcquires.addFirst(new PairedDeferredAcquire(key, ownerAcquisitionId));
+    }
+
+    /**
+     * The matching releaseDeferredLock. Null when this release is not one of those pairs.
+     */
+    public PairedDeferredAcquire pollPairedAcquire() {
+        if (this.pairedAcquires.isEmpty()) {
+            return null;
+        }
+        return this.pairedAcquires.removeFirst();
+    }
+
+    /**
+     * The deferred branch left this key in {@link #deferredLocks} because thread depth was above 1.
+     */
+    public void noteCompletedDeferredLock(ConcurrencyManager key) {
+        if (key != null) {
+            this.completedDeferredLocks.add(key);
+        }
+    }
+
+    /**
+     * Drop deferred entries whose pair already finished. One identity match per completed call.
+     */
+    public void removeCompletedDeferredLocks() {
+        for (int i = 0; i < this.completedDeferredLocks.size(); i++) {
+            ConcurrencyManager key = this.completedDeferredLocks.get(i);
+            Iterator<ConcurrencyManager> iterator = getDeferredLocks().iterator();
+            while (iterator.hasNext()) {
+                if (iterator.next() == key) {
+                    iterator.remove();
+                    break;
+                }
+            }
+        }
+        this.completedDeferredLocks.clear();
+    }
+
+    /**
+     * Remove one active-lock entry for {@code key}. Identity, not {@code CacheKey.equals}.
+     */
+    public void removeOneActiveLock(ConcurrencyManager key) {
+        Iterator<ConcurrencyManager> iterator = getActiveLocks().iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next() == key) {
+                iterator.remove();
+                return;
+            }
+        }
+    }
+
+    static final class PairedDeferredAcquire {
+        final ConcurrencyManager key;
+        final int ownerAcquisitionId;
+
+        PairedDeferredAcquire(ConcurrencyManager key, int ownerAcquisitionId) {
+            this.key = key;
+            this.ownerAcquisitionId = ownerAcquisitionId;
+        }
     }
 }

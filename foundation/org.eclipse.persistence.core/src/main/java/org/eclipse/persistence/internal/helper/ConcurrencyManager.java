@@ -100,6 +100,9 @@ public class ConcurrencyManager implements Serializable {
     // Holds as a keys threads that needed to acquire one or more read locks on different cache keys.
     private static final Map<Thread, ReadLockManager> READ_LOCK_MANAGERS = new ConcurrentHashMap<>();
     private static final Set<Thread> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS = ConcurrentHashMap.newKeySet();
+    /** Write id this thread just pushed, keyed by the manager that holds it, until merge tracking or a paired release consumes it. */
+    private static final ThreadLocal<IdentityHashMap<ConcurrencyManager, Integer>> JUST_ACQUIRED_IDS =
+            ThreadLocal.withInitial(() -> new IdentityHashMap<ConcurrencyManager, Integer>());
     private static final Map<Thread, String> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE = new ConcurrentHashMap<>();
 
     private static final String ACQUIRE_METHOD_NAME = ConcurrencyManager.class.getName() + ".acquire(...)";
@@ -323,8 +326,11 @@ public class ConcurrencyManager implements Serializable {
             if ((this.activeThread == currentThread) || (!isAcquired())) {
                 lockManager.addActiveLock(this);
                 acquire();
+                // This id belongs to the pair, not to a later getAcquiredLocks().add.
+                lockManager.pushPairedAcquire(this, takeJustAcquiredId(this));
             } else {
                 lockManager.addDeferredLock(this);
+                lockManager.pushPairedAcquire(this, 0);
                 if (AbstractSessionLog.getLog().shouldLog(SessionLog.FINER) && this instanceof CacheKey) {
                     AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "acquiring_deferred_lock", ((CacheKey)this).getObject(), currentThread.getName());
                 }
@@ -645,7 +651,9 @@ public class ConcurrencyManager implements Serializable {
             if (this.depth.get() == 0) {
                 throw ConcurrencyException.signalAttemptedBeforeWait();
             }
+            int newest = newestIdHoldingLock();
             popNewestHoldingLock();
+            forgetRememberedId(newest);
             onWriteLockDecrement();
         } finally {
             instanceLock.unlock();
@@ -678,6 +686,7 @@ public class ConcurrencyManager implements Serializable {
             if (removedAt < 0) {
                 return false;
             }
+            forgetRememberedId(acquisitionId);
             try {
                 onWriteLockDecrement();
             } catch (RuntimeException | Error failure) {
@@ -740,12 +749,15 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Isolated release only adjusts the counter. It does not signal or reject a depth that is already 0.
+     * Pops one id when the list is non-empty, then decrements depth even if that depth is already 0.
+     * Does not signal and does not throw when depth is already 0.
      */
     protected final void releaseIsolatedWriteDepth() {
         instanceLock.lock();
         try {
+            int newest = newestIdHoldingLock();
             popNewestHoldingLock();
+            forgetRememberedId(newest);
             this.depth.decrementAndGet();
         } finally {
             instanceLock.unlock();
@@ -758,7 +770,49 @@ public class ConcurrencyManager implements Serializable {
         }
         int id = ++this.nextAcquisitionId;
         this.openAcquisitionIds.add(0, id);
+        rememberAcquiredId(id);
         return id;
+    }
+
+    private int newestIdHoldingLock() {
+        if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
+            return 0;
+        }
+        return this.openAcquisitionIds.get(0).intValue();
+    }
+
+    private void rememberAcquiredId(int id) {
+        JUST_ACQUIRED_IDS.get().put(this, Integer.valueOf(id));
+    }
+
+    private void forgetRememberedId(int id) {
+        if (id == 0) {
+            return;
+        }
+        IdentityHashMap<ConcurrencyManager, Integer> ids = JUST_ACQUIRED_IDS.get();
+        Integer remembered = ids.get(this);
+        if (remembered != null && remembered.intValue() == id) {
+            ids.remove(this);
+            if (ids.isEmpty()) {
+                JUST_ACQUIRED_IDS.remove();
+            }
+        }
+    }
+
+    /**
+     * Id pushed by the latest acquire on this thread for {@code key}, or 0.
+     * The id is consumed, so a later add cannot treat it as a new acquire.
+     */
+    public static int takeJustAcquiredId(ConcurrencyManager key) {
+        if (key == null) {
+            return 0;
+        }
+        IdentityHashMap<ConcurrencyManager, Integer> ids = JUST_ACQUIRED_IDS.get();
+        Integer id = ids.remove(key);
+        if (ids.isEmpty()) {
+            JUST_ACQUIRED_IDS.remove();
+        }
+        return id == null ? 0 : id.intValue();
     }
 
     private void popNewestHoldingLock() {
@@ -789,6 +843,19 @@ public class ConcurrencyManager implements Serializable {
         this.openAcquisitionIds.add(index, Integer.valueOf(acquisitionId));
     }
 
+    private static void balanceNestedDeferredAcquire(DeferredLockManager lockManager) {
+        DeferredLockManager.PairedDeferredAcquire paired = lockManager.pollPairedAcquire();
+        if (paired == null) {
+            return;
+        }
+        if (paired.ownerAcquisitionId != 0) {
+            paired.key.releaseAcquisition(paired.ownerAcquisitionId);
+            lockManager.removeOneActiveLock(paired.key);
+        } else {
+            lockManager.noteCompletedDeferredLock(paired.key);
+        }
+    }
+
     /**
      * Release the deferred lock.
      * This uses a deadlock detection and resolution algorithm to avoid cache deadlocks.
@@ -805,9 +872,14 @@ public class ConcurrencyManager implements Serializable {
         int depth = lockManager.getThreadDepth();
 
         if (depth > 1) {
+            // The owner branch pushed one write id. Pop that id here so a later
+            // releaseActiveLocksOnThread cannot pop a different acquire of this key.
+            balanceNestedDeferredAcquire(lockManager);
             lockManager.decrementDepth();
             return;
         }
+        // Outermost release still drops every active lock. Do not pop the paired id twice.
+        lockManager.pollPairedAcquire();
 
         // If the set is null or empty, means there is no deferred lock for this thread, return.
         if (!lockManager.hasDeferredLock()) {
