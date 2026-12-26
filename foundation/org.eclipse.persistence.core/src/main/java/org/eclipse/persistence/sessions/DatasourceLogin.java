@@ -544,9 +544,24 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
     public void setEncryptionClassName(String encryptionClassName) {
         // A deserialized login must be configured before its provider is resolved.
         // A provider resolved for another class must not decrypt the next password.
-        if (securableObjectHolder == null
-                || !Objects.equals(encryptionClassName, securableObjectHolder.getEncryptionClassName())) {
-            securableObjectHolder = new SecurableObjectHolder(encryptionClassName);
+        // A password already stored by the previous provider is re-encrypted so a
+        // preLogin listener can change only the class name.
+        SecurableObjectHolder previous = securableObjectHolder;
+        if (previous != null && Objects.equals(encryptionClassName, previous.getEncryptionClassName())) {
+            return;
+        }
+        String readable = null;
+        boolean rewriteStoredPassword = false;
+        if (previous != null && previous.hasSecurableObject() && isEncryptedPasswordSet) {
+            Object stored = properties.get("password");
+            if (stored instanceof char[]) {
+                readable = previous.getSecurableObject().decryptPassword(new String((char[]) stored));
+                rewriteStoredPassword = true;
+            }
+        }
+        securableObjectHolder = new SecurableObjectHolder(encryptionClassName);
+        if (rewriteStoredPassword) {
+            setPassword(readable);
         }
     }
 
