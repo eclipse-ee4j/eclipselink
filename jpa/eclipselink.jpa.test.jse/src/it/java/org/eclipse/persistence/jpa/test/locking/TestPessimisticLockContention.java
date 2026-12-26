@@ -21,6 +21,9 @@
 //       - #3255: paging shapes (max results only, first result only), rows outside the page stay free,
 //         NOWAIT on a paginated query, developed with assistance from Claude Code (Anthropic),
 //         per the Eclipse Foundation generative AI policy.
+//     12/26/2026-5.0 Doug Clarke
+//       - #3255: the row before the page is only checked on H2, PostgreSQL locks the rows OFFSET skips,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.sql.SQLException;
@@ -391,8 +394,9 @@ public class TestPessimisticLockContention {
     }
 
     /**
-     * The rows before and after the page stay free. Checked on H2, the platform whose clause order
-     * #3052 changed, and on PostgreSQL. Other databases may lock the rows a query scans (for example
+     * The rows outside the page stay free. Checked on H2, the platform whose clause order #3052 changed,
+     * for the rows before and after the page, and on PostgreSQL for the row after it: PostgreSQL also
+     * locks the rows that OFFSET skips. Other databases may lock the rows a query scans (for example
      * InnoDB next-key locks), so the check does not apply there.
      */
     @Test
@@ -403,7 +407,11 @@ public class TestPessimisticLockContention {
         Reader page = em -> runPage(em, ids.get(0), 2, 1, LockModeType.PESSIMISTIC_WRITE, null);
         List<Integer> pageIds = List.of(targetId);
         Assert.assertTrue("the row of the page must be locked", isRowLockedBy(targetId, page, pageIds));
-        Assert.assertFalse("the row before the page must stay free", isRowLockedBy(ids.get(1), page, pageIds));
+        if (platform.isH2()) {
+            // PostgreSQL also locks the rows that OFFSET skips (documented for SELECT ... FOR UPDATE), so this
+            // is only checked on H2, which locks the returned rows only.
+            Assert.assertFalse("the row before the page must stay free", isRowLockedBy(ids.get(1), page, pageIds));
+        }
         Assert.assertFalse("the row after the page must stay free", isRowLockedBy(ids.get(3), page, pageIds));
     }
 

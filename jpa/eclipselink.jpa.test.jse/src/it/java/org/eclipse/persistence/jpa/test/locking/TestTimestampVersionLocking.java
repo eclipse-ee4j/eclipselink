@@ -17,6 +17,9 @@
 //     12/24/2026-5.0 Doug Clarke
 //       - #3255: a version read from the server time is current, advances and detects a stale update,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/26/2026-5.0 Doug Clarke
+//       - #3255: wait for the server time to pass the version before the update, for servers that keep whole seconds,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import jakarta.persistence.EntityManager;
@@ -26,11 +29,13 @@ import jakarta.persistence.RollbackException;
 import jakarta.persistence.OptimisticLockException;
 
 import java.sql.Timestamp;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.persistence.descriptors.TimestampLockingPolicy;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -412,6 +417,20 @@ public class TestTimestampVersionLocking {
     }
 
     /**
+     * Waits, at most 10 seconds, until the time of the database server is at least {@code millis}.
+     */
+    private void waitForServerTimeAfter(long millis) throws InterruptedException {
+        AbstractSession session = (AbstractSession) emfFalse.unwrap(JpaEntityManagerFactory.class).getDatabaseSession();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        Timestamp now = session.getDatasourcePlatform().getTimestampFromServer(session, session.getName());
+        while (now.getTime() < millis) {
+            Assert.assertTrue("the server time " + now + " did not reach " + new Timestamp(millis), System.nanoTime() < deadline);
+            Thread.sleep(Math.min(100, millis - now.getTime()));
+            now = session.getDatasourcePlatform().getTimestampFromServer(session, session.getName());
+        }
+    }
+
+    /**
      * The version of a timestamp locked entity read from the server time (#3052: H2 read it with
      * CURRENT_TIMESTAMP(), a value with a time zone that could not be converted to java.sql.Timestamp).
      * The version must be set, advance on an update and make a stale update fail. On H2 it must also
@@ -452,7 +471,9 @@ public class TestTimestampVersionLocking {
             TimestampDog staleDog = stale.find(TimestampDog.class, id);
             Assert.assertEquals("version read back", first, staleDog.getVersion());
 
-            Thread.sleep(20);
+            // MySQL and others read the server time in whole seconds, so wait until the server time is a second
+            // past the version: an update in the same second would write the same version.
+            waitForServerTimeAfter(first.getTime() + 1000);
             current.getTransaction().begin();
             TimestampDog currentDog = current.find(TimestampDog.class, id);
             currentDog.setName("current");
