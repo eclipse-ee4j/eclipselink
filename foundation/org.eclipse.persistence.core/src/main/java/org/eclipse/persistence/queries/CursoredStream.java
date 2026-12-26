@@ -127,6 +127,11 @@ public class CursoredStream extends Cursor {
 
     }
 
+    private QueryException withSession(QueryException exception) {
+        exception.setSession(this.session);
+        return exception;
+    }
+
     /**
      * INTERNAL:
      * Answer a list of the elements of the receiver's collection from startIndex to endIndex.
@@ -134,7 +139,7 @@ public class CursoredStream extends Cursor {
     protected List<Object> copy(int startIndex, int endIndex) throws QueryException {
         while (this.objectCollection.size() < endIndex) {
             if (retrieveNextObject() == null) {
-                throw QueryException.readBeyondStream(this.query);
+                throw withSession(QueryException.readBeyondStream(this.query));
             }
         }
         return Helper.copyVector(this.objectCollection, startIndex, endIndex);
@@ -149,11 +154,11 @@ public class CursoredStream extends Cursor {
         ValueReadQuery query;
         if (!((CursoredStreamPolicy)this.policy).hasSizeQuery()) {
             if (this.query.isCallQuery()) {
-                throw QueryException.additionalSizeQueryNotSpecified(this.query);
+                throw withSession(QueryException.additionalSizeQueryNotSpecified(this.query));
             }
 
             if (!this.query.isExpressionQuery()) {
-                throw QueryException.sizeOnlySupportedOnExpressionQueries(this.query);
+                throw withSession(QueryException.sizeOnlySupportedOnExpressionQueries(this.query));
             }
 
             // Construct the select statement
@@ -203,7 +208,7 @@ public class CursoredStream extends Cursor {
 
         Number value = (Number)getSession().executeQuery(query, this.query.getTranslationRow());
         if (value == null) {
-            throw QueryException.incorrectSizeQueryForCursorStream(this.query);
+            throw withSession(QueryException.incorrectSizeQueryForCursorStream(this.query));
         }
 
         return value.intValue();
@@ -358,7 +363,7 @@ public class CursoredStream extends Cursor {
             retrieveNextPage();
         }
         if (atEnd()) {
-            throw QueryException.readBeyondStream(this.query);
+            throw withSession(QueryException.readBeyondStream(this.query));
         }
         Object object = this.objectCollection.get(this.position);
         this.position = this.position + 1;

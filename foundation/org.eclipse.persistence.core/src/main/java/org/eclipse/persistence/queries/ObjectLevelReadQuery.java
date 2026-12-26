@@ -1109,6 +1109,8 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             // Set the query, as preprepare can be called directly.
             if (knownFailure.getQuery() == null) {
                 knownFailure.setQuery(this);
+            }
+            if (knownFailure.getSession() == null) {
                 knownFailure.setSession(session);
             }
             throw knownFailure;

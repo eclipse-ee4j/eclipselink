@@ -16,6 +16,8 @@ package org.eclipse.persistence.exceptions;
 
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.Call;
@@ -35,6 +37,7 @@ public class DatabaseException extends EclipseLinkException {
     protected transient DatabaseQuery query;
     protected transient DataRecord queryArguments;
     protected transient Accessor accessor;
+    private transient AbstractSession loggingSession;
     protected boolean isCommunicationFailure;
 
     public static final int SQL_EXCEPTION = 4002;
@@ -212,22 +215,35 @@ public class DatabaseException extends EclipseLinkException {
             } else {
                 writer.write("000");
             }
-            if (session != null && session.shouldLog(SessionLog.FINE, SessionLog.SQL) && getCall() != null) {
+            AbstractSession context = getSession() != null ? getSession() : this.loggingSession;
+            if (context == null || !context.shouldLog(SessionLog.SEVERE, SessionLog.SQL)) {
+                return writer.toString();
+            }
+            if (getCall() != null) {
                 writer.write(cr());
                 writer.write(getIndentationString());
                 writer.write(ExceptionMessageGenerator.getHeader("CallHeader"));
-                if (getAccessor() != null) {
-                    writer.write(getCall().getLogString(getAccessor()));
-                } else {
+                // The detailed EIS formatter can print the entire input row.
+                if (getAccessor() == null || (getCall() instanceof DatasourceCall call
+                        && call.isEISInteraction() && !context.shouldDisplayData())) {
                     writer.write(getCall().toString());
+                } else if (getCall() instanceof DatabaseCall databaseCall && !context.shouldDisplayData()) {
+                    // Call formatters may use a missing or different query session to display binds.
+                    writer.write(databaseCall.getSQLString() != null ? databaseCall.getSQLString() : databaseCall.toString());
+                    if (databaseCall.hasParameters()) {
+                        writer.write(System.lineSeparator());
+                        DatabaseCall.appendLogParameters(databaseCall.getParameters(), getAccessor(), writer, context);
+                    }
+                } else {
+                    writer.write(getCall().getLogString(getAccessor()));
                 }
             }
-            if (session != null && session.shouldLog(SessionLog.FINE, SessionLog.SQL) && getQuery() != null) {
+            if (getQuery() != null) {
                 writer.write(cr());
                 writer.write(getIndentationString());
                 writer.write(ExceptionMessageGenerator.getHeader("QueryHeader"));
                 try {
-                    writer.write(getQuery().toString());
+                    writer.write(QueryException.describeQuery(getQuery(), context));
                 } catch (RuntimeException badTooString) {
                 }
             }
@@ -346,7 +362,9 @@ public class DatabaseException extends EclipseLinkException {
         databaseException.setErrorCode(SQL_EXCEPTION);
         databaseException.setAccessor(accessor);
         databaseException.setCall(call);
-        databaseException.setSession(session);
+        // Leave the caller session for executeQuery to set before invoking the exception handler.
+        // Deferred failures can still use the accessor's session for logging.
+        databaseException.loggingSession = session;
         databaseException.setCommunicationFailure(isCommunicationFailure);
         return databaseException;
     }
