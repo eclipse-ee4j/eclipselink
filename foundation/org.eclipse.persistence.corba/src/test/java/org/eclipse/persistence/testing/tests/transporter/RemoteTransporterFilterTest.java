@@ -49,6 +49,46 @@ import static org.junit.Assert.fail;
 public class RemoteTransporterFilterTest {
 
     @Test
+    public void sunAndIiopReadALoginWithoutTheCachedDriver() throws Exception {
+        Transporter reply = RemoteLoginDriverCacheTest.exportedLogin();
+        ByteCapture sunOut = new ByteCapture();
+        TransporterHelper.write(sunOut, reply);
+        assertLogin(TransporterHelper.read(sunOut.create_input_stream()).getObject());
+
+        ByteCapture tieOut = new ByteCapture();
+        _RMIRemoteSessionControllerDispatcher_Tie.writeTransporter(reply, tieOut);
+        assertLogin(_RMIRemoteSessionControllerDispatcher_Tie.readTransporter(tieOut.create_input_stream()).getObject());
+
+        ByteCapture stubOut = new ByteCapture();
+        _RMIRemoteSessionController_Stub.writeTransporter(reply, stubOut);
+        assertLogin(_RMIRemoteSessionController_Stub.readTransporter(stubOut.create_input_stream()).getObject());
+    }
+
+    @Test
+    public void serverLoginWithCachedDriverIsRejected() throws Exception {
+        Transporter live = new Transporter(RemoteLoginDriverCacheTest.serverLogin());
+        ByteCapture sunOut = new ByteCapture();
+        TransporterHelper.write(sunOut, live);
+        assertRejected(() -> TransporterHelper.read(sunOut.create_input_stream()));
+        ByteCapture iiopOut = new ByteCapture();
+        _RMIRemoteSessionControllerDispatcher_Tie.writeTransporter(live, iiopOut);
+        assertRejected(() -> _RMIRemoteSessionController_Stub.readTransporter(iiopOut.create_input_stream()));
+    }
+
+    private static void assertLogin(Object value) throws Exception {
+        assertTrue(value instanceof org.eclipse.persistence.sessions.DatabaseLogin);
+        org.eclipse.persistence.sessions.DatabaseLogin login = (org.eclipse.persistence.sessions.DatabaseLogin) value;
+        assertEquals("org.h2.Driver", login.getDriverClassName());
+        assertTrue(login.getDatasourcePlatform() instanceof org.eclipse.persistence.platform.database.H2Platform);
+        java.lang.reflect.Field driverClass = org.eclipse.persistence.sessions.DefaultConnector.class.getDeclaredField("driverClass");
+        driverClass.setAccessible(true);
+        assertNull(driverClass.get(login.getConnector()));
+        java.lang.reflect.Field driver = org.eclipse.persistence.sessions.DefaultConnector.class.getDeclaredField("driver");
+        driver.setAccessible(true);
+        assertNull(driver.get(login.getConnector()));
+    }
+
+    @Test
     public void stubRejectsUnregisteredClass() {
         assertRejected(() -> _RMIRemoteSessionController_Stub.readTransporter(stream(iiopBytes(new RemotePayload()), true)));
     }

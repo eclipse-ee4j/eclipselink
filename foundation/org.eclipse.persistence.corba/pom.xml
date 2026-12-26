@@ -169,6 +169,7 @@
                             <skip>false</skip>
                             <includes>
                                 <include>**/RemoteTransporterFilterTest.java</include>
+                                <include>**/RemoteLoginDriverCacheTest.java</include>
                             </includes>
                         </configuration>
                     </execution>
