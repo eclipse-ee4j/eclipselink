@@ -1018,7 +1018,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
 
     @Override
     public <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph) {
-        addNamedEntityGraph(graphName, entityGraph, getServerSession());
+        addNamedEntityGraph(graphName, entityGraph, delegate.getAbstractSession());
     }
 
     static <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph, AbstractSession session) {
@@ -1031,7 +1031,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     // addNamedEntityGraph was implemented without calling the delegate so repeating the same pattern
     @Override
     public <E> Map<String, EntityGraph<? extends E>> getNamedEntityGraphs(Class<E> entityType) {
-        return getNamedEntityGraphs(entityType, getServerSession(), getMetamodel());
+        return getNamedEntityGraphs(entityType, delegate.getAbstractSession(), getMetamodel());
     }
 
     // TODO-API-3.2

@@ -1708,8 +1708,16 @@ public class MetadataProject {
         m_entityGraphs.forEach((name, graphs) -> declarations.put(name, new ArrayList<>(graphs)));
         if (getCompositeProcessor() != null) {
             for (MetadataProject peer : getCompositeProcessor().getPearProjects(this)) {
-                peer.m_entityGraphs.forEach((name, graphs) ->
-                        declarations.computeIfAbsent(name, key -> new ArrayList<>()).addAll(graphs));
+                peer.m_entityGraphs.forEach((name, graphs) -> {
+                    List<NamedEntityGraphMetadata> sameName = declarations.computeIfAbsent(name, key -> new ArrayList<>());
+                    for (NamedEntityGraphMetadata graph : graphs) {
+                        // An entity in several members declares its graphs in each of them, that is no conflict.
+                        String entity = graph.getEntityAccessor().getJavaClassName();
+                        if (sameName.stream().noneMatch(known -> known.getEntityAccessor().getJavaClassName().equals(entity))) {
+                            sameName.add(graph);
+                        }
+                    }
+                });
             }
         }
         // No public graph is installed until every declaration has been validated.
