@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -125,35 +126,45 @@ public class SessionBroker extends DatabaseSessionImpl {
         clientBroker.commandManager = getCommandManager();
         clientBroker.externalTransactionController = getExternalTransactionController();
         clientBroker.setServerPlatform(getServerPlatform());
-        String sessionName;
-        AbstractSession session;
-        Iterator<String> names = this.getSessionsByName().keySet().iterator();
-        while (names.hasNext()) {
-            sessionName = names.next();
-            session = getSessionForName(sessionName);
-            if (session.isServerSession()) {
-                ServerSession serverSession = (ServerSession)session;
-                if (serverSession.getProject().hasIsolatedCacheClassWithoutUOWIsolation()) {
-                    throw ValidationException.isolatedDataNotSupportedInSessionBroker(sessionName);
+        try {
+            String sessionName;
+            AbstractSession session;
+            Iterator<String> names = this.getSessionsByName().keySet().iterator();
+            while (names.hasNext()) {
+                sessionName = names.next();
+                session = getSessionForName(sessionName);
+                if (session.isServerSession()) {
+                    ServerSession serverSession = (ServerSession)session;
+                    if (serverSession.getProject().hasIsolatedCacheClassWithoutUOWIsolation()) {
+                        throw ValidationException.isolatedDataNotSupportedInSessionBroker(sessionName);
+                    }
+                    ConnectionPolicy connectionPolicy = null;
+                    if (connectionPolicies != null) {
+                        connectionPolicy = connectionPolicies.get(sessionName);
+                    }
+                    if (connectionPolicy == null) {
+                        connectionPolicy = serverSession.getDefaultConnectionPolicy();
+                    }
+                    Map properties = null;
+                    if (mapOfProperties != null) {
+                        properties = (Map)mapOfProperties.get(sessionName);
+                    }
+                    clientBroker.registerSession(sessionName, serverSession.acquireClientSession(connectionPolicy, properties));
+                } else {
+                    throw ValidationException.cannotAcquireClientSessionFromSession();
                 }
-                ConnectionPolicy connectionPolicy = null;
-                if (connectionPolicies != null) {
-                    connectionPolicy = connectionPolicies.get(sessionName);
-                }
-                if (connectionPolicy == null) {
-                    connectionPolicy = serverSession.getDefaultConnectionPolicy();
-                }
-                Map properties = null;
-                if (mapOfProperties != null) {
-                    properties = (Map)mapOfProperties.get(sessionName);
-                }
-                clientBroker.registerSession(sessionName, serverSession.acquireClientSession(connectionPolicy, properties));
-            } else {
-                throw ValidationException.cannotAcquireClientSessionFromSession();
             }
-        }
 
-        clientBroker.initializeSequencing();
+            clientBroker.initializeSequencing();
+        } catch (RuntimeException | Error failure) {
+            // Give back the connections of the members that were already acquired.
+            try {
+                clientBroker.release();
+            } catch (RuntimeException | Error releaseFailure) {
+                failure.addSuppressed(releaseFailure);
+            }
+            throw failure;
+        }
         return clientBroker;
     }
 
