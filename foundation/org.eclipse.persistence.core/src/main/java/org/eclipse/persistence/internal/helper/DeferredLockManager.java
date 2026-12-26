@@ -47,16 +47,53 @@ public class DeferredLockManager {
     public DeferredLockManager() {
         super();
         this.deferredLocks = new Vector<>(1);
-        this.activeLocks = new Vector<>(1);
+        this.activeLocks = new ActiveLockVector();
         this.threadDepth = 0;
         this.isThreadComplete = false;
     }
 
     /**
-     * add a concurrency manager as active locks to the DLM
+     * add a concurrency manager as active locks to the DLM.
+     * The acquisition id is 0 until {@link #tagNewestUntagged(ConcurrencyManager, int)} names the hold.
      */
     public void addActiveLock(Object manager) {
         getActiveLocks().addElement((ConcurrencyManager) manager);
+    }
+
+    /**
+     * The active entry just added for {@code key} belongs to {@code acquisitionId}, not to every entry of that key.
+     */
+    public void tagNewestUntagged(ConcurrencyManager key, int acquisitionId) {
+        if (key == null || acquisitionId == 0) {
+            return;
+        }
+        activeVector().tagNewestUntagged(key, acquisitionId);
+    }
+
+    /**
+     * Acquisition id stored for the active entry at {@code index}, or 0 when the entry was not tagged.
+     */
+    public int activeAcquisitionId(int index) {
+        return activeVector().acquisitionIdAt(index);
+    }
+
+    /**
+     * Remove one active entry for this key and acquisition id. Identity of the key is not enough:
+     * the same key can be on the list twice for two holds.
+     */
+    public boolean removeActiveLockById(ConcurrencyManager key, int acquisitionId) {
+        ActiveLockVector locks = activeVector();
+        for (int i = 0; i < locks.size(); i++) {
+            if (locks.get(i) == key && locks.acquisitionIdAt(i) == acquisitionId) {
+                locks.removeElementAt(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ActiveLockVector activeVector() {
+        return (ActiveLockVector) this.activeLocks;
     }
 
     /**
@@ -119,13 +156,31 @@ public class DeferredLockManager {
      * Release the active lock on the DLM
      */
     public void releaseActiveLocksOnThread() {
-        Vector<ConcurrencyManager> activeLocks = getActiveLocks();
-        // Remove each entry only after its release returns, so a later pass cannot release it again.
-        // An entry whose release throws stays, and is the one a retry will see first.
-        while (!activeLocks.isEmpty()) {
-            ConcurrencyManager manager = activeLocks.get(0);
-            manager.release();
-            activeLocks.remove(0);
+        ActiveLockVector locks = activeVector();
+        // Release from the tail. remove(size - 1) does not shift the entries still waiting.
+        // A throw leaves that element at the tail, which is the first one the next pass releases.
+        while (!locks.isEmpty()) {
+            int index = locks.size() - 1;
+            ConcurrencyManager manager = locks.get(index);
+            int acquisitionId = locks.acquisitionIdAt(index);
+            if (!manager.isAcquired()) {
+                locks.removeElementAt(index);
+                continue;
+            }
+            try {
+                if (acquisitionId != 0) {
+                    manager.releaseAcquisition(acquisitionId);
+                } else {
+                    manager.release();
+                }
+            } catch (RuntimeException | Error failure) {
+                // Depth already dropped and the id is gone. Drop the entry so a retry cannot release the next hold.
+                if (acquisitionId != 0 && !manager.holdsOpenAcquisition(acquisitionId)) {
+                    locks.removeElementAt(index);
+                }
+                throw failure;
+            }
+            locks.removeElementAt(index);
         }
         setIsThreadComplete(true);
     }
@@ -134,7 +189,11 @@ public class DeferredLockManager {
      * set a set of the active locks to the DLM
      */
     public void setActiveLocks(Vector<ConcurrencyManager> activeLocks) {
-        this.activeLocks = activeLocks;
+        ActiveLockVector vector = new ActiveLockVector();
+        if (activeLocks != null) {
+            vector.addAll(activeLocks);
+        }
+        this.activeLocks = vector;
     }
 
     /**
@@ -222,12 +281,64 @@ public class DeferredLockManager {
      * Remove one active-lock entry for {@code key}. Identity, not {@code CacheKey.equals}.
      */
     public void removeOneActiveLock(ConcurrencyManager key) {
-        Iterator<ConcurrencyManager> iterator = getActiveLocks().iterator();
-        while (iterator.hasNext()) {
-            if (iterator.next() == key) {
-                iterator.remove();
-                return;
+        removeActiveLockById(key, 0);
+    }
+
+    static final class ActiveLockVector extends Vector<ConcurrencyManager> {
+        private ArrayList<Integer> ids = new ArrayList<Integer>(2);
+
+        @Override
+        public synchronized void addElement(ConcurrencyManager manager) {
+            super.addElement(manager);
+            this.ids.add(Integer.valueOf(0));
+        }
+
+        @Override
+        public synchronized boolean addAll(java.util.Collection<? extends ConcurrencyManager> collection) {
+            boolean changed = super.addAll(collection);
+            if (changed && collection != null) {
+                for (int i = 0; i < collection.size(); i++) {
+                    this.ids.add(Integer.valueOf(0));
+                }
             }
+            return changed;
+        }
+
+        @Override
+        public synchronized void removeElementAt(int index) {
+            super.removeElementAt(index);
+            if (index >= 0 && index < this.ids.size()) {
+                this.ids.remove(index);
+            }
+        }
+
+        @Override
+        public synchronized void removeAllElements() {
+            super.removeAllElements();
+            this.ids.clear();
+        }
+
+        @Override
+        public synchronized ActiveLockVector clone() {
+            ActiveLockVector copy = (ActiveLockVector) super.clone();
+            copy.ids = new ArrayList<Integer>(this.ids);
+            return copy;
+        }
+
+        synchronized void tagNewestUntagged(ConcurrencyManager key, int acquisitionId) {
+            for (int i = size() - 1; i >= 0 && i < this.ids.size(); i--) {
+                if (get(i) == key && this.ids.get(i).intValue() == 0) {
+                    this.ids.set(i, Integer.valueOf(acquisitionId));
+                    return;
+                }
+            }
+        }
+
+        synchronized int acquisitionIdAt(int index) {
+            if (index < 0 || index >= this.ids.size()) {
+                return 0;
+            }
+            return this.ids.get(index).intValue();
         }
     }
 

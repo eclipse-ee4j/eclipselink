@@ -50,7 +50,7 @@ public class ThreadTransferTest {
         try {
             take = ConcurrencyManager.class.getMethod("takeJustAcquiredId", ConcurrencyManager.class);
         } catch (NoSuchMethodException notTracked) {
-            // Unmodified 4.0 does not have this thread-local tracking API.
+            fail("takeJustAcquiredId must exist so a released mutex cannot stay registered");
             return;
         }
         int stale = 0;

@@ -23,7 +23,9 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
+import org.eclipse.persistence.internal.identitymaps.CacheIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.FullIdentityMap;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -79,29 +81,59 @@ public class LockOwnershipRegressionTest {
 
     @Test public void emptyPlaceholderCannotDiscardAConcurrentWrite() {
         Object published = new Value();
-        class MapWithCheckpoint extends FullIdentityMap {
-            boolean wrote;
-            MapWithCheckpoint() { super(8, null, null, false); }
-            @Override public Object remove(CacheKey key) {
-                // Schedule a real competing writer exactly at the start of removal.
-                wrote = onWorker(() -> {
-                    CacheKey other = acquireLockNoWait(key.getKey(), false);
-                    if (other == null) return false;
-                    try { other.setObject(published); } finally { other.release(); }
-                    return true;
-                });
+        FullIdentityMap map = new FullIdentityMap(8, null, null, false);
+        MergeManager merge = begin();
+        CacheKey held = map.acquireLockNoWait(1L, true);
+        merge.getAcquiredLocks().add(held);
+        uow.releaseWriteLocks();
+        assertEquals(0, held.getDepth());
+        assertNull("An empty placeholder must be removed", map.getCacheKey(1L, false));
+        Boolean wrote = onWorker(() -> {
+            CacheKey other = map.acquireLockNoWait(1L, false);
+            if (other == null) {
+                return false;
+            }
+            try {
+                other.setObject(published);
+            } finally {
+                other.release();
+            }
+            return true;
+        });
+        assertTrue(wrote);
+        assertSame("A writer that acquires after cleanup must keep the published object", published, map.get(1L));
+    }
+
+    @Test public void emptyPlaceholderOnFullCacheIdentityMapDoesNotDeadlock() throws Exception {
+        final Object published = new Value();
+        final CountDownLatch evictionEnteredRemove = new CountDownLatch(1);
+        CacheIdentityMap map = new CacheIdentityMap(1, null, null, false) {
+            @Override
+            public Object remove(CacheKey key) {
+                evictionEnteredRemove.countDown();
                 return super.remove(key);
             }
-        }
-        MapWithCheckpoint map = new MapWithCheckpoint();
+        };
         MergeManager merge = begin();
-        merge.getAcquiredLocks().add(map.acquireLockNoWait(1L, true));
+        CacheKey held = map.acquireLockNoWait(1L, true);
+        merge.getAcquiredLocks().add(held);
+        Future<Boolean> evicting = worker.submit(() -> {
+            CacheKey created = map.acquireLockNoWait(2L, true);
+            if (created == null) {
+                return false;
+            }
+            try {
+                created.setObject(published);
+            } finally {
+                created.release();
+            }
+            return true;
+        });
+        assertTrue(evictionEnteredRemove.await(5, TimeUnit.SECONDS));
         uow.releaseWriteLocks();
-        if (map.wrote) {
-            assertSame("A competing writer populated the entry, but cleanup discarded it", published, map.get(1L));
-        } else {
-            assertNull("An empty placeholder must be removed", map.getCacheKey(1L, false));
-        }
+        assertTrue(evicting.get(5, TimeUnit.SECONDS));
+        assertSame(published, map.get(2L));
+        assertEquals(0, held.getDepth());
     }
 
     @Test public void twoRealAcquisitionsBeforeTransitionBalanceAtOuterRelease() {
@@ -115,30 +147,53 @@ public class LockOwnershipRegressionTest {
         assertEquals(2, inner.getDepth());
         locks.transitionToDeferredLocks(merge);
         uow.releaseWriteLocks();
+        assertEquals(0, inner.getDepth());
+        assertEquals(1, outer.getDepth());
+        assertSame(Thread.currentThread(), outer.getActiveThread());
         outer.releaseDeferredLock();
         assertEquals(0, outer.getDepth());
-        assertEquals(0, inner.getDepth());
     }
 
     @Test public void deferredReadThenAppendOfSameKeyDoesNotOrphanTheFirstHold() {
-        MergeManager merge = begin();
-        ClassDescriptor d = descriptor();
-        locks.appendLock(1L, new Value(), d, merge, parent);
-        locks.transitionToDeferredLocks(merge);
-        CacheKey key = parent.getIdentityMapAccessorInstance().acquireDeferredLock(2L, Value.class, d, true);
-        Value value = new Value();
-        key.setObject(value);
-        key.releaseDeferredLock();
-        assertEquals(1, key.getDepth());
-        assertSame(key, locks.appendLock(2L, value, d, merge, parent));
-        assertEquals(2, key.getDepth());
-        uow.releaseWriteLocks();
-        assertTrue("After cleanup another writer must be able to acquire the key", onWorker(() -> {
-            if (!key.acquireNoWait()) return false;
-            key.release();
-            return true;
-        }));
-        assertEquals(0, key.getDepth());
+        CacheKey outer = new CacheKey(9L);
+        outer.acquireDeferredLock();
+        try {
+            MergeManager merge = begin();
+            ClassDescriptor d = descriptor();
+            locks.appendLock(1L, new Value(), d, merge, parent);
+            locks.transitionToDeferredLocks(merge);
+            CacheKey key = parent.getIdentityMapAccessorInstance().acquireDeferredLock(2L, Value.class, d, true);
+            Value value = new Value();
+            key.setObject(value);
+            key.releaseDeferredLock();
+            assertEquals(1, key.getDepth());
+            assertSame(key, locks.appendLock(2L, value, d, merge, parent));
+            assertEquals(2, key.getDepth());
+            CacheKey deferred = new CacheKey(3L);
+            onWorker(() -> { deferred.acquire(); return null; });
+            deferred.acquireDeferredLock();
+            try {
+                uow.releaseWriteLocks();
+                assertEquals(1, outer.getDepth());
+                assertSame(Thread.currentThread(), outer.getActiveThread());
+                assertTrue("After cleanup another writer must be able to acquire the key", onWorker(() -> {
+                    if (!key.acquireNoWait()) return false;
+                    key.release();
+                    return true;
+                }));
+                assertEquals(0, key.getDepth());
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                assertNotNull(manager);
+                manager.releaseActiveLocksOnThread();
+                assertEquals(0, key.getDepth());
+            } finally {
+                onWorker(() -> { if (deferred.isAcquired()) deferred.release(); return null; });
+            }
+        } finally {
+            if (outer.isAcquired()) {
+                outer.releaseDeferredLock();
+            }
+        }
     }
 
     private boolean complete() {
@@ -159,6 +214,11 @@ public class LockOwnershipRegressionTest {
             MergeManager merge = begin();
             locks.appendLock(3L, new Value(), descriptor(), merge, parent);
             uow.releaseWriteLocks();
+            assertEquals(1, outer.getDepth());
+            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            assertNotNull(manager);
+            assertTrue(containsIdentity(manager.getActiveLocks(), outer));
+            assertTrue(containsIdentity(manager.getDeferredLocks(), foreign));
             assertTrue(foreign.isAcquired());
             assertFalse("The owner is still writing the object required by the outer read", complete());
         } finally {
@@ -240,11 +300,13 @@ public class LockOwnershipRegressionTest {
                 @Override public void flush() { }
                 @Override public void close() { }
             });
+            boolean logFailed = false;
             try {
                 outer.releaseDeferredLock();
             } catch (ValidationException expected) {
-                // The logging error must not undo the separate outer acquisition.
+                logFailed = true;
             }
+            assertTrue("The final log write must fail", logFailed);
         } finally {
             log.setWriter(writer);
             log.setLevel(level);
@@ -264,7 +326,71 @@ public class LockOwnershipRegressionTest {
         });
         assertEquals(2, isolated.getDepth());
         isolated.release();
-        onWorker(() -> { uow.releaseWriteLocks(); return null; });
-        assertEquals("Both owners released their individual holds", 0, isolated.getDepth());
+        assertEquals(1, isolated.getDepth());
+        Integer afterWorker = onWorker(() -> {
+            assertEquals(1, isolated.getDepth());
+            uow.releaseWriteLocks();
+            return isolated.getDepth();
+        });
+        assertEquals("Both owners released their individual holds", Integer.valueOf(0), afterWorker);
+        assertEquals(0, isolated.getDepth());
+    }
+
+    @Test public void isolatedReleaseWithoutAnIdDoesNotDropAnotherThreadsDepth() {
+        final CacheKey key = new CacheKey(4L, null, null, 0L, true);
+        key.acquire();
+        int depth = key.getDepth();
+        int id = key.newestOpenAcquisitionId();
+        onWorker(() -> {
+            key.release();
+            return null;
+        });
+        assertEquals(depth, key.getDepth());
+        assertTrue(key.holdsOpenAcquisition(id));
+        key.release();
+        assertEquals(0, key.getDepth());
+    }
+
+    @Test public void nestedArmedReleaseStillRetiresTheOuterId() {
+        CacheKey outerKey = new CacheKey(5L);
+        CacheKey innerKey = new CacheKey(6L);
+        outerKey.acquire();
+        int olderOuterId = outerKey.newestOpenAcquisitionId();
+        outerKey.acquire();
+        int newerOuterId = outerKey.newestOpenAcquisitionId();
+        innerKey.acquire();
+        int innerId = innerKey.newestOpenAcquisitionId();
+        CacheKeyInterceptor outerWrap = new CacheKeyInterceptor(outerKey) {
+            @Override
+            public void release() {
+                ConcurrencyManager.armReleaseAcquisition(innerKey, innerId);
+                try {
+                    innerKey.release();
+                } finally {
+                    ConcurrencyManager.disarmReleaseAcquisition(innerKey);
+                }
+                super.release();
+            }
+        };
+        ConcurrencyManager.armReleaseAcquisition(outerKey, olderOuterId);
+        try {
+            outerWrap.release();
+        } finally {
+            ConcurrencyManager.disarmReleaseAcquisition(outerKey);
+        }
+        assertFalse(outerKey.holdsOpenAcquisition(olderOuterId));
+        assertTrue(outerKey.holdsOpenAcquisition(newerOuterId));
+        assertEquals(0, innerKey.getDepth());
+        assertEquals(1, outerKey.getDepth());
+        outerKey.release();
+    }
+
+    private static boolean containsIdentity(java.util.Vector<ConcurrencyManager> locks, ConcurrencyManager key) {
+        for (ConcurrencyManager entry : locks) {
+            if (entry == key) {
+                return true;
+            }
+        }
+        return false;
     }
 }

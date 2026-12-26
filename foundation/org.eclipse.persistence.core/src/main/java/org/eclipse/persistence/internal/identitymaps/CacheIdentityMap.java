@@ -130,6 +130,19 @@ public class CacheIdentityMap extends FullIdentityMap {
     }
 
     /**
+     * Unlink a key already removed from the map. Call this only after the write lock is released.
+     * Taking {@code this.first} while that lock is still held deadlocks with eviction.
+     */
+    public void unlinkIfPresent(CacheKey key) {
+        if (!(key instanceof LinkedCacheKey)) {
+            return;
+        }
+        synchronized (this.first) {
+            removeLink((LinkedCacheKey) key);
+        }
+    }
+
+    /**
      * Remove the LinkedCacheKey from the linked list.
      * Callers of this method must synchronize on the start of the list (this.first).
      * @return the removed LinkedCacheKey.

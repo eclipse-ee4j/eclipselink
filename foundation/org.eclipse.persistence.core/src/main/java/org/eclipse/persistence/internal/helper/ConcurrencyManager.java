@@ -17,6 +17,7 @@ package org.eclipse.persistence.internal.helper;
 
 import java.io.Serializable;
 import java.io.StringWriter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -102,10 +103,10 @@ public class ConcurrencyManager implements Serializable {
     private static final Map<Thread, ReadLockManager> READ_LOCK_MANAGERS = new ConcurrentHashMap<>();
     private static final Set<Thread> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS = ConcurrentHashMap.newKeySet();
     /**
-     * Set only around one {@link #release()} that must retire a named id, so a cache-key interceptor
-     * callback still runs without popping a newer acquire.
+     * Stack of {@link #release()} calls that must retire a named id. A callback can arm another key
+     * before the outer release runs. The outer id has to still be there when that release continues.
      */
-    private static final ThreadLocal<ArmedRelease> ARMED_RELEASE = new ThreadLocal<ArmedRelease>();
+    private static final ThreadLocal<ArrayDeque<ArmedRelease>> ARMED_RELEASE = new ThreadLocal<ArrayDeque<ArmedRelease>>();
     private static final Map<Thread, String> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE = new ConcurrentHashMap<>();
 
     private static final String ACQUIRE_METHOD_NAME = ConcurrencyManager.class.getName() + ".acquire(...)";
@@ -332,7 +333,9 @@ public class ConcurrencyManager implements Serializable {
                 acquire();
                 // This id belongs to the pair, not to a later getAcquiredLocks().add.
                 // Only an id stacked on a key this thread already owned is popped by the nested release.
-                lockManager.pushPairedAcquire(this, takeJustAcquiredId(this), alreadyOwned);
+                int acquiredId = takeJustAcquiredId(this);
+                lockManager.tagNewestUntagged(this, acquiredId);
+                lockManager.pushPairedAcquire(this, acquiredId, alreadyOwned);
             } else {
                 lockManager.addDeferredLock(this);
                 lockManager.pushPairedAcquire(this, 0, false);
@@ -659,8 +662,17 @@ public class ConcurrencyManager implements Serializable {
             if (this.depth.get() == 0) {
                 throw ConcurrencyException.signalAttemptedBeforeWait();
             }
-            popNewestHoldingLock();
-            onWriteLockDecrement();
+            if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
+                onWriteLockDecrement();
+                return;
+            }
+            OpenAcquisition removed = this.openAcquisitionIds.remove(0);
+            try {
+                onWriteLockDecrement();
+            } catch (RuntimeException | Error failure) {
+                restoreOpenId(removed, 0);
+                throw failure;
+            }
         } finally {
             instanceLock.unlock();
         }
@@ -668,18 +680,30 @@ public class ConcurrencyManager implements Serializable {
 
     /**
      * The next {@link #release()} on {@code key} retires {@code acquisitionId} instead of the newest id.
-     * Cleared by that release, or by {@link #disarmReleaseAcquisition(ConcurrencyManager)}.
+     * A nested arm is pushed above this one and popped before this release runs.
      */
     public static void armReleaseAcquisition(ConcurrencyManager key, int acquisitionId) {
-        ARMED_RELEASE.set(new ArmedRelease(key, acquisitionId));
+        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
+        if (stack == null) {
+            stack = new ArrayDeque<ArmedRelease>();
+            ARMED_RELEASE.set(stack);
+        }
+        stack.addFirst(new ArmedRelease(key, acquisitionId));
     }
 
     /**
-     * Drop an arm that {@link #release()} did not consume.
+     * Drop an arm that {@link #release()} did not consume. Does not pop a different key's arm.
      */
     public static void disarmReleaseAcquisition(ConcurrencyManager key) {
-        ArmedRelease armed = ARMED_RELEASE.get();
+        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        ArmedRelease armed = stack.peekFirst();
         if (armed != null && armed.key == key) {
+            stack.removeFirst();
+        }
+        if (stack.isEmpty()) {
             ARMED_RELEASE.remove();
         }
     }
@@ -700,11 +724,18 @@ public class ConcurrencyManager implements Serializable {
      * Retire the armed id, if this release was aimed at this manager. Does not pop a different id.
      */
     protected final boolean releaseArmedAcquisition() {
-        ArmedRelease armed = ARMED_RELEASE.get();
+        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        ArmedRelease armed = stack.peekFirst();
         if (armed == null || armed.key != this) {
             return false;
         }
-        ARMED_RELEASE.remove();
+        stack.removeFirst();
+        if (stack.isEmpty()) {
+            ARMED_RELEASE.remove();
+        }
         releaseAcquisition(armed.id);
         return true;
     }
@@ -798,14 +829,15 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Pops one id when the list is non-empty, then decrements depth even if that depth is already 0.
-     * Does not signal and does not throw when depth is already 0.
+     * Pops this thread's newest id, then decrements depth once.
+     * A thread that owns no id leaves depth and every other id unchanged.
      */
     protected final void releaseIsolatedWriteDepth() {
         instanceLock.lock();
         try {
-            // Another thread may hold a newer id. Pop this thread's id, not that one.
-            popNewestIdOwnedBy(Thread.currentThread());
+            if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
+                return;
+            }
             this.depth.decrementAndGet();
         } finally {
             instanceLock.unlock();
@@ -901,8 +933,14 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
         if (paired.stackedOnExistingOwner && paired.ownerAcquisitionId != 0) {
-            if (paired.key.releaseAcquisition(paired.ownerAcquisitionId)) {
-                lockManager.removeOneActiveLock(paired.key);
+            try {
+                paired.key.releaseAcquisition(paired.ownerAcquisitionId);
+                lockManager.removeActiveLockById(paired.key, paired.ownerAcquisitionId);
+            } catch (RuntimeException | Error failure) {
+                if (!paired.key.holdsOpenAcquisition(paired.ownerAcquisitionId)) {
+                    lockManager.removeActiveLockById(paired.key, paired.ownerAcquisitionId);
+                }
+                throw failure;
             }
         } else if (paired.ownerAcquisitionId == 0) {
             lockManager.noteCompletedDeferredLock(paired.key);
