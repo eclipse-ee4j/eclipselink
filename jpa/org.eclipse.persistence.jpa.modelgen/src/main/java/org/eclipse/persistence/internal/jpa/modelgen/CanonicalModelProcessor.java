@@ -91,7 +91,8 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * @since EclipseLink 1.2
  */
 public class CanonicalModelProcessor extends AbstractProcessor {
-    protected enum AttributeType {CollectionAttribute, ListAttribute, MapAttribute, SetAttribute, SingularAttribute }
+    protected enum AttributeType {CollectionAttribute, ListAttribute, MapAttribute, SetAttribute, SingularAttribute,
+            BooleanAttribute, ComparableAttribute, NumericAttribute, TemporalAttribute, TextAttribute }
     protected MetadataMirrorFactory nonStaticFactory;
     protected static MetadataMirrorFactory staticFactory;
     private SessionLog log;
@@ -785,7 +786,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         Set<String> attributes = new TreeSet<>();
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
-        BasicAttributes basicAttributes = new BasicAttributes(processingEnv);
+        BasicAttributes basicAttributes = new BasicAttributes(processingEnv, typeElement -> isAccessible(typeElement, canonicalpackage),
+                name -> getUnqualifiedType(name, imports, canonicalpackage, element));
 
         for (MappingAccessor mappingAccessor : accessor.getDescriptor().getMappingAccessors()) {
             if (!mappingAccessor.isTransient()) {
@@ -801,11 +803,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
                 if (mappingAccessor.isBasic()) {
                     TypeMirror type = basicAttributes.getType(element, mappingAccessor);
-                    attributeType = basicAttributes.getAttributeType(mappingAccessor, type);
-                    if (!attributeType.equals("BooleanAttribute") && !attributeType.equals("TextAttribute")) {
-                        types = types + ", " + (type != null && basicAttributes.isResolved(type)
-                                ? basicAttributes.toSource(type, typeElement -> isAccessible(typeElement, canonicalpackage),
-                                        name -> getUnqualifiedType(name, imports, canonicalpackage, element))
+                    AttributeType basicType = basicAttributes.getAttributeType(mappingAccessor, type);
+                    attributeType = basicType.name();
+                    if (basicType != AttributeType.BooleanAttribute && basicType != AttributeType.TextAttribute) {
+                        types = types + ", " + (type != null && BasicAttributes.isResolved(type) ? basicAttributes.toSource(type)
                                 : getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element));
                     }
                 } else {

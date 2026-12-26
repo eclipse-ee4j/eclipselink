@@ -589,8 +589,8 @@ public class TestProcessor extends ProcessorTestBase {
                     "MapAttribute<%s, ? extends Object, String> map", "TextAttribute<My$Part> text",
                     "ComparableAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
                     "NumericAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "ComparableAttribute<%s, My$State> other",
-                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ? extends ArrayList<? extends Object>> argument",
-                    "SingularAttribute<%s, ? extends HashMap<?, ? extends Object>> bounds", "SingularAttribute<%s, ? extends HashMap<? super My$State, ? extends Object[]>> arrays")
+                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ? extends ArrayList<?>> argument",
+                    "SingularAttribute<%s, ? extends HashMap<?, ?>> bounds", "SingularAttribute<%s, ? extends HashMap<?, ?>> arrays")
                     .map(field -> field.formatted(entity[1])).sorted().toList(), getFields(result, entity[0], "public static volatile "));
         }
     }
@@ -616,6 +616,24 @@ public class TestProcessor extends ProcessorTestBase {
                 "text", "jakarta.persistence.metamodel.TextAttribute<Unnamed>",
                 "ID", "java.lang.String", "NUMBER", "java.lang.String", "OWN", "java.lang.String", "TEXT", "java.lang.String"),
                 getFieldTypes(result, "Unnamed_"));
+    }
+
+    /**
+     * There is no name for such a class, also if it has type arguments.
+     */
+    @Test
+    public void testUnnamedPackageWithGenericClassNamedLikeJavaLang() throws Exception {
+        TestFO entity = new TestFO("Unnamed", """
+                import jakarta.persistence.*;
+                @Entity public class Unnamed { @Id long id; SuppressWarnings<Integer> own; }
+                """);
+        Result result = runProject("unnamedPackageWithGenericClassNamedLikeJavaLang", getFullJavacOptions(), List.of(entity,
+                new TestFO("SuppressWarnings", "public class SuppressWarnings<T> implements java.io.Serializable { }")), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Map.of("class_", "jakarta.persistence.metamodel.EntityType<Unnamed>",
+                "id", "jakarta.persistence.metamodel.NumericAttribute<Unnamed, java.lang.Long>",
+                "own", "jakarta.persistence.metamodel.SingularAttribute<Unnamed, ?>",
+                "ID", "java.lang.String", "OWN", "java.lang.String"), getFieldTypes(result, "Unnamed_"));
     }
 
     /**

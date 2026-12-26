@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,7 @@
 
 package org.eclipse.persistence.internal.jpa.metamodel;
 
+import java.io.Serializable;
 import java.lang.ref.Reference;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
@@ -155,7 +157,15 @@ class SpecializedAttributeFactoryTest {
                 Arguments.of("numberWithWildcardSupertype", COMPARABLE),
                 Arguments.of("directWildcardNumber", SINGULAR), Arguments.of("directWildcardValue", SINGULAR),
                 Arguments.of("directBoundedWildcardValue", SINGULAR),
-                Arguments.of("fixedComparableWildcard", COMPARABLE));
+                Arguments.of("fixedComparableWildcard", COMPARABLE),
+                Arguments.of("boundedWildcard", COMPARABLE), Arguments.of("boundedInteger", COMPARABLE),
+                Arguments.of("boundedInterface", COMPARABLE), Arguments.of("boundedSuper", COMPARABLE),
+                Arguments.of("boundedInherited", COMPARABLE), Arguments.of("boundedNested", COMPARABLE),
+                Arguments.of("boundedSecond", COMPARABLE), Arguments.of("boundedByVariable", COMPARABLE),
+                Arguments.of("boundedBySelf", COMPARABLE), Arguments.of("boundedOwner", COMPARABLE),
+                Arguments.of("boundedNumber", NUMERIC), Arguments.of("lowerNumber", NUMERIC), Arguments.of("boundedTemporal", TEMPORAL),
+                Arguments.of("wrongBounded", SINGULAR), Arguments.of("wrongBoundedInherited", SINGULAR),
+                Arguments.of("wrongBoundedNested", SINGULAR));
     }
 
     @ParameterizedTest(name = "declared {0} -> {1}")
@@ -299,6 +309,28 @@ class SpecializedAttributeFactoryTest {
     abstract static class WildcardNumber<T> extends Number implements Comparable<WildcardNumber<? extends Number>> { }
     abstract static class FixedComparable<T> implements Comparable<Object> { }
     abstract static class WrongValue<T> implements Comparable<WrongValue<Integer>> { }
+    abstract static class Bounded<T extends Number> implements Comparable<Bounded<? extends Number>> { }
+    abstract static class BoundedBase<T> implements Comparable<BoundedBase<? extends Number>> { }
+    abstract static class BoundedChild<T extends Number> extends BoundedBase<T> { }
+    abstract static class BoundedList<T extends Number> extends Box<List<T>>
+            implements Comparable<Box<? extends List<? extends Number>>> { }
+    abstract static class BoundedSecond<T extends Number & CharSequence>
+            implements Comparable<BoundedSecond<? extends CharSequence>> { }
+    abstract static class BoundedByVariable<N extends Number, T extends N>
+            implements Comparable<BoundedByVariable<?, ? extends Number>> { }
+    abstract static class BoundedBySelf<T extends Comparable<T>>
+            implements Comparable<BoundedBySelf<? extends Comparable<?>>> { }
+    static class BoundedOwner<T extends Number> {
+        abstract class Inner implements Comparable<BoundedOwner<? extends Number>.Inner> { }
+    }
+    abstract static class BoundedNumber<T extends Number> extends Number
+            implements Comparable<BoundedNumber<? extends Number>> { }
+    abstract static class LowerNumber<T> extends Number implements Comparable<LowerNumber<? super T>> { }
+    abstract static class BoundedTemporal<T extends Number> extends PlainTemporal
+            implements Comparable<BoundedTemporal<? extends Number>> { }
+    abstract static class WrongBounded<T extends Number> implements Comparable<WrongBounded<? extends Integer>> { }
+    abstract static class WrongBoundedList<T extends Number> extends Box<List<T>>
+            implements Comparable<Box<List<? extends Number>>> { }
     static class Outer<T> {
         abstract class Inner<U> implements Comparable<Outer<T>.Inner<U>> { }
         abstract class WrongInner<U> implements Comparable<Outer<Integer>.WrongInner<U>> { }
@@ -332,6 +364,22 @@ class SpecializedAttributeFactoryTest {
         Value<?> directWildcardValue;
         Value<? extends Number> directBoundedWildcardValue;
         FixedComparable<?> fixedComparableWildcard;
+        Bounded<?> boundedWildcard;
+        Bounded<Integer> boundedInteger;
+        Bounded<? extends Serializable> boundedInterface;
+        Bounded<? super Integer> boundedSuper;
+        BoundedChild<?> boundedInherited;
+        BoundedList<?> boundedNested;
+        BoundedSecond<?> boundedSecond;
+        BoundedByVariable<?, ?> boundedByVariable;
+        BoundedBySelf<?> boundedBySelf;
+        BoundedOwner<?>.Inner boundedOwner;
+        BoundedNumber<?> boundedNumber;
+        BoundedTemporal<?> boundedTemporal;
+        LowerNumber<Object> lowerNumber;
+        WrongBounded<?> wrongBounded;
+        BoundedBase<?> wrongBoundedInherited;
+        WrongBoundedList<?> wrongBoundedNested;
         WrongValue<String> wrong;
         @SuppressWarnings("rawtypes") Value rawValue;
         Value<T> unresolvedValue;

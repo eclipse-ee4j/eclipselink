@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +20,7 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.time.temporal.Temporal;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -87,12 +89,12 @@ final class SpecializedAttributeFactory {
         if (!Comparable.class.isAssignableFrom(type) || unresolved(domainType)) {
             return Kind.SINGULAR;
         }
-        Type comparable = asSupertype(domainType, Comparable.class);
+        Type comparable = asSupertype(capture(domainType), Comparable.class);
         if (!(comparable instanceof ParameterizedType parameterized)) {
             return Kind.SINGULAR;
         }
         Type comparableType = parameterized.getActualTypeArguments()[0];
-        if (Number.class.isAssignableFrom(type) && domainType.equals(comparableType)) {
+        if (Number.class.isAssignableFrom(type) && isEquivalent(domainType, comparableType)) {
             return Kind.NUMERIC;
         }
         if (!isAssignable(domainType, comparableType)) {
@@ -151,19 +153,40 @@ final class SpecializedAttributeFactory {
         return Arrays.stream(types).map(type -> resolve(type, context, bindings, resolving)).toList();
     }
 
-    private static void bind(Type type, Map<TypeVariable<?>, Type> bindings, boolean captureWildcards) {
+    private static void bind(Type type, Map<TypeVariable<?>, Type> bindings) {
         if (type instanceof ParameterizedType parameterized) {
-            bind(parameterized.getOwnerType(), bindings, captureWildcards);
+            bind(parameterized.getOwnerType(), bindings);
             TypeVariable<?>[] variables = ((Class<?>) parameterized.getRawType()).getTypeParameters();
             Type[] arguments = parameterized.getActualTypeArguments();
             for (int i = 0; i < variables.length; i++) {
-                // A direct wildcard denotes an unknown capture, not the same self type.
-                // A proper type such as List<?> remains a valid, concrete argument.
-                if (!captureWildcards || !(arguments[i] instanceof WildcardType)) {
-                    bindings.put(variables[i], arguments[i]);
-                }
+                bindings.put(variables[i], arguments[i]);
             }
         }
+    }
+
+    /**
+     * Replace every direct wildcard argument by an unknown type which has the bounds of the wildcard and the ones
+     * declared by the type parameter, as in the capture conversion of the Java language. A nested wildcard such as
+     * the one of {@code List<?>} in {@code Code<List<?>>} belongs to a concrete argument and remains.
+     */
+    private static Type capture(Type type) {
+        if (!(type instanceof ParameterizedType parameterized)) {
+            return type;
+        }
+        Class<?> rawType = (Class<?>) parameterized.getRawType();
+        List<Type> arguments = Arrays.stream(parameterized.getActualTypeArguments())
+                .map(argument -> argument instanceof WildcardType wildcard ? new Capture(wildcard) : argument).toList();
+        Type captured = new Parameterized(rawType, capture(parameterized.getOwnerType()), arguments);
+        // The declared bounds may refer to any of the type parameters, also to the ones of the owner.
+        Map<TypeVariable<?>, Type> bindings = new HashMap<>();
+        bind(captured, bindings);
+        TypeVariable<?>[] variables = rawType.getTypeParameters();
+        for (int i = 0; i < variables.length; i++) {
+            if (parameterized.getActualTypeArguments()[i] instanceof WildcardType) {
+                ((Capture) arguments.get(i)).upper.addAll(resolveAll(variables[i].getBounds(), rawType, bindings, new HashSet<>()));
+            }
+        }
+        return captured;
     }
 
     /** Follow only the hierarchy path needed to prove this particular bound. */
@@ -176,7 +199,7 @@ final class SpecializedAttributeFactory {
             return source;
         }
         Map<TypeVariable<?>, Type> bindings = new HashMap<>();
-        bind(source, bindings, target == Comparable.class);
+        bind(source, bindings);
         for (Type parent : sourceClass.getGenericInterfaces()) {
             Type resolved = resolve(parent, sourceClass, bindings, new HashSet<>());
             Type found = asSupertype(resolved, target);
@@ -188,7 +211,7 @@ final class SpecializedAttributeFactory {
         return parent == null ? null : asSupertype(parent, target);
     }
 
-    /** Compare corresponding type arguments; concrete arguments are invariant, even when nested. */
+    /** Compare corresponding type arguments of a captured type; concrete arguments are invariant, even when nested. */
     private static boolean containsArgument(Type actual, Type expected) {
         if (actual == null || expected == null) {
             return actual == expected;
@@ -196,37 +219,30 @@ final class SpecializedAttributeFactory {
         if (actual instanceof TypeVariable<?> || expected instanceof TypeVariable<?>) {
             return false;
         }
-        if (actual.equals(expected)) {
-            return true;
-        }
         if (expected instanceof WildcardType wildcard) {
-            for (Type bound : wildcard.getUpperBounds()) {
-                Type upper = actual instanceof WildcardType source ? source.getUpperBounds()[0] : actual;
-                if (!isAssignable(upper, bound)) {
-                    return false;
-                }
-            }
-            for (Type bound : wildcard.getLowerBounds()) {
-                Type lower = actual;
-                if (actual instanceof WildcardType source) {
-                    if (source.getLowerBounds().length == 0) {
-                        return false;
-                    }
-                    lower = source.getLowerBounds()[0];
-                }
-                if (!isAssignable(bound, lower)) {
-                    return false;
-                }
-            }
-            return true;
+            return Arrays.stream(wildcard.getUpperBounds()).allMatch(bound -> isAssignable(actual, bound))
+                    && Arrays.stream(wildcard.getLowerBounds()).allMatch(bound -> isAssignable(bound, actual));
         }
-        return false;
+        return isEquivalent(actual, expected);
+    }
+
+    /**
+     * The same type can be written in different ways, as {@code Code<?>} and {@code Code<? extends Number>} for
+     * {@code Code<T extends Number>}.
+     */
+    private static boolean isEquivalent(Type first, Type second) {
+        return first.equals(second) || isAssignable(first, second) && isAssignable(second, first);
     }
 
     private static boolean isAssignable(Type actual, Type bound) {
         if (actual instanceof TypeVariable<?> || bound instanceof TypeVariable<?>
                 || actual instanceof WildcardType || bound instanceof WildcardType) {
             return false;
+        }
+        if (actual instanceof Capture || bound instanceof Capture) {
+            return actual == bound
+                    || bound instanceof Capture target && target.lower.stream().anyMatch(lower -> isAssignable(actual, lower))
+                    || actual instanceof Capture source && source.upper.stream().anyMatch(upper -> isAssignable(upper, bound));
         }
         Class<?> actualClass = rawClass(actual);
         Class<?> boundClass = rawClass(bound);
@@ -239,7 +255,7 @@ final class SpecializedAttributeFactory {
             return actualComponent != null && isAssignable(actualComponent, boundComponent);
         }
         if (bound instanceof ParameterizedType expected) {
-            if (!(asSupertype(actual, boundClass) instanceof ParameterizedType source)
+            if (!(asSupertype(capture(actual), boundClass) instanceof ParameterizedType source)
                     || !matchesOwner(source.getOwnerType(), expected.getOwnerType())) {
                 return false;
             }
@@ -299,6 +315,17 @@ final class SpecializedAttributeFactory {
     private static boolean unresolvedOwner(Type owner) {
         // Static nested types have a raw declaring Class but do not capture its parameters.
         return owner instanceof ParameterizedType && unresolved(owner);
+    }
+
+    /** The unknown type which a wildcard stands for, every capture is a different one. */
+    private static final class Capture implements Type {
+        private final List<Type> upper;
+        private final List<Type> lower;
+
+        Capture(WildcardType wildcard) {
+            upper = new ArrayList<>(List.of(wildcard.getUpperBounds()));
+            lower = List.of(wildcard.getLowerBounds());
+        }
     }
 
     private record Parameterized(Type rawType, Type ownerType, List<Type> arguments) implements ParameterizedType {

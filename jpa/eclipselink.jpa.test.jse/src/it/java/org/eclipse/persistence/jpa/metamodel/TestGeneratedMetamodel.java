@@ -103,7 +103,8 @@ public class TestGeneratedMetamodel {
                 bounded ComparableAttribute<sample.Item, ? extends sample.Item$Any<?>>
                 code ComparableAttribute<sample.Item, ? extends sample.Item$Code<?>>
                 id NumericAttribute<sample.Item, java.lang.Integer>
-                list ComparableAttribute<sample.Item, ? extends sample.Item$Code<? extends java.util.List<?>>>
+                list ComparableAttribute<sample.Item, ? extends sample.Item$Code<?>>
+                nested ComparableAttribute<sample.Item, ? extends java.lang.Comparable<?>>
                 state ComparableAttribute<sample.Item, ?>
                 states SingularAttribute<sample.Item, ? extends java.util.ArrayList<?>>
                 """, attributes(null, Map.of("sample.Item", """
@@ -127,6 +128,7 @@ public class TestGeneratedMetamodel {
                     @Id int id; State state;
                     @Convert(converter = Converters.ToString.class) Code<State> code;
                     @Convert(converter = Converters.ToString.class) Code<List<State>> list;
+                    @Convert(converter = Converters.ToString.class) Comparable<Comparable<? super Code<State>>> nested;
                     @Convert(converter = Converters.ToString.class) ArrayList<State> states;
                     %s
                 }
@@ -157,6 +159,91 @@ public class TestGeneratedMetamodel {
                     @Convert(converter = Converters.ToString.class) Code<List<List>> nested;
                     @Convert(converter = Converters.ToString.class) Code<? extends List> wildcard;
                     @Convert(converter = Converters.ToString.class) Code<Outer.Inner> inner;
+                    %s
+                }
+                """.formatted(CODE))));
+    }
+
+    /** A wildcard is an unknown type with the bounds of the type parameter. It is not the same type as another wildcard. */
+    @Test
+    public void wildcards() throws Exception {
+        assertEquals("""
+                bounded ComparableAttribute<sample.Item, sample.Item$Bounded<? extends java.lang.Number>>
+                code ComparableAttribute<sample.Item, sample.Item$Bounded<?>>
+                id NumericAttribute<sample.Item, java.lang.Integer>
+                inherited ComparableAttribute<sample.Item, sample.Item$Child<?>>
+                integer ComparableAttribute<sample.Item, sample.Item$Bounded<java.lang.Integer>>
+                lower ComparableAttribute<sample.Item, sample.Item$Code<? super java.lang.Object>>
+                number NumericAttribute<sample.Item, sample.Item$Amount<?>>
+                object NumericAttribute<sample.Item, sample.Item$Lower<java.lang.Object>>
+                range SingularAttribute<sample.Item, sample.Item$Code<?>>
+                unbounded SingularAttribute<sample.Item, sample.Item$Base<?>>
+                """, attributes(null, Map.of("sample.Item", """
+                package sample;
+                import java.io.Serializable;
+                import jakarta.persistence.*;
+                @Entity public class Item {
+                    public static class Bounded<T extends Number> implements Comparable<Bounded<? extends Number>>, Serializable {
+                        public int compareTo(Bounded<? extends Number> other) { return 0; }
+                    }
+                    public static class Base<T> implements Comparable<Base<? extends Number>>, Serializable {
+                        public int compareTo(Base<? extends Number> other) { return 0; }
+                    }
+                    public static class Amount<T extends Number> extends Number implements Comparable<Amount<? extends Number>> {
+                        public int intValue() { return 0; }
+                        public long longValue() { return 0; }
+                        public float floatValue() { return 0; }
+                        public double doubleValue() { return 0; }
+                        public int compareTo(Amount<? extends Number> other) { return 0; }
+                    }
+                    public static class Lower<T> extends Number implements Comparable<Lower<? super T>> {
+                        public int intValue() { return 0; }
+                        public long longValue() { return 0; }
+                        public float floatValue() { return 0; }
+                        public double doubleValue() { return 0; }
+                        public int compareTo(Lower<? super T> other) { return 0; }
+                    }
+                    public static class Child<T extends Number> extends Base<T> { }
+                    @Id int id;
+                    @Convert(converter = Converters.ToString.class) Bounded<?> code;
+                    @Convert(converter = Converters.ToString.class) Bounded<? extends Number> bounded;
+                    @Convert(converter = Converters.ToString.class) Bounded<Integer> integer;
+                    @Convert(converter = Converters.ToString.class) Child<?> inherited;
+                    @Convert(converter = Converters.ToString.class) Amount<?> number;
+                    @Convert(converter = Converters.ToString.class) Lower<Object> object;
+                    @Convert(converter = Converters.ToString.class) Base<?> unbounded;
+                    @Convert(converter = Converters.ToString.class) Code<?> range;
+                    @Convert(converter = Converters.ToString.class) Code<? super Object> lower;
+                    %s
+                }
+                """.formatted(CODE))));
+    }
+
+    @Test
+    public void classesNestedInGenericClass() throws Exception {
+        assertEquals("""
+                code ComparableAttribute<sample.Item, sample.Node$Code<java.lang.String>>
+                color ComparableAttribute<sample.Item, sample.Node$Color>
+                entry SingularAttribute<sample.Item, java.util.Map$Entry<java.lang.String, java.lang.Integer>>
+                id NumericAttribute<sample.Item, java.lang.Integer>
+                inner SingularAttribute<sample.Item, ? extends sample.Node<?>$Inner<?>>
+                """, attributes(null, Map.of("sample.Item", """
+                package sample;
+                import java.util.Map;
+                import jakarta.persistence.*;
+                @Entity public class Item {
+                    private enum State { A }
+                    @Id int id; Node.Color color;
+                    @Convert(converter = Converters.ToString.class) Node.Code<String> code;
+                    @Convert(converter = Converters.ToString.class) Map.Entry<String, Integer> entry;
+                    @Convert(converter = Converters.ToString.class) Node<State>.Inner<String> inner;
+                }
+                """,
+                "sample.Node", """
+                package sample;
+                public class Node<N> {
+                    public enum Color { RED }
+                    public class Inner<T> implements java.io.Serializable { }
                     %s
                 }
                 """.formatted(CODE))));
