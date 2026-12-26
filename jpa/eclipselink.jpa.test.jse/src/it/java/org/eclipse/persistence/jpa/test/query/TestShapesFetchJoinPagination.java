@@ -82,7 +82,7 @@ public class TestShapesFetchJoinPagination {
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             if (em.createQuery("SELECT COUNT(c) FROM JoinFetchShapes c", Long.class).getSingleResult() == 0) {
-                dropPrimaryKey(em.unwrap(Connection.class), "JF_SHAPE_CLUB_REPEAT");
+                dropPrimaryKey(em.unwrap(Connection.class), "JF_SHAPE_CLUB_REPEAT", "CLUB_ID", "MEMBER_ID");
 
                 Coach c1 = coach(1);
                 Person p2 = new Person(2);
@@ -134,8 +134,11 @@ public class TestShapesFetchJoinPagination {
         }
     }
 
-    /** Ordered lists may hold a target more than once only without the join table's primary key. */
-    private static void dropPrimaryKey(Connection connection, String table) throws SQLException {
+    /**
+     * Lists may hold a target more than once only without the join table's primary key. MySQL and MariaDB need an index
+     * on each of the given foreign key columns first.
+     */
+    static void dropPrimaryKey(Connection connection, String table, String... columns) throws SQLException {
         DatabaseMetaData metaData = connection.getMetaData();
         String name = metaData.storesLowerCaseIdentifiers() ? table.toLowerCase() : table;
         String constraint = null;
@@ -147,8 +150,9 @@ public class TestShapesFetchJoinPagination {
         try (Statement statement = connection.createStatement()) {
             if (constraint == null || "PRIMARY".equalsIgnoreCase(constraint)) {
                 // MySQL and MariaDB keep the foreign keys' columns in the primary key's index until they have their own.
-                statement.executeUpdate("CREATE INDEX JF_SHAPE_REPEAT_CLUB ON " + table + " (CLUB_ID)");
-                statement.executeUpdate("CREATE INDEX JF_SHAPE_REPEAT_MEMBER ON " + table + " (MEMBER_ID)");
+                for (int i = 0; i < columns.length; i++) {
+                    statement.executeUpdate("CREATE INDEX " + table + "_X" + i + " ON " + table + " (" + columns[i] + ")");
+                }
                 statement.executeUpdate("ALTER TABLE " + table + " DROP PRIMARY KEY");
             } else {
                 // Generated names, such as Derby's, need quotes.

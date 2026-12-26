@@ -1055,9 +1055,12 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         Iterator<AbstractRecord> rowsIterator = ((List<AbstractRecord>)complexResult.getData()).iterator();
         ContainerPolicy queryContainerPolicy = batchQuery.getContainerPolicy();
         // A batch read through a relation table keeps the repeated rows of a target, as the target may belong to more
-        // than one source. Rows that repeat a source, target and index only repeat the rows of the target's fetch joins.
+        // than one source. Only a to-many join repeats the rows of one entry, so only then are rows that repeat a
+        // source, target and index skipped. A map tells its entries apart by their keys, so it takes every row, even
+        // when two keys point to the same target.
         Set<List<Object>> sourceTargetPairs = null;
-        if (batchQuery.hasJoining() && !batchQuery.shouldFilterDuplicates()) {
+        if (!this.containerPolicy.isMapPolicy() && batchQuery.hasJoining()
+                && batchQuery.getJoinedAttributeManager().isToManyJoin() && !batchQuery.shouldFilterDuplicates()) {
             sourceTargetPairs = new HashSet<>();
         }
         ObjectBuilder targetBuilder = batchQuery.getDescriptor().getObjectBuilder();
