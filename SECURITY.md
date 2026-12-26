@@ -45,11 +45,9 @@ quickly:
 
 ## Supported Versions
 
-Security fixes are made on the `master` branch first and then ported to the
-supported maintenance branches listed below. Each fix ships in the next
-release of every supported line, so please stay on the latest release of
-your line. Releases are listed on
-[GitHub Releases](https://github.com/eclipse-ee4j/eclipselink/releases) and
+Security fixes are applied to affected branches according to the support
+levels listed below. Please stay on the latest release of your line.
+Releases are listed on [GitHub Releases](https://github.com/eclipse-ee4j/eclipselink/releases) and
 [Maven Central](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions).
 
 | Version         | Branch   | Specification            | Minimum Java | Security fixes |

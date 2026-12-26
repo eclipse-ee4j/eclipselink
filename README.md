@@ -9,13 +9,13 @@
 [//]: # "  "
 [//]: # " SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause "
 
-| Version | Branch | Java | Latest on Maven Central | Nightly build |
-|---------|--------|------|-------------------------|---------------|
-| 6.0.x (in development) | `master` | 21+ (tested on 21; JDK 25 jobs not yet required) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=6.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) | [![Master Build Status](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-master/badge/icon)](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-master) |
-| 5.0.x | `5.0` | 17+ (tested on 17, 21 and 25) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=5.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) | [![5.0 Build Status](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-5.0/badge/icon)](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-5.0) |
-| 4.0.x | `4.0` | 11+ (tested on 17) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=4.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) | [![4.0 Build Status](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-4.0/badge/icon)](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-4.0) |
-| 3.0.x | `3.0` | 8+ (tested on 11) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=3.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) | [![3.0 Build Status](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-3.0/badge/icon)](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-3.0) |
-| 2.7.x | `2.7` | 8+ (tested on 11, 17 and 21) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=2.7&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) | [![2.7 Build Status](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-2.7/badge/icon)](https://ci.eclipse.org/eclipselink/job/eclipselink-nightly-2.7) |
+| Version | Branch | Java | Latest on Maven Central |
+|---------|--------|------|-------------------------|
+| 6.0.x (in development) | `master` | 21+ (tested on 21; JDK 25 jobs not yet required) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=6.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) |
+| 5.0.x | `5.0` | 17+ (tested on 17, 21 and 25) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=5.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) |
+| 4.0.x | `4.0` | 11+ (tested on 17) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=4.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) |
+| 3.0.x | `3.0` | 8+ (tested on 11) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=3.0&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) |
+| 2.7.x | `2.7` | 8+ (tested on 11, 17 and 21) | [![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.persistence/eclipselink.svg?versionPrefix=2.7&label=Maven%20Central)](https://central.sonatype.com/artifact/org.eclipse.persistence/eclipselink/versions) |
 
 Java is the minimum Java version each line is compiled for, followed by the JDKs that its CI builds and
 tests run on. See [SECURITY.md](SECURITY.md) for which versions receive security fixes.
