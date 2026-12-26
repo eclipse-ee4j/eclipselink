@@ -15,6 +15,9 @@
 //       - Bug 282553: JPA 2.0 JoinTable support for OneToOne and ManyToOne
 //     14/05/2012-2.4 Guy Pelletier
 //       - 376603: Provide for table per tenant support for multitenant applications
+//     12/24/2026: Doug Clarke
+//       - #3295: Keep the rows of a target shared by sources in a batch read with fetch joins
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -353,6 +356,13 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
     public void postPrepareNestedBatchQuery(ReadQuery batchQuery, ObjectLevelReadQuery query) {
         ReadAllQuery mappingBatchQuery = (ReadAllQuery)batchQuery;
         mappingBatchQuery.setShouldIncludeData(true);
+        // A target may belong to more than one source, so its rows are not duplicates when the target's fetch joins
+        // repeat them. The mapping skips the rows that repeat a source and target. Only set when the targets are fetch
+        // joined, as setting it creates the query's join manager.
+        ClassDescriptor targetDescriptor = mappingBatchQuery.getDescriptor();
+        if (mappingBatchQuery.hasJoining() || ((targetDescriptor != null) && targetDescriptor.getObjectBuilder().hasJoinedAttributes())) {
+            mappingBatchQuery.setShouldFilterDuplicates(false);
+        }
         Expression linkTable = mappingBatchQuery.getExpressionBuilder().getTable(this.relationTable);
         for (DatabaseField relationField : this.sourceRelationKeyFields) {
             mappingBatchQuery.getAdditionalFields().add(linkTable.getField(relationField));
