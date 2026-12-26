@@ -215,6 +215,10 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     /** The platform of the database that failed. The broker of a composite unit has none of its own. */
     private DatabasePlatform platform(DatabaseException failure) {
+        AbstractSession failed = failure.getSession();
+        if (failed != null && !failed.isBroker()) {
+            return failed.getPlatform();
+        }
         DatabaseQuery query = failure.getQuery();
         if (session.isBroker() && query != null) {
             // The failed query has no session any more, so find the member as the broker does.

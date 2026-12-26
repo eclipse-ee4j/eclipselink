@@ -55,6 +55,7 @@ import jakarta.persistence.PostInsert;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PreInsert;
 import jakarta.persistence.RollbackException;
+import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 
@@ -104,9 +105,11 @@ public class TestEntityAgentCompositeUnit {
                 "create table EA_CU_CUSTOMER_TAGS (CUSTOMER_ID integer references EA_CU_CUSTOMER, TAGS varchar(255))");
         execute(orderDatabase, "create table EA_CU_ITEM (ID integer primary key, NAME varchar(255))",
                 "create table EA_CU_ORDER (ID integer primary key, NAME varchar(255), VERSION integer, CUSTOMER_ID integer)",
-                "create table EA_CU_ORDER_ITEM (ORDER_ID integer references EA_CU_ORDER, ITEMS_ID integer references EA_CU_ITEM)");
+                "create table EA_CU_ORDER_ITEM (ORDER_ID integer references EA_CU_ORDER, ITEMS_ID integer references EA_CU_ITEM)",
+                "create table EA_CU_TICKET (ID integer primary key)",
+                "create sequence EA_CU_TICKET_SEQ start with 2 maxvalue 2");
         jar = memberJar(member(customers, "RESOURCE_LOCAL", Customer.class)
-                + member(orders, "RESOURCE_LOCAL", Order.class, Item.class));
+                + member(orders, "RESOURCE_LOCAL", Order.class, Item.class, Ticket.class));
         emf = createFactory(null);
     }
 
@@ -425,6 +428,8 @@ public class TestEntityAgentCompositeUnit {
         emf = createFactory(AbortingPlatform.class);
         try (EntityAgent agent = emf.createEntityAgent()) {
             agent.insert(new Order(1, "first", null));
+            // Takes the only value of the sequence.
+            agent.insert(new Ticket());
             Map<String, ThrowingRunnable> failures = new LinkedHashMap<>();
             failures.put("insert", () -> agent.insert(new Order(1, "duplicate", null)));
             failures.put("query", () -> agent.createQuery("select 1 / (o.id - 1) from AgentUnitOrder o").getResultList());
@@ -432,6 +437,8 @@ public class TestEntityAgentCompositeUnit {
                     "update AgentUnitOrder o set o.name = null where 1 / (o.id - 1) = 1").execute());
             failures.put("native query", () -> agent.createNativeQuery("select 1 / 0 from EA_CU_ORDER")
                     .setHint(QueryHints.COMPOSITE_UNIT_MEMBER, orders).getResultList());
+            failures.put("sequence", () -> agent.insert(new Ticket()));
+            failures.put("join table", () -> agent.insert(new Order(2, "unknown item", null, new Item(1, "unknown"))));
             for (Map.Entry<String, ThrowingRunnable> failure : failures.entrySet()) {
                 agent.getTransaction().begin();
                 agent.insert(new Customer("rolled back"));
@@ -829,5 +836,14 @@ public class TestEntityAgentCompositeUnit {
             this.id = id;
             this.name = name;
         }
+    }
+
+    @Entity(name = "AgentUnitTicket")
+    @jakarta.persistence.Table(name = "EA_CU_TICKET")
+    public static class Ticket {
+        @Id
+        @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "agentUnitTicket")
+        @SequenceGenerator(name = "agentUnitTicket", sequenceName = "EA_CU_TICKET_SEQ", allocationSize = 1)
+        public Integer id;
     }
 }
