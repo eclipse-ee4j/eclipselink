@@ -307,6 +307,11 @@ public class EntityManagerImpl implements JpaEntityManager {
             EntityManagerProperties.JDBC_URL,
             EntityManagerProperties.JDBC_USER,
             EntityManagerProperties.JDBC_PASSWORD,
+            // The older names are still supported, see connectionProperty.
+            "eclipselink.jdbc.driver",
+            "eclipselink.jdbc.url",
+            "eclipselink.jdbc.user",
+            "eclipselink.jdbc.password",
             EntityManagerProperties.CONNECTION_POLICY,
             EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
 

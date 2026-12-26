@@ -35,6 +35,7 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
 import org.eclipse.persistence.jpa.PersistenceProvider;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.junit.After;
 import org.junit.Before;
@@ -139,6 +140,23 @@ public class TestReadOnlySessionConnectionPolicy {
             ClientSession session = (ClientSession) em.unwrap(EntityManagerImpl.class).getReadOnlySession();
             assertFalse(session.getConnectionPolicy().isExclusiveAlways());
         }
+    }
+
+    @Test
+    public void readOnlySessionAfterOlderConnectionPropertyChanged() {
+        try (EntityManager em = emf.createEntityManager()) {
+            String url = connectionString(em);
+            String otherUrl = "jdbc:h2:mem:read-only-policy-other";
+            em.unwrap(EntityManagerImpl.class).setProperties(Map.of("eclipselink.jdbc.url", otherUrl));
+            assertEquals(otherUrl, connectionString(em));
+            em.unwrap(EntityManagerImpl.class).setProperties(Map.of());
+            assertEquals(url, connectionString(em));
+        }
+    }
+
+    private static String connectionString(EntityManager em) {
+        ClientSession session = (ClientSession) em.unwrap(EntityManagerImpl.class).getReadOnlySession();
+        return ((DatabaseLogin) session.getConnectionPolicy().getLogin()).getConnectionString();
     }
 
     private static void assertExclusive(EntityManager em) {
