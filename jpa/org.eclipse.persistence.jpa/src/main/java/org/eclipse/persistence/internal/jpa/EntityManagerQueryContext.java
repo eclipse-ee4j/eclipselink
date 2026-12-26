@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -103,6 +104,11 @@ final class EntityManagerQueryContext implements QueryExecutionContext {
     @Override
     public void unregisterQuery(QueryImpl query) {
         // EntityManager transaction completion owns its existing open-query map.
+    }
+
+    @Override
+    public void cursorClosed() {
+        entityManager.releaseUnusedReadOnlySessions();
     }
 
     @Override
