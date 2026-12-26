@@ -189,6 +189,18 @@ public class TestReadOnlySessionCompositeUnit {
         }
     }
 
+    /** The members are RESOURCE_LOCAL persistence units, which ignore a JTA data source. */
+    @Test
+    public void jtaDataSourceOfMemberIsIgnored() {
+        Map<String, Object> properties = Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of(cities, Map.of(EntityManagerProperties.JTA_DATASOURCE, "jdbc/unknown",
+                        EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always)));
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            assertReadOnlyQueries(em, "city");
+            assertEquals("city", cityName(em));
+        }
+    }
+
     /** With a pool of one connection, the persistence context needs the exclusive connection of the read-only session. */
     @Test(timeout = 10000)
     public void persistenceContextAfterReadOnlyQueryWithExclusiveConnection() {
