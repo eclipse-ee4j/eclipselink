@@ -15,6 +15,7 @@ import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.FlushModeType;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.ParameterMode;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Statement;
 import jakarta.persistence.StatementOrTypedQuery;
@@ -38,8 +39,11 @@ import java.util.Set;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 
+import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.logging.DefaultSessionLog;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
@@ -47,8 +51,11 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ResultSetMappingQuery;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -109,6 +116,30 @@ class QueryExecutionContextTest {
         new StatementImpl(new DataModifyQuery("delete from sample"), context);
         procedure(context);
         assertTrue(context.resources.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cursorRejectionRespectsSqlLoggingWithoutAcquiringExecutionSession(boolean agent) {
+        String sql = "SELECT cursor_marker FROM sample";
+        TestContext context = new TestContext(new DatabaseSessionImpl(new DatabaseLogin()), agent);
+        DefaultSessionLog log = new DefaultSessionLog();
+        context.session.setSessionLog(log);
+        ReadObjectQuery read = new ReadObjectQuery();
+        read.setSQLString(sql);
+        EJBQueryImpl<Object> query = new EJBQueryImpl<>(read, context);
+
+        for (int level : new int[] {SessionLog.FINE, SessionLog.OFF}) {
+            log.setLevel(level, SessionLog.SQL);
+            PersistenceException failure = assertThrows(PersistenceException.class, query::getResultCursor);
+            QueryException cause = assertInstanceOf(QueryException.class, failure.getCause());
+            assertEquals(QueryException.INCORRECT_QUERY_FOUND, cause.getErrorCode());
+            assertSame(context.session, cause.getSession());
+            assertEquals(level == SessionLog.FINE, failure.getMessage().contains(sql));
+        }
+        assertEquals(0, context.executionSessionRequests);
+        assertEquals(0, context.executions);
+        assertEquals(agent ? 0 : 2, context.rollbackMarks);
     }
 
     @Test
@@ -346,6 +377,7 @@ class QueryExecutionContextTest {
         final Map<String, Object> properties = new HashMap<>();
         boolean open = true;
         boolean active;
+        int executionSessionRequests;
         int executions;
         int flushes;
         int rollbackMarks;
@@ -366,7 +398,7 @@ class QueryExecutionContextTest {
         @Override public void verifyOpen() { if (!open) throw new IllegalStateException("closed"); }
         @Override public void verifyOpenWithSetRollbackOnly() { verifyOpen(); }
         @Override public AbstractSession getSession() { return session; }
-        @Override public AbstractSession getExecutionSession(DatabaseQuery query) { return session; }
+        @Override public AbstractSession getExecutionSession(DatabaseQuery query) { executionSessionRequests++; return session; }
         @Override public boolean hasActiveTransaction() { return active; }
         @Override public void requireTransaction() { verifyOpen(); if (!active) throw new TransactionRequiredException(); }
         @Override public FlushModeType getFlushMode() { return FlushModeType.AUTO; }

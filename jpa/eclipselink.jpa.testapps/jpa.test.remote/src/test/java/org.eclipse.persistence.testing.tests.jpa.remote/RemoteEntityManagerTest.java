@@ -19,6 +19,7 @@ package org.eclipse.persistence.testing.tests.jpa.remote;
 import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.testing.tests.jpa.fieldaccess.advanced.EntityManagerJUnitTest;
 
 import java.util.ArrayList;
@@ -31,6 +32,13 @@ import java.util.Map;
  * Test the EntityManager API using a remote EntityManager.
  */
 public class RemoteEntityManagerTest extends EntityManagerJUnitTest {
+
+    static {
+        // The remote client connects with the login it receives. A clear
+        // password is not sent, so this test stores the password as ciphertext.
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY,
+                "00112233445566778899aabbccddeeff");
+    }
 
     public RemoteEntityManagerTest() {
         super();

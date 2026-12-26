@@ -29,6 +29,8 @@ import org.eclipse.persistence.queries.CursorPolicy;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ScrollableCursor;
+import org.eclipse.persistence.sessions.DatasourceLogin;
+import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.coordination.CommandManager;
 
 import java.rmi.server.ObjID;
@@ -463,12 +465,28 @@ public class RemoteSessionController {
         Transporter transporter = new Transporter();
 
         try {
-            transporter.setObject(getSession().getDatasourceLogin());
+            transporter.setObject(loginForRemoteClient(getSession().getDatasourceLogin()));
         } catch (RuntimeException exception) {
             transporter.setException(exception);
         }
 
         return transporter;
+    }
+
+    /**
+     * A copy of the login for a remote client. The platform stays.
+     * A clear password is removed. Ciphertext is kept so the client can still connect.
+     * The server login is left unchanged.
+     */
+    static Object loginForRemoteClient(Login source) {
+        if (!(source instanceof DatasourceLogin login)) {
+            return source;
+        }
+        DatasourceLogin copy = login.clone();
+        if (login.getExportablePassword() == null) {
+            copy.setStoredPassword(null, false);
+        }
+        return copy;
     }
 
     /**

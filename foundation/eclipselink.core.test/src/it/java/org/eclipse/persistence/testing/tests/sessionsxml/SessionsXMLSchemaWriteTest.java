@@ -14,6 +14,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.sessionsxml;
 
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigProject_11_1_1;
 import org.eclipse.persistence.internal.sessions.factories.XMLSessionConfigWriter;
 import org.eclipse.persistence.internal.sessions.factories.model.SessionConfigs;
@@ -49,8 +50,11 @@ import java.util.Vector;
  * @version 1.0
  */
 public class SessionsXMLSchemaWriteTest extends AutoVerifyTestCase {
+    private static final String ENCRYPTOR_KEY = "00112233445566778899aabbccddeeff";
+
     private File m_resource;
     private DatabaseSessionConfig m_session;
+    private String previousEncryptorKey;
 
     public SessionsXMLSchemaWriteTest() {
         setDescription("Test the writing portion of the session xml against the XML Schema");
@@ -58,10 +62,18 @@ public class SessionsXMLSchemaWriteTest extends AutoVerifyTestCase {
 
     @Override
     public void reset() {
+        if (previousEncryptorKey == null) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previousEncryptorKey);
+        }
     }
 
     @Override
     protected void setup() throws Exception {
+        previousEncryptorKey = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        // The writer stores ciphertext. Set the key before either password is stored.
+        System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, ENCRYPTOR_KEY);
         m_resource = new File("XMLSchemaWriteTest.xml");
 
         SessionConfigs sessions = new SessionConfigs();

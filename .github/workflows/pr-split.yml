@@ -12,6 +12,8 @@
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #     Doug Clarke - JDK 25 jobs (issue 3181), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#     Doug Clarke - JDK 25 jobs required (issue 3225), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
@@ -34,7 +36,7 @@
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
 #   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
 #   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
-#     JPA JSE on Derby), allowed to fail for now, so a JDK 25 problem shows up without blocking the PR.
+#     JPA JSE on Derby). All three are required (issue 3225). Every job name says which JDK it uses.
 
 name: PR check
 run-name: PR check - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
@@ -66,7 +68,7 @@ env:
 
 jobs:
   build:
-    name: Build
+    name: Build (JDK 21)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -148,18 +150,16 @@ jobs:
           for leg in legs:
               profiles = ','.join(filter(None, ['staging', 'test-lrg', 'mysql', leg.get('profiles')]))
               cmd = f"verify -pl {','.join(leg['pl'])}{' -amd' if leg.get('amd') else ''} -P{profiles}"
-              include.append({'leg': leg['leg'] + ' (MySQL)', 'mysql': True, 'cmd': cmd})
-          include.append({'leg': 'Remaining modules (MySQL)', 'mysql': True,
+              include.append({'leg': leg['leg'] + ' (MySQL, JDK 21)', 'mysql': True, 'cmd': cmd})
+          include.append({'leg': 'Remaining modules (MySQL, JDK 21)', 'mysql': True,
                           'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
-          include.append({'leg': 'JPA JSE (Derby)', 'mysql': False,
+          include.append({'leg': 'JPA JSE (Derby, JDK 21)', 'mysql': False,
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
-          # JDK 25, allowed to fail for now: the tested module is compiled and run on JDK 25, against the
+          # JDK 25 (required): the tested module is compiled and run on JDK 25, against the
           # JDK 21 build of the rest. The "Build (JDK 25)" job compiles the whole reactor on JDK 25.
-          include.append({'leg': 'Core LRG (MySQL, JDK 25, allowed to fail)', 'mysql': True, 'jdk': 25,
-                          'allow_failure': True,
+          include.append({'leg': 'Core LRG (MySQL, JDK 25)', 'mysql': True, 'jdk': 25,
                           'cmd': 'verify -pl :org.eclipse.persistence.core.test -Pstaging,test-lrg,mysql'})
-          include.append({'leg': 'JPA JSE (Derby, JDK 25, allowed to fail)', 'mysql': False, 'jdk': 25,
-                          'allow_failure': True,
+          include.append({'leg': 'JPA JSE (Derby, JDK 25)', 'mysql': False, 'jdk': 25,
                           'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
@@ -170,7 +170,7 @@ jobs:
               for name, pl in [('Core LRG', ':org.eclipse.persistence.core.test'),
                                ('JPA test, JPA JSE', ':org.eclipse.persistence.jpa.test,:org.eclipse.persistence.jpa.jse.test'),
                                ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
-                  include.append({'leg': f"{name} ({label}{', allowed to fail' if optional else ''})", 'mysql': False,
+                  include.append({'leg': f"{name} ({label}, JDK 21{', allowed to fail' if optional else ''})", 'mysql': False,
                                   'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': optional,
                                   'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'
                                          + (' -Dtest.db.per-module=true' if profile == 'pgsql' else '')})
@@ -254,7 +254,7 @@ jobs:
       - name: Collect test reports
         if: always()
         env:
-          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}${{ matrix.jdk && format(' JDK {0}', matrix.jdk) || '' }}
+          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}${{ format(' JDK {0}', matrix.jdk || 21) }}
         run: |
           mkdir -p reports
           find . -path ./reports -prune -o \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print \
@@ -266,13 +266,12 @@ jobs:
           path: reports
           retention-days: 7
 
-  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job. Allowed to fail
-  # for now, and not counted by the last job. Reads the caches but never saves them.
+  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job. Required:
+  # counted by the last job. Reads the caches but never saves them.
   build-jdk25:
-    name: Build (JDK 25, allowed to fail)
+    name: Build (JDK 25)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -301,7 +300,7 @@ jobs:
 
   summary:
     name: Result
-    needs: [build, test]
+    needs: [build, test, build-jdk25]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -347,5 +346,6 @@ jobs:
       - name: Fail unless the build and all required test jobs passed
         if: always()
         run: |
-          echo "build: ${{ needs.build.result }}, tests: ${{ needs.test.result }}"
-          test "${{ needs.build.result }}" = success && test "${{ needs.test.result }}" = success
+          echo "build: ${{ needs.build.result }}, tests: ${{ needs.test.result }}, build JDK 25: ${{ needs.build-jdk25.result }}"
+          test "${{ needs.build.result }}" = success && test "${{ needs.test.result }}" = success \
+            && test "${{ needs.build-jdk25.result }}" = success

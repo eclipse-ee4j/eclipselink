@@ -1783,7 +1783,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     }
                 }
             } catch (RuntimeException exception) {
-                this.session.handleException(ValidationException.invalidValueForProperty(entry.getValue(), entry.getKey(), exception));
+                Object value = PersistenceUnitProperties.CONNECTION_POOL_PASSWORD.equals(attribute)
+                        ? "xxxxxx" : entry.getValue();
+                this.session.handleException(ValidationException.invalidValueForProperty(value, entry.getKey(), exception));
             }
         }
     }
@@ -2665,7 +2667,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             login.setUserName(user);
         }
         if (password != null) {
-            login.setPassword(this.securableObjectHolder.getSecurableObject().decryptPassword(password));
+            // A long hex password is clear text when the default encryptor has no key.
+            login.setPasswordFromPersistenceProperty(password);
         }
 
         PersistenceUnitTransactionType transactionType = this.persistenceUnitInfo.getTransactionType();

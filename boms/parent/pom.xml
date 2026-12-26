@@ -77,30 +77,39 @@
         <url>https://github.com/eclipse-ee4j/eclipselink/issues</url>
     </issueManagement>
 
+    <properties>
+        <!--Maven plugins used by this pom and boms/bom, the versions of all other plugins are in boms/dependencies-->
+        <version.plugin.central-publishing>0.12.0</version.plugin.central-publishing>
+        <version.plugin.clean>3.5.0</version.plugin.clean>
+        <version.plugin.cyclonedx>2.9.3</version.plugin.cyclonedx>
+        <version.plugin.deploy>3.2.0</version.plugin.deploy>
+        <version.plugin.install>3.2.0</version.plugin.install>
+    </properties>
+
     <build>
         <pluginManagement>
             <plugins>
                 <plugin>
                     <artifactId>maven-clean-plugin</artifactId>
-                    <version>3.5.0</version>
+                    <version>${version.plugin.clean}</version>
                 </plugin>
                 <plugin>
                     <artifactId>maven-install-plugin</artifactId>
-                    <version>3.2.0</version>
+                    <version>${version.plugin.install}</version>
                 </plugin>
                 <plugin>
                     <artifactId>maven-deploy-plugin</artifactId>
-                    <version>3.2.0</version>
+                    <version>${version.plugin.deploy}</version>
                 </plugin>
                 <plugin>
                     <groupId>org.sonatype.central</groupId>
                     <artifactId>central-publishing-maven-plugin</artifactId>
-                    <version>0.12.0</version>
+                    <version>${version.plugin.central-publishing}</version>
                 </plugin>
                 <plugin>
                     <groupId>org.cyclonedx</groupId>
                     <artifactId>cyclonedx-maven-plugin</artifactId>
-                    <version>2.9.3</version>
+                    <version>${version.plugin.cyclonedx}</version>
                 </plugin>
             </plugins>
         </pluginManagement>

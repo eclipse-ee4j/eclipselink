@@ -84,7 +84,8 @@ public class EISLogin extends DatasourceLogin {
      */
     @Override
     public void setPassword(String password) {
-        // Avoid encryption
+        // Avoid encryption. The char array is still clear text, so it must not be exported.
+        setStoredPasswordEncrypted(false);
         // Bug 4117441 - Secure programming practices, store password in char[]
         if (password != null) {
             setProperty("password", password.toCharArray());

@@ -100,6 +100,53 @@
         <db2.version>12.1.5.0</db2.version>
         <mssql.version>13.6.3.jre11</mssql.version>
         <pgsql.version>42.7.15</pgsql.version>
+
+        <!--Maven plugins, surefire is also for failsafe and surefire-report. The versions of the clean, install, deploy,
+            central-publishing and cyclonedx plugins are in boms/parent, because boms/parent and boms/bom don't inherit from this pom.
+            A plugin that only one profile uses has its version in that profile-->
+        <version.plugin.antrun>3.2.0</version.plugin.antrun>
+        <version.plugin.asciidoctor>3.2.0</version.plugin.asciidoctor>
+        <version.plugin.aspectj>1.17.1</version.plugin.aspectj>
+        <version.plugin.assembly>3.8.0</version.plugin.assembly>
+        <version.plugin.build-helper>3.9.0</version.plugin.build-helper>
+        <version.plugin.bundle>6.2.0</version.plugin.bundle>
+        <version.plugin.cargo>1.10.30</version.plugin.cargo>
+        <version.plugin.checkstyle>3.6.0</version.plugin.checkstyle>
+        <version.plugin.compiler>3.16.0</version.plugin.compiler>
+        <version.plugin.copy-rename>1.0.1</version.plugin.copy-rename>
+        <version.plugin.dependency>3.11.0</version.plugin.dependency>
+        <version.plugin.dependency-check>13.1.0</version.plugin.dependency-check>
+        <version.plugin.derby>1.10</version.plugin.derby>
+        <version.plugin.docker>0.49.0</version.plugin.docker>
+        <version.plugin.download>1.13.0</version.plugin.download>
+        <version.plugin.eclipselink-testbuild>1.1.2</version.plugin.eclipselink-testbuild>
+        <version.plugin.enforcer>3.7.0</version.plugin.enforcer>
+        <version.plugin.exec>3.8.0</version.plugin.exec>
+        <version.plugin.git-commit-id>10.1.1</version.plugin.git-commit-id>
+        <version.plugin.gmavenplus>5.1.0</version.plugin.gmavenplus>
+        <version.plugin.jar>3.5.1</version.plugin.jar>
+        <version.plugin.javadoc>3.12.0</version.plugin.javadoc>
+        <version.plugin.properties>2.0.1</version.plugin.properties>
+        <version.plugin.resources>3.5.0</version.plugin.resources>
+        <version.plugin.site>4.0.0-M16</version.plugin.site>
+        <version.plugin.source>3.5.0</version.plugin.source>
+        <version.plugin.spotbugs>4.10.5.0</version.plugin.spotbugs>
+        <version.plugin.sql>3.0.0</version.plugin.sql>
+        <version.plugin.staticweave>1.0.0</version.plugin.staticweave>
+        <version.plugin.surefire>3.7.0</version.plugin.surefire>
+        <version.plugin.war>3.5.1</version.plugin.war>
+        <version.plugin.xml>1.4.1</version.plugin.xml>
+
+        <!--Dependencies of Maven plugins-->
+        <checkstyle.version>14.5.0</checkstyle.version>
+        <spotbugs.version>4.10.5</spotbugs.version>
+        <findsecbugs.version>1.14.0</findsecbugs.version>
+        <!--Groovy of gmavenplus-plugin-->
+        <groovy.version>6.0.2</groovy.version>
+        <asciidoctorj.version>3.1.0</asciidoctorj.version>
+        <asciidoctorj.pdf.version>2.3.28</asciidoctorj.pdf.version>
+        <asciidoctorj.epub.version>2.2.0</asciidoctorj.epub.version>
+        <jruby.version>10.1.3.1</jruby.version>
     </properties>
 
     <dependencyManagement>
@@ -543,6 +590,264 @@
         </dependencies>
     </dependencyManagement>
 
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>com.coderplus.maven.plugins</groupId>
+                    <artifactId>copy-rename-maven-plugin</artifactId>
+                    <version>${version.plugin.copy-rename}</version>
+                </plugin>
+                <plugin>
+                    <groupId>com.googlecode.maven-download-plugin</groupId>
+                    <artifactId>download-maven-plugin</artifactId>
+                    <version>${version.plugin.download}</version>
+                </plugin>
+                <plugin>
+                    <groupId>de.empulse.eclipselink</groupId>
+                    <artifactId>staticweave-maven-plugin</artifactId>
+                    <version>${version.plugin.staticweave}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.felix</groupId>
+                    <artifactId>maven-bundle-plugin</artifactId>
+                    <version>${version.plugin.bundle}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-antrun-plugin</artifactId>
+                    <version>${version.plugin.antrun}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-assembly-plugin</artifactId>
+                    <version>${version.plugin.assembly}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${version.plugin.compiler}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-dependency-plugin</artifactId>
+                    <version>${version.plugin.dependency}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-enforcer-plugin</artifactId>
+                    <version>${version.plugin.enforcer}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <version>${version.plugin.surefire}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>${version.plugin.jar}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-javadoc-plugin</artifactId>
+                    <version>${version.plugin.javadoc}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>${version.plugin.resources}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-site-plugin</artifactId>
+                    <version>${version.plugin.site}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
+                    <version>${version.plugin.source}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${version.plugin.surefire}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-report-plugin</artifactId>
+                    <version>${version.plugin.surefire}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-war-plugin</artifactId>
+                    <version>${version.plugin.war}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.cargo</groupId>
+                    <artifactId>cargo-maven3-plugin</artifactId>
+                    <version>${version.plugin.cargo}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.gmavenplus</groupId>
+                    <artifactId>gmavenplus-plugin</artifactId>
+                    <version>${version.plugin.gmavenplus}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.apache.groovy</groupId>
+                            <artifactId>groovy</artifactId>
+                            <version>${groovy.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>aspectj-maven-plugin</artifactId>
+                    <version>${version.plugin.aspectj}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.aspectj</groupId>
+                            <artifactId>aspectjrt</artifactId>
+                            <version>${aspectj.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.aspectj</groupId>
+                            <artifactId>aspectjweaver</artifactId>
+                            <version>${aspectj.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.aspectj</groupId>
+                            <artifactId>aspectjtools</artifactId>
+                            <version>${aspectj.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>build-helper-maven-plugin</artifactId>
+                    <version>${version.plugin.build-helper}</version>
+                </plugin>
+                <plugin>
+                    <groupId>io.github.git-commit-id</groupId>
+                    <artifactId>git-commit-id-maven-plugin</artifactId>
+                    <version>${version.plugin.git-commit-id}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>exec-maven-plugin</artifactId>
+                    <version>${version.plugin.exec}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>sql-maven-plugin</artifactId>
+                    <version>${version.plugin.sql}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>xml-maven-plugin</artifactId>
+                    <version>${version.plugin.xml}</version>
+                </plugin>
+                <!--This plugin (g:org.kuali.maven.plugins) is used instead typical org.codehaus.mojo:properties-maven-plugin:1.0.0
+                    due bug: "Circular property definition" if expression like this is used in the Maven pom
+                    "<server.testrunner.prefix>${modelname}/${modelname}_ejb/</server.testrunner.prefix>"
+                    -->
+                <plugin>
+                    <groupId>org.kuali.maven.plugins</groupId>
+                    <artifactId>properties-maven-plugin</artifactId>
+                    <version>${version.plugin.properties}</version>
+                </plugin>
+                <plugin><!-- see https://github.com/eclipse-ee4j/eclipselink-build-support -->
+                    <groupId>org.eclipse.persistence</groupId>
+                    <artifactId>eclipselink-testbuild-plugin</artifactId>
+                    <version>${version.plugin.eclipselink-testbuild}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.carlspring.maven</groupId>
+                    <artifactId>derby-maven-plugin</artifactId>
+                    <version>${version.plugin.derby}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.apache.derby</groupId>
+                            <artifactId>derby</artifactId>
+                            <version>${derby.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.apache.derby</groupId>
+                            <artifactId>derbyclient</artifactId>
+                            <version>${derby.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.apache.derby</groupId>
+                            <artifactId>derbynet</artifactId>
+                            <version>${derby.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>${version.plugin.checkstyle}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.puppycrawl.tools</groupId>
+                            <artifactId>checkstyle</artifactId>
+                            <version>${checkstyle.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>com.github.spotbugs</groupId>
+                    <artifactId>spotbugs-maven-plugin</artifactId>
+                    <version>${version.plugin.spotbugs}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.github.spotbugs</groupId>
+                            <artifactId>spotbugs</artifactId>
+                            <version>${spotbugs.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>org.owasp</groupId>
+                    <artifactId>dependency-check-maven</artifactId>
+                    <version>${version.plugin.dependency-check}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.asciidoctor</groupId>
+                    <artifactId>asciidoctor-maven-plugin</artifactId>
+                    <version>${version.plugin.asciidoctor}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.jruby</groupId>
+                            <artifactId>jruby-complete</artifactId>
+                            <version>${jruby.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.asciidoctor</groupId>
+                            <artifactId>asciidoctorj</artifactId>
+                            <version>${asciidoctorj.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.asciidoctor</groupId>
+                            <artifactId>asciidoctorj-pdf</artifactId>
+                            <version>${asciidoctorj.pdf.version}</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>org.asciidoctor</groupId>
+                            <artifactId>asciidoctorj-epub3</artifactId>
+                            <version>${asciidoctorj.epub.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+                <plugin>
+                    <groupId>io.fabric8</groupId>
+                    <artifactId>docker-maven-plugin</artifactId>
+                    <version>${version.plugin.docker}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+
     <repositories>
         <repository>
             <id>sonatype-central-snapshots</id>
@@ -559,9 +864,13 @@
     <profiles>
         <profile>
             <id>license-check</id>
+            <properties>
+                <version.plugin.license-tool>1.1.1-SNAPSHOT</version.plugin.license-tool>
+            </properties>
             <pluginRepositories>
                 <pluginRepository>
-                    <!-- org.eclipse.dash:license-tool-plugin is nor final nor in central yet -->
+                    <!--org.eclipse.dash:license-tool-plugin isn't in Maven Central. The snapshot is used, because the
+                        last release, 1.1.0, is from December 2023. See https://github.com/eclipse-dash/dash-licenses-->
                     <id>dash-licenses-snapshots</id>
                     <url>https://repo.eclipse.org/content/repositories/dash-licenses-snapshots/</url>
                     <snapshots>
@@ -575,7 +884,7 @@
                         <plugin>
                             <groupId>org.eclipse.dash</groupId>
                             <artifactId>license-tool-plugin</artifactId>
-                            <version>1.1.1-SNAPSHOT</version>
+                            <version>${version.plugin.license-tool}</version>
                         </plugin>
                     </plugins>
                 </pluginManagement>

@@ -563,6 +563,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         // UnsupportedOperationException.
         if (properties != null) {
             this.properties = new HashMap<>(properties);
+            copyLegacyConnectionProperties(this.properties);
             if(!properties.isEmpty()) {
                 processProperties();
             }
@@ -1819,12 +1820,9 @@ public class EntityManagerImpl implements JpaEntityManager {
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else if(this.databaseSession.isBroker()) {
-            Map mapOfProperties = null;
-            if (this.properties != null) {
-                mapOfProperties = (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
-            }
-            createConnectionPolicies(mapOfProperties);
-            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, mapOfProperties);
+            Map memberProperties = properties == null ? null : (Map) properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+            createConnectionPolicies(memberProperties);
+            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, memberProperties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else {
@@ -2570,6 +2568,11 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
 
         properties.put(propertyName, value);
+        String currentName = currentConnectionPropertyName(propertyName);
+        if (!currentName.equals(propertyName)) {
+            properties.put(currentName, value);
+            propertyName = currentName;
+        }
 
         // If there is an extended persistence context update table per tenant descriptors.
         if (hasActivePersistenceContext()) {
@@ -2820,10 +2823,10 @@ public class EntityManagerImpl implements JpaEntityManager {
             }
         }
 
-        String user = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_USER, properties, serverSession, false);
-        String password = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_PASSWORD, properties, serverSession, false);
-        String driver = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_DRIVER, properties, serverSession, false);
-        String connectionString = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_URL, properties, serverSession, false);
+        String user = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_USER, "eclipselink.jdbc.user");
+        String password = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_PASSWORD, "eclipselink.jdbc.password");
+        String driver = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_DRIVER, "eclipselink.jdbc.driver");
+        String connectionString = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_URL, "eclipselink.jdbc.url");
 
         // find the jta datasource
         Object jtaDataSourceObj = EntityManagerFactoryProvider.getConfigPropertyLogDebug(EntityManagerProperties.JTA_DATASOURCE, properties, serverSession, false);
@@ -2906,7 +2909,6 @@ public class EntityManagerImpl implements JpaEntityManager {
             // newValue substitute oldValue by newValue; FALSE - remove
             // oldValue.
             Boolean isNewUserRequired = isPropertyValueToBeUpdated(login.getUserName(), user);
-            // if isNewUserRequired==null then isNewPasswordRequired==null, too:
             // don't create a new ConnectionPolicy if the same user/password passed to both createEMF and createEM
             Boolean isNewPasswordRequired = null;
             // if user name should be removed from properties then password
@@ -2943,6 +2945,10 @@ public class EntityManagerImpl implements JpaEntityManager {
                     isNewDriverRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getDriverClassName(), driver);
                     isNewConnectionStringRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getConnectionString(), connectionString);
                 }
+            }
+            // The same user may have a different password at another JDBC URL.
+            if (Boolean.TRUE.equals(isNewConnectionStringRequired) && isNewUserRequired == null && password != null) {
+                isNewPasswordRequired = !password.isEmpty();
             }
             Boolean isNewDataSourceRequired = null;
             if (isNewJNDIConnectorRequired) {
@@ -2989,7 +2995,10 @@ public class EntityManagerImpl implements JpaEntityManager {
                 }
                 if (isNewPasswordRequired != null) {
                     if (isNewPasswordRequired) {
-                        newLogin.setProperty("password", password);
+                        // Same rule as persistence-unit deployment. A String property is
+                        // clear text to prepareProperties, so an encrypted value would be
+                        // sent to JDBC unchanged.
+                        newLogin.setPasswordFromPersistenceProperty(password);
                     } else {
                         newLogin.getProperties().remove("password");
                     }
@@ -3037,6 +3046,49 @@ public class EntityManagerImpl implements JpaEntityManager {
         } else {
             return policy;
         }
+    }
+
+    private static void copyLegacyConnectionProperties(Map<String, Object> properties) {
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.user", EntityManagerProperties.JDBC_USER);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.password", EntityManagerProperties.JDBC_PASSWORD);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.driver", EntityManagerProperties.JDBC_DRIVER);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.url", EntityManagerProperties.JDBC_URL);
+    }
+
+    private static void copyLegacyConnectionProperty(Map<String, Object> properties, String legacyName, String name) {
+        if (properties.containsKey(name)) {
+            return;
+        }
+        Object legacy = properties.get(legacyName);
+        if (legacy != null) {
+            properties.put(name, legacy);
+        }
+    }
+
+    private static String currentConnectionPropertyName(String propertyName) {
+        return switch (propertyName) {
+            case "eclipselink.jdbc.user" -> EntityManagerProperties.JDBC_USER;
+            case "eclipselink.jdbc.password" -> EntityManagerProperties.JDBC_PASSWORD;
+            case "eclipselink.jdbc.driver" -> EntityManagerProperties.JDBC_DRIVER;
+            case "eclipselink.jdbc.url" -> EntityManagerProperties.JDBC_URL;
+            default -> propertyName;
+        };
+    }
+
+    /**
+     * The current property name, or the older eclipselink.jdbc name when that is the one in the map.
+     * System properties are not consulted. Deployment already applied those.
+     */
+    private static String connectionProperty(Map properties, ServerSession serverSession, String name, String legacyName) {
+        String value = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(name, properties, serverSession, false);
+        if (value != null || properties == null) {
+            return value;
+        }
+        Object legacy = properties.get(legacyName);
+        if (legacy instanceof String legacyValue) {
+            return legacyValue;
+        }
+        return null;
     }
 
     /**

@@ -6135,8 +6135,8 @@ _Solutions Guide for EclispeLink_
 
 === logging.level
 
-Use the `eclipselink.logging.level` property to specify a specific
-logging level and control the amount and detail that is emitted.
+Use `eclipselink.logging.level` to set the global logging level. To set
+the level for SQL alone, use `eclipselink.logging.level.sql`.
 
 [[sthref1017]]
 
@@ -6171,7 +6171,7 @@ logged.
 |`CONFIG` |Logs only login, JDBC connection, and database information.
 You may want to use this log level at deployment time.
 
-|`FINE` |Logs all SQL. You may want to use this log level during
+|`FINE` |Logs SQL statements. You may want to use this log level during
 debugging and testing, but not at production time.
 
 |`FINER` |Similar to `WARNING`, but includes stack trace. You may want
@@ -6185,12 +6185,30 @@ testing, but not at production time.
 |`ALL` |Logs at the same level as `FINEST`.
 |=======================================================================
 
+*Usage*
+
+EclipseLink traces SQL statements at `FINE` or more detailed SQL logging
+levels. Exception messages can include SQL even at the default `INFO`
+level. When the SQL category allows `SEVERE` messages, EclipseLink can
+append `Call` and `Query` details to database exceptions and `Query`
+details to query exceptions. See link:#sthref1026[logging.parameters]
+for control over bind values in these details.
+
+Set `eclipselink.logging.level.sql=OFF` to suppress these additions while
+keeping other categories enabled. Setting `eclipselink.logging.level=OFF`
+when creating the persistence unit disables session logging and suppresses
+these additions even if you set a separate SQL logging level.
+
+NOTE: EclipseLink preserves the JDBC driver's error message. For example,
+H2 can include the SQL statement in a duplicate-key error even when
+logging is `OFF`.
+
 [[sthref1019]]
 
 *Examples*
 
 link:#BEIEEBEJ[Example 5-64] shows how to use this property in the
-`peristence.xml` file.
+`persistence.xml` file.
 
 [[BEIEEBEJ]][[TLJPA953]]
 
@@ -6309,11 +6327,12 @@ http://wiki.eclipse.org/EclipseLink/Examples/JPA/CustomLogger
 
 === logging.parameters
 
-Use the `eclipselink.logging.parameters` property to define if SQL bind
-parameters are included in exceptions and logs.
+Use `eclipselink.logging.parameters` to control whether EclipseLink
+displays SQL bind values in logs and exception details.
 
-NOTE: This parameter applies to bind parameters only. Parameters are always
-displayed when not using binding.
+NOTE: This property applies only to bind values. When binding is disabled,
+values appear as SQL literals. Setting this property to `false` cannot
+redact SQL or JPQL literals or values in JDBC driver messages.
 
 [[sthref1027]]
 
@@ -6327,23 +6346,28 @@ link:#BABEIHHD[Table 5-61] describes this persistence property's values.
 
 |=========================================
 |*Value* |*Description*
-|`true` |(Default) Display the parameters.
-|`false` |Do not display the parameters.
+|`true` |Display bind values.
+|`false` |Hide bind values.
 |=========================================
 
 [[sthref1029]]
 
 *Usage*
 
-By default, when using `logging.level` of `FINE` (or greater), SQL bind
-parameters are displayed. Use this parameter to override the default
-behavior.
+If you omit this property, the default logger displays bind values only
+when the global `eclipselink.logging.level` is `FINE` or more detailed.
+At the default global level of `INFO`, setting only
+`eclipselink.logging.level.sql=FINE` traces SQL without bind values.
+
+An explicit `true` or `false` overrides this default wherever EclipseLink
+includes SQL details. The property does not enable SQL logging or add
+exception details on its own.
 
 [[sthref1030]]
 
 *Examples*
 
-link:#CHDCHGGF[Example 5-58] shows how to use this parameter in the
+link:#CHDDGCCE[Example 5-68] shows how to use this property in the
 `persistence.xml` file.
 
 [[CHDDGCCE]][[TLJPA961]]
@@ -6352,7 +6376,7 @@ link:#CHDCHGGF[Example 5-58] shows how to use this parameter in the
 
 [source,oac_no_warn]
 ----
-<paramter name="eclipselink.logging.parameters" value="false"/>
+<property name="eclipselink.logging.parameters" value="false"/>
 ----
 
 [[sthref1031]]

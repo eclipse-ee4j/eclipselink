@@ -633,6 +633,7 @@
                 <server.jndi.factory>org.wildfly.naming.client.WildFlyInitialContextFactory</server.jndi.factory>
                 <server.remote.url>remote+http://localhost:8080</server.remote.url>
                 <wildfly.deploy.skip>${server.test.skip}</wildfly.deploy.skip>
+                <version.plugin.wildfly>6.2.1.Final</version.plugin.wildfly>
             </properties>
             <dependencyManagement>
                 <dependencies>
@@ -655,6 +656,7 @@
                     <plugin>
                         <groupId>org.wildfly.plugins</groupId>
                         <artifactId>wildfly-maven-plugin</artifactId>
+                        <version>${version.plugin.wildfly}</version>
                         <configuration>
                             <skip>${wildfly.deploy.skip}</skip>
                             <username>${wildfly.username}</username>
