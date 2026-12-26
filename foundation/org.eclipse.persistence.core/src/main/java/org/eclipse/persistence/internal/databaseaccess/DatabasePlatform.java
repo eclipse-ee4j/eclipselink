@@ -465,6 +465,30 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
+     * INTERNAL:
+     * Return the name to ask the JDBC driver for, to get the value of an IDENTITY column from
+     * {@link java.sql.Statement#getGeneratedKeys()}. By default this is null: the driver finds the column by itself.
+     * A platform returns the name, as the database stores it, if its driver otherwise returns other columns too.
+     * How it stores the name can depend on the settings of the connection.
+     */
+    public String getGeneratedKeyColumnName(DatabaseField field, Connection connection) throws SQLException {
+        return null;
+    }
+
+    /**
+     * INTERNAL:
+     * The name inside the double quotes of a field name that a descriptor gives with its quotes, such as
+     * {@code "My_Id"}, with a doubled quote in it made single. Null if the name is not in double quotes.
+     * JPA removes these quotes and marks the field as delimited, a descriptor built in code keeps them in the name.
+     */
+    protected static String unquotedName(String name) {
+        if (name != null && name.length() > 2 && name.charAt(0) == '"' && name.charAt(name.length() - 1) == '"') {
+            return name.substring(1, name.length() - 1).replace("\"\"", "\"");
+        }
+        return null;
+    }
+
+    /**
      * INTERNAL
      * Returns null unless the platform supports call with returning
      */
