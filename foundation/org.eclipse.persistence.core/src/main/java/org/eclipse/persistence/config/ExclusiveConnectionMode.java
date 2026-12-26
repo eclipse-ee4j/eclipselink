@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -110,6 +111,8 @@ public final class ExclusiveConnectionMode {
      * <p>
      * Note that though all entities use the exclusive connection
      * only isolated entities use isolated cache; non-isolated entities use shared cache.
+     * If the EntityManager connects to another database, all entities have to be isolated,
+     * see {@link EntityManagerProperties#JDBC_URL}.
      */
     public static final String  Always = "Always";
 

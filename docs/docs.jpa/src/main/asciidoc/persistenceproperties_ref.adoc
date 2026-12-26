@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation
     Copyright (c) 2022, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -2036,6 +2037,9 @@ to a particular entity. As an alternative, you can append the `default`
 suffix to the `cache.shared` property prefix to form a property name
 that sets the default for all entities.
 
+If an `EntityManager` connects to another database, see
+link:#emotherdatabase[Connecting an EntityManager to Another Database].
+
 [[sthref839]]
 
 *Examples*
@@ -2839,6 +2843,9 @@ the persistence unit's name as the key.
 
 Pass this property to `createEntityManager` method of a composite
 persistence unit to pass properties to its member persistence units.
+
+NOTE: To connect a member to another database for one `EntityManager`, see
+link:#emotherdatabase[Connecting an EntityManager to Another Database].
 
 [[sthref866]]
 
@@ -5287,6 +5294,41 @@ You can set this property while creating either an
 `createEntityManagerFactory` method, or in the `persistence.xml` file),
 or an `EntityManager` (in the map passed to the `createEntityManager`
 method). Note that the latter overrides the former.
+
+[[emotherdatabase]]
+
+*Connecting an EntityManager to Another Database*
+
+The connection properties passed to `createEntityManager`, such as
+`jakarta.persistence.jdbc.url` or a data source, can lead to another
+database than the one of the persistence unit. The shared cache belongs to
+the persistence unit and does not know which database an entity was read
+from. If both databases contain an entity with the same ID, a query can
+return the state from the wrong database, also in other `EntityManager`
+instances.
+
+To use such an `EntityManager`:
+
+* Set `jakarta.persistence.sharedCache.mode` to `NONE` for the persistence
+unit, and do not set `eclipselink.cache.shared.<entity>` to `true` for any
+entity. In a composite persistence unit, set the mode for the member; it has
+no effect on the members if it is set for the composite persistence unit.
+Setting `eclipselink.cache.shared.default` to `false` is not sufficient,
+because the `isolation` attribute of `@Cache` overrides it.
+* Set `eclipselink.jdbc.exclusive-connection.mode` to `Always` for the
+`EntityManager`. With `Transactional`, reads use the database of the
+persistence unit until EclipseLink starts its transaction, usually at the
+first write.
+* Use the allocation size 1 for generated IDs. Preallocated sequence numbers
+belong to the persistence unit too, so numbers from one database can be used
+in the other and lead to duplicate keys. Do not use a sequence connection
+pool (`eclipselink.jdbc.sequence-connection-pool`), because it always reads the
+numbers from the database of the persistence unit.
+
+The cache retrieve and store modes are not sufficient, because they do not
+apply to relationships. A separate `EntityManagerFactory` for each database
+avoids all of these limits. If `eclipselink.session-name` is set, it has to be
+different for each of them.
 
 [[sthref971]]
 
