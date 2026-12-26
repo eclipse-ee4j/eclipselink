@@ -21,14 +21,7 @@ import jakarta.persistence.Entity;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProcessor;
 import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProperties;
-import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
-import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
-import org.eclipse.persistence.internal.jpa.modelgen.MetadataMirrorFactory;
-import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
-import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnitReader;
-import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.junit.Assert;
-import org.junit.BeforeClass;
 import org.junit.Test;
 
 import javax.tools.Diagnostic;
@@ -36,7 +29,6 @@ import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaCompiler.CompilationTask;
 import javax.tools.JavaFileObject;
-import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
@@ -48,27 +40,18 @@ import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.AnnotationValueVisitor;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.Elements;
-import java.io.ByteArrayInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.io.Writer;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
-import java.net.URI;
 import java.net.URL;
-import java.net.URLClassLoader;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -76,73 +59,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-public class TestProcessor {
-
-    public TestProcessor() {}
-
-    @Test
-    public void testPackageDescriptorsInPersistenceXml() {
-        String descriptor = """
-                        <persistence xmlns="https://jakarta.ee/xml/ns/persistence" version="4.0">
-                            <persistence-unit name="packages">
-                                <class>example.Entity</class>
-                                <package-descriptor>example.metadata</package-descriptor>
-                                <package-descriptor>example.metadata</package-descriptor>
-                                <package-descriptor>example.other</package-descriptor>
-                            </persistence-unit>
-                        </persistence>
-                        """;
-        ProcessingEnvironment environment = (ProcessingEnvironment) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[] {ProcessingEnvironment.class},
-                (proxy, method, args) -> {
-                    if (method.getName().equals("getOptions")) {
-                        return Map.of();
-                    }
-                    throw new UnsupportedOperationException(method.getName());
-                });
-        MetadataLogger logger = new MetadataLogger(new DatabaseSessionImpl());
-        AtomicReference<SEPersistenceUnitInfo> parsed = new AtomicReference<>();
-        MetadataMirrorFactory factory = new MetadataMirrorFactory(logger, getClass().getClassLoader()) {
-            @Override
-            public ProcessingEnvironment getProcessingEnvironment() {
-                return environment;
-            }
-
-            @Override
-            public void addPersistenceUnit(SEPersistenceUnitInfo info, PersistenceUnit unit) {
-                parsed.set(info);
-            }
-        };
-        PersistenceUnitReader reader = new PersistenceUnitReader(logger, environment) {
-            @Override
-            protected InputStream getInputStream(String filename, boolean persistenceXml) {
-                return persistenceXml ? new ByteArrayInputStream(descriptor.getBytes(StandardCharsets.UTF_8)) : null;
-            }
-        };
-        reader.initPersistenceUnits(factory);
-        SEPersistenceUnitInfo info = parsed.get();
-        Assert.assertNotNull(info);
-        Assert.assertEquals("4.0", info.getPersistenceXMLSchemaVersion());
-        Assert.assertEquals(List.of("example.Entity"), info.getManagedClassNames());
-        Assert.assertEquals(List.of("example.metadata", "example.other"), info.getManagedPackageDescriptors());
-    }
-
-    @BeforeClass
-    public static void prepare() throws IOException {
-        File testRoot = new File(System.getProperty("run.dir"));
-        if (testRoot.exists() && testRoot.isDirectory()) {
-            File[] files = testRoot.listFiles();
-            if (files != null) {
-                for (File testDir : files) {
-                    delete(testDir);
-                }
-            }
-        }
-    }
+/**
+ * Tests which are not specific to a version of the specification.
+ */
+public class TestProcessor extends ProcessorTestBase {
 
     @Test
     public void testProc() throws Exception {
@@ -166,80 +88,6 @@ public class TestProcessor {
     public void testTypeUse() throws Exception {
         testTypeUse("testTypeUse3030", PXML30, OXML30);
         testTypeUse("testTypeUse3031", PXML30, OXML31);
-    }
-
-    @Test
-    public void testAnnotationProcessing() throws Exception {
-        String output = testEntity("org.foo.MyEnt", ENTITY, PXML32, OXML32);
-        Assert.assertFalse(output.contains("import org.foo"));
-        Assert.assertTrue(output.contains("public static volatile EntityType<MyEnt> class_;"));
-
-        Assert.assertTrue(output.contains("public static final String QUERY_FIND_ALL = \"findAll\";"));
-        Assert.assertTrue(output.contains("public static final String QUERY_NATIVE_DELETE_ALL = \"native.deleteAll\";"));
-        Assert.assertTrue(output.contains("public static final String GRAPH_MY_ENT = \"MyEnt\";"));
-        Assert.assertTrue(output.contains("public static final String MAPPING_M_CUSTOM_RESULT = \"m.customResult\";"));
-
-        Assert.assertTrue(output.contains("public static volatile TypedQueryReference<ResultClassType> _findById_;"));
-
-        Assert.assertTrue(output.contains("public static volatile EntityGraph<MyEnt> _MyEnt;"));
-
-        Assert.assertTrue(output.contains("public static final String CUSTOM_ATTRIBUTE = \"customAttribute\";"));
-    }
-
-    @Test
-    public void testDistributedNamedGraphsRetainOwnerTypedCanonicalFields() throws Exception {
-        TestFO root = new TestFO("org.graphs.GraphRoot", """
-                package org.graphs;
-                import jakarta.persistence.*;
-                @Entity(name = "GraphRootDefault")
-                @NamedEntityGraph
-                @NamedEntityGraph(name = "rootDistinct")
-                @NamedEntityGraph(name = "shared")
-                public class GraphRoot {
-                    @Id int id;
-                    @ManyToOne(fetch = FetchType.LAZY)
-                    @Fetch(graph = "GraphRootDefault", subgraph = "childDistinct")
-                    @Fetch(graph = "rootDistinct", subgraph = "childDistinct")
-                    @Fetch(graph = "shared", subgraph = "shared")
-                    GraphChild child;
-                    static {
-                        if (System.nanoTime() != Long.MIN_VALUE) {
-                            throw new AssertionError("Model generation must not initialize the entity class");
-                        }
-                    }
-                }
-                """);
-        TestFO child = new TestFO("org.graphs.GraphChild", """
-                package org.graphs;
-                import jakarta.persistence.*;
-                @Entity
-                @NamedEntityGraph(name = "childDistinct")
-                @NamedEntityGraph(name = "shared")
-                public class GraphChild {
-                    @Id int id;
-                    @Fetch(graph = "childDistinct")
-                    @Fetch(graph = "shared")
-                    String label;
-                }
-                """);
-        List<String> options = getJavacOptions("-Aeclipselink.logging.level.processor=OFF");
-        options.remove("-proc:only");
-        options.add("-proc:full");
-        Result result = runProject("distributedNamedGraphs", options, Arrays.asList(root, child), PXML32, OXML32);
-        Assert.assertTrue("Source and generated canonical models must compile together", result.success);
-        String rootModel = Files.readString(new File(result.srcOut, "org/graphs/GraphRoot_.java").toPath());
-        String childModel = Files.readString(new File(result.srcOut, "org/graphs/GraphChild_.java").toPath());
-        Assert.assertTrue(rootModel.contains("public static volatile EntityGraph<GraphRoot> _GraphRootDefault;"));
-        Assert.assertTrue(rootModel.contains("public static final String GRAPH_GRAPH_ROOT_DEFAULT = \"GraphRootDefault\";"));
-        Assert.assertTrue(rootModel.contains("public static volatile EntityGraph<GraphRoot> _rootDistinct;"));
-        Assert.assertTrue(rootModel.contains("public static volatile EntityGraph<GraphRoot> _shared;"));
-        Assert.assertTrue(childModel.contains("public static volatile EntityGraph<GraphChild> _childDistinct;"));
-        // The shared name denotes a public root at runtime, but both declarations belong in their owner's metamodel.
-        Assert.assertTrue(childModel.contains("public static volatile EntityGraph<GraphChild> _shared;"));
-        Assert.assertTrue(childModel.contains("public static final String GRAPH_SHARED = \"shared\";"));
-        Assert.assertFalse(childModel.contains("EntityGraph<GraphRoot>"));
-        Assert.assertTrue(new File(result.binOut, "org/graphs/GraphRoot_.class").isFile());
-        Assert.assertTrue(new File(result.binOut, "org/graphs/GraphChild_.class").isFile());
     }
 
     /**
@@ -373,7 +221,7 @@ public class TestProcessor {
                 {"SecondChild", " extends org.parents.Outer_.Base_"}, {"AnnotatedChild", " extends org.parents.Outer_.Annotated_"}, {"CompiledChild", ""}}) {
             String model = Files.readString(models.resolve(child[0] + "_.java"));
             Assert.assertTrue(model, model.contains("class " + child[0] + "_" + child[1] + " {"));
-            Assert.assertTrue(model, model.contains("SingularAttribute<" + child[0] + ", String> title"));
+            Assert.assertTrue(model, model.contains("TextAttribute<" + child[0] + "> title"));
         }
         String known = Files.readString(models.resolve("KnownChild_.java"));
         Assert.assertTrue(known, known.contains("class KnownChild_ extends Known_ {"));
@@ -562,7 +410,7 @@ public class TestProcessor {
         Assert.assertEquals(List.of("<Fields, Comparable[]> comparable", "<Fields, List[]> list", "<Fields, Number[]> number",
                 "<Fields, Number[]> several", "<Fields, Number[]> variable", "<Fields, Object[]> any", "<Fields, Object[][]> nested",
                 "<Fields, String[]> plain"), getFields(result, "org/arrays/Fields", prefix));
-        Assert.assertEquals(List.of("<Properties, List[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
+        Assert.assertEquals(List.of("<Properties, List<String>[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
                 getFields(result, "org/arrays/Properties", prefix));
     }
 
@@ -591,36 +439,14 @@ public class TestProcessor {
         Result result = runProject("typesWithSameSimpleName", getFullJavacOptions(), List.of(entity, integer, time), PXML32, OXML32);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         Map<String, String> types = getFieldTypes(result, "org.types.Types_");
-        Map.of("date", "java.util.Date", "dates", "java.sql.Date[]", "nested", "java.sql.Date[][]",
+        Map.of("dates", "java.sql.Date[]", "nested", "java.sql.Date[][]",
                 "reference", "java.lang.ref.WeakReference", "references", "java.lang.ref.SoftReference[]",
-                "states", "java.lang.Thread$State[]", "number", "java.lang.Integer", "numbers", "org.other.Integer[]",
+                "states", "java.lang.Thread$State[]", "numbers", "org.other.Integer[]",
                 "time", "org.other.Time[]").forEach((name, type) -> Assert.assertEquals(
                         "jakarta.persistence.metamodel.SingularAttribute<org.types.Types, " + type + ">", types.get(name)));
+        Assert.assertEquals("jakarta.persistence.metamodel.ComparableAttribute<org.types.Types, java.util.Date>", types.get("date"));
+        Assert.assertEquals("jakarta.persistence.metamodel.NumericAttribute<org.types.Types, java.lang.Integer>", types.get("number"));
         Assert.assertEquals("jakarta.persistence.TypedQueryReference<java.sql.Time>", types.get("_times_"));
-    }
-
-    @Test
-    public void testReferenceNames() throws Exception {
-        TestFO entity = new TestFO("org.names.References", """
-                package org.names;
-                import jakarta.persistence.*;
-                @Entity
-                @NamedQuery(name = "1view", query = "SELECT r FROM References r", resultClass = References.class)
-                @NamedQuery(name = "2view", query = "SELECT r.id FROM References r", resultClass = Integer.class)
-                @NamedQuery(name = "-all.\uD842\uDFB7", query = "SELECT r FROM References r", resultClass = References.class)
-                @NamedEntityGraph(name = "1view")
-                @NamedEntityGraph(name = "2view")
-                public class References { @Id int id; }
-                """);
-        Result result = runProject("referenceNames", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
-        Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Map<String, String> types = getFieldTypes(result, "org.names.References_");
-        String query = "jakarta.persistence.TypedQueryReference<";
-        Assert.assertEquals(query + "org.names.References>", types.get("_1view_"));
-        Assert.assertEquals(query + "java.lang.Integer>", types.get("_2view_"));
-        Assert.assertEquals(query + "org.names.References>", types.get("__all_\uD842\uDFB7_"));
-        Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_1view"));
-        Assert.assertEquals("jakarta.persistence.EntityGraph<org.names.References>", types.get("_2view"));
     }
 
     /**
@@ -669,19 +495,17 @@ public class TestProcessor {
         Assert.assertEquals(List.of("abstract static class Base_ {", "class Container_ {", "static class Customer_ extends org.nested.Container_.Base_ {",
                 "static class Key2_ {", "static final class Key_ {"), getClasses(result, "org/nested/Container"));
         Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityType<Customer> class_", "EntityType<Key2> class_",
-                "MappedSuperclassType<Base> class_", "SingularAttribute<Base, Integer> id",
-                "SingularAttribute<Customer, Key> key", "SingularAttribute<Customer, String> name",
-                "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code",
-                "SingularAttribute<Key2, Customer> customer", "SingularAttribute<Key2, Key> key"),
+                "MappedSuperclassType<Base> class_", "NumericAttribute<Base, Integer> id", "NumericAttribute<Key, Integer> number",
+                "SingularAttribute<Customer, Key> key", "SingularAttribute<Key2, Customer> customer", "SingularAttribute<Key2, Key> key",
+                "TextAttribute<Customer> name", "TextAttribute<Key> code"),
                 getFields(result, "org/nested/Container", "public static volatile "));
         Assert.assertEquals(List.of("class Order_ extends org.nested.Container_.Base_ {", "static class Item_ extends org.nested.Container_.Base_ {",
                 "static class Key_ {"), getClasses(result, "org/nested/Order"));
         Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityGraph<Item> _graph", "EntityType<Item> class_",
                 "EntityType<Order> class_", "ListAttribute<Order, Item> items",
-                "SingularAttribute<Item, Order> order", "SingularAttribute<Key, String> text",
-                "SingularAttribute<Key, org.nested.Container.Key> other",
+                "SingularAttribute<Item, Order> order", "SingularAttribute<Key, org.nested.Container.Key> other",
                 "SingularAttribute<Order, Customer> customer", "SingularAttribute<Order, Key> key",
-                "TypedQueryReference<Order> _all_"), getFields(result, "org/nested/Order", "public static volatile "));
+                "TextAttribute<Key> text", "TypedQueryReference<Order> _all_"), getFields(result, "org/nested/Order", "public static volatile "));
         Assert.assertEquals(List.of("class Model_ {", "static class Deep_ extends org.nested.Model_.InInterface_ {", "static class InEnum_ {",
                 "static class InInterface_ {"), getClasses(result, "org/nested/Model"));
     }
@@ -722,7 +546,7 @@ public class TestProcessor {
                 """);
         Result result = runProject("nestedClassInUnnamedPackage", getFullJavacOptions(), List.of(outer), PXML32, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
-        Assert.assertEquals(List.of("EntityType<Outer.Nested> class_", "SingularAttribute<Outer.Nested, Integer> id",
+        Assert.assertEquals(List.of("EntityType<Outer.Nested> class_", "NumericAttribute<Outer.Nested, Integer> id",
                 "SingularAttribute<Outer.Nested, Outer.Nested> other"), getFields(result, "Outer", "public static volatile "));
     }
 
@@ -738,6 +562,10 @@ public class TestProcessor {
                     @ElementCollection List<State> list; @ElementCollection Map<State, String> map;
                     public enum My$State { ON }
                     My$State other; @Embedded My$Part part;
+                    private static class Box<T> implements java.io.Serializable { }
+                    private Box<String> box; @Basic private ArrayList<State> argument;
+                    @Basic private HashMap<? super State, ? extends State> bounds;
+                    @Basic private HashMap<? super My$State, ? extends State[]> arrays;
                     @Embeddable public static class My$Part { String text; }
                 """;
         TestFO top = new TestFO("org.types.Top", """
@@ -758,9 +586,11 @@ public class TestProcessor {
         Assert.assertTrue("Compilation failed", result.success);
         for (String[] entity : new String[][] {{"org/types/Top", "Top"}, {"org/types/Outer", "Nested"}}) {
             Assert.assertEquals(Stream.of("EmbeddableType<My$Part> class_", "EntityType<%s> class_", "ListAttribute<%s, ? extends Object> list",
-                    "MapAttribute<%s, ? extends Object, String> map", "SingularAttribute<My$Part, String> text",
-                    "SingularAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
-                    "SingularAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "SingularAttribute<%s, My$State> other")
+                    "MapAttribute<%s, ? extends Object, String> map", "TextAttribute<My$Part> text",
+                    "ComparableAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
+                    "NumericAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "ComparableAttribute<%s, My$State> other",
+                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ArrayList<? extends Object>> argument",
+                    "SingularAttribute<%s, HashMap<?, ? extends Object>> bounds", "SingularAttribute<%s, HashMap<? super My$State, ? extends Object[]>> arrays")
                     .map(field -> field.formatted(entity[1])).sorted().toList(), getFields(result, entity[0], "public static volatile "));
         }
     }
@@ -794,7 +624,7 @@ public class TestProcessor {
                         """));
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         verifyMissingClasses(result);
-        Assert.assertEquals(List.of("EntityType<Missing> class_", "SingularAttribute<Missing, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Missing> class_", "NumericAttribute<Missing, Integer> id"),
                 getFields(result, "org/unresolved/Missing", "public static volatile "));
     }
 
@@ -819,8 +649,8 @@ public class TestProcessor {
 
     private static void verifyMissingClasses(Result result) throws IOException {
         Assert.assertEquals(List.of("EntityType<Order> class_", "ListAttribute<Order, ? extends Object> list",
-                "MapAttribute<Order, ? extends Object, String> map", "SingularAttribute<Order, ? extends Object> missing",
-                "SingularAttribute<Order, ? extends Object> object", "SingularAttribute<Order, Integer> id",
+                "MapAttribute<Order, ? extends Object, String> map", "NumericAttribute<Order, Integer> id",
+                "SingularAttribute<Order, ? extends Object> missing", "SingularAttribute<Order, ? extends Object> object",
                 "TypedQueryReference<? extends Object> _one_", "TypedQueryReference<? extends Object> _two_"),
                 getFields(result, "org/unresolved/Order", "public static volatile "));
     }
@@ -844,8 +674,8 @@ public class TestProcessor {
         Result result = runProject("unresolvedAnnotationValues", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
         Assert.assertFalse("The values are missing", result.success);
         Assert.assertEquals(String.join("\n", result.messages), 4, result.messages.size());
-        Assert.assertEquals(List.of("EntityType<Values> class_", "SingularAttribute<Values, Integer> id",
-                "SingularAttribute<Values, String> text", "TypedQueryReference<? extends Object> _row_"),
+        Assert.assertEquals(List.of("EntityType<Values> class_", "NumericAttribute<Values, Integer> id",
+                "TextAttribute<Values> text", "TypedQueryReference<? extends Object> _row_"),
                 getFields(result, "org/unresolved/Values", "public static volatile "));
     }
 
@@ -895,7 +725,7 @@ public class TestProcessor {
                 "ListAttribute<Bounds, ? extends Object> lower", "ListAttribute<Bounds, ? extends Object> raw",
                 "ListAttribute<Bounds, ? extends Object> upper", "ListAttribute<Bounds, ? extends Object[]> arrays",
                 "ListAttribute<Bounds, Missing[]> listOfRawArrays", "ListAttribute<Bounds, Object[]> listOfArrays", "MapAttribute<Bounds, ? extends Object, String> map",
-                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Missing[]> rawArray", "SingularAttribute<Bounds, Object[]> array"),
+                "NumericAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Missing[]> rawArray", "SingularAttribute<Bounds, Object[]> array"),
                 getFields(result, "org/unresolved/Bounds", "public static volatile "));
     }
 
@@ -906,7 +736,7 @@ public class TestProcessor {
     public void testArrayOfClassGeneratedInOtherPackage() throws Exception {
         String fields = "Missing[] array; @ElementCollection List<Missing[]> list; @ElementCollection List<? extends Missing[]> wildcard;";
         List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, ? extends Missing[]> wildcard",
-                "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array");
+                "ListAttribute<Arrays, Missing[]> list", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array");
         // The compiler ignores the imports in the comments.
         verifyArrays("arrayImport", "/* import org.other.Missing; */ // import org.other.Missing;\nimport org.generated . Missing;", fields,
                 "org.generated.Missing", PXML32, expected);
@@ -923,7 +753,7 @@ public class TestProcessor {
     @Test
     public void testArrayOfClassGeneratedInSamePackage() throws Exception {
         String fields = "Missing[] array; Missing[][] matrix; Missing.Inner[] nested; @ElementCollection List<Missing[]> list;";
-        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id",
+        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, Missing[]> list", "NumericAttribute<Arrays, Integer> id",
                 "SingularAttribute<Arrays, Missing.Inner[]> nested", "SingularAttribute<Arrays, Missing[]> array", "SingularAttribute<Arrays, Missing[][]> matrix");
         verifyArrays("arraySamePackage", "", fields, "org.unresolved.Missing", PXML32, expected);
         // The class of the same package has precedence.
@@ -936,9 +766,9 @@ public class TestProcessor {
     @Test
     public void testArrayOfGeneratedClassWithNameClash() throws Exception {
         verifyArrays("arrayNameClash", "", "java.sql.Date a; Date[] b;", "org.unresolved.Date", PXML32,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> b"));
+                List.of("ComparableAttribute<Arrays, Date> a", "EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> b"));
         verifyArrays("arrayNameClash2", "", "Date[] a; java.sql.Date b;", "org.unresolved.Date", PXML32,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date[]> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, java.sql.Date> b"));
+                List.of("ComparableAttribute<Arrays, java.sql.Date> b", "EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Date[]> a"));
     }
 
     /**
@@ -949,9 +779,9 @@ public class TestProcessor {
         String pxml = PXML32.replace("<properties>", "<properties><property name=\"eclipselink.canonicalmodel.subpackage\" value=\"sub\"/>");
         Assert.assertNotEquals(PXML32, pxml);
         verifyArrays("arraySubpackage", "", "Missing[] array;", "org.unresolved.Missing", pxml,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"));
+                List.of("EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"));
         verifyArrays("arraySubpackageImport", "import org.generated.Missing;", "Missing[] array;", "org.generated.Missing", pxml,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array"));
+                List.of("EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array"));
     }
 
     private void verifyArrays(String name, String imports, String fields, String generatedClass, String pxml, List<String> expected) throws Exception {
@@ -1031,7 +861,7 @@ public class TestProcessor {
         };
         Result result = runProject("unresolvedEnumConstantInArray", getFullJavacOptions(), List.of(entity), PXML32, OXML32, processor);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Assert.assertEquals(List.of("EntityType<Node> class_", "ListAttribute<Node, Node> nodes", "SingularAttribute<Node, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Node> class_", "ListAttribute<Node, Node> nodes", "NumericAttribute<Node, Integer> id"),
                 getFields(result, "org/unresolved/Node", "public static volatile "));
     }
 
@@ -1062,7 +892,7 @@ public class TestProcessor {
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         Assert.assertEquals(List.of("EntityType<Annotated> class_", "ListAttribute<Annotated, ? extends Integer> upper",
                 "ListAttribute<Annotated, ? extends Number> variable", "ListAttribute<Annotated, ? super Date> lower",
-                "ListAttribute<Annotated, String[]> arrays", "SingularAttribute<Annotated, Integer> id"),
+                "ListAttribute<Annotated, String[]> arrays", "NumericAttribute<Annotated, Integer> id"),
                 getFields(result, "org/wildcards/Annotated", "public static volatile "));
     }
 
@@ -1092,7 +922,7 @@ public class TestProcessor {
                 "ListAttribute<Item, ? extends Comparable> generic", "ListAttribute<Item, ? extends Item> items",
                 "ListAttribute<Item, ? extends Object> states", "ListAttribute<Item, ? super Integer> lower",
                 "ListAttribute<Item, Set[]> genericArrays", "MapAttribute<Item, String, ? extends Map> nested",
-                "SetAttribute<Item, ? extends Set[]> arrays", "SingularAttribute<Item, Integer> id"),
+                "NumericAttribute<Item, Integer> id", "SetAttribute<Item, ? extends Set[]> arrays"),
                 getFields(result, "org/wildcards/Item", "public static volatile "));
     }
 
@@ -1127,8 +957,8 @@ public class TestProcessor {
         Result result = runProject("classesNotAccessibleFromSubpackage", getFullJavacOptions(), List.of(base, outer), pxml, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
         Assert.assertEquals(List.of("class Outer_ {", "static class Child_ {"), getClasses(result, "org/access/meta/Outer"));
-        Assert.assertEquals(List.of("EntityType<Child> class_", "EntityType<Outer> class_", "SingularAttribute<Child, String> name",
-                "SingularAttribute<Outer, ? extends Object> item", "SingularAttribute<Outer, ? extends Object> state",
+        Assert.assertEquals(List.of("ComparableAttribute<Outer, ? extends Object> state", "EntityType<Child> class_", "EntityType<Outer> class_",
+                "SingularAttribute<Outer, ? extends Object> item", "TextAttribute<Child> name",
                 "TypedQueryReference<? extends Object> _all_"), getFields(result, "org/access/meta/Outer", "public static volatile "));
         Assert.assertFalse(new File(result.srcOut, "org/access/meta/Base_.java").exists());
         for (String cls : List.of("org.access.Base", "org.access.Outer.Item", "org.access.Outer.Item.Part")) {
@@ -1201,10 +1031,10 @@ public class TestProcessor {
         Result result = runProject("nestedClassOfOtherUnit", getFullJavacOptions(), List.of(outer), pxml, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
         Assert.assertEquals(List.of("class Outer_ {"), getClasses(result, "org/units/meta/Outer"));
-        Assert.assertEquals(List.of("EntityType<Outer> class_", "SingularAttribute<Outer, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Outer> class_", "NumericAttribute<Outer, Integer> id"),
                 getFields(result, "org/units/meta/Outer", "public static volatile "));
         Assert.assertEquals(List.of("class Outer_ {", "static class Item_ {"), getClasses(result, "org/units/Outer"));
-        Assert.assertEquals(List.of("EntityType<Item> class_", "SingularAttribute<Item, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Item> class_", "NumericAttribute<Item, Integer> id"),
                 getFields(result, "org/units/Outer", "public static volatile "));
     }
 
@@ -1325,72 +1155,6 @@ public class TestProcessor {
     }
 
     @Test
-    public void testNameConstants() throws Exception {
-        TestFO entity = new TestFO("org.names.Names", """
-                package org.names;
-                import jakarta.persistence.*;
-                @Entity
-                @NamedQuery(name = "q", query = "SELECT e FROM Names e")
-                @NamedQuery(name = "qq", query = "SELECT e FROM Names e")
-                @NamedQuery(name = "Names.findAll!", query = "SELECT e FROM Names e")
-                public class Names {
-                    @Id int n;
-                    int nn, id, orderId, customerID, homeURLPath, line2Item, URL, A1;
-                }
-                """);
-        Result result = runProject("nameConstants", getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(entity), PXML32, OXML32);
-        Assert.assertTrue("Compilation failed", result.success);
-        // There is no constant for URL and A1, because the field of the attribute has the same name.
-        Assert.assertEquals(List.of("CUSTOMER_ID = \"customerID\"", "HOME_URLPATH = \"homeURLPath\"", "ID = \"id\"", "LINE2ITEM = \"line2Item\"",
-                "N = \"n\"", "NN = \"nn\"", "ORDER_ID = \"orderId\"",
-                "QUERY_NAMES_FIND_ALL_ = \"Names.findAll!\"", "QUERY_Q = \"q\"", "QUERY_QQ = \"qq\""),
-                getFields(result, "org/names/Names", "public static final String "));
-        for (String name : List.of("URL", "A1")) {
-            String warning = "The attribute [" + name + "] in the class [org.names.Names] has no name constant";
-            Assert.assertEquals(String.join("\n", result.messages), 1, result.messages.stream().filter(m -> m.contains(warning)).count());
-        }
-        Assert.assertEquals(2, result.messages.stream().filter(m -> m.contains("has no name constant")).count());
-    }
-
-    @Test
-    public void testNameConstantsWithSupplementaryCharacters() throws Exception {
-        // U+20BB7 has no case, U+10428 is the lower case letter of U+10400.
-        TestFO entity = new TestFO("org.names.Supplementary", """
-                package org.names;
-                import jakarta.persistence.*;
-                @Entity
-                public class Supplementary { @Id int id; int \uD842\uDFB7Code, __Code, \uD801\uDC28Item, a\uD801\uDC00; }
-                """);
-        Result result = runProject("supplementaryCharacters", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
-        Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Assert.assertEquals(Stream.of("A_\uD801\uDC00 = \"a\uD801\uDC00\"", "ID = \"id\"", "__CODE = \"__Code\"",
-                        "\uD801\uDC00_ITEM = \"\uD801\uDC28Item\"", "\uD842\uDFB7CODE = \"\uD842\uDFB7Code\"").sorted().toList(),
-                getFields(result, "org/names/Supplementary", "public static final String "));
-    }
-
-    @Test
-    public void testNameConstantsClash() throws Exception {
-        TestFO entity = new TestFO("org.names.Clash", """
-                package org.names;
-                import jakarta.persistence.*;
-                @Entity
-                @NamedQuery(name = "byId", query = "SELECT e FROM Clash e")
-                @NamedQuery(name = "byID", query = "SELECT e FROM Clash e")
-                @NamedQuery(name = "all", query = "SELECT e FROM Clash e")
-                public class Clash { @Id int userId; int userID; int x; int X; int queryAll; }
-                """);
-        Result result = runProject("nameConstantsClash", getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(entity), PXML32, OXML32);
-        Assert.assertFalse("Compilation must fail", result.success);
-        String messages = String.join("\n", result.messages);
-        for (String constant : List.of("USER_ID", "X", "QUERY_BY_ID", "QUERY_ALL")) {
-            Assert.assertTrue(messages, messages.contains("have the same constant [" + constant + "]"));
-        }
-        Assert.assertTrue(messages, messages.contains("in the class [org.names.Clash]"));
-        Assert.assertTrue(messages, messages.contains("[userId]") && messages.contains("[userID]"));
-        Assert.assertFalse(messages, messages.contains("already defined"));
-    }
-
-    @Test
     public void testGlobalLoggingFinestFromPU() throws Exception {
         final String pu = buildPU("testGlobalLoggingFinestFromPU",
                 new Property("eclipselink.logging.level", "FINEST"));
@@ -1452,101 +1216,6 @@ public class TestProcessor {
         Assert.assertTrue("Compilation failed", result.success);
     }
 
-    @Test
-    public void testRecordFieldAccess() throws Exception {
-        verifyRecords("recordFieldAccess", "@Embeddable", """
-                @EmbeddedId public Key id;
-                @Embedded public Value value;
-                """);
-    }
-
-    @Test
-    public void testRecordPropertyAccess() throws Exception {
-        verifyRecords("recordPropertyAccess", "@Embeddable", """
-                private Key id;
-                private Value value;
-                @EmbeddedId public Key getId() { return id; }
-                public void setId(Key id) { this.id = id; }
-                @Embedded public Value getValue() { return value; }
-                public void setValue(Value value) { this.value = value; }
-                """);
-    }
-
-    @Test
-    public void testRecordExplicitPropertyAccess() throws Exception {
-        verifyRecords("recordExplicitPropertyAccess", "@Embeddable @Access(AccessType.PROPERTY)", """
-                @EmbeddedId public Key id;
-                @Embedded public Value value;
-                """);
-    }
-
-    @Test
-    public void testRecordAsEntity() throws Exception {
-        TestFO entity = new TestFO("org.records.EntityRecord",
-                "package org.records; import jakarta.persistence.*; @Entity public record EntityRecord(@Id int id, String name) {}");
-        TestFO mappedSuperclass = new TestFO("org.records.SuperRecord",
-                "package org.records; import jakarta.persistence.*; @MappedSuperclass public record SuperRecord(int number) {}");
-        TestFO entityClass = new TestFO("org.records.EntityClass",
-                "package org.records; import jakarta.persistence.*; @Entity public class EntityClass { @Id int id; }");
-        Result result = runProject("recordAsEntity", getJavacOptions(), List.of(entity, mappedSuperclass, entityClass), PXML32, OXML32);
-        Assert.assertTrue("A warning must not fail the compilation", result.success);
-        List<String> warnings = result.messages.stream().filter(message -> message.contains("The record [")).toList();
-        Assert.assertEquals(warnings.toString(), 2, warnings.size());
-        Assert.assertTrue(warnings.toString(), warnings.stream().anyMatch(message -> message.contains("[org.records.EntityRecord] is used as an entity.")));
-        Assert.assertTrue(warnings.toString(), warnings.stream().anyMatch(message -> message.contains("[org.records.SuperRecord] is used as a mapped superclass")));
-    }
-
-    /**
-     * The components, and nothing else, are the attributes of a record with any access type.
-     */
-    private void verifyRecords(String name, String annotations, String ownerBody) throws Exception {
-        String header = "package org.records; import jakarta.persistence.*;\n";
-        Result result = runProject(name, getJavacOptions("-Aeclipselink.logging.level.processor=OFF"), List.of(
-                new TestFO("org.records.Owner", header + "@Entity public class Owner {" + ownerBody + "}"),
-                new TestFO("org.records.Key", header + annotations + " public record Key(int number, String code) {}"),
-                new TestFO("org.records.Value", header + annotations + """
-                         public record Value(@Column(name = "XX") int x, @ManyToOne Owner parent, @Transient String skipped, String getName,
-                                @ElementCollection java.util.List<String> tags,
-                                @Access(AccessType.FIELD) long byField, @Access(AccessType.PROPERTY) long byProperty) {
-                            public static int count;
-                            public Value x(int x) { return this; }
-                            public String skipped() { return skipped; }
-                            public String getOther() { return ""; }
-                            public boolean isEmpty() { return true; }
-                        }
-                        """)), PXML32, OXML32);
-        Assert.assertTrue("Compilation failed", result.success);
-        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code"),
-                getFields(result, "Key"));
-        Assert.assertEquals(List.of("EmbeddableType<Value> class_", "ListAttribute<Value, String> tags", "SingularAttribute<Value, Integer> x",
-                "SingularAttribute<Value, Long> byField", "SingularAttribute<Value, Long> byProperty", "SingularAttribute<Value, Owner> parent",
-                "SingularAttribute<Value, String> getName"), getFields(result, "Value"));
-    }
-
-    private static List<String> getFields(Result result, String entity) throws IOException {
-        String prefix = "public static volatile ";
-        try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve("org/records/" + entity + "_.java"))) {
-            return lines.map(String::trim).filter(line -> line.startsWith(prefix))
-                    .map(line -> line.substring(prefix.length(), line.length() - 1)).sorted().toList();
-        }
-    }
-
-    private String testEntity(String name, String template, String pxml, String oxml) throws Exception {
-        TestFO entity = new TestFO(name,
-                template.replace("$PKG", name.substring(0, name.lastIndexOf('.')))
-                        .replace("$NAME", name.substring(name.lastIndexOf('.') + 1)));
-        Result result = runProject(name.replace('.', '_'),
-                getJavacOptions("-A" + CanonicalModelProperties.CANONICAL_MODEL_GENERATE_GENERATED + "=false",
-                        "-Aeclipselink.logging.level.processor=OFF"),
-                Arrays.asList(entity), pxml, oxml);
-
-        File outputFile = new File(result.srcOut, name.replace('.', '/') + "_.java");
-        Assert.assertTrue("Model file not generated", outputFile.exists());
-        Assert.assertTrue(Files.lines(outputFile.toPath()).noneMatch(s -> s.contains("Generated")));
-        Assert.assertTrue("Compilation failed", result.success);
-        return Files.readString(outputFile.toPath());
-    }
-
     public void testTypeUse(String name, String pxml, String oxml) throws Exception {
         TestFO entity = new TestFO("org.Ent",
                 "package org; @jakarta.persistence.Entity public class Ent { @org.ann.NotNull private byte[] bytes;}");
@@ -1563,47 +1232,6 @@ public class TestProcessor {
         Assert.assertTrue("Compilation failed", result.success);
     }
 
-    private List<String> getFullJavacOptions(boolean useStaticFactory) {
-        // The generated classes are only compiled, and seen in a further round, with -proc:full.
-        return List.of("-proc:full", "-Aeclipselink.logging.level.processor=OFF",
-                "-Aeclipselink.canonicalmodel.use_static_factory=" + useStaticFactory);
-    }
-
-    private List<String> getJavacOptions(String... opts) {
-        List<String> result = new ArrayList<>();
-        result.add("-proc:only");
-        result.add("-Aeclipselink.canonicalmodel.use_static_factory=false");
-        result.addAll(Arrays.asList(opts));
-        System.out.println("OPTIONS: " + result);
-        return result;
-    }
-
-    /**
-     * Compile the generated classes too.
-     */
-    private List<String> getFullJavacOptions() {
-        List<String> result = getJavacOptions("-Aeclipselink.logging.level.processor=OFF");
-        result.set(result.indexOf("-proc:only"), "-proc:full");
-        return result;
-    }
-
-    /**
-     * Return the types of the fields of a compiled class by name.
-     */
-    private static Map<String, String> getFieldTypes(Result result, String className) throws Exception {
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {result.binOut.toURI().toURL()}, Entity.class.getClassLoader())) {
-            return Stream.of(loader.loadClass(className).getDeclaredFields())
-                    .collect(Collectors.toMap(Field::getName, field -> field.getGenericType().getTypeName()));
-        }
-    }
-
-    private static List<String> getFields(Result result, String entity, String prefix) throws IOException {
-        try (Stream<String> lines = Files.lines(result.srcOut.toPath().resolve(entity + "_.java"))) {
-            return lines.map(String::trim).filter(line -> line.startsWith(prefix))
-                    .map(line -> line.substring(prefix.length(), line.length() - 1)).sorted().toList();
-        }
-    }
-
     /**
      * Verify logging output suppression
      * @param testName name of the test
@@ -1612,7 +1240,7 @@ public class TestProcessor {
      * @param options compiler options
      */
     private void verifyLogging(final String testName, final String pu, final boolean haveMsgs, final String... options) throws Exception {
-        File runDir = new File(System.getProperty("run.dir"), testName);
+        File runDir = new File(workDir, testName);
         File srcOut = new File(runDir, "src");
         srcOut.mkdirs();
         File cpDir = new File(runDir, "cp");
@@ -1654,63 +1282,15 @@ public class TestProcessor {
         }
     }
 
-    private Result runProject(String name, List<String> options, List<JavaFileObject> sources, String pxmlStr, String oxmlStr,
-            AbstractProcessor... otherProcessors) throws Exception {
-                File runDir = new File(System.getProperty("run.dir"), name);
-        File srcOut = new File(runDir, "src");
-        srcOut.mkdirs();
-        File cpDir = new File(runDir, "cp");
-        cpDir.mkdirs();
-        File pxml = new File(cpDir, "META-INF/persistence.xml");
-        pxml.getParentFile().mkdirs();
-        try (BufferedWriter writer = Files.newBufferedWriter(pxml.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            writer.write(pxmlStr, 0, pxmlStr.length());
-        } catch (IOException x) {
-            throw x;
-        }
-        File oxml = new File(cpDir, "META-INF/orm.xml");
-        try (BufferedWriter writer = Files.newBufferedWriter(oxml.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            writer.write(oxmlStr, 0, oxmlStr.length());
-        } catch (IOException x) {
-            throw x;
-        }
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-
-        StandardJavaFileManager sfm = compiler.getStandardFileManager(diagnostics, null, null);
-        URL apiUrl = Entity.class.getProtectionDomain().getCodeSource().getLocation();
-        URL generatedUrl = Generated.class.getProtectionDomain().getCodeSource().getLocation();
-        sfm.setLocation(StandardLocation.CLASS_PATH, Arrays.asList(new File(apiUrl.getFile()), new File(generatedUrl.getFile()), cpDir));
-        sfm.setLocation(StandardLocation.SOURCE_OUTPUT, Collections.singleton(srcOut));
-        sfm.setLocation(StandardLocation.CLASS_OUTPUT, Arrays.asList(cpDir));
-
-        CompilationTask task = compiler.getTask(new PrintWriter(System.out), sfm, diagnostics,
-                options, null, sources);
-        // A test can bring its own model processor.
-        Stream<AbstractProcessor> modelProcessor = Stream.of(otherProcessors).anyMatch(CanonicalModelProcessor.class::isInstance)
-                ? Stream.empty() : Stream.of(new CanonicalModelProcessor());
-        task.setProcessors(Stream.concat(modelProcessor, Stream.of(otherProcessors)).toList());
-        boolean result = task.call();
-
-        for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
-            System.out.println(diagnostic);
-            String msg = diagnostic.getMessage(null);
-            Assert.assertFalse(msg,
-                    msg.contains("The following options were not recognized by any processor:"));
-        }
-        return new Result(srcOut, cpDir, result,
-                diagnostics.getDiagnostics().stream().map(d -> d.getMessage(null)).toList());
-    }
-
-    private static void compileWithoutProcessor(String testName, TestFO... sources) throws IOException {
-        Path cpDir = Files.createDirectories(Path.of(System.getProperty("run.dir"), testName, "cp"));
+    private void compileWithoutProcessor(String testName, TestFO... sources) throws IOException {
+        Path cpDir = Files.createDirectories(workDir.toPath().resolve(testName).resolve("cp"));
         String apiPath = new File(Entity.class.getProtectionDomain().getCodeSource().getLocation().getFile()).getPath();
         Assert.assertTrue("Compilation failed", ToolProvider.getSystemJavaCompiler().getTask(null, null, null,
                 List.of("-proc:none", "-cp", apiPath, "-d", cpDir.toString()), null, List.of(sources)).call());
     }
 
-    private static void addMappingFile(String testName, String fileName, String content) throws IOException {
-        Path file = Path.of(System.getProperty("run.dir"), testName, "cp", fileName);
+    private void addMappingFile(String testName, String fileName, String content) throws IOException {
+        Path file = workDir.toPath().resolve(testName).resolve("cp").resolve(fileName);
         Files.createDirectories(file.getParent());
         Files.writeString(file, content);
     }
@@ -1752,53 +1332,12 @@ public class TestProcessor {
         }
     }
 
-    private static class TestFO extends SimpleJavaFileObject {
-        private final String text;
-
-        public TestFO(String name, String code) {
-            super(URI.create("string:///" + name.replace('.','/') + Kind.SOURCE.extension),
-                    Kind.SOURCE);
-            this.text = code;
-        }
-
-        @Override
-        public CharSequence getCharContent(boolean ignoreEncodingErrors) {
-            return text;
-        }
-    }
-
-    private static class Result {
-        File srcOut, binOut;
-        boolean success;
-        List<String> messages;
-        Result(File srcOut, File binOut, boolean success, List<String> messages) {
-            this.srcOut = srcOut;
-            this.binOut = binOut;
-            this.success = success;
-            this.messages = messages;
-        }
-    }
-
     private static final String PXML30 = """
             <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
               xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence
                 https://jakarta.ee/xml/ns/persistence/persistence_3_0.xsd"
               version="3.0">
-                 <persistence-unit name="sample-pu" transaction-type="RESOURCE_LOCAL">
-                      <provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>
-                      <exclude-unlisted-classes>false</exclude-unlisted-classes>
-                      <properties>
-                      </properties>
-                 </persistence-unit>
-            </persistence>""";
-
-    private static final String PXML32 = """
-            <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
-              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-              xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence
-                https://jakarta.ee/xml/ns/persistence/persistence_3_2.xsd"
-              version="3.2">
                  <persistence-unit name="sample-pu" transaction-type="RESOURCE_LOCAL">
                       <provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>
                       <exclude-unlisted-classes>false</exclude-unlisted-classes>
@@ -1818,12 +1357,6 @@ public class TestProcessor {
                          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                          xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm/orm_3_1.xsd"
                          version="3.1"></entity-mappings>""";
-
-    private static final String OXML32 = """
-            <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm"
-                         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                         xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm/orm_3_2.xsd"
-                         version="3.2"></entity-mappings>""";
 
     private static final String ELORM = """
             <entity-mappings xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm" version="2.1">%s</entity-mappings>""";
@@ -1850,34 +1383,6 @@ public class TestProcessor {
                               </properties>
                          </persistence-unit>
                     </persistence>""";
-
-    private static final String ENTITY =
-            """
-                package $PKG;
-                import jakarta.persistence.Entity;
-                import jakarta.persistence.Id;
-                import jakarta.persistence.NamedEntityGraph;
-                import jakarta.persistence.NamedNativeQuery;
-                import jakarta.persistence.NamedQuery;
-                import jakarta.persistence.SqlResultSetMapping;
-                @Entity
-                @NamedQuery(name = "findAll", query="select xy from $NAME xy")
-                @NamedQuery(name = "findById", query="select xy from $NAME xy WHERE xy.id = :id", resultClass = ResultClassType.class)
-                @NamedNativeQuery(name = "native.deleteAll", query = "DELETE FROM $NAME")
-                @NamedNativeQuery(name = "native.deleteById", query = "DELETE FROM $NAME WHERE id = ?1", resultClass = ResultClassType.class)
-                @NamedEntityGraph
-                @SqlResultSetMapping(name = "m.customResult")
-                public class $NAME {
-                    @Id
-                    public int id;
-                    public int customAttribute;
-                    public $NAME() {}
-                    public int getCustomAttribute() { return customAttribute; }
-                    public int setCustomAttribute(int customAttribute) { this.customAttribute = customAttribute; }
-                    interface A {}
-                };
-                class ResultClassType {}
-                """;
 
     /**
      * Simple property holding class.
@@ -1915,22 +1420,6 @@ public class TestProcessor {
         }
         sb.append(PXML_LOG_END);
         return sb.toString();
-    }
-
-    private static void delete(File dir) throws IOException {
-        Files.walkFileTree(dir.toPath(), new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Files.delete(file);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
-                Files.delete(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
     }
 
 }
