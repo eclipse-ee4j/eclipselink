@@ -17,7 +17,9 @@ import java.io.Writer;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
@@ -79,29 +81,72 @@ public class LockOwnershipRegressionTest {
         ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
     }
 
-    @Test public void emptyPlaceholderCannotDiscardAConcurrentWrite() {
-        Object published = new Value();
-        FullIdentityMap map = new FullIdentityMap(8, null, null, false);
+    @Test public void emptyPlaceholderCannotDiscardAConcurrentWrite() throws Exception {
+        final Object published = new Value();
+        final AtomicReference<CacheKey> heldRef = new AtomicReference<CacheKey>();
+        final AtomicBoolean publishedBeforeDelete = new AtomicBoolean(false);
+        final CountDownLatch releaseStillMapped = new CountDownLatch(1);
+        final CountDownLatch writerPublished = new CountDownLatch(1);
+        FullIdentityMap map = new FullIdentityMap(8, null, null, false) {
+            @Override
+            public CacheKey createCacheKey(Object primaryKey, Object object, Object writeLockValue, long readTime) {
+                return new CacheKey(primaryKey, object, writeLockValue, readTime, isIsolated) {
+                    @Override
+                    public boolean releaseAcquisition(int acquisitionId) {
+                        boolean retired = super.releaseAcquisition(acquisitionId);
+                        if (this == heldRef.get() && getDepth() == 0 && getOwningMap() != null && getObject() == null) {
+                            publishedBeforeDelete.set(true);
+                            releaseStillMapped.countDown();
+                            try {
+                                if (!writerPublished.await(5, TimeUnit.SECONDS)) {
+                                    throw new AssertionError("writer did not publish before the empty entry was deleted");
+                                }
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw new AssertionError(interrupted);
+                            }
+                        }
+                        return retired;
+                    }
+                };
+            }
+        };
         MergeManager merge = begin();
         CacheKey held = map.acquireLockNoWait(1L, true);
+        heldRef.set(held);
         merge.getAcquiredLocks().add(held);
-        uow.releaseWriteLocks();
-        assertEquals(0, held.getDepth());
-        assertNull("An empty placeholder must be removed", map.getCacheKey(1L, false));
-        Boolean wrote = onWorker(() -> {
-            CacheKey other = map.acquireLockNoWait(1L, false);
-            if (other == null) {
-                return false;
+        Future<?> publishing = worker.submit(() -> {
+            releaseStillMapped.await(5, TimeUnit.SECONDS);
+            if (!publishedBeforeDelete.get()) {
+                return null;
+            }
+            CacheKey key = map.acquireLockNoWait(1L, false);
+            if (key == null) {
+                throw new AssertionError("released empty entry was not acquirable");
             }
             try {
-                other.setObject(published);
+                key.setObject(published);
             } finally {
-                other.release();
+                key.release();
             }
-            return true;
+            writerPublished.countDown();
+            return null;
         });
-        assertTrue(wrote);
-        assertSame("A writer that acquires after cleanup must keep the published object", published, map.get(1L));
+        uow.releaseWriteLocks();
+        releaseStillMapped.countDown();
+        publishing.get(5, TimeUnit.SECONDS);
+        assertEquals(0, held.getDepth());
+        if (!publishedBeforeDelete.get()) {
+            assertNull("An empty placeholder must be removed before a writer publishes", map.getCacheKey(1L, false));
+            CacheKey replacement = map.acquireLockNoWait(1L, false);
+            assertNotNull(replacement);
+            try {
+                replacement.setObject(published);
+            } finally {
+                replacement.release();
+            }
+        }
+        assertSame("A writer that published before the empty entry was deleted must keep that object", published, map.get(1L));
     }
 
     @Test public void emptyPlaceholderOnFullCacheIdentityMapDoesNotDeadlock() throws Exception {
@@ -134,6 +179,94 @@ public class LockOwnershipRegressionTest {
         assertTrue(evicting.get(5, TimeUnit.SECONDS));
         assertSame(published, map.get(2L));
         assertEquals(0, held.getDepth());
+    }
+
+    @Test public void stalePlaceholderEvictionMustKeepTheReplacement() throws Exception {
+        final Object published = new Value();
+        final AtomicReference<CacheKey> placeholder = new AtomicReference<CacheKey>();
+        final CountDownLatch removedFromMap = new CountDownLatch(1);
+        final CountDownLatch replacementPublished = new CountDownLatch(1);
+        CacheIdentityMap map = new CacheIdentityMap(2, null, null, false) {
+            @Override
+            public boolean removeExactInstance(CacheKey key) {
+                boolean removed = super.removeExactInstance(key);
+                if (removed && key == placeholder.get()) {
+                    removedFromMap.countDown();
+                    try {
+                        if (!replacementPublished.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("replacement was not published before the stale node was unlinked");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                }
+                return removed;
+            }
+        };
+        CacheKey held = map.acquireLockNoWait(1L, true);
+        placeholder.set(held);
+        CacheKey resident = map.acquireLockNoWait(2L, true);
+        resident.setObject(new Value());
+        resident.release();
+        MergeManager merge = begin();
+        merge.getAcquiredLocks().add(held);
+        Future<?> writer = worker.submit(() -> {
+            if (!removedFromMap.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("placeholder was not removed from the map");
+            }
+            CacheKey replacement = map.acquireLockNoWait(1L, true);
+            if (replacement == null) {
+                throw new AssertionError("replacement acquire failed");
+            }
+            try {
+                replacement.setObject(published);
+                CacheKey overflow = map.acquireLockNoWait(3L, true);
+                if (overflow == null) {
+                    throw new AssertionError("evicting acquire failed");
+                }
+                try {
+                    overflow.setObject(new Value());
+                } finally {
+                    overflow.release();
+                }
+            } finally {
+                replacement.release();
+            }
+            replacementPublished.countDown();
+            return null;
+        });
+        uow.releaseWriteLocks();
+        writer.get(5, TimeUnit.SECONDS);
+        assertSame(published, map.get(1L));
+        assertEquals(0, held.getDepth());
+    }
+
+    @Test public void appendAfterTransitionReleasesThatHoldNotANewerAcquire() {
+        CacheKey outer = new CacheKey(1L);
+        outer.acquire();
+        try {
+            MergeManager merge = begin();
+            merge.getAcquiredLocks().add(outer);
+            locks.transitionToDeferredLocks(merge);
+            CacheKey appended = locks.appendLock(2L, new Value(), descriptor(), merge, parent);
+            int appendedId = appended.newestOpenAcquisitionId();
+            assertTrue(appendedId != 0);
+            appended.acquire();
+            int newerId = appended.newestOpenAcquisitionId();
+            assertTrue(newerId != appendedId);
+            assertTrue(appended.holdsOpenAcquisition(appendedId));
+            uow.releaseWriteLocks();
+            assertFalse(appended.holdsOpenAcquisition(appendedId));
+            assertTrue(appended.holdsOpenAcquisition(newerId));
+            assertEquals(1, appended.getDepth());
+            appended.release();
+            assertEquals(0, appended.getDepth());
+        } finally {
+            if (outer.isAcquired()) {
+                outer.release();
+            }
+        }
     }
 
     @Test public void twoRealAcquisitionsBeforeTransitionBalanceAtOuterRelease() {

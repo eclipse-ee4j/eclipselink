@@ -288,6 +288,26 @@ public class DeferredLockManager {
         private ArrayList<Integer> ids = new ArrayList<Integer>(2);
 
         @Override
+        public synchronized boolean add(ConcurrencyManager manager) {
+            // JDK 17 Vector.add does not call addElement, so the id would otherwise stay unrecorded.
+            int idsBefore = this.ids.size();
+            boolean added = super.add(manager);
+            if (this.ids.size() == idsBefore) {
+                this.ids.add(Integer.valueOf(0));
+            }
+            return added;
+        }
+
+        @Override
+        public synchronized void add(int index, ConcurrencyManager manager) {
+            int idsBefore = this.ids.size();
+            super.add(index, manager);
+            if (this.ids.size() == idsBefore) {
+                this.ids.add(index, Integer.valueOf(0));
+            }
+        }
+
+        @Override
         public synchronized void addElement(ConcurrencyManager manager) {
             super.addElement(manager);
             this.ids.add(Integer.valueOf(0));

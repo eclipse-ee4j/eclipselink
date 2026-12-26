@@ -120,6 +120,17 @@ public class CacheIdentityMap extends FullIdentityMap {
     @Override
     public Object remove(CacheKey key) {
         synchronized (this.first) {
+            if (key != null) {
+                Object primaryKey = key.getKey();
+                CacheKey current = primaryKey == null ? null : getCacheKeys().get(primaryKey);
+                if (current != key) {
+                    // A newer instance owns this primary key. Unlink this stale node only.
+                    if (key instanceof LinkedCacheKey) {
+                        removeLink((LinkedCacheKey) key);
+                    }
+                    return null;
+                }
+            }
             super.remove(key);
             // The key may be null if was missing, just null should be returned in this case.
             if (key == null) {
