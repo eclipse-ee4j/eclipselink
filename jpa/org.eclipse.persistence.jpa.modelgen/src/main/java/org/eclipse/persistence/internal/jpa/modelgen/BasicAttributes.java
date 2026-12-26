@@ -12,6 +12,7 @@
 package org.eclipse.persistence.internal.jpa.modelgen;
 
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -20,12 +21,10 @@ import java.util.stream.Stream;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
-import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -118,19 +117,27 @@ final class BasicAttributes {
         if (isClass(type, "java.lang.String")) {
             return AttributeType.TextAttribute;
         }
-        TypeElement comparable = elements.getTypeElement("java.lang.Comparable");
-        if (!types.isSubtype(type, types.erasure(comparable.asType()))) {
+        DeclaredType comparable = getComparable(capture((DeclaredType) type));
+        if (comparable == null || isRaw(comparable)) {
             return AttributeType.SingularAttribute;
         }
-        ExecutableElement compareTo = ElementFilter.methodsIn(comparable.getEnclosedElements()).get(0);
-        TypeMirror other = ((ExecutableType) types.asMemberOf(capture((DeclaredType) type), compareTo)).getParameterTypes().get(0);
+        TypeMirror other = comparable.getTypeArguments().get(0);
         if (!types.isSubtype(type, other)) {
             return AttributeType.SingularAttribute;
         }
-        if (isSubclass(type, "java.lang.Number") && types.isSubtype(type, types.getDeclaredType(comparable, type))) {
+        if (isSubclass(type, "java.lang.Number") && types.isSubtype(type, types.getDeclaredType((TypeElement) comparable.asElement(), type))) {
             return AttributeType.NumericAttribute;
         }
         return isSubclass(type, "java.time.temporal.Temporal") ? AttributeType.TemporalAttribute : AttributeType.ComparableAttribute;
+    }
+
+    /**
+     * Return the {@code Comparable} which the type implements, or null. It is raw if a class implements the raw type
+     * or extends a raw class.
+     */
+    private DeclaredType getComparable(TypeMirror type) {
+        return isClass(type, "java.lang.Comparable") ? (DeclaredType) type : types.directSupertypes(type).stream()
+                .map(this::getComparable).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
     /**

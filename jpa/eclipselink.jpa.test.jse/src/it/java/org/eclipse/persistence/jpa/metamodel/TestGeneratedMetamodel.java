@@ -164,6 +164,56 @@ public class TestGeneratedMetamodel {
                 """.formatted(CODE))));
     }
 
+    /** A class which implements the raw type does not meet the bound of the special attribute types. */
+    @Test
+    public void rawComparable() throws Exception {
+        assertEquals("""
+                date SingularAttribute<sample.Item, sample.Item$Date>
+                direct SingularAttribute<sample.Item, sample.Item$Direct>
+                generic SingularAttribute<sample.Item, sample.Item$Generic<java.lang.String>>
+                id NumericAttribute<sample.Item, java.lang.Integer>
+                inherited SingularAttribute<sample.Item, sample.Item$Inherited>
+                number SingularAttribute<sample.Item, sample.Item$Amount>
+                object ComparableAttribute<sample.Item, sample.Item$Any>
+                superclass SingularAttribute<sample.Item, sample.Item$RawSuperclass>
+                wildcard SingularAttribute<sample.Item, sample.Item$Generic<?>>
+                """, attributes(null, Map.of("sample.Item", """
+                package sample;
+                import java.io.Serializable;
+                import jakarta.persistence.*;
+                @SuppressWarnings("rawtypes")
+                @Entity public class Item {
+                    public static class Direct implements Comparable, Serializable {
+                        public int compareTo(Object other) { return 0; }
+                    }
+                    public static class Inherited extends Direct { }
+                    public static class Generic<T> extends Direct { }
+                    public static class RawSuperclass extends Code { }
+                    public static class Any implements Comparable<Object>, Serializable {
+                        public int compareTo(Object other) { return 0; }
+                    }
+                    public static class Amount extends Number implements Comparable {
+                        public int intValue() { return 0; }
+                        public long longValue() { return 0; }
+                        public float floatValue() { return 0; }
+                        public double doubleValue() { return 0; }
+                        public int compareTo(Object other) { return 0; }
+                    }
+                    public abstract static class Date implements java.time.temporal.Temporal, Comparable { }
+                    @Id int id;
+                    @Convert(converter = Converters.ToString.class) Direct direct;
+                    @Convert(converter = Converters.ToString.class) Inherited inherited;
+                    @Convert(converter = Converters.ToString.class) Generic<String> generic;
+                    @Convert(converter = Converters.ToString.class) Generic<?> wildcard;
+                    @Convert(converter = Converters.ToString.class) RawSuperclass superclass;
+                    @Convert(converter = Converters.ToString.class) Any object;
+                    @Convert(converter = Converters.ToString.class) Amount number;
+                    @Convert(converter = Converters.ToString.class) Date date;
+                    %s
+                }
+                """.formatted(CODE))));
+    }
+
     /** A wildcard is an unknown type with the bounds of the type parameter. It is not the same type as another wildcard. */
     @Test
     public void wildcards() throws Exception {
