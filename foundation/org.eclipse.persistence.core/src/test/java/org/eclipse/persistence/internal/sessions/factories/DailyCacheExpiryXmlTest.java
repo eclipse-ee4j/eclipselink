@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
@@ -24,12 +25,14 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Calendar;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.descriptors.invalidation.DailyCacheInvalidationPolicy;
+import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.oxm.Constants;
 import org.eclipse.persistence.internal.oxm.XMLConversionManager;
@@ -68,12 +71,27 @@ class DailyCacheExpiryXmlTest {
     }
 
     @Test
+    void missingAndEmptyExpiryTimeIdentifyTheMapping() {
+        String xml = writeProject(new DailyCacheInvalidationPolicy(1, 2, 3, 4));
+        String omitted = xml.replaceFirst(EXPIRY.pattern(), "");
+        String empty = replaceExpiryText(xml, "");
+        String nil = nilExpiry(xml);
+        for (String invalid : new String[] {omitted, empty, nil}) {
+            DescriptorException failure = assertThrows(DescriptorException.class, () -> readPolicy(invalid));
+            assertEquals(DescriptorException.TARGET_INVOCATION_WHILE_SETTING_VALUE_THRU_METHOD_ACESSOR, failure.getErrorCode());
+            assertEquals("expiryTime", failure.getMapping().getAttributeName());
+            assertEquals(DailyCacheInvalidationPolicy.class, failure.getDescriptor().getJavaClass());
+            assertTrue(failure.toString().contains("EclipseLink-106"), failure.toString());
+        }
+    }
+
+    @Test
     void foreignZoneOffsetDoesNotChangeExpiryInstant() {
         String foreignOffset = ZoneId.systemDefault().getRules().getOffset(Instant.now()).getTotalSeconds() == 5 * 3600
                 ? "-08:00"
                 : "+05:00";
         for (int millisecond : new int[] {0, 4}) {
-            String fraction = millisecond == 0 ? "" : String.format(".%03d", millisecond);
+            String fraction = millisecond == 0 ? "" : String.format(Locale.ROOT, ".%03d", millisecond);
             String foreignText = "1999-01-02T01:02:03" + fraction + foreignOffset;
             String xml = replaceExpiryText(writeProject(new DailyCacheInvalidationPolicy(1, 2, 3, millisecond)), foreignText);
             assertTrue(xml.contains(foreignOffset), xml);
@@ -121,7 +139,7 @@ class DailyCacheExpiryXmlTest {
     }
 
     private static void assertLocalTimeWithoutOffset(String text, int millisecond) {
-        String clock = millisecond == 0 ? "T01:02:03" : "T01:02:03." + String.format("%03d", millisecond);
+        String clock = millisecond == 0 ? "T01:02:03" : "T01:02:03." + String.format(Locale.ROOT, "%03d", millisecond);
         assertTrue(text.contains(clock), text);
         assertFalse(text.contains("Z"), text);
         assertFalse(text.contains("+"), text);
@@ -171,6 +189,16 @@ class DailyCacheExpiryXmlTest {
         Matcher matcher = expiry(xml);
         String attributes = matcher.group(2).replaceAll("\\s+[\\w.-]+:type=\"[^\"]*\"", "");
         return xml.substring(0, matcher.start(2)) + attributes + xml.substring(matcher.end(2));
+    }
+
+    private static String nilExpiry(String xml) {
+        Matcher matcher = expiry(xml);
+        Matcher typePrefix = Pattern.compile("([\\w.-]+):type=").matcher(matcher.group(2));
+        assertTrue(typePrefix.find(), matcher.group(2));
+        String attributes = matcher.group(2) + " " + typePrefix.group(1) + ":nil=\"true\"";
+        return xml.substring(0, matcher.start(2)) + attributes
+                + xml.substring(matcher.end(2), matcher.start(4))
+                + xml.substring(matcher.end(4));
     }
 
     private static String replaceExpiryText(String xml, String replacement) {

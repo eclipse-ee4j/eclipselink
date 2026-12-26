@@ -16,6 +16,7 @@ import java.time.LocalTime;
 import java.util.Calendar;
 
 import org.eclipse.persistence.descriptors.invalidation.DailyCacheInvalidationPolicy;
+import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.mappings.AttributeAccessor;
 
 /**
@@ -36,6 +37,13 @@ final class DailyCacheExpiryCalendarAccessor extends AttributeAccessor {
 
     @Override
     public void setAttributeValueInObject(Object object, Object value) {
+        if (value == null) {
+            // The method accessor reported this null as EclipseLink-106. A raw
+            // NullPointerException from calendar.get drops the mapping and descriptor.
+            throw DescriptorException.targetInvocationWhileSettingValueThruMethodAccessor(
+                    "setExpiryTimeOfDay", null,
+                    new IllegalArgumentException("A daily cache invalidation policy requires an expiry-time value."));
+        }
         Calendar calendar = (Calendar) value;
         ((DailyCacheInvalidationPolicy) object).setExpiryTimeOfDay(LocalTime.of(
                 calendar.get(Calendar.HOUR_OF_DAY),
