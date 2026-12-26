@@ -231,6 +231,13 @@ public class MergeManager {
             }
         }
         try {
+            dropFinishedDeferredPairs();
+        } catch (RuntimeException | Error failure) {
+            if (firstFailure == null) {
+                firstFailure = failure;
+            }
+        }
+        try {
             sweepManagerThisMergeCreated();
         } catch (RuntimeException | Error failure) {
             if (firstFailure == null) {
@@ -264,6 +271,11 @@ public class MergeManager {
             } catch (RuntimeException | Error failure) {
                 // Keep going so a later key and the depth restore still run. The transition failure is rethrown.
             }
+        }
+        try {
+            dropFinishedDeferredPairs();
+        } catch (RuntimeException | Error failure) {
+            // The depth restore and manager removal still have to run.
         }
         try {
             restoreDeferredDepth();
@@ -1581,6 +1593,17 @@ public class MergeManager {
         }
         if (firstFailure instanceof RuntimeException) {
             throw (RuntimeException) firstFailure;
+        }
+    }
+
+    /**
+     * A finished deferred-branch pair left its entry on whichever manager was current,
+     * including an outer baseline manager. Drop those entries only. Do not remove the manager.
+     */
+    private void dropFinishedDeferredPairs() {
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (current != null) {
+            current.removeCompletedDeferredLocks();
         }
     }
 

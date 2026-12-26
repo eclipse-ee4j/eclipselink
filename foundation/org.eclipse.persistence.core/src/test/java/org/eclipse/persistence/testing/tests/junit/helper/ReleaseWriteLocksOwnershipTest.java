@@ -338,6 +338,96 @@ public class ReleaseWriteLocksOwnershipTest {
     }
 
     @Test
+    public void finishedDeferredPair_leavesOuterManagerAndOuterKey() throws InterruptedException {
+        CacheKey outer = new CacheKey(50L);
+        outer.acquireDeferredLock();
+        try {
+            MergeManager merge = startMerge();
+            ClassDescriptor descriptor = new ClassDescriptor();
+            descriptor.setJavaClass(Holder.class);
+            descriptor.setIdentityMapClass(FullIdentityMap.class);
+            descriptor.setIdentityMapSize(32);
+            CacheKey inner = new CacheKey(51L);
+            inner.acquire();
+            merge.getAcquiredLocks().add(inner);
+            final AtomicReference<CacheKey> held = new AtomicReference<CacheKey>();
+            final CountDownLatch locked = new CountDownLatch(1);
+            final CountDownLatch releaseHeld = new CountDownLatch(1);
+            Thread holder = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    CacheKey key = parent.getIdentityMapAccessorInstance().acquireLockNoWait(
+                            Long.valueOf(52L), Holder.class, false, descriptor);
+                    if (key != null) {
+                        key.setObject(new Holder());
+                    }
+                    held.set(key);
+                    locked.countDown();
+                    try {
+                        releaseHeld.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    if (key != null && key.isAcquired()) {
+                        key.release();
+                    }
+                }
+            });
+            holder.setDaemon(true);
+            holder.start();
+            try {
+                assertTrue(locked.await(5, TimeUnit.SECONDS));
+                assertNotNull(held.get());
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                assertNotNull(manager);
+                writeLockManager().appendLock(Long.valueOf(52L), new Holder(), descriptor, merge, this.parent);
+                this.uow.releaseWriteLocks();
+                assertSame(manager, ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+                assertFalse(containsIdentity(manager.getDeferredLocks(), held.get()));
+                assertTrue(outer.isAcquired());
+                assertEquals(1, outer.getDepth());
+                assertTrue(containsIdentity(manager.getActiveLocks(), outer));
+                assertEquals(1, manager.getThreadDepth());
+                assertFree(inner);
+                assertTrue(held.get().isAcquired());
+                assertSame(holder, held.get().getActiveThread());
+            } finally {
+                releaseHeld.countDown();
+                holder.join(5000);
+                releaseIfHeld(inner);
+            }
+        } finally {
+            releaseIfHeld(outer);
+        }
+    }
+
+    @Test
+    public void nestedFirstWriteLock_staysUntilOutermostRelease() {
+        CacheKey parentKey = new CacheKey(53L);
+        CacheKey related = new CacheKey(54L);
+        parentKey.acquireDeferredLock();
+        try {
+            related.acquireDeferredLock();
+            assertEquals(1, related.getDepth());
+            related.releaseDeferredLock();
+            assertEquals(1, related.getDepth());
+            assertSame(Thread.currentThread(), related.getActiveThread());
+            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            assertNotNull(manager);
+            assertEquals(1, manager.getThreadDepth());
+            assertTrue(containsIdentity(manager.getActiveLocks(), related));
+            assertTrue(containsIdentity(manager.getActiveLocks(), parentKey));
+            parentKey.releaseDeferredLock();
+            assertFree(related);
+            assertFree(parentKey);
+            assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+        } finally {
+            releaseIfHeld(related);
+            releaseIfHeld(parentKey);
+        }
+    }
+
+    @Test
     public void retiredId_doesNotRemoveMapEntryWhileDepthRemains() {
         MergeManager merge = startMerge();
         CountingRemovalKey key = new CountingRemovalKey(44L);

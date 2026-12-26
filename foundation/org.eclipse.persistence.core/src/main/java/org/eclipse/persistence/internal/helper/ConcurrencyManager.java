@@ -323,14 +323,16 @@ public class ConcurrencyManager implements Serializable {
             if (currentThreadWillEnterTheWhileWait) {
                 removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
             }
-            if ((this.activeThread == currentThread) || (!isAcquired())) {
+            boolean alreadyOwned = this.isAcquired() && (this.activeThread == currentThread);
+            if (alreadyOwned || (!isAcquired())) {
                 lockManager.addActiveLock(this);
                 acquire();
                 // This id belongs to the pair, not to a later getAcquiredLocks().add.
-                lockManager.pushPairedAcquire(this, takeJustAcquiredId(this));
+                // Only an id stacked on a key this thread already owned is popped by the nested release.
+                lockManager.pushPairedAcquire(this, takeJustAcquiredId(this), alreadyOwned);
             } else {
                 lockManager.addDeferredLock(this);
-                lockManager.pushPairedAcquire(this, 0);
+                lockManager.pushPairedAcquire(this, 0, false);
                 if (AbstractSessionLog.getLog().shouldLog(SessionLog.FINER) && this instanceof CacheKey) {
                     AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "acquiring_deferred_lock", ((CacheKey)this).getObject(), currentThread.getName());
                 }
@@ -848,10 +850,11 @@ public class ConcurrencyManager implements Serializable {
         if (paired == null) {
             return;
         }
-        if (paired.ownerAcquisitionId != 0) {
-            paired.key.releaseAcquisition(paired.ownerAcquisitionId);
-            lockManager.removeOneActiveLock(paired.key);
-        } else {
+        if (paired.stackedOnExistingOwner && paired.ownerAcquisitionId != 0) {
+            if (paired.key.releaseAcquisition(paired.ownerAcquisitionId)) {
+                lockManager.removeOneActiveLock(paired.key);
+            }
+        } else if (paired.ownerAcquisitionId == 0) {
             lockManager.noteCompletedDeferredLock(paired.key);
         }
     }
@@ -872,8 +875,8 @@ public class ConcurrencyManager implements Serializable {
         int depth = lockManager.getThreadDepth();
 
         if (depth > 1) {
-            // The owner branch pushed one write id. Pop that id here so a later
-            // releaseActiveLocksOnThread cannot pop a different acquire of this key.
+            // Pop only an id stacked on a key this thread already owned.
+            // A first write lock stays in activeLocks for the outermost release.
             balanceNestedDeferredAcquire(lockManager);
             lockManager.decrementDepth();
             return;

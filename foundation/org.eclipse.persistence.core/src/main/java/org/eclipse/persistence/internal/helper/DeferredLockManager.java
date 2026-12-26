@@ -153,10 +153,11 @@ public class DeferredLockManager {
 
     /**
      * Remember one acquireDeferredLock so the matching releaseDeferredLock can undo that call only.
-     * {@code ownerAcquisitionId} is 0 when the call took the deferred branch and did not push a write id.
+     * {@code ownerAcquisitionId} is 0 on the deferred branch.
+     * {@code stackedOnExistingOwner} is true only when this thread already held the write lock.
      */
-    public void pushPairedAcquire(ConcurrencyManager key, int ownerAcquisitionId) {
-        this.pairedAcquires.addFirst(new PairedDeferredAcquire(key, ownerAcquisitionId));
+    public void pushPairedAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner) {
+        this.pairedAcquires.addFirst(new PairedDeferredAcquire(key, ownerAcquisitionId, stackedOnExistingOwner));
     }
 
     /**
@@ -211,10 +212,12 @@ public class DeferredLockManager {
     static final class PairedDeferredAcquire {
         final ConcurrencyManager key;
         final int ownerAcquisitionId;
+        final boolean stackedOnExistingOwner;
 
-        PairedDeferredAcquire(ConcurrencyManager key, int ownerAcquisitionId) {
+        PairedDeferredAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner) {
             this.key = key;
             this.ownerAcquisitionId = ownerAcquisitionId;
+            this.stackedOnExistingOwner = stackedOnExistingOwner;
         }
     }
 }
