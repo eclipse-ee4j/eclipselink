@@ -21,6 +21,12 @@
 //       - 462498: Missing isolation level expression in SQL for Derby platform
 //     08/14/2015-2.7.0 Tomas Kraus
 //       - 453208: Tests disabled for Oracle platform
+//     12/18/2026 - Doug Clarke
+//       - Run on H2: skip FOR UPDATE on an aggregate, wait longer than the lock check,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/21/2026 - Doug Clarke
+//       - 3226: Lock the same row in both transactions and check that the second one waits (not on Derby in 5.0),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.locking;
 
 import java.util.ArrayList;
@@ -30,6 +36,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -107,6 +115,11 @@ public class TestPessimisticLocking {
             em.getTransaction().begin();
             em2.getTransaction().begin();
 
+            if (getPlatform().isH2()) {
+                // By default, H2 stops waiting for a lock after 2 seconds, before the check below.
+                em2.createNativeQuery("SET LOCK_TIMEOUT 30000").executeUpdate();
+            }
+
             LockingDog locked = em.find(LockingDog.class, dogs.get(0).getId(), LockModeType.PESSIMISTIC_READ);
             Assert.assertNotNull(locked);
             Callable<LockingDog> blocked = new Callable<>() {
@@ -146,18 +159,25 @@ public class TestPessimisticLocking {
         try {
             em.getTransaction().begin();
             em2.getTransaction().begin();
+            if (platform.isH2()) {
+                // By default, H2 stops waiting for a lock after 2 seconds.
+                em2.createNativeQuery("SET LOCK_TIMEOUT 30000").executeUpdate();
+            }
             em.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(4).getResultList();
-            // This worker should block as he is trying to lock already locked
-            // rows
+            // This worker should block as it is trying to lock the same row. It has to be the same row:
+            // some databases, such as H2, lock only the returned rows and not the skipped ones.
             Future<Boolean> result = executor.submit(new Callable<>() {
                 @Override
                 public Boolean call() throws Exception {
-                    em2.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(5).getResultList();
+                    em2.createNamedQuery("find.lockingdogs", LockingDog.class).setLockMode(LockModeType.PESSIMISTIC_READ).setMaxResults(1).setFirstResult(4).getResultList();
                     return true;
                 }
             });
-            // Make sure the worker isn't done
-            Assert.assertFalse(result.isDone());
+            // Make sure the worker is blocked. Not on Derby: on 5.0 it does not keep the lock of a query with
+            // row limits (#3227, fixed on master by #3228), so the worker does not wait there.
+            if (!platform.isDerby()) {
+                Assert.assertThrows(TimeoutException.class, () -> result.get(1, TimeUnit.SECONDS));
+            }
             em.getTransaction().rollback();
             // Make sure that the worker obtained the locks and completed
             Assert.assertTrue(result.get());
@@ -223,7 +243,7 @@ public class TestPessimisticLocking {
     public void testAggregateResultPessimisticForceIncrement() {
         Platform platform = getPlatform();
         // ORA-01786: FOR UPDATE of this query expression is not allowed
-        Assume.assumeFalse("Platform " + platform + " is not supported for this test", platform.isDerby() || platform.isOracle() || platform.isPostgreSQL());
+        Assume.assumeFalse("Platform " + platform + " is not supported for this test", platform.isDerby() || platform.isOracle() || platform.isPostgreSQL() || platform.isH2());
 
         EntityManager em = emf.createEntityManager();
         try {

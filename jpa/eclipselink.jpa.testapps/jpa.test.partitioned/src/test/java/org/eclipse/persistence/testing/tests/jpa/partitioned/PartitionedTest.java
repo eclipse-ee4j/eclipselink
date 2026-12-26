@@ -12,6 +12,9 @@
 
 // Contributors:
 //     2010-10-27 - James Sutherland (Oracle) initial impl
+//     12/18/2026 - Doug Clarke
+//       - Use explicit relative paths for the H2 node databases, as H2 2.x requires,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.jpa.partitioned;
 
 import jakarta.persistence.EntityManager;
@@ -114,10 +117,10 @@ public class PartitionedTest extends JUnitTestCase {
                     "2");
             properties.put(
                     PersistenceUnitProperties.CONNECTION_POOL + "node2." + PersistenceUnitProperties.CONNECTION_POOL_URL,
-                    "jdbc:h2:test2");
+                    "jdbc:h2:./target/h2/test2");
             properties.put(
                     PersistenceUnitProperties.CONNECTION_POOL + "node3." + PersistenceUnitProperties.CONNECTION_POOL_URL,
-                    "jdbc:h2:test3");
+                    "jdbc:h2:./target/h2/test3");
             properties.put(
                     PersistenceUnitProperties.CONNECTION_POOL + "node3." + PersistenceUnitProperties.CONNECTION_POOL_MAX,
                     "8");

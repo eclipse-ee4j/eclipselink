@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -12,13 +12,24 @@
 // Contributors:
 //     IBM - Fix for issue 2905: ConversionException when entity @Version field is LocalDateTime
 //           and the database returns an OffsetDateTime
+// Additional boundary and compatibility tests generated with assistance from OpenAI Codex.
+//     11/28/2026-5.0 Doug Clarke
+//       - OffsetDateTime to java.sql.Timestamp tests (follow-up to issue 2905),
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.helper;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.GregorianCalendar;
+import java.util.TimeZone;
 
+import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.junit.Assert;
 import org.junit.Test;
@@ -96,5 +107,131 @@ public class ConversionManagerTest {
                 "OffsetDateTime should be converted to the equivalent Instant",
                 odt.toInstant(),
                 result);
+    }
+
+    /**
+     * Follow-up to issue 2905: a timestamp version value (java.sql.Timestamp) read from a database that returns
+     * TIMESTAMP WITH TIME ZONE as OffsetDateTime keeps the same instant, including nanoseconds.
+     */
+    @Test
+    public void testConvertOffsetDateTimeToTimestamp() {
+        OffsetDateTime odt = OffsetDateTime.of(2026, 5, 14, 15, 58, 9, 122371000, ZoneOffset.ofHours(-5));
+
+        Timestamp result = cm.convertObject(odt, Timestamp.class);
+
+        Assert.assertEquals("OffsetDateTime should be converted to a Timestamp for the same instant",
+                odt.toInstant(), result.toInstant());
+        Assert.assertEquals(122371000, result.getNanos());
+    }
+
+    @Test
+    public void testConvertOffsetDateTimeAcrossDateLineToTimestamp() {
+        OffsetDateTime source = OffsetDateTime.of(2024, 1, 1, 0, 15, 30, 123456789, ZoneOffset.ofHours(14));
+
+        Timestamp result = cm.convertObject(source, Timestamp.class);
+
+        Assert.assertEquals(Instant.parse("2023-12-31T10:15:30.123456789Z"), result.toInstant());
+        Assert.assertEquals(123456789, result.getNanos());
+    }
+
+    @Test
+    public void testConvertPositiveOffsetAcrossPreviousYearWithNanoseconds() {
+        OffsetDateTime source = OffsetDateTime.of(2024, 1, 1, 0, 15, 30, 123456789, ZoneOffset.ofHours(14));
+
+        Assert.assertEquals(Instant.parse("2023-12-31T10:15:30.123456789Z"), cm.convertObject(source, Instant.class));
+        Assert.assertEquals(LocalDateTime.of(2024, 1, 1, 0, 15, 30, 123456789),
+                cm.convertObject(source, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertNegativeOffsetAcrossNextYearWithNanoseconds() {
+        OffsetDateTime source = OffsetDateTime.of(2024, 12, 31, 23, 45, 59, 987654321, ZoneOffset.ofHours(-12));
+
+        Assert.assertEquals(Instant.parse("2025-01-01T11:45:59.987654321Z"), cm.convertObject(source, Instant.class));
+        Assert.assertEquals(LocalDateTime.of(2024, 12, 31, 23, 45, 59, 987654321),
+                cm.convertObject(source, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertTimestampPreservesNanoseconds() {
+        Instant expected = Instant.parse("2024-06-21T08:00:00.123456789Z");
+        Timestamp source = Timestamp.from(expected);
+
+        Assert.assertEquals(expected, cm.convertObject(source, Instant.class));
+        Assert.assertEquals(LocalDateTime.ofInstant(expected, ZoneId.systemDefault()),
+                cm.convertObject(source, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertStringsPreservesNanoseconds() {
+        Assert.assertEquals(Instant.parse("2024-06-21T08:00:00.123456789Z"),
+                cm.convertObject("2024-06-21T08:00:00.123456789Z", Instant.class));
+        Assert.assertEquals(LocalDateTime.of(2024, 6, 21, 8, 0, 0, 123456789),
+                cm.convertObject("2024-06-21 08:00:00.123456789", LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertCalendarPreservesInstantAndLocalFields() {
+        Calendar source = new GregorianCalendar(TimeZone.getTimeZone("GMT+14:00"));
+        source.clear();
+        source.set(2024, Calendar.JANUARY, 1, 0, 15, 30);
+
+        Assert.assertEquals(Instant.parse("2023-12-31T10:15:30Z"), cm.convertObject(source, Instant.class));
+        Assert.assertEquals(LocalDateTime.of(2024, 1, 1, 0, 15, 30),
+                cm.convertObject(source, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertUtilDatePreservesInstantAndLocalFields() {
+        Instant expected = Instant.parse("2024-06-21T08:00:00Z");
+        Date source = Date.from(expected);
+
+        Assert.assertEquals(expected, cm.convertObject(source, Instant.class));
+        Assert.assertEquals(LocalDateTime.ofInstant(expected, ZoneId.systemDefault()),
+                cm.convertObject(source, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertNullTemporalValues() {
+        Assert.assertNull(cm.convertObject(null, Instant.class));
+        Assert.assertNull(cm.convertObject(null, LocalDateTime.class));
+    }
+
+    @Test
+    public void testConvertInvalidTemporalStringsThrowsConversionException() {
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject("not-a-date", Instant.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject("not-a-date", LocalDateTime.class));
+    }
+
+    /** Beyond the range of epoch milliseconds Timestamp.from returns a wrapped value; the conversion must fail. */
+    @Test
+    public void testConvertOffsetDateTimeOutOfTimestampRangeThrowsConversionException() {
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(OffsetDateTime.MAX, Timestamp.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(OffsetDateTime.MIN, Timestamp.class));
+        OffsetDateTime justBeyond = Instant.ofEpochMilli(Long.MAX_VALUE).plusMillis(1).atOffset(ZoneOffset.UTC);
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(justBeyond, Timestamp.class));
+    }
+
+    /**
+     * The last instant that epoch milliseconds can hold, and the first whole second of their range, still
+     * convert exactly. (Timestamp keeps whole seconds as milliseconds, so the seconds of Long.MIN_VALUE
+     * milliseconds do not fit.)
+     */
+    @Test
+    public void testConvertOffsetDateTimeAtTimestampRangeLimits() {
+        for (long millis : new long[] { Long.MAX_VALUE, Long.MIN_VALUE / 1000 * 1000 }) {
+            OffsetDateTime limit = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.ofHours(-5));
+            Timestamp timestamp = (Timestamp) cm.convertObject(limit, Timestamp.class);
+            Assert.assertEquals(millis, timestamp.getTime());
+        }
+    }
+
+    @Test
+    public void testConvertUnsupportedTemporalSourceThrowsConversionException() {
+        Object source = new Object();
+
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Instant.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, LocalDateTime.class));
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Timestamp.class));
     }
 }

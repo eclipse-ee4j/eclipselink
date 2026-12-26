@@ -79,6 +79,12 @@ class FunctionExpressionSerializationTest {
         assertEquals(4805230343843516409L, ObjectStreamClass.lookup(FunctionExpression.class).getSerialVersionUID());
     }
 
+    /** The value of 5.0.2. */
+    @Test
+    void selectStatementSerialVersionUidIsUnchanged() {
+        assertEquals(-2265325823302798817L, ObjectStreamClass.lookup(SQLSelectStatement.class).getSerialVersionUID());
+    }
+
     @Test
     void readsFunctionExpressionSerializedByEarlierVersion() throws Exception {
         assertUpperOfName(deserialize(Base64.getDecoder().decode(EARLIER_UPPER_BASE64)));

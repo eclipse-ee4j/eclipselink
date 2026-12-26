@@ -13,11 +13,15 @@
 // Contributors:
 //     03/09/2022: Tomas Kraus
 //       - Issue 1442: Implement New Jakarta Persistence 3.1 Features
+//     12/26/2026-5.0 Doug Clarke
+//       - #3255: the current time of the test data in microseconds, so that H2 reads it back unchanged on Linux,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import jakarta.persistence.EntityManager;
@@ -60,7 +64,9 @@ public class TestDateTimeFunctions {
 
     private final LocalDateTime[] TS = {
             LocalDateTime.of(2022, 3, 9, 14, 30, 25, 0),
-            LocalDateTime.now(),
+            // Microseconds, the precision of an H2 TIMESTAMP column: on Linux, now() has nanoseconds, which the
+            // column rounds, so the value read back would no longer equal this one.
+            LocalDateTime.now().truncatedTo(ChronoUnit.MICROS),
             LocalDateTime.of(2022, 06, 07, 12, 0),
             LocalDateTime.of(2022, 7, 28, 12, 32, 46, 123456789)
     };
