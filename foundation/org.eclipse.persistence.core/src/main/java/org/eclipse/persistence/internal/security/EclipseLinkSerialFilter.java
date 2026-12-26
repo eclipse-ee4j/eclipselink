@@ -129,7 +129,8 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
      * appear inside that command.
      */
     public static ObjectInputFilter createForCommand(Session session) {
-        return new EclipseLinkSerialFilter(session == null ? RemoteEndpointTrust.resolve() : session, true, false);
+        // A command with no session does not inherit a remote client's mappings.
+        return new EclipseLinkSerialFilter(session, true, false);
     }
 
     /**

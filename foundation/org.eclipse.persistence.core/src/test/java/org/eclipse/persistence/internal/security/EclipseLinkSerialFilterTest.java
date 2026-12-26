@@ -707,21 +707,22 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
-    void soleRemoteEndpointAllowsItsMappedClass() {
+    void boundClientSessionReadsItsMappedClass() {
         DatabaseSessionImpl session = newSession();
         addEntity(session, EndpointTypes.FirstEntity.class);
-        RemoteSessionController controller = new RemoteSessionController(session);
+        EndpointTypes.FirstEntity entity = new EndpointTypes.FirstEntity();
+        entity.id = 10;
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, entity, null);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+        RemoteEndpointTrust.Binding binding = RemoteEndpointTrust.enter(session);
         try {
-            EndpointTypes.FirstEntity entity = new EndpointTypes.FirstEntity();
-            entity.id = 10;
-            byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, entity, null);
             EndpointTypes.FirstEntity read = assertInstanceOf(EndpointTypes.FirstEntity.class,
                     JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
             assertEquals(10, read.id);
-            assertTrue(controller.getSession() == session);
         } finally {
-            RemoteEndpointTrust.unregister(session);
+            RemoteEndpointTrust.exit(binding);
         }
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
     }
 
     @Test
@@ -740,26 +741,39 @@ class EclipseLinkSerialFilterTest {
         addEntity(second, EndpointTypes.SecondEntity.class);
         RemoteSessionController firstController = new RemoteSessionController(first);
         RemoteSessionController secondController = new RemoteSessionController(second);
+        byte[] firstBytes = (byte[]) JavaSerializer.serializeRemote(
+                JavaSerializer.instance, new EndpointTypes.FirstEntity(), null);
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
+        RemoteEndpointTrust.Binding binding = RemoteEndpointTrust.enter(first);
         try {
-            byte[] firstBytes = (byte[]) JavaSerializer.serializeRemote(
-                    JavaSerializer.instance, new EndpointTypes.FirstEntity(), null);
-            rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
-            RemoteEndpointTrust.Binding binding = RemoteEndpointTrust.enter(first);
-            try {
-                assertInstanceOf(EndpointTypes.FirstEntity.class,
-                        JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
-                byte[] secondBytes = (byte[]) JavaSerializer.serializeRemote(
-                        JavaSerializer.instance, new EndpointTypes.SecondEntity(), null);
-                rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, secondBytes, null));
-                assertTrue(firstController.getSession() == first);
-                assertTrue(secondController.getSession() == second);
-            } finally {
-                RemoteEndpointTrust.exit(binding);
-            }
+            assertInstanceOf(EndpointTypes.FirstEntity.class,
+                    JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
+            byte[] secondBytes = (byte[]) JavaSerializer.serializeRemote(
+                    JavaSerializer.instance, new EndpointTypes.SecondEntity(), null);
+            rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, secondBytes, null));
+            assertTrue(firstController.getSession() == first);
+            assertTrue(secondController.getSession() == second);
         } finally {
-            RemoteEndpointTrust.unregister(first);
-            RemoteEndpointTrust.unregister(second);
+            RemoteEndpointTrust.exit(binding);
         }
+        rejected(() -> JavaSerializer.deserializeRemote(JavaSerializer.instance, firstBytes, null));
+    }
+
+    @Test
+    void commandWithoutSessionIgnoresTheBoundClient() {
+        DatabaseSessionImpl session = newSession();
+        addDescriptor(session, FilterTypes.Value.class, null);
+        FilterTypes.Value value = new FilterTypes.Value();
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        RemoteEndpointTrust.Binding binding = RemoteEndpointTrust.enter(session);
+        try {
+            assertInstanceOf(FilterTypes.Value.class,
+                    JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null));
+            rejected(() -> JavaSerializer.deserializeRemoteCommand(JavaSerializer.instance, bytes, null));
+        } finally {
+            RemoteEndpointTrust.exit(binding);
+        }
+        assertNull(RemoteEndpointTrust.resolve());
     }
 
     @Test

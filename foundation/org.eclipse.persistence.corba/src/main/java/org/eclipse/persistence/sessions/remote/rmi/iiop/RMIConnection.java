@@ -352,7 +352,23 @@ public class RMIConnection extends RemoteConnection {
      * Return the remote session controller
      */
     public RMIRemoteSessionController getRemoteSessionController() {
-        return remoteSessionController;
+        if (remoteSessionController == null || getSession() == null) {
+            return remoteSessionController;
+        }
+        return (RMIRemoteSessionController) java.lang.reflect.Proxy.newProxyInstance(
+                remoteSessionController.getClass().getClassLoader(),
+                new Class<?>[] { RMIRemoteSessionController.class },
+                (proxy, method, args) -> {
+                    org.eclipse.persistence.internal.security.RemoteEndpointTrust.Binding binding =
+                            org.eclipse.persistence.internal.security.RemoteEndpointTrust.enter(getSession());
+                    try {
+                        return method.invoke(remoteSessionController, args);
+                    } catch (java.lang.reflect.InvocationTargetException failure) {
+                        throw failure.getCause();
+                    } finally {
+                        org.eclipse.persistence.internal.security.RemoteEndpointTrust.exit(binding);
+                    }
+                });
     }
 
     /**

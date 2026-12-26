@@ -14,39 +14,17 @@ package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.sessions.Session;
 
-import java.util.Collections;
-import java.util.Iterator;
-import java.util.Set;
-import java.util.WeakHashMap;
-
 /**
- * Mapped classes a remote read may accept without a session argument.
- * One live remote endpoint is that endpoint. More than one is not a union:
- * the read uses only the session bound on this thread.
- * This is not the old process-wide project registry.
+ * The session bound for the remote read on this thread.
+ * Server dispatch binds the servant session. A client connection binds its
+ * own session around the call that decodes the reply. There is no process-wide
+ * registry, so another endpoint's mappings are not consulted.
  */
 public final class RemoteEndpointTrust {
 
     private static final ThreadLocal<Session> CURRENT = new ThreadLocal<>();
-    private static final Set<Session> ENDPOINTS = Collections.newSetFromMap(
-            Collections.synchronizedMap(new WeakHashMap<>()));
 
     private RemoteEndpointTrust() {
-    }
-
-    /**
-     * A remote controller or client session. A logged-out session must be removed.
-     */
-    public static void register(Session session) {
-        if (session != null) {
-            ENDPOINTS.add(session);
-        }
-    }
-
-    public static void unregister(Session session) {
-        if (session != null) {
-            ENDPOINTS.remove(session);
-        }
     }
 
     /**
@@ -74,31 +52,10 @@ public final class RemoteEndpointTrust {
     }
 
     /**
-     * The session whose mapped classes a sessionless remote read may accept.
-     * The thread binding wins. Otherwise the only live endpoint. Two endpoints
-     * and no binding return null.
+     * The session bound on this thread, or null when the caller did not bind one.
      */
     public static Session resolve() {
-        Session current = CURRENT.get();
-        if (current != null) {
-            return current;
-        }
-        Session sole = null;
-        synchronized (ENDPOINTS) {
-            Iterator<Session> endpoints = ENDPOINTS.iterator();
-            while (endpoints.hasNext()) {
-                Session next = endpoints.next();
-                if (next == null) {
-                    endpoints.remove();
-                    continue;
-                }
-                if (sole != null) {
-                    return null;
-                }
-                sole = next;
-            }
-        }
-        return sole;
+        return CURRENT.get();
     }
 
     public static final class Binding {
