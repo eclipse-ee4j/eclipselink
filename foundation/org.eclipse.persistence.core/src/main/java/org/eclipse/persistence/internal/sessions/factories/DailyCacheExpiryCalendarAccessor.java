@@ -38,8 +38,6 @@ final class DailyCacheExpiryCalendarAccessor extends AttributeAccessor {
     @Override
     public void setAttributeValueInObject(Object object, Object value) {
         if (value == null) {
-            // The method accessor reported this null as EclipseLink-106. A raw
-            // NullPointerException from calendar.get drops the mapping and descriptor.
             throw DescriptorException.targetInvocationWhileSettingValueThruMethodAccessor(
                     "setExpiryTimeOfDay", null,
                     new IllegalArgumentException("A daily cache invalidation policy requires an expiry-time value."));
