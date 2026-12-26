@@ -698,7 +698,9 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                 }
             } else if (getDatabaseQueryInternal() instanceof ReadObjectQuery) {
                 // bug:4300879, no support for ReadObjectQuery if a collection is required
-                throw QueryException.incorrectQueryObjectFound(getDatabaseQueryInternal(), ReadAllQuery.class);
+                QueryException exception = QueryException.incorrectQueryObjectFound(getDatabaseQueryInternal(), ReadAllQuery.class);
+                exception.setSession(executionContext.getSession());
+                throw exception;
             } else if (!(getDatabaseQueryInternal() instanceof ReadQuery)) {
                 throw new IllegalStateException(ExceptionLocalization.buildMessage("incorrect_query_for_get_result_collection"));
             }

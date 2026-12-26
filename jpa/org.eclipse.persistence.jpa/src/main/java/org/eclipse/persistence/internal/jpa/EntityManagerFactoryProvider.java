@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2021 IBM Corporation. All rights reserved.
  *
@@ -386,6 +387,10 @@ public class EntityManagerFactoryProvider {
      * DON'T USE THIS METHOD - for internal use only.
      */
     protected static void translateOldProperties(Map m, AbstractSession session) {
+        // PERF: a find without properties passes null, do not look the names up in the system properties for it.
+        if (m == null) {
+            return;
+        }
         for(int i=0; i < oldPropertyNames.length; i++) {
             Object value = getConfigPropertyAsString(oldPropertyNames[i][1], m);
             if(value != null) {

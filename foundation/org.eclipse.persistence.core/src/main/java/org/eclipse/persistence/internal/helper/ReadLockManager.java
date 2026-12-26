@@ -61,13 +61,13 @@ public class ReadLockManager {
      * Identity, not primary-key equality, so two keys with the same id stay distinct. Touched only while
      * {@link #instanceLock} is held.
      */
-    private final IdentityHashMap<ConcurrencyManager, ArrayDeque<HeldReadLock>> locksByInstance = new IdentityHashMap<>();
+    private final IdentityHashMap<ConcurrencyManager, ArrayDeque<HeldReadLock>> locksByInstance = new IdentityHashMap<>(2);
 
     /**
      * How many read locks each thread id still holds. No entry means problem 02, without walking the chain.
      * A zero count drops the entry.
      */
-    private final Map<Long, Integer> acquisitionsByThreadId = new HashMap<>();
+    private final Map<Long, Integer> acquisitionsByThreadId = new HashMap<>(2);
 
     /**
      * This is a field that will never be cleared. It will be getting ADDs if any problem is detected when we try remove
@@ -112,7 +112,8 @@ public class ReadLockManager {
         instanceLock.lock();
         try {
             final long currentThreadId = Thread.currentThread().getId();
-            if (!acquisitionsByThreadId.containsKey(currentThreadId)) {
+            Integer heldCount = acquisitionsByThreadId.get(currentThreadId);
+            if (heldCount == null) {
                 String errorMessage = ConcurrencyUtil.SINGLETON.readLockManagerProblem02ReadLockManageHasNoEntriesForThread(concurrencyManager, currentThreadId);
                 removeReadLockProblemsDetected.add(errorMessage);
                 return;
@@ -129,7 +130,7 @@ public class ReadLockManager {
             if (held.isEmpty()) {
                 locksByInstance.remove(concurrencyManager);
             }
-            int remaining = acquisitionsByThreadId.get(currentThreadId) - 1;
+            int remaining = heldCount - 1;
             if (remaining == 0) {
                 acquisitionsByThreadId.remove(currentThreadId);
             } else {
@@ -250,7 +251,7 @@ public class ReadLockManager {
     private ArrayDeque<HeldReadLock> acquisitionsOf(ConcurrencyManager manager) {
         ArrayDeque<HeldReadLock> held = locksByInstance.get(manager);
         if (held == null) {
-            held = new ArrayDeque<>();
+            held = new ArrayDeque<>(1);
             locksByInstance.put(manager, held);
         }
         return held;

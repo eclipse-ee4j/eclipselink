@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -70,6 +71,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
+import java.io.Serial;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -92,6 +94,10 @@ import java.util.Set;
  * @since TOPLink/Java 1.0
  */
 public class OneToOneMapping extends ObjectReferenceMapping implements RelationalMapping, MapKeyMapping {
+
+    /** The value computed for this class before it declared one, so that already serialized projects can still be read. */
+    @Serial
+    private static final long serialVersionUID = -7919809516882378090L;
 
     /** Maps the source foreign/primary key fields to the target primary/foreign key fields. */
     protected Map<DatabaseField, DatabaseField> sourceToTargetKeyFields;
@@ -1845,6 +1851,32 @@ public class OneToOneMapping extends ObjectReferenceMapping implements Relationa
         }
 
         return this.referenceDescriptor.getObjectBuilder().extractValueFromObjectForField(referenceObject, targetField, session);
+    }
+
+    /**
+     * INTERNAL:
+     * Read the values of the foreign key fields, as {@link #writeFromObjectIntoRow} writes them into a row.
+     * Only the values whose mapping is this one are set, fields, mappings and values have the same order.
+     * The row or the referenced object is taken only once, so all values are from the same source
+     * even if another thread instantiates the value holder in the meantime.
+     * Unlike in {@link #valueFromObject}, values from the value holder's row are not converted.
+     */
+    public void readForeignKeyValuesFromObject(Object object, List<DatabaseField> fields, List<DatabaseMapping> mappings, Object[] values, AbstractSession session) {
+        Object attributeValue = getAttributeValueFromObject(object);
+        // If the value holder has the row, avoid instantiation and just use it.
+        AbstractRecord referenceRow = this.indirectionPolicy.extractReferenceRow(attributeValue);
+        Object referenceObject = referenceRow == null ? getRealAttributeValueFromAttribute(attributeValue, object, session) : null;
+        for (int index = 0; index < values.length; index++) {
+            if (mappings.get(index) == this) {
+                DatabaseField field = fields.get(index);
+                if (referenceRow != null) {
+                    values[index] = referenceRow.get(field);
+                } else if (referenceObject != null) {
+                    DatabaseField targetField = this.sourceToTargetKeyFields.get(field);
+                    values[index] = this.referenceDescriptor.getObjectBuilder().extractValueFromObjectForField(referenceObject, targetField, session);
+                }
+            }
+        }
     }
 
     /**

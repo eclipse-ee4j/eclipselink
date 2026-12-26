@@ -54,6 +54,7 @@ import jakarta.persistence.FetchType;
 
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.exceptions.DescriptorException;
+import org.eclipse.persistence.exceptions.EclipseLinkException;
 import org.eclipse.persistence.exceptions.QueryException;
 
 
@@ -421,7 +422,16 @@ public class QueryHintsHandler {
             query.setProperty(QUERY_HINT_PROPERTY, existingHints);
             existingHints.put(hintName, hintValue);
 
-            return hint.apply(hintValue, shouldUseDefault, query, loader, activeSession);
+            try {
+                return hint.apply(hintValue, shouldUseDefault, query, loader, activeSession);
+            } catch (EclipseLinkException exception) {
+                // Hint processing creates exceptions without a session. Attach the active session
+                // so that session-dependent message formatting (e.g. SQL logging level) applies.
+                if (exception.getSession() == null && activeSession != null) {
+                    exception.setSession(activeSession);
+                }
+                throw exception;
+            }
         }
 
         DatabaseQuery apply(Object hintValue, boolean shouldUseDefault, DatabaseQuery query, ClassLoader loader, AbstractSession activeSession) {

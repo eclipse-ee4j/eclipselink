@@ -301,12 +301,26 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /** Bind only an owned context; shared server sessions never carry an owner. */
     void bindEntityListener(AbstractSession context) {
         context.setEntityListener(entityListener);
-        entityListenerRegistry.trackSession(context);
+        // PERF: tracking takes a lock shared by the whole factory and a weak reference for every persistence context.
+        if (!usesTrackedProject(context)) {
+            entityListenerRegistry.trackSession(context);
+        }
         if (context.isBroker()) {
             for (AbstractSession member : ((SessionBroker) context).getSessionsByName().values()) {
                 bindEntityListener(member);
             }
         }
+    }
+
+    /**
+     * Return whether the context uses the project of the database session, which is already tracked. A listener is
+     * enabled on the descriptors of the project, so such a context needs no tracking of its own. A context with a cloned
+     * project does: it may have descriptors of its own, or keep those which are replaced in the database session later.
+     */
+    private boolean usesTrackedProject(AbstractSession context) {
+        AbstractSession databaseSession = this.session;
+        return databaseSession != null && !context.isBroker()
+                && context.getProject() == databaseSession.getProject();
     }
 
     /**
