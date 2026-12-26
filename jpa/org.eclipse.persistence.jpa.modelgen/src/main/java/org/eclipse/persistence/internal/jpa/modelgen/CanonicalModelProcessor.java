@@ -53,6 +53,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
@@ -770,6 +771,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         Set<String> attributes = new TreeSet<>();
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
+        BasicAttributes basicAttributes = new BasicAttributes(processingEnv);
 
         for (MappingAccessor mappingAccessor : accessor.getDescriptor().getMappingAccessors()) {
             if (!mappingAccessor.isTransient()) {
@@ -784,8 +786,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 String types = className;
 
                 if (mappingAccessor.isBasic()) {
-                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element);
-                    attributeType = AttributeType.SingularAttribute.name();
+                    TypeMirror type = basicAttributes.getType(element, mappingAccessor);
+                    attributeType = basicAttributes.getAttributeType(mappingAccessor, type);
+                    if (!attributeType.equals("BooleanAttribute") && !attributeType.equals("TextAttribute")) {
+                        types = types + ", " + (type != null && basicAttributes.isResolved(type)
+                                ? basicAttributes.toSource(type, typeElement -> isAccessible(typeElement, canonicalpackage),
+                                        name -> getUnqualifiedType(name, imports, canonicalpackage, element))
+                                : getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element));
+                    }
                 } else {
                     if (rawClass.isList()) {
                         attributeType = AttributeType.ListAttribute.name();

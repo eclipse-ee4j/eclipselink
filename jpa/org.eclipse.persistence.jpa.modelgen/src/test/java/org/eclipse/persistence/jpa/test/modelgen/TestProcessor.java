@@ -221,7 +221,7 @@ public class TestProcessor extends ProcessorTestBase {
                 {"SecondChild", " extends org.parents.Outer_.Base_"}, {"AnnotatedChild", " extends org.parents.Outer_.Annotated_"}, {"CompiledChild", ""}}) {
             String model = Files.readString(models.resolve(child[0] + "_.java"));
             Assert.assertTrue(model, model.contains("class " + child[0] + "_" + child[1] + " {"));
-            Assert.assertTrue(model, model.contains("SingularAttribute<" + child[0] + ", String> title"));
+            Assert.assertTrue(model, model.contains("TextAttribute<" + child[0] + "> title"));
         }
         String known = Files.readString(models.resolve("KnownChild_.java"));
         Assert.assertTrue(known, known.contains("class KnownChild_ extends Known_ {"));
@@ -410,7 +410,7 @@ public class TestProcessor extends ProcessorTestBase {
         Assert.assertEquals(List.of("<Fields, Comparable[]> comparable", "<Fields, List[]> list", "<Fields, Number[]> number",
                 "<Fields, Number[]> several", "<Fields, Number[]> variable", "<Fields, Object[]> any", "<Fields, Object[][]> nested",
                 "<Fields, String[]> plain"), getFields(result, "org/arrays/Fields", prefix));
-        Assert.assertEquals(List.of("<Properties, List[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
+        Assert.assertEquals(List.of("<Properties, List<String>[]> lists", "<Properties, Number[][]> number", "<Properties, Object[]> any"),
                 getFields(result, "org/arrays/Properties", prefix));
     }
 
@@ -439,11 +439,13 @@ public class TestProcessor extends ProcessorTestBase {
         Result result = runProject("typesWithSameSimpleName", getFullJavacOptions(), List.of(entity, integer, time), PXML32, OXML32);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         Map<String, String> types = getFieldTypes(result, "org.types.Types_");
-        Map.of("date", "java.util.Date", "dates", "java.sql.Date[]", "nested", "java.sql.Date[][]",
+        Map.of("dates", "java.sql.Date[]", "nested", "java.sql.Date[][]",
                 "reference", "java.lang.ref.WeakReference", "references", "java.lang.ref.SoftReference[]",
-                "states", "java.lang.Thread$State[]", "number", "java.lang.Integer", "numbers", "org.other.Integer[]",
+                "states", "java.lang.Thread$State[]", "numbers", "org.other.Integer[]",
                 "time", "org.other.Time[]").forEach((name, type) -> Assert.assertEquals(
                         "jakarta.persistence.metamodel.SingularAttribute<org.types.Types, " + type + ">", types.get(name)));
+        Assert.assertEquals("jakarta.persistence.metamodel.ComparableAttribute<org.types.Types, java.util.Date>", types.get("date"));
+        Assert.assertEquals("jakarta.persistence.metamodel.NumericAttribute<org.types.Types, java.lang.Integer>", types.get("number"));
         Assert.assertEquals("jakarta.persistence.TypedQueryReference<java.sql.Time>", types.get("_times_"));
     }
 
@@ -493,19 +495,17 @@ public class TestProcessor extends ProcessorTestBase {
         Assert.assertEquals(List.of("abstract static class Base_ {", "class Container_ {", "static class Customer_ extends org.nested.Container_.Base_ {",
                 "static class Key2_ {", "static final class Key_ {"), getClasses(result, "org/nested/Container"));
         Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityType<Customer> class_", "EntityType<Key2> class_",
-                "MappedSuperclassType<Base> class_", "SingularAttribute<Base, Integer> id",
-                "SingularAttribute<Customer, Key> key", "SingularAttribute<Customer, String> name",
-                "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code",
-                "SingularAttribute<Key2, Customer> customer", "SingularAttribute<Key2, Key> key"),
+                "MappedSuperclassType<Base> class_", "NumericAttribute<Base, Integer> id", "NumericAttribute<Key, Integer> number",
+                "SingularAttribute<Customer, Key> key", "SingularAttribute<Key2, Customer> customer", "SingularAttribute<Key2, Key> key",
+                "TextAttribute<Customer> name", "TextAttribute<Key> code"),
                 getFields(result, "org/nested/Container", "public static volatile "));
         Assert.assertEquals(List.of("class Order_ extends org.nested.Container_.Base_ {", "static class Item_ extends org.nested.Container_.Base_ {",
                 "static class Key_ {"), getClasses(result, "org/nested/Order"));
         Assert.assertEquals(List.of("EmbeddableType<Key> class_", "EntityGraph<Item> _graph", "EntityType<Item> class_",
                 "EntityType<Order> class_", "ListAttribute<Order, Item> items",
-                "SingularAttribute<Item, Order> order", "SingularAttribute<Key, String> text",
-                "SingularAttribute<Key, org.nested.Container.Key> other",
+                "SingularAttribute<Item, Order> order", "SingularAttribute<Key, org.nested.Container.Key> other",
                 "SingularAttribute<Order, Customer> customer", "SingularAttribute<Order, Key> key",
-                "TypedQueryReference<Order> _all_"), getFields(result, "org/nested/Order", "public static volatile "));
+                "TextAttribute<Key> text", "TypedQueryReference<Order> _all_"), getFields(result, "org/nested/Order", "public static volatile "));
         Assert.assertEquals(List.of("class Model_ {", "static class Deep_ extends org.nested.Model_.InInterface_ {", "static class InEnum_ {",
                 "static class InInterface_ {"), getClasses(result, "org/nested/Model"));
     }
@@ -546,7 +546,7 @@ public class TestProcessor extends ProcessorTestBase {
                 """);
         Result result = runProject("nestedClassInUnnamedPackage", getFullJavacOptions(), List.of(outer), PXML32, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
-        Assert.assertEquals(List.of("EntityType<Outer.Nested> class_", "SingularAttribute<Outer.Nested, Integer> id",
+        Assert.assertEquals(List.of("EntityType<Outer.Nested> class_", "NumericAttribute<Outer.Nested, Integer> id",
                 "SingularAttribute<Outer.Nested, Outer.Nested> other"), getFields(result, "Outer", "public static volatile "));
     }
 
@@ -562,6 +562,10 @@ public class TestProcessor extends ProcessorTestBase {
                     @ElementCollection List<State> list; @ElementCollection Map<State, String> map;
                     public enum My$State { ON }
                     My$State other; @Embedded My$Part part;
+                    private static class Box<T> implements java.io.Serializable { }
+                    private Box<String> box; @Basic private ArrayList<State> argument;
+                    @Basic private HashMap<? super State, ? extends State> bounds;
+                    @Basic private HashMap<? super My$State, ? extends State[]> arrays;
                     @Embeddable public static class My$Part { String text; }
                 """;
         TestFO top = new TestFO("org.types.Top", """
@@ -582,9 +586,11 @@ public class TestProcessor extends ProcessorTestBase {
         Assert.assertTrue("Compilation failed", result.success);
         for (String[] entity : new String[][] {{"org/types/Top", "Top"}, {"org/types/Outer", "Nested"}}) {
             Assert.assertEquals(Stream.of("EmbeddableType<My$Part> class_", "EntityType<%s> class_", "ListAttribute<%s, ? extends Object> list",
-                    "MapAttribute<%s, ? extends Object, String> map", "SingularAttribute<My$Part, String> text",
-                    "SingularAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
-                    "SingularAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "SingularAttribute<%s, My$State> other")
+                    "MapAttribute<%s, ? extends Object, String> map", "TextAttribute<My$Part> text",
+                    "ComparableAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
+                    "NumericAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "ComparableAttribute<%s, My$State> other",
+                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ArrayList<? extends Object>> argument",
+                    "SingularAttribute<%s, HashMap<?, ? extends Object>> bounds", "SingularAttribute<%s, HashMap<? super My$State, ? extends Object[]>> arrays")
                     .map(field -> field.formatted(entity[1])).sorted().toList(), getFields(result, entity[0], "public static volatile "));
         }
     }
@@ -618,7 +624,7 @@ public class TestProcessor extends ProcessorTestBase {
                         """));
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         verifyMissingClasses(result);
-        Assert.assertEquals(List.of("EntityType<Missing> class_", "SingularAttribute<Missing, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Missing> class_", "NumericAttribute<Missing, Integer> id"),
                 getFields(result, "org/unresolved/Missing", "public static volatile "));
     }
 
@@ -643,8 +649,8 @@ public class TestProcessor extends ProcessorTestBase {
 
     private static void verifyMissingClasses(Result result) throws IOException {
         Assert.assertEquals(List.of("EntityType<Order> class_", "ListAttribute<Order, ? extends Object> list",
-                "MapAttribute<Order, ? extends Object, String> map", "SingularAttribute<Order, ? extends Object> missing",
-                "SingularAttribute<Order, ? extends Object> object", "SingularAttribute<Order, Integer> id",
+                "MapAttribute<Order, ? extends Object, String> map", "NumericAttribute<Order, Integer> id",
+                "SingularAttribute<Order, ? extends Object> missing", "SingularAttribute<Order, ? extends Object> object",
                 "TypedQueryReference<? extends Object> _one_", "TypedQueryReference<? extends Object> _two_"),
                 getFields(result, "org/unresolved/Order", "public static volatile "));
     }
@@ -668,8 +674,8 @@ public class TestProcessor extends ProcessorTestBase {
         Result result = runProject("unresolvedAnnotationValues", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
         Assert.assertFalse("The values are missing", result.success);
         Assert.assertEquals(String.join("\n", result.messages), 4, result.messages.size());
-        Assert.assertEquals(List.of("EntityType<Values> class_", "SingularAttribute<Values, Integer> id",
-                "SingularAttribute<Values, String> text", "TypedQueryReference<? extends Object> _row_"),
+        Assert.assertEquals(List.of("EntityType<Values> class_", "NumericAttribute<Values, Integer> id",
+                "TextAttribute<Values> text", "TypedQueryReference<? extends Object> _row_"),
                 getFields(result, "org/unresolved/Values", "public static volatile "));
     }
 
@@ -719,7 +725,7 @@ public class TestProcessor extends ProcessorTestBase {
                 "ListAttribute<Bounds, ? extends Object> lower", "ListAttribute<Bounds, ? extends Object> raw",
                 "ListAttribute<Bounds, ? extends Object> upper", "ListAttribute<Bounds, ? extends Object[]> arrays",
                 "ListAttribute<Bounds, Missing[]> listOfRawArrays", "ListAttribute<Bounds, Object[]> listOfArrays", "MapAttribute<Bounds, ? extends Object, String> map",
-                "SingularAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Missing[]> rawArray", "SingularAttribute<Bounds, Object[]> array"),
+                "NumericAttribute<Bounds, Integer> id", "SingularAttribute<Bounds, Missing[]> rawArray", "SingularAttribute<Bounds, Object[]> array"),
                 getFields(result, "org/unresolved/Bounds", "public static volatile "));
     }
 
@@ -730,7 +736,7 @@ public class TestProcessor extends ProcessorTestBase {
     public void testArrayOfClassGeneratedInOtherPackage() throws Exception {
         String fields = "Missing[] array; @ElementCollection List<Missing[]> list; @ElementCollection List<? extends Missing[]> wildcard;";
         List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, ? extends Missing[]> wildcard",
-                "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array");
+                "ListAttribute<Arrays, Missing[]> list", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array");
         // The compiler ignores the imports in the comments.
         verifyArrays("arrayImport", "/* import org.other.Missing; */ // import org.other.Missing;\nimport org.generated . Missing;", fields,
                 "org.generated.Missing", PXML32, expected);
@@ -747,7 +753,7 @@ public class TestProcessor extends ProcessorTestBase {
     @Test
     public void testArrayOfClassGeneratedInSamePackage() throws Exception {
         String fields = "Missing[] array; Missing[][] matrix; Missing.Inner[] nested; @ElementCollection List<Missing[]> list;";
-        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, Missing[]> list", "SingularAttribute<Arrays, Integer> id",
+        List<String> expected = List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, Missing[]> list", "NumericAttribute<Arrays, Integer> id",
                 "SingularAttribute<Arrays, Missing.Inner[]> nested", "SingularAttribute<Arrays, Missing[]> array", "SingularAttribute<Arrays, Missing[][]> matrix");
         verifyArrays("arraySamePackage", "", fields, "org.unresolved.Missing", PXML32, expected);
         // The class of the same package has precedence.
@@ -760,9 +766,9 @@ public class TestProcessor extends ProcessorTestBase {
     @Test
     public void testArrayOfGeneratedClassWithNameClash() throws Exception {
         verifyArrays("arrayNameClash", "", "java.sql.Date a; Date[] b;", "org.unresolved.Date", PXML32,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> b"));
+                List.of("ComparableAttribute<Arrays, Date> a", "EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> b"));
         verifyArrays("arrayNameClash2", "", "Date[] a; java.sql.Date b;", "org.unresolved.Date", PXML32,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Date[]> a", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, java.sql.Date> b"));
+                List.of("ComparableAttribute<Arrays, java.sql.Date> b", "EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Date[]> a"));
     }
 
     /**
@@ -773,9 +779,9 @@ public class TestProcessor extends ProcessorTestBase {
         String pxml = PXML32.replace("<properties>", "<properties><property name=\"eclipselink.canonicalmodel.subpackage\" value=\"sub\"/>");
         Assert.assertNotEquals(PXML32, pxml);
         verifyArrays("arraySubpackage", "", "Missing[] array;", "org.unresolved.Missing", pxml,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"));
+                List.of("EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Object[]> array"));
         verifyArrays("arraySubpackageImport", "import org.generated.Missing;", "Missing[] array;", "org.generated.Missing", pxml,
-                List.of("EntityType<Arrays> class_", "SingularAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array"));
+                List.of("EntityType<Arrays> class_", "NumericAttribute<Arrays, Integer> id", "SingularAttribute<Arrays, Missing[]> array"));
     }
 
     private void verifyArrays(String name, String imports, String fields, String generatedClass, String pxml, List<String> expected) throws Exception {
@@ -855,7 +861,7 @@ public class TestProcessor extends ProcessorTestBase {
         };
         Result result = runProject("unresolvedEnumConstantInArray", getFullJavacOptions(), List.of(entity), PXML32, OXML32, processor);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Assert.assertEquals(List.of("EntityType<Node> class_", "ListAttribute<Node, Node> nodes", "SingularAttribute<Node, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Node> class_", "ListAttribute<Node, Node> nodes", "NumericAttribute<Node, Integer> id"),
                 getFields(result, "org/unresolved/Node", "public static volatile "));
     }
 
@@ -886,7 +892,7 @@ public class TestProcessor extends ProcessorTestBase {
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         Assert.assertEquals(List.of("EntityType<Annotated> class_", "ListAttribute<Annotated, ? extends Integer> upper",
                 "ListAttribute<Annotated, ? extends Number> variable", "ListAttribute<Annotated, ? super Date> lower",
-                "ListAttribute<Annotated, String[]> arrays", "SingularAttribute<Annotated, Integer> id"),
+                "ListAttribute<Annotated, String[]> arrays", "NumericAttribute<Annotated, Integer> id"),
                 getFields(result, "org/wildcards/Annotated", "public static volatile "));
     }
 
@@ -916,7 +922,7 @@ public class TestProcessor extends ProcessorTestBase {
                 "ListAttribute<Item, ? extends Comparable> generic", "ListAttribute<Item, ? extends Item> items",
                 "ListAttribute<Item, ? extends Object> states", "ListAttribute<Item, ? super Integer> lower",
                 "ListAttribute<Item, Set[]> genericArrays", "MapAttribute<Item, String, ? extends Map> nested",
-                "SetAttribute<Item, ? extends Set[]> arrays", "SingularAttribute<Item, Integer> id"),
+                "NumericAttribute<Item, Integer> id", "SetAttribute<Item, ? extends Set[]> arrays"),
                 getFields(result, "org/wildcards/Item", "public static volatile "));
     }
 
@@ -951,8 +957,8 @@ public class TestProcessor extends ProcessorTestBase {
         Result result = runProject("classesNotAccessibleFromSubpackage", getFullJavacOptions(), List.of(base, outer), pxml, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
         Assert.assertEquals(List.of("class Outer_ {", "static class Child_ {"), getClasses(result, "org/access/meta/Outer"));
-        Assert.assertEquals(List.of("EntityType<Child> class_", "EntityType<Outer> class_", "SingularAttribute<Child, String> name",
-                "SingularAttribute<Outer, ? extends Object> item", "SingularAttribute<Outer, ? extends Object> state",
+        Assert.assertEquals(List.of("ComparableAttribute<Outer, ? extends Object> state", "EntityType<Child> class_", "EntityType<Outer> class_",
+                "SingularAttribute<Outer, ? extends Object> item", "TextAttribute<Child> name",
                 "TypedQueryReference<? extends Object> _all_"), getFields(result, "org/access/meta/Outer", "public static volatile "));
         Assert.assertFalse(new File(result.srcOut, "org/access/meta/Base_.java").exists());
         for (String cls : List.of("org.access.Base", "org.access.Outer.Item", "org.access.Outer.Item.Part")) {
@@ -1025,10 +1031,10 @@ public class TestProcessor extends ProcessorTestBase {
         Result result = runProject("nestedClassOfOtherUnit", getFullJavacOptions(), List.of(outer), pxml, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
         Assert.assertEquals(List.of("class Outer_ {"), getClasses(result, "org/units/meta/Outer"));
-        Assert.assertEquals(List.of("EntityType<Outer> class_", "SingularAttribute<Outer, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Outer> class_", "NumericAttribute<Outer, Integer> id"),
                 getFields(result, "org/units/meta/Outer", "public static volatile "));
         Assert.assertEquals(List.of("class Outer_ {", "static class Item_ {"), getClasses(result, "org/units/Outer"));
-        Assert.assertEquals(List.of("EntityType<Item> class_", "SingularAttribute<Item, Integer> id"),
+        Assert.assertEquals(List.of("EntityType<Item> class_", "NumericAttribute<Item, Integer> id"),
                 getFields(result, "org/units/Outer", "public static volatile "));
     }
 
