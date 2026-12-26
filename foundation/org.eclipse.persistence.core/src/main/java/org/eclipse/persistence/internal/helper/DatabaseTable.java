@@ -117,11 +117,27 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     }
 
     public void addForeignKeyConstraint(ForeignKeyConstraint foreignKeyConstraint) {
+        String name = foreignKeyConstraint.getName();
+        boolean unnamed = name == null || name.isEmpty();
+        boolean available = foreignKeyConstraints == null || !foreignKeyConstraints.containsKey(name);
+        putForeignKeyConstraint(unnamed && !available ? getUnnamedForeignKeyConstraintKey(foreignKeyConstraint) : name, foreignKeyConstraint);
+    }
+
+    private void putForeignKeyConstraint(String key, ForeignKeyConstraint foreignKeyConstraint) {
         if (foreignKeyConstraints == null) {
             foreignKeyConstraints = new HashMap<>();
         }
 
-        foreignKeyConstraints.put(foreignKeyConstraint.getName(), foreignKeyConstraint);
+        foreignKeyConstraints.put(key, foreignKeyConstraint);
+    }
+
+    /**
+     * Returns the key of an unnamed constraint next to another unnamed one. An unnamed constraint gets its name only during
+     * schema generation.
+     */
+    private static String getUnnamedForeignKeyConstraintKey(ForeignKeyConstraint foreignKeyConstraint) {
+        return foreignKeyConstraint.getSourceFields() + " -> " + foreignKeyConstraint.getTargetTable() + foreignKeyConstraint.getTargetFields()
+                + " " + foreignKeyConstraint.getForeignKeyDefinition() + (foreignKeyConstraint.disableForeignKey() ? " disabled" : "");
     }
 
     /**
@@ -227,7 +243,13 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         }
         primaryKeyForeignKey = constraint;
         if (constraint != null) {
-            addForeignKeyConstraint(constraint);
+            // A descriptor customizer finds this declaration by its name, also when that is empty.
+            String name = constraint.getName();
+            ForeignKeyConstraint replaced = foreignKeyConstraints == null ? null : foreignKeyConstraints.get(name);
+            putForeignKeyConstraint(name, constraint);
+            if (replaced != null && (name == null || name.isEmpty())) {
+                addForeignKeyConstraint(replaced);
+            }
         }
     }
 

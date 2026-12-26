@@ -574,10 +574,12 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     // The key that tracks created schemas: the qualifier as the DDL spells it, so a delimited
-    // "Mixed" and an undelimited Mixed, which are different schemas, are tracked separately.
+    // "Mixed" and an undelimited Mixed, which are different schemas, are tracked separately. The schema of
+    // a sequence table, which has no DatabaseTable, is spelled that way already, and its qualifier can name just the
+    // catalog.
     private String getDatabaseSchemaKey() {
         String qualifier = getQualifier();
-        return qualifier == null || qualifier.isEmpty() ? getDatabaseSchema() : qualifier;
+        return qualifier == null || qualifier.isEmpty() || getTable() == null ? getDatabaseSchema() : qualifier;
     }
 
     /**

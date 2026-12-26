@@ -44,6 +44,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
@@ -53,6 +54,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataC
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataFactory;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.visitors.ElementVisitor;
+import org.eclipse.persistence.internal.jpa.modelgen.visitors.TypeVisitor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
@@ -82,7 +84,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
     // This is a hash set of metadata classes per compile round. This set is
     // cleared for each compile round.
     private final Set<MetadataClass> roundMetadataClasses;
-    private final Set<Element> processedElements;
 
     private ProcessingEnvironment processingEnv;
 
@@ -101,7 +102,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
         roundMetadataClasses = new HashSet<>();
         persistenceUnits = new HashMap<>();
         metadataProjects = new HashMap<>();
-        processedElements = new HashSet<>();
     }
 
     /**
@@ -258,8 +258,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
             // This case hits when we are passed a TypeMirror of <none>. Not
             // 100% on the whole story here, either way we create a metadata
             // class with that name and carry on. The case also hits when we
-            // ask for a metadata class for array types.
-            return getMetadataClass(typeMirror.toString());
+            // ask for a metadata class for array types and wildcards.
+            return getMetadataClass(TypeVisitor.getName(typeMirror));
         } else {
             return getMetadataClass(element);
         }
@@ -317,14 +317,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
         return roundMetadataClasses.contains(cls);
     }
 
-    void addProcessed(Element name) {
-        processedElements.add(name);
-    }
-
-    boolean isProcessed(Element name) {
-        return processedElements.contains(name);
-    }
-
     @Override
     public boolean isInterface(MetadataClass metadataClass) {
         TypeElement element = processingEnv.getElementUtils().getTypeElement(metadataClass.getName());
@@ -337,6 +329,13 @@ public class MetadataMirrorFactory extends MetadataFactory {
         // we are writing static attributes on our generated class. This
         // factory will use types of "? extends Object". So don't need to
         // resolve anything here. No work is good work!
+    }
+
+    private void addRoundElements(TypeElement element) {
+        if (element.getKind().isClass()) {
+            roundElements.put(element, null);
+        }
+        ElementFilter.typesIn(element.getEnclosedElements()).forEach(this::addRoundElements);
     }
 
     /**
@@ -356,7 +355,6 @@ public class MetadataMirrorFactory extends MetadataFactory {
         processingEnv = processingEnvironment;
         roundElements.clear();
         roundMetadataClasses.clear();
-        processedElements.clear();
 
         // Go through the root elements and gather the round elements that
         // we care about. It is crucial to not call getMetadataClass(element)
@@ -364,8 +362,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
         // trigger the visiting of elements which has a dependency on round
         // elements.
         for (Element element : roundEnvironment.getRootElements()) {
-            // Look at only class elements.
-            if (element.getKind().isClass()) {
+            // Look at only class elements, an interface may contain some.
+            if (element.getKind().isClass() || element.getKind() == ElementKind.INTERFACE) {
                 // Don't look at the generated classes. We must look at all the
                 // classes and not only those decorated with @Entity,
                 // @MappedSuperclass or @Embeddable, since it may be a class
@@ -381,7 +379,7 @@ public class MetadataMirrorFactory extends MetadataFactory {
                     }
                 }
                 if (!isGenerated) {
-                    roundElements.put(element, null);
+                    addRoundElements((TypeElement) element);
                 }
             }
         }

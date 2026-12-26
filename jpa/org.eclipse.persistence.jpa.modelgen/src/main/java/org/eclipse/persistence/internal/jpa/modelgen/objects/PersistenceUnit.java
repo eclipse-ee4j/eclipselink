@@ -47,6 +47,8 @@ import java.util.List;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.util.Elements;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.oxm.exceptions.XMLMarshalException;
@@ -342,7 +344,22 @@ public class PersistenceUnit {
      * exclude-unlisted-classes is set to true for this PU.
      */
     protected boolean excludeUnlistedClasses(MetadataClass cls) {
-        return (! persistenceUnitInfo.getManagedClassNames().contains(cls.getName())) && persistenceUnitInfo.excludeUnlistedClasses();
+        if (! persistenceUnitInfo.excludeUnlistedClasses() || persistenceUnitInfo.getManagedClassNames().contains(cls.getName())) {
+            return false;
+        }
+
+        // The persistence unit has the binary name of a nested class.
+        // The static factory may keep this unit for the next compilation, so ask the factory for the current environment.
+        Elements elements = factory.getProcessingEnvironment().getElementUtils();
+        TypeElement element = elements.getTypeElement(cls.getName());
+        return element == null || ! persistenceUnitInfo.getManagedClassNames().contains(elements.getBinaryName(element).toString());
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public ClassAccessor getClassAccessor(TypeElement element) {
+        return getClassAccessor(factory.getMetadataClass(element));
     }
 
     /**

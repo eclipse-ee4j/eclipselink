@@ -34,6 +34,8 @@
 //     12/20/2026-6.0 Doug Clarke
 //       - Use an object that replaced the built one in the cache (reported by Robert Patrick), developed with assistance from
 //         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/23/2026-6.0 Sebastien Tardif
+//       - Release the deferred lock when an object build gives up (issue 2962)
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -47,6 +49,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
+import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
@@ -62,10 +65,12 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.ConcurrencySemaphore;
 import org.eclipse.persistence.internal.helper.ConcurrencyUtil;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
@@ -102,6 +107,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.mappings.ObjectReferenceMapping;
+import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractColumnMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
@@ -171,6 +177,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
     protected List<DatabaseMapping> primaryKeyMappings;
     /** The types for the primary key fields, in same order as descriptor's primary key fields. */
     protected List<Class<?>> primaryKeyClassifications;
+    /** PERF: Cache if the primary key values can be read from an object without writing them into a row first. */
+    protected boolean isPrimaryKeyDirectlyReadable;
     /** All mapping other than primary key mappings. */
     protected transient List<DatabaseMapping> nonPrimaryKeyMappings;
     /** Expression for querying an object by primary key. */
@@ -1342,7 +1350,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (shouldMaintainCache && (!shouldRetrieveBypassCache || !shouldStoreBypassCache)) {
                 if (preFetchedCacheKey == null){
                     cacheKey = session.retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                }else{
+                } else if (query.requiresDeferredLocks()) {
+                    acquireDeferredPrefetch(preFetchedCacheKey, query);
+                    cacheKey = preFetchedCacheKey;
+                } else {
                     cacheKey = preFetchedCacheKey;
                     cacheKey.acquireLock(query);
                 }
@@ -1518,6 +1529,33 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
     }
 
+    private static boolean isRestoredBuildGiveUp(Throwable failure) {
+        return failure instanceof ConcurrencyException thrown
+                && thrown.getErrorCode() == ConcurrencyException.MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT;
+    }
+
+    private static int deferredLockDepth() {
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        return manager == null ? 0 : manager.getThreadDepth();
+    }
+
+    /**
+     * A nested cache lookup during logging can also throw error 2009.
+     * Release this acquisition only when it still adds to the thread depth.
+     * An isolated key is not tracked by the deferred lock manager.
+     */
+    private static void acquireDeferredPrefetch(CacheKey key, ObjectBuildingQuery query) {
+        int depthBefore = deferredLockDepth();
+        try {
+            key.acquireLock(query);
+        } catch (RuntimeException | Error failure) {
+            if (key.isIsolated() || deferredLockDepth() > depthBefore) {
+                key.releaseDeferredLock();
+            }
+            throw failure;
+        }
+    }
+
     /**
      * Return the object to use after {@code buildObject} returned the cache key. This is the object the key holds now,
      * because user code, such as a postBuild listener, may have replaced the built object in the identity map. The
@@ -1589,14 +1627,35 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if (query.shouldMaintainCache() && ! query.shouldStoreBypassCache()) {
                     if (preFetchedCacheKey == null){
                         sharedCacheKey = session.getParent().retrieveCacheKey(primaryKey, concreteDescriptor, joinManager, query);
-                    }else{
+                    } else if (query.requiresDeferredLocks()) {
+                        cacheKey.acquireLock(query);
+                        // Leave sharedCacheKey null until the prefetch build returns.
+                        // releaseDeferredLock is not per key, and a give-up already restored.
+                    } else {
                         sharedCacheKey = preFetchedCacheKey;
                         cacheKey.acquireLock(query);
                     }
-                    cachedObject = sharedCacheKey.getObject();
+                    if (sharedCacheKey == null) {
+                        cachedObject = preFetchedCacheKey.getObject();
+                    } else {
+                        cachedObject = sharedCacheKey.getObject();
+                    }
+                    boolean releaseSharedOnFailure = query.requiresDeferredLocks()
+                            && preFetchedCacheKey != null
+                            && !preFetchedCacheKey.isIsolated()
+                            && sharedCacheKey == null;
                     if (cachedObject == null){
-                        sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        try {
+                            sharedCacheKey = (CacheKey) buildObject(true, query, databaseRow, session.getParent(), primaryKey, preFetchedCacheKey, concreteDescriptor, joinManager, sharedObject);
+                        } catch (RuntimeException | Error failure) {
+                            if (releaseSharedOnFailure && !isRestoredBuildGiveUp(failure)) {
+                                preFetchedCacheKey.releaseDeferredLock();
+                            }
+                            throw failure;
+                        }
                         cachedObject = getCachedObject(sharedCacheKey, sharedObject);
+                    } else if (sharedCacheKey == null) {
+                        sharedCacheKey = preFetchedCacheKey;
                     }
                 }
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(protectedObject, sharedCacheKey, databaseRow, query, joinManager, fetchGroup, false, session);
@@ -3534,18 +3593,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 }
             }
         } else {
-            AbstractRecord databaseRow = createRecordForPKExtraction(size, session);
-            Set<DatabaseMapping> writtenMappings = new HashSet<>(size);
-            // PERF: use index not enumeration
-            for (int index = 0; index < size; index++) {
-                DatabaseMapping mapping = mappings.get(index);
-                // Bug 489783 - PERF: only write a PK mapping once when iterating
-                // Primary key mapping may be null for aggregate collection.
-                if (mapping != null && !writtenMappings.contains(mapping)) {
-                    mapping.writeFromObjectIntoRow(domainObject, databaseRow, session, WriteType.UNDEFINED);
-                    writtenMappings.add(mapping);
-                }
-            }
+            Object[] fieldValues = this.isPrimaryKeyDirectlyReadable
+                    ? readPrimaryKeyFieldValues(domainObject, session)
+                    : extractPrimaryKeyFieldValuesFromRow(domainObject, session);
             List<Class<?>> primaryKeyClassifications = getPrimaryKeyClassifications();
             Platform platform = session.getPlatform(domainObject.getClass());
             // PERF: use index not enumeration
@@ -3553,7 +3603,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 // Ensure that the type extracted from the object is the same type as in the descriptor,
                 // the main reason for this is that 1-1 can optimize on vh by getting from the row as the row-type.
                 Class<?> classification = primaryKeyClassifications.get(index);
-                Object value = databaseRow.get(primaryKeyFields.get(index));
+                Object value = fieldValues[index];
                 if (isPrimaryKeyComponentInvalid(value, index)) {
                     if (shouldReturnNullIfNull) {
                         return null;
@@ -3576,6 +3626,78 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             ((PersistenceEntity)domainObject)._persistence_setId(id);
         }
         return id;
+    }
+
+    /**
+     * PERF: Read the primary key field values straight from the object, in the order of the primary key fields.
+     * The values are the same as the ones {@link #extractPrimaryKeyFieldValuesFromRow} returns.
+     * Must be used only if {@link #isPrimaryKeyDirectlyReadable} is set.
+     */
+    private Object[] readPrimaryKeyFieldValues(Object domainObject, AbstractSession session) {
+        List<DatabaseField> primaryKeyFields = this.descriptor.getPrimaryKeyFields();
+        List<DatabaseMapping> mappings = getPrimaryKeyMappings();
+        Object[] values = new Object[mappings.size()];
+        for (int index = 0; index < values.length; index++) {
+            DatabaseMapping mapping = mappings.get(index);
+            if (mapping instanceof OneToOneMapping oneToOneMapping) {
+                // All fields of the relation are read together, when its first one is reached.
+                if (mappings.indexOf(mapping) == index) {
+                    oneToOneMapping.readForeignKeyValuesFromObject(domainObject, primaryKeyFields, mappings, values, session);
+                }
+            } else {
+                values[index] = mapping.valueFromObject(domainObject, primaryKeyFields.get(index), session);
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Write the primary key mappings of the object into a row
+     * and return the values of the primary key fields, in the order of the fields.
+     */
+    private Object[] extractPrimaryKeyFieldValuesFromRow(Object domainObject, AbstractSession session) {
+        List<DatabaseField> primaryKeyFields = this.descriptor.getPrimaryKeyFields();
+        List<DatabaseMapping> mappings = getPrimaryKeyMappings();
+        int size = mappings.size();
+        AbstractRecord databaseRow = createRecordForPKExtraction(size, session);
+        Set<DatabaseMapping> writtenMappings = new HashSet<>(size);
+        // PERF: use index not enumeration
+        for (int index = 0; index < size; index++) {
+            DatabaseMapping mapping = mappings.get(index);
+            // Bug 489783 - PERF: only write a PK mapping once when iterating
+            // Primary key mapping may be null for aggregate collection.
+            if (mapping != null && !writtenMappings.contains(mapping)) {
+                mapping.writeFromObjectIntoRow(domainObject, databaseRow, session, WriteType.UNDEFINED);
+                writtenMappings.add(mapping);
+            }
+        }
+        Object[] values = new Object[size];
+        for (int index = 0; index < size; index++) {
+            values[index] = databaseRow.get(primaryKeyFields.get(index));
+        }
+        return values;
+    }
+
+    /**
+     * Return if all primary key fields are mapped through relational direct mappings
+     * or foreign keys of one to one mappings.
+     * Read-only mappings are never primary key mappings, and a field has only one writable mapping.
+     */
+    private boolean computeIsPrimaryKeyDirectlyReadable() {
+        if (this.primaryKeyMappings == null) {
+            return false;
+        }
+        for (DatabaseMapping mapping : this.primaryKeyMappings) {
+            if (mapping instanceof OneToOneMapping oneToOneMapping) {
+                if (!oneToOneMapping.isForeignKeyRelationship()) {
+                    return false;
+                }
+            } else if (mapping == null || !mapping.isAbstractColumnMapping() || !mapping.isRelationalMapping()) {
+                // Primary key mapping may be null for aggregate collection.
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -4462,6 +4584,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             }
         }
         this.descriptor.setHasSimplePrimaryKey(hasSimplePrimaryKey);
+        this.isPrimaryKeyDirectlyReadable = computeIsPrimaryKeyDirectlyReadable();
 
         // Set id validation, zero is allowed for composite primary keys.
         boolean wasIdValidationSet = true;

@@ -18,6 +18,9 @@
 //     12/03/2026: Doug Clarke
 //       - #3076: compare the undelimited schema with database metadata
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/22/2026: Doug Clarke
+//       - #3103: truncate and its DELETE fallback use the schema-qualified, delimited table name
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -41,7 +44,6 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
-import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
@@ -366,6 +368,8 @@ public class TableCreator {
     void truncateTables(DatabaseSession session, SchemaManager schemaManager, boolean generateFKConstraints) {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
+        // Every table generator in use, named or default, and the default sequence table keep their counters
+        Set<SequenceDefinition> sequences = schemaManager.buildSequenceDefinitionsInUse();
         List<TableDefinition> tables = tableCreator.getTableDefinitions();
         dropConstraints(session, schemaManager, false);
         for (TableDefinition table : tables) {
@@ -374,13 +378,13 @@ public class TableCreator {
             // DELETE it falls back to - and the accessor logs each of them at WARNING before this
             // method swallows them. SchemaManager.checkTableExists suppresses logging for the
             // probe itself and restores the previous setting afterwards.
-            if (!table.getName().equals(sequenceTableName) && schemaManager.checkTableExists(table)) {
+            if (!isSequenceTable(table, sequenceTableName) && !schemaManager.mayBeSequenceTable(table, sequences)
+                    && schemaManager.checkTableExists(table)) {
                 try {
                     Writer stmtWriter = new StringWriter();
                     session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
-                    ((AbstractSession) session)
-                            .priviledgedExecuteNonSelectingCall(
-                                    new SQLCall(stmtWriter.toString()));
+                    schemaManager.executeGuarded(schemaManager.refusedTruncateEndsTransaction()
+                            ? "DELETE FROM " + table.getFullName() : stmtWriter.toString());
                 } catch (DatabaseException ex) {
                     // Many databases refuse TRUNCATE TABLE on a table whose primary key is
                     // referenced by a foreign key (Derby XCL48, Oracle ORA-02266, SQL Server
@@ -388,11 +392,10 @@ public class TableCreator {
                     // constraints dropped above are only the ones this persistence unit maps,
                     // so a reference from any other table in the schema makes TRUNCATE
                     // permanently unusable. DELETE has no such restriction and empties the
-                    // table just the same, so fall back to it before giving up.
+                    // table just the same, so fall back to it before giving up. Each statement is
+                    // guarded, so that a refused TRUNCATE does not abort a caller's transaction.
                     try {
-                        ((AbstractSession) session)
-                                .priviledgedExecuteNonSelectingCall(
-                                        new SQLCall("DELETE FROM " + qualifiedName(table)));
+                        schemaManager.executeGuarded("DELETE FROM " + table.getFullName());
                     } catch (DatabaseException deleteEx) {
                         if (!shouldIgnoreDatabaseException()) {
                             throw deleteEx;
@@ -408,11 +411,15 @@ public class TableCreator {
     }
 
     /**
-     * The name to address the table by in plain SQL, derived the same way
-     * the platform derives it when writing a TRUNCATE TABLE statement.
+     * Whether a mapped table is, or may be, the default sequence table, whose counters truncate must keep.
+     * A sequence table without a schema may be in any schema that is the connection's default, so the table
+     * name alone decides. Otherwise the schemas must match too. The name of a sequence table is never
+     * delimited, so it is also compared with the undelimited name of the table.
      */
-    private static String qualifiedName(TableDefinition table) {
-        return table.getTable() == null ? table.getName() : table.getTable().getName();
+    static boolean isSequenceTable(TableDefinition table, String sequenceTableName) {
+        return table.getName().equals(sequenceTableName)
+                || table.getFullName().equals(sequenceTableName)
+                || (table.getTable() != null && table.getTable().getQualifiedName().equals(sequenceTableName));
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

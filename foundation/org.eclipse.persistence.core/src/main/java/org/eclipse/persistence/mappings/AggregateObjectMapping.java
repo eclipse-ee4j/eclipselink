@@ -825,6 +825,49 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * INTERNAL:
+     * Build and return a backup clone of the attribute.
+     */
+    @Override
+    protected Object buildBackupClonePart(Object attributeValue, UnitOfWorkImpl unitOfWork) {
+        // PERF: Change detection, revert and locking only read the backup, so it can have the same immutable record.
+        // The backup of a class embeddable is the old value of its attribute, so the application can read the records in it.
+        if (!this.descriptor.isDescriptorTypeAggregate() && isImmutableRecord(attributeValue)) {
+            return attributeValue;
+        }
+        return super.buildBackupClonePart(attributeValue, unitOfWork);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a copy of a value from a backup if the entity can have the same instance.
+     */
+    public Object copySharedRecord(Object value, AbstractSession session) {
+        return isImmutableRecord(value) ? getReferenceDescriptor().getCopyPolicy().buildClone(value, session) : value;
+    }
+
+    private boolean isImmutableRecord(Object attributeValue) {
+        return attributeValue instanceof Record && getReferenceDescriptor().getCopyPolicy() instanceof RecordCopyPolicy policy
+                && policy.isImmutable();
+    }
+
+    /**
+     * INTERNAL:
+     * Compare the changes between two aggregates.
+     * Return a change record holding the changes.
+     */
+    @Override
+    public ChangeRecord compareForChange(Object clone, Object backup, ObjectChangeSet owner, AbstractSession session) {
+        ChangeRecord changeRecord = super.compareForChange(clone, backup, owner, session);
+        if (changeRecord instanceof AggregateChangeRecord aggregateRecord && isImmutableRecord(aggregateRecord.getOldValue())) {
+            // The application can read the old value. It must not get the instance that the entity had before the change,
+            // because the commit manager works by instance and would insert only one of the two into an element collection.
+            aggregateRecord.setOldValue(copySharedRecord(aggregateRecord.getOldValue(), session));
+        }
+        return changeRecord;
+    }
+
+    /**
+     * INTERNAL:
      * Build a clone of the given element in a unitOfWork
      */
     @Override

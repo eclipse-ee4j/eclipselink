@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -97,7 +98,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
     protected AbstractSession session;
 
     /** Ensure mutual exclusion depending on the cache isolation.*/
-    protected transient ConcurrencyManager cacheMutex;
+    protected transient volatile ConcurrencyManager cacheMutex;
 
     /** PERF: Optimize the object retrieval from the identity map. */
     protected IdentityMap lastAccessedIdentityMap = null;
@@ -113,16 +114,17 @@ public class IdentityMapManager implements Serializable, Cloneable {
 
     public IdentityMapManager(AbstractSession session) {
         this.session = session;
-        this.cacheMutex = new ConcurrencyManager();
-        // PERF: Avoid query cache for uow as never used.
+        // PERF: Avoid query cache for uow as never used, and create its mutex only when it is asked for.
         if (session.isUnitOfWork()) {
             this.identityMaps = new HashMap<>();
         } else if (session.isIsolatedClientSession()) {
+            this.cacheMutex = new ConcurrencyManager();
             this.identityMaps = new HashMap<>();
             this.queryResults = new HashMap<>();
             this.queryResultsInvalidationsByClass = new HashMap<>();
             this.cacheIndexes = new HashMap<>();
         } else {
+            this.cacheMutex = new ConcurrencyManager();
             this.identityMaps = new ConcurrentHashMap<>();
             this.queryResults = new ConcurrentHashMap<>();
             this.queryResultsInvalidationsByClass = new ConcurrentHashMap<>();
@@ -761,7 +763,17 @@ public class IdentityMapManager implements Serializable, Cloneable {
      * This is done for transaction isolations on merges, although never locked by default.
      */
     public ConcurrencyManager getCacheMutex() {
-        return cacheMutex;
+        ConcurrencyManager mutex = this.cacheMutex;
+        if (mutex == null) {
+            synchronized (this) {
+                mutex = this.cacheMutex;
+                if (mutex == null) {
+                    mutex = new ConcurrencyManager();
+                    this.cacheMutex = mutex;
+                }
+            }
+        }
+        return mutex;
     }
 
     /**

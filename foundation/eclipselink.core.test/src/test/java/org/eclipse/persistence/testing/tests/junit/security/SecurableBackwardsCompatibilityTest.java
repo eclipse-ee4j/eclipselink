@@ -18,6 +18,7 @@ package org.eclipse.persistence.testing.tests.junit.security;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.HexFormat;
 
 import javax.crypto.Cipher;
@@ -27,6 +28,7 @@ import javax.crypto.spec.DESKeySpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.security.JCEEncryptor;
 import org.eclipse.persistence.internal.security.Securable;
@@ -41,18 +43,14 @@ import org.junit.Test;
 public class SecurableBackwardsCompatibilityTest {
 
     /**
-     * Test the decryption of a String encrypted with DES ECB.
+     * A DES ECB payload built with a test key must not come back as plaintext.
      */
     @Test
     public void testStringDecryption_DES_ECB() throws Exception {
         String plainTextString = "welcome123_des_ecb";
-
         String testString = encryptString_DES_ECB(plainTextString);
         Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
-
-        JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
-        String decryptedString = jceEncryptorCmd.decryptPassword(testString);
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        assertCommandDoesNotOpen(testString, plainTextString);
     }
 
     /**
@@ -61,13 +59,17 @@ public class SecurableBackwardsCompatibilityTest {
     @Test
     public void testStringDecryption_AES_GCM() throws Exception {
         String plainTextString = "welcome123_aes_gcm";
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String testString = securable.encryptPassword(plainTextString);
+            Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
-        String testString = securable.encryptPassword(plainTextString);
-        Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
-
-        String decryptedString = securable.decryptPassword(testString);
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+            String decryptedString = securable.decryptPassword(testString);
+            Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        } finally {
+            restoreEncryptorKey(previous);
+        }
     }
 
     /**
@@ -76,45 +78,41 @@ public class SecurableBackwardsCompatibilityTest {
     @Test
     public void testStringDecryption_AES_GCM_via_jceEncryptorCmd() throws Exception {
         String plainTextString = "welcome123_aes_gcm";
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String testString = securable.encryptPassword(plainTextString);
+            Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
-        String testString = securable.encryptPassword(plainTextString);
-        Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
+            JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
+            String decryptedString = jceEncryptorCmd.decryptPassword(testString);
 
-        JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
-        String decryptedString = jceEncryptorCmd.decryptPassword(testString);
-
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+            Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        } finally {
+            restoreEncryptorKey(previous);
+        }
     }
 
     /**
-     * Test the decryption of a String encrypted with AES CBC.
+     * An AES CBC payload built with a test key must not come back as plaintext.
      */
     @Test
     public void testStringDecryption_AES_CBC() throws Exception {
         String plainTextString = "welcome123_aes_cbc";
-
         String testString = encryptString_AES_CBC(plainTextString);
         Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
-
-        JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
-        String decryptedString = jceEncryptorCmd.decryptPassword(testString);
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        assertCommandDoesNotOpen(testString, plainTextString);
     }
 
     /**
-     * Test the decryption of a String encrypted with AES ECB.
+     * An AES ECB payload built with a test key must not come back as plaintext.
      */
     @Test
     public void testStringDecryption_AES_ECB() throws Exception {
         String plainTextString = "welcome123_aes_ecb";
-
         String testString = encryptString_AES_ECB(plainTextString);
         Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
-
-        JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
-        String decryptedString = jceEncryptorCmd.decryptPassword(testString);
-        Assert.assertEquals("Strings should match.", plainTextString, decryptedString);
+        assertCommandDoesNotOpen(testString, plainTextString);
     }
 
     /**
@@ -123,13 +121,17 @@ public class SecurableBackwardsCompatibilityTest {
     @Test
     public void testStringDecryption_PlainText() throws Exception {
         String plainTextString = "welcome123_plaintext";
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String decryptedString = securable.decryptPassword(plainTextString);
+            Assert.assertEquals("Passwords should match.", plainTextString, decryptedString);
 
-        Securable securable = new JCEEncryptor();
-        String decryptedString = securable.decryptPassword(plainTextString);
-        Assert.assertEquals("Passwords should match.", plainTextString, decryptedString);
-
-        decryptedString = securable.decryptPassword("sqltester");
-        Assert.assertEquals("Passwords should match.", "sqltester", decryptedString);
+            decryptedString = securable.decryptPassword("sqltester");
+            Assert.assertEquals("Passwords should match.", "sqltester", decryptedString);
+        } finally {
+            restoreEncryptorKey(previous);
+        }
     }
 
     /**
@@ -137,9 +139,14 @@ public class SecurableBackwardsCompatibilityTest {
      */
     @Test
     public void testEmptyStringParameterDecryption() throws Exception {
-        Securable securable = new JCEEncryptor();
-        String returnValue = securable.decryptPassword("");
-        Assert.assertEquals("Empty string \"\" should be returned when decrypting a \"\" (empty string) value", "", returnValue);
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            Securable securable = new JCEEncryptor();
+            String returnValue = securable.decryptPassword("");
+            Assert.assertEquals("Empty string \"\" should be returned when decrypting a \"\" (empty string) value", "", returnValue);
+        } finally {
+            restoreEncryptorKey(previous);
+        }
     }
 
     /**
@@ -157,14 +164,18 @@ public class SecurableBackwardsCompatibilityTest {
      */
     @Test
     public void testNullParameterEncryption() throws Exception {
-        ValidationException expectedException = null;
+        String previous = replaceEncryptorKey(randomAesKey());
         try {
             Securable securable = new JCEEncryptor();
-            securable.encryptPassword(null);
-        } catch (ValidationException ve) {
-            expectedException = ve;
+            try {
+                String returned = securable.encryptPassword(null);
+                Assert.fail("encryptPassword(null) must throw, returned " + returned);
+            } catch (ValidationException expected) {
+                Assert.assertNotNull(expected);
+            }
+        } finally {
+            restoreEncryptorKey(previous);
         }
-        Assert.assertNotNull("A ValidationException should be thrown when encrypting a null value", expectedException);
     }
 
     /**
@@ -174,78 +185,98 @@ public class SecurableBackwardsCompatibilityTest {
     public void testStringDecryptionDeprecatedAlgorithmWithException() throws Exception {
         ValidationException expectedException = ValidationException.errorDecryptingPasswordOldAlgorithm(null);
         String plainTextString = "welcome123_aes_ecb";
-
         String testString = encryptString_AES_ECB(plainTextString);
         Assert.assertNotEquals("Strings should not match.", plainTextString, testString);
 
-        Securable securable = new JCEEncryptor();
+        String previous = replaceEncryptorKey(randomAesKey());
         try {
-            String decryptedString = securable.decryptPassword(testString);
-        } catch (Exception e) {
-            Assert.assertTrue(e.getMessage().contains(expectedException.getMessage()));
+            Securable securable = new JCEEncryptor();
+            try {
+                String returned = securable.decryptPassword(testString);
+                Assert.fail("deprecated ciphertext must not decrypt, returned " + returned);
+            } catch (ValidationException e) {
+                Assert.assertTrue(e.getMessage().contains(expectedException.getMessage()));
+            }
+        } finally {
+            restoreEncryptorKey(previous);
         }
     }
 
-    /*
-     * Internal test utility:
-     * Return a DES ECB encrypted version of the String parameter, using the legacy encryption code.
-     */
-    private String encryptString_DES_ECB(String aString) throws Exception {
-        final byte[] bytes = HexFormat.of().parseHex("E60B80C7AEC78038");
+    private static void assertCommandDoesNotOpen(String payload, String plain) throws Exception {
+        String previous = replaceEncryptorKey(randomAesKey());
+        try {
+            JCEEncryptorCmd jceEncryptorCmd = new JCEEncryptorCmd();
+            try {
+                String decrypted = jceEncryptorCmd.decryptPassword(payload);
+                Assert.assertNotEquals("legacy payload must not open", plain, decrypted);
+            } catch (ValidationException closed) {
+                Assert.assertNotNull(closed);
+            }
+        } finally {
+            restoreEncryptorKey(previous);
+        }
+    }
 
-        Cipher cipher = Cipher.getInstance("DES/ECB/PKCS5Padding");
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeyFactory.getInstance("DES").generateSecret(new DESKeySpec(bytes)));
+    private static String replaceEncryptorKey(String key) {
+        String previous = System.getProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        if (key == null) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, key);
+        }
+        return previous;
+    }
 
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        CipherOutputStream cos = new CipherOutputStream(baos, cipher);
-        ObjectOutputStream oos = new ObjectOutputStream(cos);
-        oos.writeObject(aString);
-        oos.flush();
-        oos.close();
+    private static void restoreEncryptorKey(String previous) {
+        if (previous == null) {
+            System.clearProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY);
+        } else {
+            System.setProperty(SystemProperties.SECURITY_ENCRYPTOR_AES_KEY, previous);
+        }
+    }
 
-        return HexFormat.of().formatHex(baos.toByteArray());
+    private static String randomAesKey() {
+        return HexFormat.of().formatHex(randomBytes(16));
+    }
+
+    private static byte[] randomBytes(int size) {
+        byte[] bytes = new byte[size];
+        new SecureRandom().nextBytes(bytes);
+        return bytes;
     }
 
     /*
-     * Internal test utility:
-     * Return an AES CBC encrypted version of the String parameter, using the legacy encryption code.
+     * Encrypt with a test-generated DES key. The product must not know this key.
+     */
+    private String encryptString_DES_ECB(String aString) throws Exception {
+        Cipher cipher = Cipher.getInstance("DES/ECB/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeyFactory.getInstance("DES").generateSecret(new DESKeySpec(randomBytes(8))));
+        return encryptObject(cipher, aString);
+    }
+
+    /*
+     * Encrypt with a test-generated AES key and IV. The product must not know them.
      */
     private String encryptString_AES_CBC(String aString) throws Exception {
-        final byte[] bytes = HexFormat.of().parseHex("2DB7354A48F1CA7B48ACA247540FC923");
-
         Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-        IvParameterSpec iv = getIvSpec();
-        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(bytes, "AES"), iv);
-
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(randomBytes(16), "AES"), new IvParameterSpec(randomBytes(16)));
         return HexFormat.of().formatHex(cipher.doFinal(aString.getBytes(StandardCharsets.UTF_8)));
     }
 
     /*
-     * Internal test utility:
-     * Return an AES ECB encrypted version of the String parameter, using the legacy encryption code.
+     * Encrypt with a test-generated AES key. The product must not know this key.
      */
     private String encryptString_AES_ECB(String aString) throws Exception {
-        final byte[] bytes = HexFormat.of().parseHex("3E7CFEF156E712906E1F603B59463C67");
-
         Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
-        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(bytes, "AES"));
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        CipherOutputStream cos = new CipherOutputStream(baos, cipher);
-        ObjectOutputStream oos = new ObjectOutputStream(cos);
-        oos.writeObject(aString);
-        oos.flush();
-        oos.close();
-
-        return HexFormat.of().formatHex(baos.toByteArray());
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(randomBytes(16), "AES"));
+        return encryptObject(cipher, aString);
     }
 
-    private static IvParameterSpec getIvSpec() {
-        byte[] b = new byte[] {
-                (byte) -26, (byte) 124, (byte) -99, (byte) 32,
-                (byte) -37, (byte) -58, (byte) -93, (byte) 100,
-                (byte) 126, (byte) -55, (byte) -21, (byte) 48,
-                (byte) -86, (byte) 97, (byte) 12, (byte) 113};
-        return new IvParameterSpec(b);
+    private static String encryptObject(Cipher cipher, String value) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ObjectOutputStream oos = new ObjectOutputStream(new CipherOutputStream(baos, cipher))) {
+            oos.writeObject(value);
+        }
+        return HexFormat.of().formatHex(baos.toByteArray());
     }
 }

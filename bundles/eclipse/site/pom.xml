@@ -55,6 +55,9 @@ Tycho's fix-artifacts-metadata goal, which fails in every module that has no ass
             https://eclipse.dev/cbi/cbi/Signing/-->
         <profile>
             <id>sign</id>
+            <properties>
+                <version.plugin.eclipse-jarsigner>1.5.8</version.plugin.eclipse-jarsigner>
+            </properties>
             <pluginRepositories>
                 <pluginRepository>
                     <id>cbi-releases</id>
@@ -71,7 +74,7 @@ Tycho's fix-artifacts-metadata goal, which fails in every module that has no ass
                     <plugin>
                         <groupId>org.eclipse.cbi.maven.plugins</groupId>
                         <artifactId>eclipse-jarsigner-plugin</artifactId>
-                        <version>1.5.8</version>
+                        <version>${version.plugin.eclipse-jarsigner}</version>
                         <executions>
                             <execution>
                                 <id>sign-site</id>

@@ -43,6 +43,9 @@
 //     12/03/2026-6.0 Doug Clarke
 //       - 2776: keep the serialVersionUID of earlier versions, document the STRING default,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/22/2026-6.0 Doug Clarke
+//       - 3103: TRUNCATE TABLE uses the schema-qualified, delimited table name,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //     12/06/2026-6.0 Doug Clarke
 //       - 2776: CAST to STRING keeps a character value unchanged, unless STRING is unbounded or a CLOB is compared,
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
@@ -3695,13 +3698,14 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * and the generated sql doesn't work.
      * Write the string that creates TRUNCATE TABLE sql statement for the platform in order
      * to truncate an existing table.
+     * <p>
+     * The table is named by {@link TableDefinition#getFullName()}: its schema qualifier and name,
+     * delimited where the mapping asks for it. These are the names the table is created, dropped and
+     * probed with, so the statement never resolves to a table of the same name in another schema.
      */
     public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
-        String tableName = table.getTable() == null
-                ? table.getName()
-                : table.getTable().getName();
         writer.write("TRUNCATE TABLE ");
-        writer.write(tableName);
+        writer.write(table.getFullName());
     }
 
 }

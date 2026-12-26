@@ -2213,8 +2213,19 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
     @Override
     public DescriptorEventManager getEventManager() {
         // Lazy initialize for XML deployment.
+        // PERF: only the creation takes a lock, this method is called for every object that is read or written.
+        DescriptorEventManager manager = eventManager;
+        return manager != null ? manager : createEventManager();
+    }
+
+    /**
+     * Create the event manager, unless another thread has done so. A descriptor that is added to a connected session is
+     * visible to other threads before it is initialized. All of them have to use the same event manager, otherwise one
+     * that is not initialized could replace the initialized one.
+     */
+    private synchronized DescriptorEventManager createEventManager() {
         if (eventManager == null) {
-            setEventManager(new org.eclipse.persistence.descriptors.DescriptorEventManager());
+            setEventManager(new DescriptorEventManager());
         }
         return eventManager;
     }
@@ -4581,9 +4592,13 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
      */
     @Override
     public void setEventManager(DescriptorEventManager eventManager) {
-        this.eventManager = eventManager;
-        if (eventManager != null) {
-            eventManager.setDescriptor(this);
+        // Not a synchronized method, that would change the computed serialVersionUID and break serialized projects.
+        synchronized (this) {
+            if (eventManager != null) {
+                // Before the field is set, as getEventManager() reads it without a lock.
+                eventManager.setDescriptor(this);
+            }
+            this.eventManager = eventManager;
         }
     }
 

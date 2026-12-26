@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -20,6 +20,8 @@ package org.eclipse.persistence.sessions.coordination;
 
 import org.eclipse.persistence.exceptions.CommunicationException;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
+import org.eclipse.persistence.internal.security.JCEEncryptor;
+import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
 import org.eclipse.persistence.internal.sessions.coordination.ConnectToHostCommand;
 import org.eclipse.persistence.internal.sessions.coordination.RemoteConnection;
@@ -67,6 +69,9 @@ public abstract class TransportManager {
 
     /** Security util that is used to decrypt and encrypt password */
     protected SecurableObjectHolder securableObjectHolder;
+
+    /** True when setPassword stored clear text because the default encryptor had no key. */
+    private boolean passwordStoredInClear;
 
     public static final boolean DEFAULT_REMOVE_CONNECTION_ON_ERROR_MODE = true;
 
@@ -209,7 +214,26 @@ public abstract class TransportManager {
      * cached context properties.
      */
     public void setEncryptedPassword(String encryptedPassword) {
+        passwordStoredInClear = false;
         getRemoteContextProperties().put(Context.SECURITY_CREDENTIALS, encryptedPassword);
+    }
+
+    /**
+     * INTERNAL:
+     * Install a password that was already stored. Does not encrypt it again.
+     * {@code encrypted} is how the value was stored, not whether a key is set now.
+     */
+    public void setStoredPassword(String password, boolean encrypted) {
+        if (encrypted) {
+            setEncryptedPassword(password);
+            return;
+        }
+        passwordStoredInClear = true;
+        if (password == null) {
+            getRemoteContextProperties().remove(Context.SECURITY_CREDENTIALS);
+        } else {
+            getRemoteContextProperties().put(Context.SECURITY_CREDENTIALS, password);
+        }
     }
 
     /**
@@ -395,7 +419,9 @@ public abstract class TransportManager {
 
         // re-encrypt password
         if (hasPassword()) {
-            setPassword(oldHolder.getSecurableObject().decryptPassword(getEncryptedPassword()));
+            String stored = getEncryptedPassword();
+            String clear = passwordStoredInClear ? stored : oldHolder.getSecurableObject().decryptPassword(stored);
+            setPassword(clear);
         }
     }
 
@@ -423,6 +449,7 @@ public abstract class TransportManager {
         //remoteContextProperties.put(Context.SECURITY_PRINCIPAL, DEFAULT_USER_NAME);
 
         this.securableObjectHolder = new SecurableObjectHolder();
+        this.passwordStoredInClear = false;
     }
 
     /**
@@ -430,7 +457,16 @@ public abstract class TransportManager {
      * Security method.
      */
     protected String encrypt(String pwd) {
-        return securableObjectHolder.getSecurableObject().encryptPassword(pwd);
+        Securable securable = securableObjectHolder.getSecurableObject();
+        // The default encryptor stores clear text until its key is set.
+        // A custom encryptor does not use that key.
+        if (securable instanceof JCEEncryptor && !JCEEncryptor.externalAesKeyIsSet()) {
+            passwordStoredInClear = true;
+            return pwd;
+        }
+        String encrypted = securable.encryptPassword(pwd);
+        passwordStoredInClear = false;
+        return encrypted;
     }
 
     /**
@@ -438,6 +474,9 @@ public abstract class TransportManager {
      * Security method called by the children classes
      */
     protected String decrypt(String encryptedPwd) {
+        if (passwordStoredInClear) {
+            return encryptedPwd;
+        }
         return securableObjectHolder.getSecurableObject().decryptPassword(encryptedPwd);
     }
 
@@ -451,8 +490,8 @@ public abstract class TransportManager {
         if (remoteHostURL != null) {
             remoteProperties.put(Context.PROVIDER_URL, remoteHostURL);
         }
-        Object[] args = { remoteProperties };
-        rcm.logDebug("context_props_for_remote_lookup", args);
+        // The cloned table holds the naming credential.
+        rcm.logDebug("context_props_for_remote_lookup", null);
 
         if (hasPassword()) {
             // decrypt password just before looking up context. Calling

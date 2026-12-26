@@ -15,6 +15,7 @@ package org.eclipse.persistence.jpa.test.ddl;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.SchemaManager;
 import jakarta.persistence.SchemaValidationException;
 import java.io.File;
@@ -119,6 +120,32 @@ public class TestSchemaManagerMappingCoverage {
             } else {
                 Assert.assertFalse("drop(true) must drop schema " + schema, schemaExists(schema));
             }
+        }
+    }
+
+    @Test
+    public void truncateAcrossSchemas() {
+        // MySQL and MariaDB take schema-qualified tables for missing (eclipse-ee4j/eclipselink#3104).
+        Assume.assumeFalse("truncate() skips schema-qualified tables", schemasAreCatalogs());
+        SchemaManager schemaManager = emf.getSchemaManager();
+        schemaManager.create(true);
+        assertGraph(persistGraph("ONE"));
+
+        schemaManager.truncate();
+
+        MapSchemas.TABLES.forEach((schema, tables) -> tables.forEach(table ->
+                Assert.assertEquals("Rows in " + schema + "." + table,
+                        table.equals("SM_MAP_SEQ") ? 1 : 0, rows(schema + "." + table))));
+        // The foreign keys that truncate() drops are back, including the one from one schema to the other.
+        Assert.assertThrows("The foreign key to SM_MAP_REF must be enforced", PersistenceException.class, () ->
+                emf.runInTransaction(em -> em.createNativeQuery("INSERT INTO " + MapSchemas.A
+                        + ".SM_MAP_OWNER (ID, CODE, REF_ID) VALUES (900, 'FK', 900)").executeUpdate()));
+        assertGraph(persistGraph("ONE"));
+    }
+
+    private long rows(String table) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return ((Number) em.createNativeQuery("SELECT COUNT(*) FROM " + table).getSingleResult()).longValue();
         }
     }
 

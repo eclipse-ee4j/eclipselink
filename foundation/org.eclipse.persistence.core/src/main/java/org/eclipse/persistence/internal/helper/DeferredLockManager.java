@@ -80,9 +80,9 @@ public class DeferredLockManager {
 
     /**
      * Whether the lock is one of the active locks, by identity: {@link org.eclipse.persistence.internal.identitymaps.CacheKey#equals(Object)} compares the
-     * ids. Only the thread of this manager may call this. Active locks are only ever added, so the index is
-     * brought up to date with the locks added since the last call, and a large build that asks for each lock
-     * it adds costs time in proportion to its locks, not to their square (issue 3166).
+     * ids. Only the thread of this manager may call this. The index follows locks added since the last call.
+     * {@code unwindAppended} may drop a tail and clears the index when that tail was already indexed.
+     * A large build that asks for each lock it adds costs time in proportion to its locks, not to their square (issue 3166).
      */
     public boolean isActiveLock(ConcurrencyManager lock) {
         Vector<ConcurrencyManager> locks = getActiveLocks();
@@ -97,6 +97,31 @@ public class DeferredLockManager {
         }
         this.indexedActiveLockCount = count;
         return this.activeLockIndex.contains(lock);
+    }
+
+    /**
+     * Drop locks appended after the recorded sizes. Identity, not {@code equals}:
+     * two keys with one primary key stay distinct. Active suffix entries this thread
+     * owns release their write lock. Deferred suffix entries do not.
+     */
+    void unwindAppended(int deferredKeep, int activeKeep) {
+        Vector<ConcurrencyManager> deferred = getDeferredLocks();
+        if (deferred.size() > deferredKeep) {
+            deferred.setSize(deferredKeep);
+        }
+        Vector<ConcurrencyManager> active = getActiveLocks();
+        for (int index = active.size() - 1; index >= activeKeep; index--) {
+            ConcurrencyManager lock = active.remove(index);
+            if (lock.getActiveThread() == Thread.currentThread() && lock.getDepth() > 0) {
+                lock.release();
+            }
+        }
+        if (this.activeLockIndex != null
+                && (this.indexedActiveLocks != active || this.indexedActiveLockCount > active.size())) {
+            this.activeLockIndex = null;
+            this.indexedActiveLocks = null;
+            this.indexedActiveLockCount = 0;
+        }
     }
 
     /**

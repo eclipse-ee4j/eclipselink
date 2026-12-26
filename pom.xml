@@ -193,78 +193,18 @@ mvn clean install -Ptest1 \
         <javadoc.prefixTitle>EclipseLink ${project.version}</javadoc.prefixTitle>
         <javadoc.postfixTitle>API Reference</javadoc.postfixTitle>
 
-        <checkstyle.version>14.5.0</checkstyle.version>
-        <spotbugs.version>4.10.5</spotbugs.version>
-        <findsecbugs.version>1.14.0</findsecbugs.version>
-
-        <!--Documentation Dependencies version-->
-        <asciidoctorj.version>3.1.0</asciidoctorj.version>
-        <asciidoctorj.pdf.version>2.3.28</asciidoctorj.pdf.version>
-        <asciidoctorj.epub.version>2.2.0</asciidoctorj.epub.version>
-        <jruby.version>10.1.3.1</jruby.version>
-
         <!--Server tests-->
         <weblogic.version>12.2.1-3</weblogic.version>
         <wildfly.version>41.0.1.Final</wildfly.version>
     </properties>
 
     <build>
+        <!--Plugin versions are in boms/dependencies, here is only the shared configuration of the plugins-->
         <pluginManagement>
             <plugins>
                 <plugin>
-                    <groupId>com.coderplus.maven.plugins</groupId>
-                    <artifactId>copy-rename-maven-plugin</artifactId>
-                    <version>1.0.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>com.googlecode.maven-download-plugin</groupId>
-                    <artifactId>download-maven-plugin</artifactId>
-                    <version>1.13.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>com.sun.wts.tools.ant</groupId>
-                    <artifactId>package-rename-task</artifactId>
-                    <version>1.6.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>de.empulse.eclipselink</groupId>
-                    <artifactId>staticweave-maven-plugin</artifactId>
-                    <version>1.0.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.felix</groupId>
-                    <artifactId>maven-bundle-plugin</artifactId>
-                    <version>6.2.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-antrun-plugin</artifactId>
-                    <version>3.2.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-assembly-plugin</artifactId>
-                    <version>3.8.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-compiler-plugin</artifactId>
-                    <version>3.16.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-dependency-plugin</artifactId>
-                    <version>3.11.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-enforcer-plugin</artifactId>
-                    <version>3.7.0</version>
-                </plugin>
-                <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-failsafe-plugin</artifactId>
-                    <version>3.7.0</version>
                     <configuration>
                         <useModulePath>false</useModulePath>
                         <forkNode implementation="org.apache.maven.plugin.surefire.extensions.SurefireForkNodeFactory"/>
@@ -280,18 +220,7 @@ mvn clean install -Ptest1 \
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-jar-plugin</artifactId>
-                    <version>3.5.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-javadoc-plugin</artifactId>
-                    <version>3.12.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-resources-plugin</artifactId>
-                    <version>3.5.0</version>
                     <configuration>
                         <nonFilteredFileExtensions>
                             <nonFilteredFileExtension>gar</nonFilteredFileExtension>
@@ -301,18 +230,7 @@ mvn clean install -Ptest1 \
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-site-plugin</artifactId>
-                    <version>4.0.0-M16</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-source-plugin</artifactId>
-                    <version>3.5.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
-                    <version>3.7.0</version>
                     <configuration>
                         <useModulePath>false</useModulePath>
                         <forkNode implementation="org.apache.maven.plugin.surefire.extensions.SurefireForkNodeFactory"/>
@@ -327,66 +245,8 @@ mvn clean install -Ptest1 \
                     </configuration>
                 </plugin>
                 <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-surefire-report-plugin</artifactId>
-                    <version>3.7.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-war-plugin</artifactId>
-                    <version>3.5.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.cargo</groupId>
-                    <artifactId>cargo-maven3-plugin</artifactId>
-                    <version>1.10.30</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.gmaven</groupId>
-                    <artifactId>groovy-maven-plugin</artifactId>
-                    <version>2.1.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>aspectj-maven-plugin</artifactId>
-                    <version>1.17.1</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>org.aspectj</groupId>
-                            <artifactId>aspectjrt</artifactId>
-                            <version>${aspectj.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.aspectj</groupId>
-                            <artifactId>aspectjweaver</artifactId>
-                            <version>${aspectj.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.aspectj</groupId>
-                            <artifactId>aspectjtools</artifactId>
-                            <version>${aspectj.version}</version>
-                        </dependency>
-                    </dependencies>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>build-helper-maven-plugin</artifactId>
-                    <version>3.9.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>io.github.git-commit-id</groupId>
-                    <artifactId>git-commit-id-maven-plugin</artifactId>
-                    <version>10.1.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>exec-maven-plugin</artifactId>
-                    <version>3.8.0</version>
-                </plugin>
-                <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>sql-maven-plugin</artifactId>
-                    <version>3.0.0</version>
                     <dependencies>
                         <dependency>
                             <groupId>${db.driver.groupId}</groupId>
@@ -396,62 +256,8 @@ mvn clean install -Ptest1 \
                     </dependencies>
                 </plugin>
                 <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>xml-maven-plugin</artifactId>
-                    <version>1.4.1</version>
-                </plugin>
-                <!--This plugin (g:org.kuali.maven.plugins) is used instead typical org.codehaus.mojo:properties-maven-plugin:1.0.0
-                    due bug: "Circular property definition" if expression like this is used in the Maven pom
-                    "<server.testrunner.prefix>${modelname}/${modelname}_ejb/</server.testrunner.prefix>"
-                    -->
-                <plugin>
-                    <groupId>org.kuali.maven.plugins</groupId>
-                    <artifactId>properties-maven-plugin</artifactId>
-                    <version>2.0.1</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.reficio</groupId>
-                    <artifactId>p2-maven-plugin</artifactId>
-                    <version>3.0.0</version>
-                </plugin>
-                <plugin><!-- see https://github.com/eclipse-ee4j/eclipselink-build-support -->
-                    <groupId>org.eclipse.persistence</groupId>
-                    <artifactId>eclipselink-testbuild-plugin</artifactId>
-                    <version>1.1.2</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.carlspring.maven</groupId>
-                    <artifactId>derby-maven-plugin</artifactId>
-                    <version>1.10</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>org.apache.derby</groupId>
-                            <artifactId>derby</artifactId>
-                            <version>${derby.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.apache.derby</groupId>
-                            <artifactId>derbyclient</artifactId>
-                            <version>${derby.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.apache.derby</groupId>
-                            <artifactId>derbynet</artifactId>
-                            <version>${derby.version}</version>
-                        </dependency>
-                    </dependencies>
-                </plugin>
-                <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-checkstyle-plugin</artifactId>
-                    <version>3.6.0</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>com.puppycrawl.tools</groupId>
-                            <artifactId>checkstyle</artifactId>
-                            <version>${checkstyle.version}</version>
-                        </dependency>
-                    </dependencies>
                     <configuration>
                         <checkstyleRules>
                             <module name="Checker">
@@ -465,14 +271,6 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>com.github.spotbugs</groupId>
                     <artifactId>spotbugs-maven-plugin</artifactId>
-                    <version>4.10.5.0</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>com.github.spotbugs</groupId>
-                            <artifactId>spotbugs</artifactId>
-                            <version>${spotbugs.version}</version>
-                        </dependency>
-                    </dependencies>
                     <configuration>
                         <skip>${spotbugs.skip}</skip>
                         <threshold>${spotbugs.threshold}</threshold>
@@ -489,7 +287,6 @@ mvn clean install -Ptest1 \
                 <plugin>
                     <groupId>org.owasp</groupId>
                     <artifactId>dependency-check-maven</artifactId>
-                    <version>13.1.0</version>
                     <configuration>
 <!--                        <failBuildOnCVSS>7</failBuildOnCVSS>-->
                         <assemblyAnalyzerEnabled>false</assemblyAnalyzerEnabled>
@@ -499,43 +296,6 @@ mvn clean install -Ptest1 \
                             <format>CSV</format>
                         </formats>
                     </configuration>
-                </plugin>
-                <plugin>
-                    <groupId>org.asciidoctor</groupId>
-                    <artifactId>asciidoctor-maven-plugin</artifactId>
-                    <version>3.2.0</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>org.jruby</groupId>
-                            <artifactId>jruby-complete</artifactId>
-                            <version>${jruby.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.asciidoctor</groupId>
-                            <artifactId>asciidoctorj</artifactId>
-                            <version>${asciidoctorj.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.asciidoctor</groupId>
-                            <artifactId>asciidoctorj-pdf</artifactId>
-                            <version>${asciidoctorj.pdf.version}</version>
-                        </dependency>
-                        <dependency>
-                            <groupId>org.asciidoctor</groupId>
-                            <artifactId>asciidoctorj-epub3</artifactId>
-                            <version>${asciidoctorj.epub.version}</version>
-                        </dependency>
-                    </dependencies>
-                </plugin>
-                <plugin>
-                    <groupId>org.sonatype.central</groupId>
-                    <artifactId>central-publishing-maven-plugin</artifactId>
-                    <version>0.12.0</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.wildfly.plugins</groupId>
-                    <artifactId>wildfly-maven-plugin</artifactId>
-                    <version>6.2.1.Final</version>
                 </plugin>
             </plugins>
         </pluginManagement>
@@ -860,8 +620,8 @@ mvn clean install -Ptest1 \
             <!--mysql and pgsql profiles: database of the module, see test.db.per-module.
                 Runs in the phase after initialize, where db.url is read from the test properties file.-->
             <plugin>
-                <groupId>org.codehaus.gmaven</groupId>
-                <artifactId>groovy-maven-plugin</artifactId>
+                <groupId>org.codehaus.gmavenplus</groupId>
+                <artifactId>gmavenplus-plugin</artifactId>
                 <executions>
                     <execution>
                         <id>test-db-per-module</id>
@@ -870,47 +630,14 @@ mvn clean install -Ptest1 \
                             <goal>execute</goal>
                         </goals>
                         <configuration>
-                            <source><![CDATA[
-                                def props = project.properties
-                                def get = { key -> session.userProperties.getProperty(key, props.getProperty(key)) }
-                                def url = String.valueOf(get('db.url'))
-                                def matcher = url =~ '(jdbc:(?:mysql|postgresql)://[^/?]+/)([^/?]+)(\\?.*)?'
-                                def parsed = matcher.matches()
-                                def perModule = get('test.db.per-module') == 'true' && get('test.db.unused') != 'true' &&
-                                        !session.userProperties.containsKey('db.url')
-                                def skipCreate = true
-                                if (parsed) {
-                                    // the database created by mysql-start and pgsql-start
-                                    props.setProperty('test.db.name', matcher.group(2))
-                                }
-                                if (perModule) {
-                                    if (!parsed) {
-                                        throw new IllegalArgumentException('test.db.per-module=true needs db.url like' +
-                                                ' jdbc:mysql://host[:port]/database or jdbc:postgresql://host[:port]/database, but it is ' +
-                                                url.replaceFirst('\\?.*', ''))
-                                    }
-                                    def module = project.artifactId.replaceFirst('^org\\.eclipse\\.persistence\\.', '')
-                                    def name = matcher.group(2) + '_' + module.replaceAll('[^A-Za-z0-9_]', '_')
-                                    // MySQL allows 64 characters, PostgreSQL 63
-                                    if (name.length() > 63) {
-                                        throw new IllegalArgumentException('Database name ' + name +
-                                                ' is longer than 63 characters, use a shorter one in db.url')
-                                    }
-                                    def hasTests = ['src/test', 'src/it'].any { new File(project.basedir, it).exists() }
-                                    def usesDb = project.dependencies.any { it.artifactId == get('db.driver.artifactId') }
-                                    skipCreate = !usesDb || !hasTests || project.packaging == 'pom' ||
-                                            get('skipTests') == 'true' || get('maven.test.skip') == 'true'
-                                    def moduleUrl = matcher.group(1) + name + (matcher.group(3) ?: '')
-                                    // db.url and its aliases used in filtered files, like dbURL, are resolved already
-                                    props.stringPropertyNames().findAll { props.getProperty(it) == url }.each {
-                                        props.setProperty(it, moduleUrl)
-                                    }
-                                    props.setProperty('test.db.module.name', name)
-                                }
-                                // the module database is created over a connection to the original one
-                                props.setProperty('test.db.admin.url', url)
-                                props.setProperty('test.db.create.skip', String.valueOf(skipCreate))
-                            ]]></source>
+                            <scripts>
+                                <!--Runs in every module, the script is in src/main/groovy of this project-->
+                                <script><![CDATA[
+                                    def root = project
+                                    while (root.artifactId != 'org.eclipse.persistence.project') { root = root.parent }
+                                    evaluate(new File(root.basedir, 'src/main/groovy/test-db-per-module.groovy'))
+                                ]]></script>
+                            </scripts>
                         </configuration>
                     </execution>
                 </executions>
@@ -1227,7 +954,6 @@ mvn clean install -Ptest1 \
                     -->
                     <plugin>
                         <artifactId>maven-antrun-plugin</artifactId>
-                        <version>3.2.0</version>
                         <inherited>false</inherited>
                         <executions>
                             <execution>
@@ -1266,7 +992,6 @@ mvn clean install -Ptest1 \
                     <plugin>
                         <groupId>io.fabric8</groupId>
                         <artifactId>docker-maven-plugin</artifactId>
-                        <version>0.49.0</version>
                         <inherited>false</inherited>
                         <configuration>
                             <!-- Declare the named volume "db2data" so we can create/remove it -->
@@ -1460,7 +1185,6 @@ mvn clean install -Ptest1 \
                     <plugin>
                         <groupId>io.fabric8</groupId>
                         <artifactId>docker-maven-plugin</artifactId>
-                        <version>0.49.0</version>
                         <inherited>false</inherited>
                         <configuration>
                             <images>
@@ -1576,8 +1300,8 @@ mvn clean install -Ptest1 \
                     <!--PostgreSQL has no CREATE DATABASE IF NOT EXISTS, and sql-maven-plugin can't tell
                         an existing database from other errors-->
                     <plugin>
-                        <groupId>org.codehaus.gmaven</groupId>
-                        <artifactId>groovy-maven-plugin</artifactId>
+                        <groupId>org.codehaus.gmavenplus</groupId>
+                        <artifactId>gmavenplus-plugin</artifactId>
                         <dependencies>
                             <dependency>
                                 <groupId>org.postgresql</groupId>
@@ -1593,29 +1317,14 @@ mvn clean install -Ptest1 \
                                     <goal>execute</goal>
                                 </goals>
                                 <configuration>
-                                    <source><![CDATA[
-                                        def props = project.properties
-                                        if (props.getProperty('test.db.create.skip') != 'false') {
-                                            return
-                                        }
-                                        def name = props.getProperty('test.db.module.name')
-                                        def info = new Properties()
-                                        info.setProperty('user', session.userProperties.getProperty('db.user', props.getProperty('db.user')))
-                                        info.setProperty('password', session.userProperties.getProperty('db.pwd', props.getProperty('db.pwd')))
-                                        def connection = new org.postgresql.Driver().connect(props.getProperty('test.db.admin.url'), info)
-                                        try {
-                                            connection.createStatement().execute('CREATE DATABASE "' + name + '"')
-                                            log.info('Created database ' + name)
-                                        } catch (java.sql.SQLException e) {
-                                            // 42P04: the database is there from the previous build
-                                            if (e.getSQLState() != '42P04') {
-                                                throw e
-                                            }
-                                            log.info('Using existing database ' + name)
-                                        } finally {
-                                            connection.close()
-                                        }
-                                    ]]></source>
+                                    <scripts>
+                                        <!--Runs in every module, the script is in src/main/groovy of this project-->
+                                        <script><![CDATA[
+                                            def root = project
+                                            while (root.artifactId != 'org.eclipse.persistence.project') { root = root.parent }
+                                            evaluate(new File(root.basedir, 'src/main/groovy/pgsql-create-module-db.groovy'))
+                                        ]]></script>
+                                    </scripts>
                                 </configuration>
                             </execution>
                         </executions>
@@ -1636,7 +1345,6 @@ mvn clean install -Ptest1 \
                     <plugin>
                         <groupId>io.fabric8</groupId>
                         <artifactId>docker-maven-plugin</artifactId>
-                        <version>0.49.0</version>
                         <inherited>false</inherited>
                         <configuration>
                             <images>
@@ -1841,6 +1549,7 @@ mvn clean install -Ptest1 \
                 <copyright.scmonly>true</copyright.scmonly>
                 <copyright.template>etc/copyright.txt</copyright.template>
                 <copyright.update>false</copyright.update>
+                <version.plugin.glassfish-copyright>2.4</version.plugin.glassfish-copyright>
             </properties>
             <build>
                 <pluginManagement>
@@ -1848,7 +1557,7 @@ mvn clean install -Ptest1 \
                         <plugin>
                             <groupId>org.glassfish.copyright</groupId>
                             <artifactId>glassfish-copyright-maven-plugin</artifactId>
-                            <version>2.4</version>
+                            <version>${version.plugin.glassfish-copyright}</version>
                             <configuration>
                                 <templateFile>${copyright.template}</templateFile>
                                 <excludeFile>${copyright.exclude}</excludeFile>
@@ -1919,20 +1628,15 @@ mvn clean install -Ptest1 \
         </profile>
         <profile>
             <id>coverage</id>
+            <properties>
+                <version.plugin.jacoco>0.8.16</version.plugin.jacoco>
+            </properties>
             <build>
-                <pluginManagement>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.jacoco</groupId>
-                            <artifactId>jacoco-maven-plugin</artifactId>
-                            <version>0.8.16</version>
-                        </plugin>
-                    </plugins>
-                </pluginManagement>
                 <plugins>
                     <plugin>
                         <groupId>org.jacoco</groupId>
                         <artifactId>jacoco-maven-plugin</artifactId>
+                        <version>${version.plugin.jacoco}</version>
                         <configuration>
                             <append>true</append>
                             <dumpOnExit>true</dumpOnExit>

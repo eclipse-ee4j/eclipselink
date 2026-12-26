@@ -188,6 +188,43 @@ public class TestSchemaManagerCallerTransaction {
         Assert.assertTrue("A schema that still holds another table must be kept", schemaExists());
     }
 
+    // truncate() of a table that an unmapped table refers to: most databases refuse TRUNCATE TABLE, and the refusal
+    // must not take the caller's transaction, or the DELETE that replaces it, with it. (#3103)
+    @Test
+    public void truncateKeepsCallerWorkWhenTruncateIsRefused() {
+        Assume.assumeFalse("Oracle schemas are users and are not created by CREATE SCHEMA", platform().isOracle());
+        Assert.assertFalse("Schema " + SCHEMA + " already exists; refusing to touch it", schemaExists());
+        ownsSchema = true;
+        execute("CREATE SCHEMA " + SCHEMA,
+                "CREATE TABLE " + SCHEMA + "." + WORK_TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "CREATE TABLE " + SCHEMA + "." + TABLE + " (ID INTEGER NOT NULL PRIMARY KEY)",
+                "INSERT INTO " + SCHEMA + "." + TABLE + " (ID) VALUES (5)",
+                "CREATE TABLE " + SCHEMA + "." + UNRELATED + " (ID INTEGER, FOREIGN KEY (ID) REFERENCES "
+                        + SCHEMA + "." + TABLE + " (ID))");
+        try {
+            DatabaseSession session = callerSession();
+            try {
+                session.beginTransaction();
+                session.executeNonSelectingSQL("INSERT INTO " + SCHEMA + "." + WORK_TABLE + " (ID) VALUES (1)");
+
+                new SchemaManager(session).truncateDefaultTables(false);
+
+                session.commitTransaction();
+            } finally {
+                if (session.isInTransaction()) {
+                    session.rollbackTransaction();
+                }
+                session.logout();
+            }
+            Assert.assertEquals("The caller's earlier insert must survive", 1L, countRows(WORK_TABLE));
+            // On MySQL and MariaDB the existence check does not find a table in another schema (#3104).
+            Assert.assertEquals("truncate() must empty the mapped table",
+                    schemasAreCatalogs() ? 1L : 0L, countRows(TABLE));
+        } finally {
+            execute("DROP TABLE " + SCHEMA + "." + UNRELATED);
+        }
+    }
+
     // A native session, mapping one table in the run-unique schema, whose transaction the test owns.
     // drop(true) on a schema that still holds a table the unit does not map: the database refuses DROP SCHEMA
     // (MySQL and MariaDB are not asked), and on PostgreSQL that refusal must not abort the caller's transaction.

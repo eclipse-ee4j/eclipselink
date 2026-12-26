@@ -93,9 +93,6 @@
                         <configuration>
                             <skipTests>${test-skip-jpa-modelgen}</skipTests>
                             <reportNameSuffix>test-jpa-modelgen</reportNameSuffix>
-                            <includes>
-                                <include>org.eclipse.persistence.jpa.test.modelgen.TestProcessor</include>
-                            </includes>
                         </configuration>
                     </execution>
                     <execution>
@@ -107,9 +104,9 @@
                             <useModulePath>true</useModulePath>
                             <skipTests>${test-skip-jpa-modelgen}</skipTests>
                             <reportNameSuffix>test-jpa-modelgen-jpms</reportNameSuffix>
-                            <includes>
-                                <include>org.eclipse.persistence.jpa.test.modelgen.TestProcessor</include>
-                            </includes>
+                            <systemPropertyVariables>
+                                <run.dir>${project.build.directory}/test-run-jpms</run.dir>
+                            </systemPropertyVariables>
                         </configuration>
                     </execution>
                 </executions>
