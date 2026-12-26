@@ -42,6 +42,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -1224,10 +1225,39 @@ public class QueryHintsHandler {
     }
 
     private static AttributeGroup namedGraph(Object name, AbstractSession session) {
-        AttributeGroup graph = session.getAttributeGroups().get(name);
+        // The factory's session holds the current graphs, including those added or replaced
+        // at runtime. The sessions of entity managers and agents are children of it.
+        for (AbstractSession owner = session; owner != null; owner = owner.getParent()) {
+            AttributeGroup graph = owner.getAttributeGroups().get(name);
+            if (graph != null) {
+                return graph;
+            }
+        }
         // Named queries are prepared before the Project's graphs are copied
         // into the session registry during descriptor initialization.
-        return graph != null ? graph : session.getProject().getAttributeGroups().get(name);
+        return session.getProject().getAttributeGroups().get(name);
+    }
+
+    /**
+     * Named queries resolve the name of a graph when they are prepared. Resolve it again in
+     * those that use the replaced graph. A query may be in use, so a changed copy takes its place.
+     */
+    static void namedGraphReplaced(String graphName, AbstractSession session) {
+        synchronized (session) {
+            for (List<DatabaseQuery> queries : session.getQueries().values()) {
+                for (int index = 0; index < queries.size(); index++) {
+                    if (queries.get(index) instanceof ObjectLevelReadQuery query) {
+                        String hint = query.hasEntityGraphLoadGroup() ? QueryHints.JPA_LOAD_GRAPH
+                                : query.hasEntityGraphFetchGroup() ? QueryHints.JPA_FETCH_GRAPH : null;
+                        Map<String, Object> hints = get(query);
+                        if (hint != null && hints != null && graphName.equals(hints.get(hint))) {
+                            DatabaseQuery copy = query.isExpressionQuery() ? query.cloneForSharedQuery() : (DatabaseQuery) query.clone();
+                            queries.set(index, apply(hint, graphName, copy, session.getLoader(), session));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static FetchGroup graphFetchGroup(AttributeGroup graph, boolean includeDefaults) {

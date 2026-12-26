@@ -1024,8 +1024,16 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     static <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph, AbstractSession session) {
         AttributeGroup group = ((EntityGraphImpl)entityGraph).getAttributeGroup().clone();
         group.setName(graphName);
-        session.getAttributeGroups().put(graphName, group);
-        session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType()).addAttributeGroup(group);
+        AttributeGroup replaced = session.getAttributeGroups().put(graphName, group);
+        ClassDescriptor descriptor = session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType());
+        descriptor.addAttributeGroup(group);
+        if (replaced != null) {
+            ClassDescriptor previous = session.getDescriptor(replaced.getType());
+            if (previous != null && previous != descriptor) {
+                previous.getAttributeGroups().remove(graphName);
+            }
+            QueryHintsHandler.namedGraphReplaced(graphName, session);
+        }
     }
 
     // addNamedEntityGraph was implemented without calling the delegate so repeating the same pattern
