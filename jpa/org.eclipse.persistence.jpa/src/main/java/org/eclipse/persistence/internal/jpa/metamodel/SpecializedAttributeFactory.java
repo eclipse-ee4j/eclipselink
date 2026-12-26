@@ -244,15 +244,15 @@ final class SpecializedAttributeFactory {
                     || bound instanceof Capture target && target.lower.stream().anyMatch(lower -> isAssignable(actual, lower))
                     || actual instanceof Capture source && source.upper.stream().anyMatch(upper -> isAssignable(upper, bound));
         }
+        Type actualComponent = component(actual);
+        Type boundComponent = component(bound);
+        if (actualComponent != null && boundComponent != null) {
+            return isAssignable(actualComponent, boundComponent);
+        }
         Class<?> actualClass = rawClass(actual);
         Class<?> boundClass = rawClass(bound);
         if (actualClass == null || boundClass == null || !boundClass.isAssignableFrom(actualClass)) {
             return false;
-        }
-        Type boundComponent = component(bound);
-        if (boundComponent != null) {
-            Type actualComponent = component(actual);
-            return actualComponent != null && isAssignable(actualComponent, boundComponent);
         }
         if (bound instanceof ParameterizedType expected) {
             if (!(asSupertype(capture(actual), boundClass) instanceof ParameterizedType source)
@@ -287,6 +287,9 @@ final class SpecializedAttributeFactory {
         }
         if (type instanceof ParameterizedType parameterized) {
             return (Class<?>) parameterized.getRawType();
+        }
+        if (type instanceof Capture) {
+            return Object.class;
         }
         Type component = component(type);
         Class<?> componentClass = component == null ? null : rawClass(component);

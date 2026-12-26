@@ -165,7 +165,10 @@ class SpecializedAttributeFactoryTest {
                 Arguments.of("boundedBySelf", COMPARABLE), Arguments.of("boundedOwner", COMPARABLE),
                 Arguments.of("boundedNumber", NUMERIC), Arguments.of("lowerNumber", NUMERIC), Arguments.of("boundedTemporal", TEMPORAL),
                 Arguments.of("wrongBounded", SINGULAR), Arguments.of("wrongBoundedInherited", SINGULAR),
-                Arguments.of("wrongBoundedNested", SINGULAR));
+                Arguments.of("wrongBoundedNested", SINGULAR),
+                Arguments.of("wildcardArray", COMPARABLE), Arguments.of("wildcardArrays", COMPARABLE),
+                Arguments.of("wildcardArrayObject", COMPARABLE), Arguments.of("boundedArray", COMPARABLE),
+                Arguments.of("wrongBoundedArray", SINGULAR), Arguments.of("primitiveArray", SINGULAR));
     }
 
     @ParameterizedTest(name = "declared {0} -> {1}")
@@ -331,6 +334,15 @@ class SpecializedAttributeFactoryTest {
     abstract static class WrongBounded<T extends Number> implements Comparable<WrongBounded<? extends Integer>> { }
     abstract static class WrongBoundedList<T extends Number> extends Box<List<T>>
             implements Comparable<Box<List<? extends Number>>> { }
+    abstract static class AnyBox<T> implements Comparable<AnyBox<?>> { }
+    abstract static class ArrayBox<T> extends AnyBox<T[]> { }
+    abstract static class ArraysBox<T> extends AnyBox<T[][]> { }
+    abstract static class SerializableArrayBox<T> extends Box<T[]> implements Comparable<Box<? extends Serializable>> { }
+    abstract static class BoundedArrayBox<T extends Number> extends Box<T[]>
+            implements Comparable<Box<? extends Number[]>> { }
+    abstract static class WrongBoundedArrayBox<T extends Number> extends Box<T[]>
+            implements Comparable<Box<? extends Integer[]>> { }
+    abstract static class PrimitiveArrayBox<T> extends Box<int[]> implements Comparable<Box<? extends Object[]>> { }
     static class Outer<T> {
         abstract class Inner<U> implements Comparable<Outer<T>.Inner<U>> { }
         abstract class WrongInner<U> implements Comparable<Outer<Integer>.WrongInner<U>> { }
@@ -380,6 +392,12 @@ class SpecializedAttributeFactoryTest {
         WrongBounded<?> wrongBounded;
         BoundedBase<?> wrongBoundedInherited;
         WrongBoundedList<?> wrongBoundedNested;
+        ArrayBox<?> wildcardArray;
+        ArraysBox<?> wildcardArrays;
+        SerializableArrayBox<?> wildcardArrayObject;
+        BoundedArrayBox<?> boundedArray;
+        WrongBoundedArrayBox<?> wrongBoundedArray;
+        PrimitiveArrayBox<?> primitiveArray;
         WrongValue<String> wrong;
         @SuppressWarnings("rawtypes") Value rawValue;
         Value<T> unresolvedValue;

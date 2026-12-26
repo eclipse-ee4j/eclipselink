@@ -218,6 +218,7 @@ public class TestGeneratedMetamodel {
     @Test
     public void wildcards() throws Exception {
         assertEquals("""
+                array ComparableAttribute<sample.Item, sample.Item$Array<?>>
                 bounded ComparableAttribute<sample.Item, sample.Item$Bounded<? extends java.lang.Number>>
                 code ComparableAttribute<sample.Item, sample.Item$Bounded<?>>
                 id NumericAttribute<sample.Item, java.lang.Integer>
@@ -254,6 +255,10 @@ public class TestGeneratedMetamodel {
                         public int compareTo(Lower<? super T> other) { return 0; }
                     }
                     public static class Child<T extends Number> extends Base<T> { }
+                    public static class Value<T> implements Comparable<Value<?>>, Serializable {
+                        public int compareTo(Value<?> other) { return 0; }
+                    }
+                    public static class Array<T> extends Value<T[]> { }
                     @Id int id;
                     @Convert(converter = Converters.ToString.class) Bounded<?> code;
                     @Convert(converter = Converters.ToString.class) Bounded<? extends Number> bounded;
@@ -262,6 +267,7 @@ public class TestGeneratedMetamodel {
                     @Convert(converter = Converters.ToString.class) Amount<?> number;
                     @Convert(converter = Converters.ToString.class) Lower<Object> object;
                     @Convert(converter = Converters.ToString.class) Base<?> unbounded;
+                    @Convert(converter = Converters.ToString.class) Array<?> array;
                     @Convert(converter = Converters.ToString.class) Code<?> range;
                     @Convert(converter = Converters.ToString.class) Code<? super Object> lower;
                     %s
