@@ -52,9 +52,10 @@ public class TestStoredProceduresCursors {
 
     @Before
     public void setup() {
-        //Attempt to setup the stored procedure for testing.
-        Assume.assumeTrue("Platform " + getPlatform(cursorStoredProcedureEmf) + " is not supported for this test", 
-                createCursorStoredProcedure(cursorStoredProcedureEmf));
+        DatabasePlatform platform = getPlatform(cursorStoredProcedureEmf);
+        // PostgreSQL creates the procedure in the transaction that reads the cursor.
+        Assume.assumeTrue("Platform " + platform + " is not supported for this test",
+                platform.isPostgreSQL() || createCursorStoredProcedure(cursorStoredProcedureEmf));
 
         //Populate the table for the stored procedure
         EntityManager em = cursorStoredProcedureEmf.createEntityManager();
@@ -88,6 +89,19 @@ public class TestStoredProceduresCursors {
     public void testCursorStoredProcedure_IndexParameters() {
         EntityManager em = cursorStoredProcedureEmf.createEntityManager();
         try {
+            if (getPlatform(cursorStoredProcedureEmf).isPostgreSQL()) {
+                // Keep the cursor open through getOutputParameterValue and roll back the DDL in finally.
+                em.getTransaction().begin();
+                em.createNativeQuery("""
+                        CREATE PROCEDURE simple_cursor_procedure(IN in_param_one integer, OUT out_cursor_one refcursor)
+                        LANGUAGE plpgsql AS $$
+                        BEGIN
+                            OPEN out_cursor_one FOR SELECT ITEM_STRING1 FROM STORED_PROCEDURE_ENTITY
+                                WHERE ITEM_INTEGER1 = in_param_one;
+                        END;
+                        $$
+                        """).executeUpdate();
+            }
             StoredProcedureQuery storedProcedure = em.createStoredProcedureQuery("simple_cursor_procedure");
             storedProcedure.registerStoredProcedureParameter(1, Integer.class, ParameterMode.IN);
             storedProcedure.registerStoredProcedureParameter(2, void.class, ParameterMode.REF_CURSOR);
@@ -115,6 +129,8 @@ public class TestStoredProceduresCursors {
      */
     @Test
     public void testCursorStoredProcedure_NamedParameters() {
+        Assume.assumeFalse("pgjdbc does not support named parameters", getPlatform(cursorStoredProcedureEmf).isPostgreSQL());
+
         EntityManager em = cursorStoredProcedureEmf.createEntityManager();
         try {
             StoredProcedureQuery storedProcedure = em.createStoredProcedureQuery("simple_cursor_procedure");
