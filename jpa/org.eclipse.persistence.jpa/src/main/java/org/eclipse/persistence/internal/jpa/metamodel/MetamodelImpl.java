@@ -42,6 +42,8 @@ package org.eclipse.persistence.internal.jpa.metamodel;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -68,6 +70,7 @@ import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.broker.SessionBroker;
 
 /**
  * <p>
@@ -94,6 +97,15 @@ public class MetamodelImpl implements Metamodel, Serializable {
     /** The EclipseLink Session associated with this Metamodel implementation that contains all our descriptors with mappings **/
     private AbstractSession session;
 
+    /** The sessions with the descriptors: the member sessions of a composite persistence unit, otherwise only the session itself **/
+    private final List<AbstractSession> descriptorSessions;
+
+    /** All sessions with a descriptor for a managed class, keyed on class name **/
+    private final Map<String, Set<AbstractSession>> classSessions = new HashMap<>();
+
+    /** The session with the descriptor of each managed type, keyed on class name. It is a member session in a composite persistence unit. **/
+    private final Map<String, AbstractSession> typeSessions = new HashMap<>();
+
     /** The Map of entities in this metamodel keyed on Class **/
     private Map<String, EntityTypeImpl<?>> entities;
 
@@ -116,7 +128,16 @@ public class MetamodelImpl implements Metamodel, Serializable {
     public static final Class<Object> DEFAULT_ELEMENT_TYPE_FOR_UNSUPPORTED_MAPPINGS = Object.class;
 
     public MetamodelImpl(AbstractSession session) {
+        this(session, session instanceof SessionBroker broker ? broker.getSessionsByName().values() : List.of(session));
+    }
+
+    /**
+     * @param session the session of the persistence unit
+     * @param descriptorSessions the sessions with the descriptors, in the order in which the session broker registers them
+     */
+    private MetamodelImpl(AbstractSession session, Collection<AbstractSession> descriptorSessions) {
         this.session = session;
+        this.descriptorSessions = List.copyOf(descriptorSessions);
         preInitialize();
     }
 
@@ -135,7 +156,16 @@ public class MetamodelImpl implements Metamodel, Serializable {
      */
     public MetamodelImpl(EntityManagerSetupImpl emSetupImpl) {
         // Create a new Metamodel using the EclipseLink session on the EM
-        this(emSetupImpl.getSession());
+        this(emSetupImpl.getSession(), getDescriptorSessions(emSetupImpl));
+    }
+
+    private static Collection<AbstractSession> getDescriptorSessions(EntityManagerSetupImpl emSetupImpl) {
+        if (emSetupImpl.isComposite()) {
+            // They are registered in the session broker only during deployment
+            return emSetupImpl.getMemberSessions();
+        }
+        // Also a session broker from sessions.xml
+        return emSetupImpl.getSession() instanceof SessionBroker broker ? broker.getSessionsByName().values() : List.of(emSetupImpl.getSession());
     }
 
     /**
@@ -337,6 +367,31 @@ public class MetamodelImpl implements Metamodel, Serializable {
 
     /**
      * INTERNAL:
+     * Return the sessions that know names of canonical metamodel classes for the given managed class. In a composite
+     * persistence unit these are the members with the managed class or with a metamodel class for it. The settings of the
+     * other members do not apply to it.
+     */
+    public Set<AbstractSession> getCanonicalNameSessions(String managedClassName) {
+        Set<AbstractSession> sessions = new LinkedHashSet<>(this.classSessions.getOrDefault(managedClassName, Set.of(this.session)));
+        for (AbstractSession descriptorSession : this.descriptorSessions) {
+            if (descriptorSession.getStaticMetamodelClass(managedClassName) != null) {
+                sessions.add(descriptorSession);
+            }
+        }
+        return sessions;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the session with the descriptor of the given managed class. In a composite persistence unit this is the
+     * session of a member, otherwise it is the session of this metamodel.
+     */
+    public AbstractSession getSession(String managedClassName) {
+        return this.typeSessions.getOrDefault(managedClassName, this.session);
+    }
+
+    /**
+     * INTERNAL:
      * This function is a wrapper around a Map.put(K,V)<br>
      * We return a boolean that is unused but provides a way to add a
      * breakpoint for the false condition.
@@ -401,7 +456,7 @@ public class MetamodelImpl implements Metamodel, Serializable {
          * Normally this functionality would be placed on the (core) Project class, however
          * this would create a JPA dependency in Core when we try to use MetadataClass functionality there.
          */
-        return this.getSession().getProject().hasMappedSuperclass(qualifiedClassNameKeyString);
+        return this.getSession(qualifiedClassNameKeyString).getProject().hasMappedSuperclass(qualifiedClassNameKeyString);
     }
 
     public boolean isInitialized() {
@@ -414,7 +469,7 @@ public class MetamodelImpl implements Metamodel, Serializable {
      * stores them in appropriate lists indexed by the classname.  We index by classname to avoid having
      * to load classes at this phase of initialization
      */
-    private void preInitialize(){
+    private void preInitialize() {
         // Design Note: Use LinkedHashMap and LinkedHashSet to preserve ordering
         this.types = new LinkedHashMap<>();
         this.entities = new LinkedHashMap<>();
@@ -422,8 +477,24 @@ public class MetamodelImpl implements Metamodel, Serializable {
         this.managedTypes = new LinkedHashMap<>();
         this.mappedSuperclasses = new LinkedHashSet<>();
 
+        // A class can belong to several members of a composite persistence unit. The first type of a class is kept,
+        // so start with the last member, whose descriptor is the one the session broker uses.
+        List<AbstractSession> sessions = this.descriptorSessions.reversed();
+        for (AbstractSession descriptorSession : sessions) {
+            preInitializeDescriptors(descriptorSession);
+        }
+        for (AbstractSession descriptorSession : sessions) {
+            preInitializeMappedSuperclasses(descriptorSession);
+        }
+    }
+
+    private void preInitializeDescriptors(AbstractSession descriptorSession) {
         // Process all Entity and Embeddable types (MappedSuperclasses are handled later)
-        for (ClassDescriptor descriptor : this.getSession().getProject().getOrderedDescriptors()) {
+        for (ClassDescriptor descriptor : descriptorSession.getProject().getOrderedDescriptors()) {
+            this.classSessions.computeIfAbsent(descriptor.getJavaClassName(), name -> new LinkedHashSet<>()).add(descriptorSession);
+            if (!registerType(descriptor, descriptorSession)) {
+                continue;
+            }
             // The ClassDescriptor is always of type RelationalDescriptor - the cast is safe
             ManagedTypeImpl<?> managedType = ManagedTypeImpl.create(this, descriptor);
             String descriptorJavaType = managedType.getJavaTypeName();
@@ -447,10 +518,16 @@ public class MetamodelImpl implements Metamodel, Serializable {
         }
 
         // Future: verify that all entities or'd with embeddables matches the number of types
+    }
 
+    private void preInitializeMappedSuperclasses(AbstractSession descriptorSession) {
         // Handle all MAPPED_SUPERCLASS types
         // Get mapped superclass types (separate from descriptors on the session from the native project (not a regular descriptor)
-        for (ClassDescriptor descriptor : this.getSession().getProject().getMappedSuperclassDescriptors().values()) {
+        for (ClassDescriptor descriptor : descriptorSession.getProject().getMappedSuperclassDescriptors().values()) {
+            this.classSessions.computeIfAbsent(descriptor.getJavaClassName(), name -> new LinkedHashSet<>()).add(descriptorSession);
+            if (isPlaceholder(descriptor) || !registerType(descriptor, descriptorSession)) {
+                continue;
+            }
             MappedSuperclassTypeImpl<?> mappedSuperclassType = (MappedSuperclassTypeImpl)ManagedTypeImpl.create(this, descriptor);
 
             // Add the MappedSuperclass to our Set of MappedSuperclasses
@@ -468,6 +545,38 @@ public class MetamodelImpl implements Metamodel, Serializable {
             // So we can find hierarchies of the form [Entity --> MappedSuperclass(abstract) --> Entity]
             this.managedTypes.put(descriptorJavaType, mappedSuperclassType);
         }
+    }
+
+    /**
+     * Return whether another session has the mappings of the mapped superclass. A member without a subclass of it only has
+     * a descriptor without mappings.
+     */
+    private boolean isPlaceholder(ClassDescriptor descriptor) {
+        if (!descriptor.getMappings().isEmpty()) {
+            return false;
+        }
+        for (AbstractSession descriptorSession : this.descriptorSessions) {
+            ClassDescriptor other = descriptorSession.getProject().getMappedSuperclassDescriptors().get(descriptor.getJavaClassName());
+            if (other != null && !other.getMappings().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Register the session for the class of the descriptor. Return false if the type of this class comes from another session.
+     */
+    private boolean registerType(ClassDescriptor descriptor, AbstractSession descriptorSession) {
+        if (this.session instanceof SessionBroker broker && descriptor.getJavaClass() != null) {
+            // The descriptor that the broker uses, known only after deployment
+            ClassDescriptor used = broker.getDescriptors().get(descriptor.getJavaClass());
+            if (used != null && used != descriptorSession.getDescriptors().get(descriptor.getJavaClass())) {
+                return false;
+            }
+        }
+        AbstractSession previous = this.typeSessions.putIfAbsent(descriptor.getJavaClassName(), descriptorSession);
+        return previous == null || previous == descriptorSession;
     }
 
     /**
