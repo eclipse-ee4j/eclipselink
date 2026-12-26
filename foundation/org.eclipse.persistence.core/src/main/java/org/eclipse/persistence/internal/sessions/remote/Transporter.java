@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -16,14 +16,35 @@ package org.eclipse.persistence.internal.sessions.remote;
 
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 
 import java.io.Serializable;
 import java.util.Map;
 
 /**
  * As the name signifies the object is responsible for carrying read objects from the server to the client.
+ * RMI/IIOP {@code processCommand} stays on the CORBA value encoding.
+ * The other remote methods use a length-prefixed Java serialization frame.
+ * A frame longer than {@link #MAX_REMOTE_FRAME_BYTES} is rejected before the buffer is allocated.
+ * A class mapped by the read's session does not need
+ * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#registerRemoteDataClass}
+ * to appear in that frame. A sessionless read trusts one remote endpoint,
+ * not every live project. Two endpoints stay separate.
+ * The one million element limit on remote commands does not apply to a {@code byte[]} in this frame.
  */
 public class Transporter implements Serializable {
+
+    /**
+     * Largest length prefix accepted before the byte array is allocated.
+     * A CORBA value tag is a positive int near 2 GiB and must not be used as a length.
+     */
+    public static final int MAX_REMOTE_FRAME_BYTES = 64 * 1024 * 1024;
+
+    /**
+     * Default UID of this class before {@link #readRemote} and {@link #readRemoteValues}.
+     * Those methods must not stop an older transporter from being read.
+     */
+    private static final long serialVersionUID = 4566077026610656584L;
 
     /** Object(s) read from the server */
     public Object object;
@@ -74,6 +95,47 @@ public class Transporter implements Serializable {
             this.object = org.eclipse.persistence.sessions.serializers.JavaSerializer.deserializeRemote(
                     session.getSerializer(), this.object, session);
         }
+    }
+
+    /**
+     * Copy a transporter through the remote serializer.
+     * Driver exceptions are rewritten. An unregistered class is rejected.
+     * A null argument returns null.
+     * Used on the write path before CORBA {@code write_value}.
+     */
+    public static Transporter filterRemote(Transporter value) {
+        if (value == null) {
+            return null;
+        }
+        byte[] bytes = (byte[]) JavaSerializer.serializeRemote(JavaSerializer.instance, value, null);
+        return (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
+    }
+
+    /**
+     * Read an RMI/IIOP transporter graph.
+     * Filtering does not wait for a session serializer.
+     */
+    public static Transporter readRemote(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        return (Transporter) JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null);
+    }
+
+    /**
+     * Read Sun CORBA values written as three objects: payload, descriptors, query.
+     */
+    @SuppressWarnings("unchecked")
+    public static Transporter readRemoteValues(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        Object[] parts = JavaSerializer.deserializeRemote(JavaSerializer.instance, bytes, null, 3);
+        Transporter value = new Transporter();
+        value.object = parts[0];
+        value.setObjectDescriptors((Map<Object, ObjectDescriptor>) parts[1]);
+        value.setQuery((DatabaseQuery) parts[2]);
+        return value;
     }
 
     /**

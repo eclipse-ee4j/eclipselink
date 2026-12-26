@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -57,6 +57,7 @@ public class JavaSerializer extends AbstractSerializer {
     /**
      * Set only for a remote read. A subclass can still override
      * {@link #deserialize(Object, Session)}; {@code super.deserialize} keeps the filter.
+     * Length-prefixed reads apply it with {@link ObjectInputStream#setObjectInputFilter}.
      */
     private static final ThreadLocal<ObjectInputFilter> remoteFilter = new ThreadLocal<>();
 
@@ -173,6 +174,45 @@ public class JavaSerializer extends AbstractSerializer {
         return serializer.serialize(object, session);
     }
 
+    /**
+     * Payload, descriptor map, and query in one remote stream.
+     * Sun CORBA writes those three together so handles are shared.
+     * A separate call per object would not, and a raw stream would keep a driver SQLException.
+     */
+    public static byte[] serializeRemote(Serializer serializer, Session session, Object payload, Object descriptors, Object query) {
+        if (!(serializer instanceof JavaSerializer javaSerializer)) {
+            throw new IllegalArgumentException("Expected JavaSerializer");
+        }
+        JavaSerializer previousOwner = remoteOwner.get();
+        Boolean previous = remoteWrite.get();
+        remoteOwner.set(javaSerializer);
+        remoteWrite.set(Boolean.TRUE);
+        try {
+            return javaSerializer.serializeObjects(session, payload, descriptors, query);
+        } finally {
+            restoreOwner(previousOwner);
+            if (previous == null) {
+                remoteWrite.remove();
+            } else {
+                remoteWrite.set(previous);
+            }
+        }
+    }
+
+    private byte[] serializeObjects(Session session, Object payload, Object descriptors, Object query) {
+        ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+        try {
+            ObjectOutputStream objectOut = new RemoteExceptionOutputStream(byteOut, session);
+            objectOut.writeObject(payload);
+            objectOut.writeObject(descriptors);
+            objectOut.writeObject(query);
+            objectOut.flush();
+        } catch (IOException exception) {
+            throw new RuntimeException(exception);
+        }
+        return byteOut.toByteArray();
+    }
+
     @Override
     public Class<?> getType() {
         return byte[].class;
@@ -213,6 +253,40 @@ public class JavaSerializer extends AbstractSerializer {
      */
     public static Object deserializeRemote(Serializer serializer, Object bytes, Session session) {
         return deserializeFiltered(serializer, bytes, session, false);
+    }
+
+    /**
+     * Objects written in order to one remote stream.
+     * Sun CORBA writes the payload, the descriptor map, and the query
+     * with one ObjectOutputStream, so one filtered read has to take all three.
+     * The data filter and remote owner stay installed for a nested deserialize.
+     * This is not the command filter.
+     */
+    public static Object[] deserializeRemote(Serializer serializer, Object bytes, Session session, int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("count");
+        }
+        if (count == 1) {
+            return new Object[] { deserializeRemote(serializer, bytes, session) };
+        }
+        if (!(serializer instanceof JavaSerializer javaSerializer)) {
+            throw new IllegalArgumentException("Expected JavaSerializer");
+        }
+        JavaSerializer previousOwner = remoteOwner.get();
+        ObjectInputFilter previous = remoteFilter.get();
+        ObjectInputFilter filter = EclipseLinkSerialFilter.create(session);
+        remoteOwner.set(javaSerializer);
+        remoteFilter.set(filter);
+        try {
+            return javaSerializer.readWithFilter(bytes, session, filter, count);
+        } finally {
+            restoreOwner(previousOwner);
+            if (previous == null) {
+                remoteFilter.remove();
+            } else {
+                remoteFilter.set(previous);
+            }
+        }
     }
 
     /**
@@ -258,19 +332,58 @@ public class JavaSerializer extends AbstractSerializer {
      * does not pass null; it uses {@link #deserializeColumn}.
      */
     public Object deserialize(Object bytes, Session session, ObjectInputFilter filter) {
-        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[])bytes);
+        if (filter == null) {
+            return readUnfiltered(bytes, session);
+        }
+        return readWithFilter(bytes, session, filter, 1)[0];
+    }
+
+    private Object readUnfiltered(Object bytes, Session session) {
+        ByteArrayInputStream byteIn = new ByteArrayInputStream((byte[]) bytes);
         try (ObjectInputStream objectIn = session == null
                 ? new ObjectInputStream(byteIn)
                 : new CustomObjectInputStream(byteIn, session)) {
-            if (filter != null) {
-                // The JDK factory replaces the stream filter and drops jdk.serialFilter.
-                // merge rejects when either filter rejects. merge is null-safe for the current filter.
-                objectIn.setObjectInputFilter(ObjectInputFilter.merge(filter, objectIn.getObjectInputFilter()));
-            }
             return objectIn.readObject();
         } catch (IOException | ClassNotFoundException exception) {
             throw new RuntimeException(exception);
         }
+    }
+
+    private Object[] readWithFilter(Object bytes, Session session, ObjectInputFilter filter, int count) {
+        ObjectInputFilter required = filter == null ? remoteFilterOrDataFilter(session) : filter;
+        byte[] data = (byte[]) bytes;
+        long previousCap = -1L;
+        if (required instanceof EclipseLinkSerialFilter eclipseFilter) {
+            previousCap = eclipseFilter.useBufferedBytes(data.length);
+        }
+        ByteArrayInputStream byteIn = new ByteArrayInputStream(data);
+        try (ObjectInputStream objectIn = session == null
+                ? new ObjectInputStream(byteIn)
+                : new CustomObjectInputStream(byteIn, session)) {
+            // The JDK factory replaces the stream filter and drops jdk.serialFilter.
+            // merge rejects when either filter rejects.
+            objectIn.setObjectInputFilter(ObjectInputFilter.merge(required, objectIn.getObjectInputFilter()));
+            Object[] values = new Object[count];
+            for (int i = 0; i < count; i++) {
+                // codeql[java/unsafe-deserialization]
+                values[i] = objectIn.readObject();
+            }
+            return values;
+        } catch (IOException | ClassNotFoundException exception) {
+            throw new RuntimeException(exception);
+        } finally {
+            if (required instanceof EclipseLinkSerialFilter eclipseFilter) {
+                eclipseFilter.restoreBufferedBytes(previousCap);
+            }
+        }
+    }
+
+    private static ObjectInputFilter remoteFilterOrDataFilter(Session session) {
+        ObjectInputFilter installed = remoteFilter.get();
+        if (installed != null) {
+            return installed;
+        }
+        return EclipseLinkSerialFilter.create(session);
     }
 
     @Override
@@ -335,9 +448,10 @@ public class JavaSerializer extends AbstractSerializer {
         }
 
         private boolean isTrusted(Class<?> type) {
-            if (session == null || type == null) {
+            if (type == null) {
                 return false;
             }
+            // A null session still honors registerRemoteDataClass.
             if (trust == null) {
                 trust = (EclipseLinkSerialFilter) EclipseLinkSerialFilter.create(session);
             }
@@ -352,7 +466,7 @@ public class JavaSerializer extends AbstractSerializer {
             if (already != null) {
                 return already;
             }
-            if (isPlatformType(sql.getClass())) {
+            if (isPlatformType(sql.getClass()) || isTrusted(sql.getClass())) {
                 replaced.put(sql, sql);
                 return sql;
             }
@@ -370,7 +484,9 @@ public class JavaSerializer extends AbstractSerializer {
             if (cause != null && cause != sql && cause != sql.getNextException()) {
                 Throwable plainCause = cause instanceof SQLException nested
                         ? plainSql(nested)
-                        : (isPlatformType(cause.getClass()) ? cause : new SQLException(cause.toString()));
+                        : (isPlatformType(cause.getClass()) || isTrusted(cause.getClass())
+                                ? cause
+                                : new SQLException(cause.toString()));
                 if (plainCause != null && plain.getCause() == null) {
                     plain.initCause(plainCause);
                 }
