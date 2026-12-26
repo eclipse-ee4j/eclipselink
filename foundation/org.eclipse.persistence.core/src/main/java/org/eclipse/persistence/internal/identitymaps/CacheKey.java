@@ -469,6 +469,11 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      */
     @Override
     public void release() {
+        // An interceptor calls this from its own release(). Retire the armed id, once, so the callback
+        // still runs and a newer acquire on this key is left alone.
+        if (releaseArmedAcquisition()) {
+            return;
+        }
         if (this.isIsolated) {
             releaseIsolatedWriteDepth();
             return;

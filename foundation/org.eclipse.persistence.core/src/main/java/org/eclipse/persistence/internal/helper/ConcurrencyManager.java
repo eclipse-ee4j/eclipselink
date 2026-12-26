@@ -67,7 +67,8 @@ public class ConcurrencyManager implements Serializable {
     protected AtomicInteger numberOfReaders;
     protected AtomicInteger depth;
     // Transient: a deserialized manager must not retire a live depth with a stale id.
-    private transient ArrayList<Integer> openAcquisitionIds;
+    // Index 0 is the newest. Each entry names one acquire and the thread that pushed it.
+    private transient ArrayList<OpenAcquisition> openAcquisitionIds;
     private transient int nextAcquisitionId;
     protected AtomicInteger numberOfWritersWaiting;
     protected volatile transient Thread activeThread;
@@ -100,9 +101,11 @@ public class ConcurrencyManager implements Serializable {
     // Holds as a keys threads that needed to acquire one or more read locks on different cache keys.
     private static final Map<Thread, ReadLockManager> READ_LOCK_MANAGERS = new ConcurrentHashMap<>();
     private static final Set<Thread> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS = ConcurrentHashMap.newKeySet();
-    /** Write id this thread just pushed, keyed by the manager that holds it, until merge tracking or a paired release consumes it. */
-    private static final ThreadLocal<IdentityHashMap<ConcurrencyManager, Integer>> JUST_ACQUIRED_IDS =
-            ThreadLocal.withInitial(() -> new IdentityHashMap<ConcurrencyManager, Integer>());
+    /**
+     * Set only around one {@link #release()} that must retire a named id, so a cache-key interceptor
+     * callback still runs without popping a newer acquire.
+     */
+    private static final ThreadLocal<ArmedRelease> ARMED_RELEASE = new ThreadLocal<ArmedRelease>();
     private static final Map<Thread, String> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE = new ConcurrentHashMap<>();
 
     private static final String ACQUIRE_METHOD_NAME = ConcurrencyManager.class.getName() + ".acquire(...)";
@@ -648,18 +651,62 @@ public class ConcurrencyManager implements Serializable {
      * if no threads are waiting it will do nothing.
      */
     public void release() throws ConcurrencyException {
+        if (releaseArmedAcquisition()) {
+            return;
+        }
         instanceLock.lock();
         try {
             if (this.depth.get() == 0) {
                 throw ConcurrencyException.signalAttemptedBeforeWait();
             }
-            int newest = newestIdHoldingLock();
             popNewestHoldingLock();
-            forgetRememberedId(newest);
             onWriteLockDecrement();
         } finally {
             instanceLock.unlock();
         }
+    }
+
+    /**
+     * The next {@link #release()} on {@code key} retires {@code acquisitionId} instead of the newest id.
+     * Cleared by that release, or by {@link #disarmReleaseAcquisition(ConcurrencyManager)}.
+     */
+    public static void armReleaseAcquisition(ConcurrencyManager key, int acquisitionId) {
+        ARMED_RELEASE.set(new ArmedRelease(key, acquisitionId));
+    }
+
+    /**
+     * Drop an arm that {@link #release()} did not consume.
+     */
+    public static void disarmReleaseAcquisition(ConcurrencyManager key) {
+        ArmedRelease armed = ARMED_RELEASE.get();
+        if (armed != null && armed.key == key) {
+            ARMED_RELEASE.remove();
+        }
+    }
+
+    /**
+     * True when this manager still has {@code acquisitionId} open.
+     */
+    public boolean holdsOpenAcquisition(int acquisitionId) {
+        instanceLock.lock();
+        try {
+            return indexOfOpenId(acquisitionId) >= 0;
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
+     * Retire the armed id, if this release was aimed at this manager. Does not pop a different id.
+     */
+    protected final boolean releaseArmedAcquisition() {
+        ArmedRelease armed = ARMED_RELEASE.get();
+        if (armed == null || armed.key != this) {
+            return false;
+        }
+        ARMED_RELEASE.remove();
+        releaseAcquisition(armed.id);
+        return true;
     }
 
     /**
@@ -671,7 +718,7 @@ public class ConcurrencyManager implements Serializable {
             if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
                 return 0;
             }
-            return this.openAcquisitionIds.get(0).intValue();
+            return this.openAcquisitionIds.get(0).id;
         } finally {
             instanceLock.unlock();
         }
@@ -684,15 +731,15 @@ public class ConcurrencyManager implements Serializable {
     public boolean releaseAcquisition(int acquisitionId) {
         instanceLock.lock();
         try {
-            int removedAt = discardOpenId(acquisitionId);
+            int removedAt = indexOfOpenId(acquisitionId);
             if (removedAt < 0) {
                 return false;
             }
-            forgetRememberedId(acquisitionId);
+            OpenAcquisition removed = this.openAcquisitionIds.remove(removedAt);
             try {
                 onWriteLockDecrement();
             } catch (RuntimeException | Error failure) {
-                restoreOpenId(acquisitionId, removedAt);
+                restoreOpenId(removed, removedAt);
                 throw failure;
             }
             return true;
@@ -757,9 +804,8 @@ public class ConcurrencyManager implements Serializable {
     protected final void releaseIsolatedWriteDepth() {
         instanceLock.lock();
         try {
-            int newest = newestIdHoldingLock();
-            popNewestHoldingLock();
-            forgetRememberedId(newest);
+            // Another thread may hold a newer id. Pop this thread's id, not that one.
+            popNewestIdOwnedBy(Thread.currentThread());
             this.depth.decrementAndGet();
         } finally {
             instanceLock.unlock();
@@ -768,53 +814,43 @@ public class ConcurrencyManager implements Serializable {
 
     private int insertNewestIdHoldingLock() {
         if (this.openAcquisitionIds == null) {
-            this.openAcquisitionIds = new ArrayList<>(2);
+            this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
         }
         int id = ++this.nextAcquisitionId;
-        this.openAcquisitionIds.add(0, id);
-        rememberAcquiredId(id);
+        this.openAcquisitionIds.add(0, new OpenAcquisition(id, Thread.currentThread()));
         return id;
     }
 
-    private int newestIdHoldingLock() {
-        if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
-            return 0;
-        }
-        return this.openAcquisitionIds.get(0).intValue();
-    }
-
-    private void rememberAcquiredId(int id) {
-        JUST_ACQUIRED_IDS.get().put(this, Integer.valueOf(id));
-    }
-
-    private void forgetRememberedId(int id) {
-        if (id == 0) {
-            return;
-        }
-        IdentityHashMap<ConcurrencyManager, Integer> ids = JUST_ACQUIRED_IDS.get();
-        Integer remembered = ids.get(this);
-        if (remembered != null && remembered.intValue() == id) {
-            ids.remove(this);
-            if (ids.isEmpty()) {
-                JUST_ACQUIRED_IDS.remove();
-            }
-        }
-    }
-
     /**
-     * Id pushed by the latest acquire on this thread for {@code key}, or 0.
-     * The id is consumed, so a later add cannot treat it as a new acquire.
+     * Id pushed by the latest not-yet-taken acquire on this thread for {@code key}, or 0.
+     * Taking it once stops a repeated add from registering the same acquire again.
+     * There is no thread-local registry: a release on another thread drops the id with the depth.
      */
     public static int takeJustAcquiredId(ConcurrencyManager key) {
         if (key == null) {
             return 0;
         }
-        IdentityHashMap<ConcurrencyManager, Integer> ids = JUST_ACQUIRED_IDS.get();
-        Integer id = ids.remove(key);
-        if (ids.isEmpty()) {
-            JUST_ACQUIRED_IDS.remove();
+        return key.takeNewestUntakenId();
+    }
+
+    private int takeNewestUntakenId() {
+        instanceLock.lock();
+        try {
+            if (this.openAcquisitionIds == null) {
+                return 0;
+            }
+            Thread current = Thread.currentThread();
+            for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
+                OpenAcquisition open = this.openAcquisitionIds.get(i);
+                if (!open.taken && open.owner == current) {
+                    open.taken = true;
+                    return open.id;
+                }
+            }
+            return 0;
+        } finally {
+            instanceLock.unlock();
         }
-        return id == null ? 0 : id.intValue();
     }
 
     private void popNewestHoldingLock() {
@@ -823,26 +859,40 @@ public class ConcurrencyManager implements Serializable {
         }
     }
 
-    private int discardOpenId(int acquisitionId) {
+    /**
+     * Remove the newest id this thread pushed. Other threads' ids stay. Returns the id, or 0.
+     */
+    private int popNewestIdOwnedBy(Thread owner) {
+        if (this.openAcquisitionIds == null) {
+            return 0;
+        }
+        for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
+            OpenAcquisition open = this.openAcquisitionIds.get(i);
+            if (open.owner == owner) {
+                this.openAcquisitionIds.remove(i);
+                return open.id;
+            }
+        }
+        return 0;
+    }
+
+    private int indexOfOpenId(int acquisitionId) {
         if (this.openAcquisitionIds == null) {
             return -1;
         }
         for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
-            Integer id = this.openAcquisitionIds.get(i);
-            // intValue, not ==: ids above the Integer cache are different instances.
-            if (id != null && id.intValue() == acquisitionId) {
-                this.openAcquisitionIds.remove(i);
+            if (this.openAcquisitionIds.get(i).id == acquisitionId) {
                 return i;
             }
         }
         return -1;
     }
 
-    private void restoreOpenId(int acquisitionId, int index) {
+    private void restoreOpenId(OpenAcquisition removed, int index) {
         if (this.openAcquisitionIds == null) {
-            this.openAcquisitionIds = new ArrayList<>(2);
+            this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
         }
-        this.openAcquisitionIds.add(index, Integer.valueOf(acquisitionId));
+        this.openAcquisitionIds.add(index, removed);
     }
 
     private static void balanceNestedDeferredAcquire(DeferredLockManager lockManager) {
@@ -915,6 +965,8 @@ public class ConcurrencyManager implements Serializable {
                     }
                     clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
                     lockManager.releaseActiveLocksOnThread();
+                    // The log below can throw. Do not release these locks again from the catch.
+                    releaseAllLocksAquiredByThreadAlreadyPerformed = true;
                     removeDeferredLockManager(currentThread);
                     AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "deferred_locks_released", currentThread.getName());
                     return;
@@ -1354,6 +1406,32 @@ public class ConcurrencyManager implements Serializable {
             return this.activeThread != currentThread;
         } finally {
             instanceLock.unlock();
+        }
+    }
+
+    /**
+     * One write acquire. {@code owner} is the thread that incremented depth.
+     * Isolated releases pop that thread's id. A plain {@link #release()} still pops the newest id,
+     * because the active thread can be transferred before release.
+     */
+    private static final class OpenAcquisition {
+        final int id;
+        final Thread owner;
+        boolean taken;
+
+        OpenAcquisition(int id, Thread owner) {
+            this.id = id;
+            this.owner = owner;
+        }
+    }
+
+    private static final class ArmedRelease {
+        final ConcurrencyManager key;
+        final int id;
+
+        ArmedRelease(ConcurrencyManager key, int id) {
+            this.key = key;
+            this.id = id;
         }
     }
 }

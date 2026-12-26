@@ -120,12 +120,12 @@ public class DeferredLockManager {
      */
     public void releaseActiveLocksOnThread() {
         Vector<ConcurrencyManager> activeLocks = getActiveLocks();
-        if (!activeLocks.isEmpty()) {
-            for (Enumeration<ConcurrencyManager> activeLocksEnum = activeLocks.elements();
-                     activeLocksEnum.hasMoreElements();) {
-                ConcurrencyManager manager = activeLocksEnum.nextElement();
-                manager.release();
-            }
+        // Remove each entry only after its release returns, so a later pass cannot release it again.
+        // An entry whose release throws stays, and is the one a retry will see first.
+        while (!activeLocks.isEmpty()) {
+            ConcurrencyManager manager = activeLocks.get(0);
+            manager.release();
+            activeLocks.remove(0);
         }
         setIsThreadComplete(true);
     }
@@ -182,8 +182,26 @@ public class DeferredLockManager {
     /**
      * Drop deferred entries whose pair already finished. One identity match per completed call.
      */
+    public int completedDeferredLockCount() {
+        return this.completedDeferredLocks.size();
+    }
+
     public void removeCompletedDeferredLocks() {
-        for (int i = 0; i < this.completedDeferredLocks.size(); i++) {
+        removeCompletedDeferredLocksAfter(0);
+    }
+
+    /**
+     * Drop deferred entries noted after {@code alreadyNoted}. Earlier notes belong to an outer scope.
+     */
+    public void removeCompletedDeferredLocksAfter(int alreadyNoted) {
+        int size = this.completedDeferredLocks.size();
+        if (alreadyNoted < 0) {
+            alreadyNoted = 0;
+        }
+        if (alreadyNoted > size) {
+            return;
+        }
+        for (int i = alreadyNoted; i < size; i++) {
             ConcurrencyManager key = this.completedDeferredLocks.get(i);
             Iterator<ConcurrencyManager> iterator = getDeferredLocks().iterator();
             while (iterator.hasNext()) {
@@ -193,7 +211,11 @@ public class DeferredLockManager {
                 }
             }
         }
-        this.completedDeferredLocks.clear();
+        if (alreadyNoted == 0) {
+            this.completedDeferredLocks.clear();
+        } else {
+            this.completedDeferredLocks.subList(alreadyNoted, size).clear();
+        }
     }
 
     /**
