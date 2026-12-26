@@ -9,6 +9,11 @@
  *
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
+
+// Contributors:
+//     12/26/2026: Doug Clarke
+//       - #3103: drop the schemas a run leaves behind on every database, also after a failure
+//         (with Claude Code (Anthropic) AI assistance)
 // Generated with the assistance of Claude Code (Anthropic)
 package org.eclipse.persistence.jpa.test.ddl;
 
@@ -16,6 +21,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.StringWriter;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -62,6 +68,9 @@ import org.junit.runner.RunWith;
  * CREATE SCHEMA. On MySQL and MariaDB the table existence check does not find a schema-qualified or delimited table, so
  * truncate() leaves it alone (eclipse-ee4j/eclipselink#3104); there the tests only check that no other table is
  * emptied.
+ * <p>
+ * The three schemas are dropped after each test with everything in them, whatever the test got to (see
+ * {@link #dropRunSchemas()}).
  */
 @RunWith(EmfRunner.class)
 public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
@@ -228,8 +237,83 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
                 failure = e;
             }
         }
+        // Last, once nothing else refers to them.
+        try {
+            dropRunSchemas();
+        } catch (RuntimeException e) {
+            failure = e;
+        }
         if (failure != null) {
             throw failure;
+        }
+    }
+
+    // drop(true) keeps a schema that still holds a table: the default sequence's table in SEQUENCE_SCHEMA, which
+    // drop() only empties, or what a failed test left. MySQL and MariaDB never drop a database. The schema names
+    // are unique to the run, so everything in them is this test's own. Matched without regard to case: the
+    // database may fold an unquoted name, and the three names differ in more than case.
+    private void dropRunSchemas() {
+        if (plain == null) {
+            return; // Not injected: checkPlatform() fails, and nothing was created.
+        }
+        boolean catalogs = schemasAreCatalogs(plain);
+        List<String> schemas = jdbc(plain, connection -> {
+            List<String> found = new ArrayList<>();
+            DatabaseMetaData metaData = connection.getMetaData();
+            try (ResultSet rows = catalogs ? metaData.getCatalogs() : metaData.getSchemas()) {
+                while (rows.next()) {
+                    String name = rows.getString(1);
+                    for (String schema : List.of(PLAIN_SCHEMA, DELIMITED_SCHEMA, SEQUENCE_SCHEMA)) {
+                        if (name != null && name.trim().equalsIgnoreCase(schema)) {
+                            found.add(name.trim());
+                        }
+                    }
+                }
+            }
+            return found;
+        });
+        for (String schema : schemas) {
+            if (catalogs) {
+                execute(plain, "DROP DATABASE " + quote(plain, schema));
+                continue;
+            }
+            dropTables(schema);
+            execute(plain, "DROP SCHEMA " + quote(plain, schema) + (platform(plain).isSQLServer() ? "" : " RESTRICT"));
+        }
+    }
+
+    // Drops every table in the schema. A table that another one still refers to is retried after it.
+    private void dropTables(String schema) {
+        List<String> tables = jdbc(plain, connection -> {
+            List<String> found = new ArrayList<>();
+            // The schema is a pattern, in which '_' matches any character: keep only exact matches.
+            // Tables only: PostgreSQL lists indexes and sequences too. H2 calls a table a BASE TABLE.
+            try (ResultSet rows = connection.getMetaData().getTables(null, schema, "%", null)) {
+                while (rows.next()) {
+                    String type = rows.getString("TABLE_TYPE");
+                    if (schema.equals(rows.getString("TABLE_SCHEM").trim())
+                            && ("TABLE".equals(type) || "BASE TABLE".equals(type))) {
+                        found.add(quote(plain, schema) + "." + quote(plain, rows.getString("TABLE_NAME").trim()));
+                    }
+                }
+            }
+            return found;
+        });
+        while (!tables.isEmpty()) {
+            List<String> left = new ArrayList<>();
+            RuntimeException failure = null;
+            for (String table : tables) {
+                try {
+                    execute(plain, "DROP TABLE " + table);
+                } catch (RuntimeException e) {
+                    left.add(table);
+                    failure = e;
+                }
+            }
+            if (left.size() == tables.size()) {
+                throw failure;
+            }
+            tables = left;
         }
     }
 
@@ -282,7 +366,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     @Test
     public void truncateUsesDefaultTableQualifier() {
         createDecoy(defaultQualifier, PLAIN_TABLE);
-        createSchema(defaultQualifier, PLAIN_SCHEMA);
+        createSchema(defaultQualifier);
         persist(defaultQualifier, new PlainSchemaRecord(MAPPED_ID, "mapped"));
         Assert.assertEquals(1, count(defaultQualifier, PLAIN_SCHEMA + "." + PLAIN_TABLE));
 
@@ -337,7 +421,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
     @Test
     public void truncateKeepsMappedSequenceTable() {
-        createSchema(mappedSequence, PLAIN_SCHEMA);
+        createSchema(mappedSequence);
         persist(mappedSequence, new SequencedRecord());
         String sequenceTable = PLAIN_SCHEMA + "." + SEQUENCE_TABLE;
         long rows = count(mappedSequence, sequenceTable);
@@ -353,10 +437,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     @Test
     public void truncateEmptiesNamesakeOfSequenceTable() {
         createDecoy(sequenceNamesake, SEQUENCE_TABLE);
-        if (schemasAreCatalogs(sequenceNamesake)) {
-            cleanUp.add(() -> execute(sequenceNamesake, "DROP DATABASE IF EXISTS " + SEQUENCE_SCHEMA));
-        }
-        createSchema(sequenceNamesake, PLAIN_SCHEMA);
+        createSchema(sequenceNamesake);
         persist(sequenceNamesake, new SequencedRecord());
         persist(sequenceNamesake, new SequenceTableRecord("mapped", 1L));
         String sequenceTable = SEQUENCE_SCHEMA + "." + SEQUENCE_TABLE;
@@ -378,9 +459,6 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     // The default sequence names the mapped table with another spelling of the unquoted schema.
     @Test
     public void truncateKeepsMappedSequenceTableSpelledInLowerCaseSchema() {
-        if (schemasAreCatalogs(lowerSchemaSequence)) {
-            cleanUp.add(() -> execute(lowerSchemaSequence, "DROP DATABASE IF EXISTS " + PLAIN_SCHEMA.toLowerCase(Locale.ROOT)));
-        }
         assertKeepsCounters(lowerSchemaSequence, PLAIN_SCHEMA.toLowerCase(Locale.ROOT) + "." + SEQUENCE_TABLE,
                 new SequencedRecord(), "SM_TSEQ_USER");
     }
@@ -422,10 +500,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     // A named generator's table in another schema does not keep truncate() from emptying the mapped namesake.
     @Test
     public void truncateEmptiesNamesakeOfGeneratorTable() {
-        if (schemasAreCatalogs(generatorNamesake)) {
-            cleanUp.add(() -> execute(generatorNamesake, "DROP DATABASE IF EXISTS " + SEQUENCE_SCHEMA));
-        }
-        createSchema(generatorNamesake, PLAIN_SCHEMA);
+        createSchema(generatorNamesake);
         persist(generatorNamesake, new NamedSequencedRecord());
         persist(generatorNamesake, new SequenceTableRecord("mapped", 1L));
         String generatorTable = SEQUENCE_SCHEMA + "." + SEQUENCE_TABLE;
@@ -445,7 +520,7 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
 
     // The generator's counters survive truncate(), the entity table is emptied, and the next id can be generated.
     private void assertKeepsCounters(EntityManagerFactory factory, String sequenceTable, Object entity, String entityTable) {
-        createSchema(factory, PLAIN_SCHEMA);
+        createSchema(factory);
         persist(factory, entity);
         long rows = count(factory, sequenceTable);
         long counter = sum(factory, sequenceTable);
@@ -474,26 +549,21 @@ public class TestSchemaManagerTruncateSchema implements PUPropertiesProvider {
     }
 
     private void createPlain() {
-        createSchema(plain, PLAIN_SCHEMA);
+        createSchema(plain);
         persist(plain, new PlainSchemaRecord(MAPPED_ID, "mapped"));
         Assert.assertEquals(1, count(plain, PLAIN_SCHEMA + "." + PLAIN_TABLE));
     }
 
     private void createDelimited() {
-        createSchema(delimited, quote(delimited, DELIMITED_SCHEMA));
+        createSchema(delimited);
         persist(delimited, new DelimitedSchemaRecord(MAPPED_ID, "mapped"));
         Assert.assertEquals(1, count(delimited, delimitedName()));
     }
 
-    // Creates the mapped tables and their schema, whose name is unique to the run.
-    private void createSchema(EntityManagerFactory factory, String schema) {
-        cleanUp.add(() -> {
-            factory.getSchemaManager().drop(true);
-            if (schemasAreCatalogs(factory)) {
-                // drop(true) never drops a MySQL or MariaDB database.
-                execute(factory, "DROP DATABASE IF EXISTS " + schema);
-            }
-        });
+    // Creates the mapped tables and their schema, whose name is unique to the run. dropRunSchemas() drops
+    // what drop(true) keeps.
+    private void createSchema(EntityManagerFactory factory) {
+        cleanUp.add(() -> factory.getSchemaManager().drop(true));
         factory.getSchemaManager().create(true);
     }
 
