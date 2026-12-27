@@ -39,7 +39,6 @@
         <apidocs.dbws>org.eclipse.persistence.dbws*,org.eclipse.persistence.jpars*</apidocs.dbws>
         <apidocs.moxy>org.eclipse.persistence.moxy*</apidocs.moxy>
         <apidocs.persistence>org.eclipse.persistence.jpa,org.eclipse.persistence.jpa.*</apidocs.persistence>
-        <apidocs.sdo>org.eclipse.persistence.sdo*</apidocs.sdo>
 
         <apidocs.windowtitle><![CDATA[${javadoc.prefixTitle}, ${javadoc.postfixTitle}]]></apidocs.windowtitle>
         <apidocs.doctitle><![CDATA[${javadoc.prefixTitle}, ${javadoc.postfixTitle}]]></apidocs.doctitle>
@@ -103,12 +102,6 @@
         <dependency>
             <groupId>org.eclipse.persistence</groupId>
             <artifactId>org.eclipse.persistence.moxy.utils.xjc</artifactId>
-        </dependency>
-
-        <!-- sdo -->
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.sdo</artifactId>
         </dependency>
 
         <!-- extras -->
@@ -396,7 +389,6 @@
                                     <group title="Persistence" packages="${apidocs.persistence}"/>
                                     <group title="MOXy" packages="${apidocs.moxy}"/>
                                     <group title="DBWS" packages="${apidocs.dbws}"/>
-                                    <group title="SDO" packages="${apidocs.sdo}"/>
                                     <fileset dir="${apidocs.api.src}">
                                         <include name="**/*.java"/>
                                     </fileset>

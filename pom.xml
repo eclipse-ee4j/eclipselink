@@ -72,8 +72,6 @@ mvn clean install -Ptest1 \
 
         <module>dbws/org.eclipse.persistence.dbws</module>
 
-        <module>sdo/org.eclipse.persistence.sdo</module>
-
         <!--Utility modules-->
         <module>utils/org.eclipse.persistence.dbws.builder</module>
         <module>utils/eclipselink.utils.rename</module>
@@ -182,7 +180,7 @@ mvn clean install -Ptest1 \
         <jee.client.version>${wildfly.version}</jee.client.version>
         <jee.client.type>pom</jee.client.type>
 
-        <!--These properties are used in MOXy and SDO tests only-->
+        <!--These properties are used in MOXy tests only-->
         <test.xml.platform>org.eclipse.persistence.platform.xml.jaxp.JAXPPlatform</test.xml.platform>
         <test.xml.parser>org.eclipse.persistence.platform.xml.jaxp.JAXPParser</test.xml.parser>
 
@@ -1674,7 +1672,6 @@ mvn clean install -Ptest1 \
                 <module>testing/server-oracle</module>
                 <module>foundation/org.eclipse.persistence.oxm.test</module>
                 <module>foundation/eclipselink.core.test</module>
-                <module>sdo/eclipselink.sdo.test.server</module>
 
                 <!--JPA test modules-->
                 <!--JPA test module (JSE, JEE tests)-->

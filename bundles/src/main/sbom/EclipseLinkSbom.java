@@ -51,8 +51,8 @@ import jakarta.json.stream.JsonGenerator;
  * and fails the build when an artifact contains something its SBOM does not list (eclipse-ee4j/eclipselink#3061).
  * <p>
  * The CycloneDX Maven plugin describes a module by its Maven dependencies. The bundles do not ship what their
- * dependencies say: {@code eclipselink.jar} embeds provided-scope modules and third-party code such as
- * {@code commonj.sdo}, and the zips ship a chosen set of jars, some of which embed other components. This tool
+ * dependencies say: {@code eclipselink.jar} embeds provided-scope modules (and any third-party code compiled into
+ * them, which must be claimed), and the zips ship a chosen set of jars, some of which embed other components. This tool
  * reads the plugin's SBOMs and the built artifacts, and writes SBOMs that match the artifacts.
  * <p>
  * It runs as a single-file source program ({@code java -cp <jakarta.json-api>:<parsson> EclipseLinkSbom.java ...})
