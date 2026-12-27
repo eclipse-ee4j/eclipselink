@@ -230,18 +230,34 @@ public class TestCompositeUnitEntityGraphs {
         graphDistributedOverMembers();
     }
 
-    /** If the members define a graph of an entity differently, the unit has the one of the member that it uses for the entity. */
+    /**
+     * If the members define a graph of an entity differently, the unit has the one of the member that it uses for the entity.
+     * Graphs of other entities that refer to it use the same one.
+     */
     @Test
     public void differentGraphsOfEntityInTwoMembers() throws Exception {
+        execute(books, "create table CNG_PUBLISHER (ID integer primary key, NAME varchar(255), CITY varchar(255))",
+                "insert into CNG_PUBLISHER values (1, 'name', 'city')");
         // The order of the members changes from factory to factory.
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 32; i++) {
             closeFactory();
-            emf = createFactory(memberWithMappingFile(books, Publisher.class), member(publishers, Publisher.class));
+            // The mapping file is in the member of the book, or in the other one.
+            String changed = i % 2 == 0 ? books : publishers;
+            emf = createFactory(changed.equals(books) ? memberWithMappingFile(books, Publisher.class, Book.class) : member(books, Publisher.class, Book.class),
+                    changed.equals(publishers) ? memberWithMappingFile(publishers, Publisher.class) : member(publishers, Publisher.class));
             try (EntityManager em = emf.createEntityManager()) {
-                String member = emf.unwrap(SessionBroker.class).getSessionForClass(Publisher.class).getName();
+                boolean city = emf.unwrap(SessionBroker.class).getSessionForClass(Publisher.class).getName().equals(changed);
                 EntityGraph<?> graph = em.getEntityGraph("Publisher.name");
-                assertEquals(member.equals(books), graph.hasAttributeNode("city"));
-                assertEquals(member.equals(publishers), graph.hasAttributeNode("name"));
+                assertEquals(city, graph.hasAttributeNode("city"));
+                assertEquals(!city, graph.hasAttributeNode("name"));
+                // A graph that only the other member has isn't there, its attributes may not be mapped in the used one.
+                assertEquals(city, emf.getNamedEntityGraphs(Publisher.class).containsKey("Mapped.graph"));
+
+                Book book = em.find(Book.class, 1, Map.of(FETCH_GRAPH, em.getEntityGraph("Book.publisher")));
+                PersistenceUnitUtil util = emf.getPersistenceUnitUtil();
+                assertTrue(util.isLoaded(book, "publisher"));
+                assertEquals(city, util.isLoaded(book.getPublisher(), "city"));
+                assertEquals(!city, util.isLoaded(book.getPublisher(), "name"));
             }
         }
     }
@@ -301,8 +317,9 @@ public class TestCompositeUnitEntityGraphs {
                 output.putNextEntry(new JarEntry(mappingFile(graph.getKey())));
                 output.write("""
                         <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
-                            <entity class="%s">
-                                <named-entity-graph name="Publisher.name"><named-attribute-node name="%s"/></named-entity-graph>
+                            <entity class="%1$s">
+                                <named-entity-graph name="Publisher.name"><named-attribute-node name="%2$s"/></named-entity-graph>
+                                <named-entity-graph name="Mapped.graph"><named-attribute-node name="%2$s"/></named-entity-graph>
                             </entity>
                         </entity-mappings>
                         """.formatted(graph.getKey().getName(), graph.getValue()).getBytes(StandardCharsets.UTF_8));
@@ -343,9 +360,10 @@ public class TestCompositeUnitEntityGraphs {
                 """.formatted(name, Stream.of(classes).map(type -> "<class>" + type.getName() + "</class>").collect(Collectors.joining()));
     }
 
-    /** The mapping file gives the entity another graph with the name Publisher.name. */
-    private static String memberWithMappingFile(String name, Class<?> entity) {
-        return member(name, entity).replace("<class>", "<mapping-file>" + mappingFile(entity) + "</mapping-file><class>");
+    /** The mapping file gives the entity another graph with the name Publisher.name, and the graph Mapped.graph. */
+    private static String memberWithMappingFile(String name, Class<?> entity, Class<?>... others) {
+        Class<?>[] classes = Stream.concat(Stream.of(entity), Stream.of(others)).toArray(Class<?>[]::new);
+        return member(name, classes).replaceFirst("<class>", "<mapping-file>" + mappingFile(entity) + "</mapping-file><class>");
     }
 
     private static String mappingFile(Class<?> entity) {

@@ -45,6 +45,7 @@ public final class CompositeGraphModels {
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "PUBLISHER_ID")
         @Fetch(graph = "Book.distributed", subgraph = "Book.distributed")
+        @Fetch(graph = "Book.publisher", subgraph = "Publisher.name")
         private Publisher publisher;
 
         public String getTitle() {
