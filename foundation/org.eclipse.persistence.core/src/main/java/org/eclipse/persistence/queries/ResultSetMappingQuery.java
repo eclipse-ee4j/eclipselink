@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -348,8 +349,10 @@ public class ResultSetMappingQuery extends ObjectBuildingQuery {
      */
     protected SQLResultSetMapping buildResultSetMappingForResultClass(DatabaseRecord row) {
         // Object[] is a request for the row as it stands, which is what a query with no mapping at
-        // all already returns, so there is nothing to build
-        if (this.resultClass == ClassConstants.AOBJECT) {
+        // all already returns, so there is nothing to build. The same goes for Object if there is
+        // more than one column, as in a native query without a result class
+        if (this.resultClass == ClassConstants.AOBJECT
+                || this.resultClass == ClassConstants.OBJECT && row.getFields().size() > 1) {
             return null;
         }
 
@@ -439,6 +442,8 @@ public class ResultSetMappingQuery extends ObjectBuildingQuery {
                 || resultClass.isEnum()
                 // byte[], Byte[], char[] and Character[] are basic types in their own right
                 || resultClass.isArray()
+                // the value of the only column, as the driver returned it
+                || resultClass == ClassConstants.OBJECT
                 || resultClass == ClassConstants.STRING
                 || resultClass == ClassConstants.CHAR
                 || resultClass == ClassConstants.BOOLEAN

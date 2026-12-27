@@ -45,6 +45,7 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.metamodel.Type;
 import jakarta.persistence.sql.ResultSetMapping;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -250,7 +251,7 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                     // argument order and entity locks. A compatible factory type does not replace them.
                     databaseQuery = (DatabaseQuery) named.clone();
                     ((ResultSetMappingQuery) databaseQuery).setResultClass(actualType);
-                } else {
+                } else if (!acceptsDeclaredResult(named, resultClass, session)) {
                     databaseQuery = buildSQLDatabaseQuery(resultClass, named.getSQLString(), session.getLoader(), session);
                     copyNativeQuerySettings(named, databaseQuery);
                 }
@@ -260,6 +261,21 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
             isShared = databaseQuery == named;
             initializeFromDatabaseQuery();
         }
+    }
+
+    /**
+     * Whether a native query is used as it was declared, because the given type only is a supertype of its
+     * results. A type which can be the result class of a native query itself, such as another entity or a
+     * class constructed from the columns, overrides the declared result class.
+     */
+    private static boolean acceptsDeclaredResult(DatabaseQuery named, Class<?> resultClass, AbstractSession session) {
+        if (resultClass == Object.class) {
+            return true;
+        }
+        // the values of a primitive type are boxed
+        Class<?> declared = ConversionManager.getObjectClass(queryResultType(named));
+        return declared != null && resultClass.isAssignableFrom(declared) && session.getDescriptor(resultClass) == null
+                && (Modifier.isAbstract(resultClass.getModifiers()) || session.getDescriptor(declared) != null);
     }
 
     /** Retain invocation settings while keeping the newly constructed native result identity. */
@@ -1243,7 +1259,8 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         if (!query.isReadQuery()) {
             throw new IllegalStateException("A statement cannot be used as a typed query");
         }
-        if (query.getEJBQLString() == null && query.isUserDefined() && query.isDataReadQuery()) {
+        if (query.getEJBQLString() == null && query.isUserDefined() && query.isDataReadQuery()
+                && resultType != Object.class) {
             DatabaseQuery typed = buildSQLDatabaseQuery(resultType, query.getSQLString(), QueryHintsHandler.getNonCacheHints(query),
                     executionContext.getSession().getLoader(), executionContext.getSession());
             copyNativeQuerySettings(query, typed);

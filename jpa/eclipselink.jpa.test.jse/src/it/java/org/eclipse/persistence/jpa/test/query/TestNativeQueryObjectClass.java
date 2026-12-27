@@ -1,0 +1,213 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+package org.eclipse.persistence.jpa.test.query;
+
+import jakarta.persistence.EntityAgent;
+import jakarta.persistence.EntityHandler;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.TypedQuery;
+
+import java.io.Serializable;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.eclipse.persistence.jpa.test.framework.DDLGen;
+import org.eclipse.persistence.jpa.test.framework.Emf;
+import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.jpa.test.query.model.NativeObjectItem;
+import org.eclipse.persistence.jpa.test.query.model.NativeObjectResults;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Native queries with the result type {@code Object}. A row with one column is the value of that column, a row
+ * with several columns is an {@code Object[]}. A declared result class or mapping stays in effect for {@code Object}
+ * and for other supertypes of the declared result.
+ */
+@RunWith(EmfRunner.class)
+public class TestNativeQueryObjectClass {
+
+    private static final String COLUMN = "SELECT NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID";
+    private static final String COLUMNS = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID";
+
+    @Emf(name = "native-query-object-class", createTables = DDLGen.DROP_CREATE,
+            classes = {NativeObjectItem.class, NativeObjectResults.Base.class, NativeObjectResults.Queries.class})
+    private EntityManagerFactory emf;
+
+    @Before
+    public void seed() {
+        emf.runInTransaction(em -> {
+            em.createStatement("delete from NativeObjectItem").execute();
+            em.persist(new NativeObjectItem(1, "first"));
+            em.persist(new NativeObjectItem(2, "second"));
+        });
+    }
+
+    private void withHandlers(Consumer<EntityHandler> assertions) {
+        try (EntityManager em = emf.createEntityManager()) {
+            assertions.accept(em);
+        }
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            assertions.accept(agent);
+        }
+    }
+
+    private static void assertNames(TypedQuery<Object> query) {
+        assertEquals(List.of("first", "second"), query.getResultList());
+    }
+
+    private static void assertRows(TypedQuery<Object> query) {
+        List<Object> rows = query.getResultList();
+        assertEquals(2, rows.size());
+        for (int i = 0; i < 2; i++) {
+            Object[] row = (Object[]) rows.get(i);
+            assertEquals(2, row.length);
+            assertEquals(i + 1, ((Number) row[0]).intValue());
+            assertEquals(i == 0 ? "first" : "second", row[1]);
+        }
+    }
+
+    @Test
+    public void namedQueryWithoutDeclaredResult() {
+        withHandlers(handler -> {
+            assertNames(handler.createNamedQuery("NativeObjectItem.column", Object.class));
+            assertRows(handler.createNamedQuery("NativeObjectItem.columns", Object.class));
+        });
+    }
+
+    @Test
+    public void namedQueryKeepsParametersAndHints() {
+        withHandlers(handler -> {
+            for (int id = 1; id <= 2; id++) {
+                assertEquals(id == 1 ? "first" : "second",
+                        handler.createNamedQuery("NativeObjectItem.parameter", Object.class)
+                                .setParameter(1, id).getSingleResult());
+            }
+            assertEquals(List.of("first"),
+                    handler.createNamedQuery("NativeObjectItem.hint", Object.class).getResultList());
+        });
+    }
+
+    @Test
+    public void optionsDoNotChangeTheNamedQuery() {
+        withHandlers(handler -> {
+            assertEquals(List.of("second"), handler.createNamedQuery("NativeObjectItem.column", Object.class)
+                    .setFirstResult(1).setMaxResults(1).setHint("eclipselink.jdbc.fetch-size", 1).getResultList());
+            TypedQuery<Object> next = handler.createNamedQuery("NativeObjectItem.column", Object.class);
+            assertTrue(next.getHints().isEmpty());
+            assertNames(next);
+        });
+    }
+
+    @Test
+    public void namedQueryDeclaredWithObject() {
+        withHandlers(handler -> {
+            assertEquals(List.of("first", "second"), handler.createNamedQuery("NativeObjectItem.object").getResultList());
+            assertNames(handler.createNamedQuery("NativeObjectItem.object", Object.class));
+            assertRows(handler.createNamedQuery("NativeObjectItem.objects", Object.class));
+            assertNames(handler.createQuery(emf.getNamedQueries(Object.class).get("NativeObjectItem.object")));
+        });
+    }
+
+    @Test
+    public void methodReturningObjects() {
+        withHandlers(handler -> assertNames(handler.createNamedQuery(
+                NativeObjectResults.Queries.class.getCanonicalName() + "#names()", Object.class)));
+    }
+
+    @Test
+    public void declaredResultStaysInEffect() {
+        withHandlers(handler -> {
+            List<Object> entities = handler.createNamedQuery("NativeObjectItem.entity", Object.class).getResultList();
+            assertEquals(List.of("first", "second"),
+                    entities.stream().map(entity -> ((NativeObjectItem) entity).getName()).toList());
+            assertEquals(List.of(new NativeObjectResults.Row(1, "first"), new NativeObjectResults.Row(2, "second")),
+                    handler.createNamedQuery("NativeObjectItem.record", Object.class).getResultList());
+            assertNames(handler.createNamedQuery("NativeObjectItem.mapping", Object.class));
+        });
+    }
+
+    @Test
+    public void supertypeOfDeclaredResult() {
+        withHandlers(handler -> {
+            for (String name : List.of("NativeObjectItem.entity", "NativeObjectItem.record")) {
+                assertEquals(List.of("first", "second"),
+                        handler.createNamedQuery(name, NativeObjectResults.Named.class).getResultList()
+                                .stream().map(NativeObjectResults.Named::getName).toList());
+            }
+            for (NativeObjectResults.Base item : handler.createNamedQuery("NativeObjectItem.entity",
+                    NativeObjectResults.Base.class).getResultList()) {
+                assertEquals(NativeObjectItem.class, item.getClass());
+            }
+            assertEquals(List.of(new NativeObjectResults.Row(1, "first"), new NativeObjectResults.Row(2, "second")),
+                    handler.createNamedQuery("NativeObjectItem.record", Record.class).getResultList());
+            assertEquals(List.of("first", "second"),
+                    handler.createNamedQuery("NativeObjectItem.string", CharSequence.class).getResultList());
+            assertEquals(List.of(1L, 2L),
+                    handler.createNamedQuery("NativeObjectItem.long", Number.class).getResultList());
+            for (Class<?> type : List.of(Number.class, Comparable.class, Serializable.class, Integer.class, int.class)) {
+                assertEquals(List.of(1, 2), handler.createNamedQuery("NativeObjectItem.int", type).getResultList());
+            }
+        });
+    }
+
+    @Test
+    public void resultClassOverridesDeclaredResult() {
+        withHandlers(handler -> {
+            // Parent takes the columns itself, although a Child is a Parent, too
+            for (NativeObjectResults.Parent parent : handler.createNamedQuery("NativeObjectItem.child",
+                    NativeObjectResults.Parent.class).getResultList()) {
+                assertEquals(NativeObjectResults.Parent.class, parent.getClass());
+            }
+            assertEquals(List.of(new NativeObjectResults.Row(1, "first"), new NativeObjectResults.Row(2, "second")),
+                    handler.createNamedQuery("NativeObjectItem.entity", NativeObjectResults.Row.class).getResultList());
+            assertEquals("first", handler.createNamedQuery("NativeObjectItem.record", NativeObjectItem.class)
+                    .getResultList().get(0).getName());
+            assertEquals("first", handler.createNamedQuery("NativeObjectItem.entity", Object[].class)
+                    .getResultList().get(0)[1]);
+        });
+    }
+
+    @Test
+    public void nativeQuery() {
+        withHandlers(handler -> {
+            assertNames(handler.createNativeQuery(COLUMN, Object.class));
+            assertRows(handler.createNativeQuery(COLUMNS, Object.class));
+        });
+    }
+
+    @Test
+    public void ofType() {
+        withHandlers(handler -> {
+            assertNames(handler.createNativeQuery(COLUMN).ofType(Object.class));
+            assertRows(handler.createNativeQuery(COLUMNS).ofType(Object.class));
+            assertNames(handler.createNamedQuery("NativeObjectItem.column").ofType(Object.class));
+        });
+    }
+
+    @Test
+    public void columnWithNull() {
+        emf.runInTransaction(em -> em.persist(new NativeObjectItem(3, null)));
+        String sql = "SELECT NAME FROM NATIVE_OBJECT_ITEM WHERE ID = 3";
+        withHandlers(handler -> {
+            List<Object> result = handler.createNativeQuery(sql, Object.class).getResultList();
+            assertEquals(1, result.size());
+            assertNull(result.get(0));
+        });
+    }
+}
