@@ -1662,15 +1662,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     @Override
     public <T> List<EntityGraph<? super T>> getEntityGraphs(Class<T> type) {
-        ClassDescriptor descriptor = descriptor(type);
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        do {
-            for (AttributeGroup group : descriptor.getAttributeGroups().values()) {
-                result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-            }
-            descriptor = descriptor.hasInheritance() ? descriptor.getInheritancePolicy().getParentDescriptor() : null;
-        } while (descriptor != null);
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor(type), factory.getAbstractSession(), getMetamodel());
     }
 
     @Override

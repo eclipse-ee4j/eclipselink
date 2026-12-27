@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
 import jakarta.persistence.EntityAgent;
@@ -296,7 +297,7 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
-    /** The same for a load group, and for a group that is converted when the hint is set. */
+    /** A group may be converted when the hint is set, only changes made before count then. */
     @Test
     public void replacedGraphKeepsTheGroupsOfNamedQueries() {
         for (AttributeGroup group : List.of(new LoadGroup(), new AttributeGroup())) {
@@ -305,18 +306,171 @@ public class TestReplacedNamedEntityGraph {
             try (EntityManager manager = emf.createEntityManager()) {
                 TypedQuery<ReplacedGraphRecord> source = withHints(manager,
                         List.of(Map.entry(LOAD, "Rng.graph"), Map.entry("eclipselink.load-group", group)));
-                if (!group.isLoadGroup()) {
-                    group.addAttribute("notes");
-                }
+                group.addAttribute("notes");
                 emf.addNamedQuery("Rng.groups", source);
-                assertNamedQuery("Rng.groups", "tags");
-                if (group.isLoadGroup()) {
-                    group.addAttribute("notes");
+            }
+            for (int round = 0; round < 3; round++) {
+                try (EntityManager manager = emf.createEntityManager()) {
+                    assertEquals(group.isLoadGroup() ? List.of("tags", "notes") : List.of("tags"),
+                            loaded(manager.createNamedQuery("Rng.groups", ReplacedGraphRecord.class).getSingleResult()));
+                }
+                addGraph("Rng.graph", "tags");
+            }
+        }
+    }
+
+    /** An attribute that a hint added and the application removed again does not come back. */
+    @Test
+    public void replacedGraphDoesNotRestoreRemovedAttributes() {
+        String loadAttribute = "eclipselink.load-group.attribute";
+        String fetchAttribute = "eclipselink.fetch-group.attribute";
+        LoadGroup loadGroup = new LoadGroup();
+        loadGroup.addAttribute("tags");
+        FetchGroup fetchGroup = new FetchGroup();
+        fetchGroup.addAttribute("id");
+        fetchGroup.addAttribute("tags");
+        FetchGroup earlier = fetchGroup.clone();
+        addGraph("Rng.graph", "tags");
+        try (EntityManager manager = emf.createEntityManager()) {
+            TypedQuery<ReplacedGraphRecord> load = withHints(manager, List.of(Map.entry(LOAD, "Rng.graph"),
+                    Map.entry("eclipselink.load-group", loadGroup), Map.entry(loadAttribute, "notes")));
+            loadGroup.removeAttribute("notes");
+            TypedQuery<ReplacedGraphRecord> fetch = withHints(manager, List.of(Map.entry(LOAD, "Rng.graph"),
+                    Map.entry("eclipselink.fetch-group", fetchGroup), Map.entry(fetchAttribute, "text")));
+            fetchGroup.removeAttribute("text");
+            TypedQuery<ReplacedGraphRecord> before = withHints(manager, List.of(Map.entry("eclipselink.fetch-group", earlier),
+                    Map.entry(LOAD, "Rng.graph"), Map.entry(fetchAttribute, "text")));
+            earlier.removeAttribute("text");
+            // These groups come from the graph.
+            TypedQuery<ReplacedGraphRecord> loadGraph = withHints(manager, List.of(Map.entry(LOAD, "Rng.graph"),
+                    Map.entry(loadAttribute, "notes")));
+            loadGraph.unwrap(ObjectLevelReadQuery.class).getLoadGroup().removeAttribute("notes");
+            TypedQuery<ReplacedGraphRecord> fetchGraph = withHints(manager, List.of(Map.entry(FETCH, "Rng.graph"),
+                    Map.entry(fetchAttribute, "text")));
+            fetchGraph.unwrap(ObjectLevelReadQuery.class).getFetchGroup().removeAttribute("text");
+            emf.addNamedQuery("Rng.removed.load", load);
+            emf.addNamedQuery("Rng.removed.fetch", fetch);
+            emf.addNamedQuery("Rng.removed.before", before);
+            emf.addNamedQuery("Rng.removed.loadGraph", loadGraph);
+            emf.addNamedQuery("Rng.removed.fetchGraph", fetchGraph);
+        }
+        for (int round = 0; round < 3; round++) {
+            assertFetched("Rng.removed.load", round, true);
+            assertFetched("Rng.removed.fetch", round, false);
+            assertFetched("Rng.removed.before", round, false);
+            assertFetched("Rng.removed.loadGraph", round, true);
+            assertFetched("Rng.removed.fetchGraph", round, false);
+            addGraph("Rng.graph", "tags");
+        }
+    }
+
+    /** An attribute that a hint added stays, also if the graph excluded it before. */
+    @Test
+    public void replacedGraphKeepsAttributesThatItExcluded() {
+        List<Map.Entry<String, Object>> hints = List.of(Map.entry(LOAD, "Rng.graph"),
+                Map.entry("eclipselink.fetch-group.attribute", "text"));
+        for (boolean executed : new boolean[] {false, true}) {
+            addGraphWithoutText();
+            try (EntityManager manager = emf.createEntityManager()) {
+                TypedQuery<ReplacedGraphRecord> source = withHints(manager, hints);
+                if (executed) {
+                    source.getSingleResult();
+                }
+                emf.addNamedQuery("Rng.excluded", source);
+            }
+            for (int round = 0; round < 3; round++) {
+                try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
+                    ReplacedGraphRecord expected = withHints(manager, hints).getSingleResult();
+                    ReplacedGraphRecord row = other.createNamedQuery("Rng.excluded", ReplacedGraphRecord.class).getSingleResult();
+                    assertEquals(emf.getPersistenceUnitUtil().isLoaded(expected, "text"), emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+                    assertEquals(loaded(expected), loaded(row));
+                }
+                if (round == 0) {
+                    addGraph("Rng.graph", "tags");
+                } else {
+                    addGraphWithoutText();
                 }
             }
-            for (int round = 0; round < 2; round++) {
-                addGraph("Rng.graph", "tags");
-                assertNamedQuery("Rng.groups", "tags");
+        }
+    }
+
+    private void addGraphWithoutText() {
+        EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        graph.addAttributeNodes("tags");
+        graph.removeAttributeNode("text");
+        emf.addNamedEntityGraph("Rng.graph", graph);
+    }
+
+    /** One thread moves a graph between two entities, others list the graphs. */
+    @Test
+    public void graphsAreListedWhileOneMoves() throws Exception {
+        EntityGraph<ReplacedGraphRecord> first = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        EntityGraph<ReplacedGraphOther> second = emf.getMetamodel().entity(ReplacedGraphOther.class).createEntityGraph();
+        whileReplacing(20_000, index -> {
+            if (index % 2 == 0) {
+                emf.addNamedEntityGraph("Rng.moving", second);
+            } else {
+                emf.addNamedEntityGraph("Rng.moving", first);
+            }
+        }, () -> {
+            try (EntityManager manager = emf.createEntityManager(); EntityAgent agent = emf.createEntityAgent()) {
+                for (int index = 0; index < 100; index++) {
+                    assertTrue(names(manager.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.graph"));
+                    assertTrue(names(agent.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.graph"));
+                }
+            }
+        });
+    }
+
+    /** A named query is prepared while its graph is replaced. */
+    @Test
+    public void graphIsReplacedWhileNamedQueryIsPrepared() throws Exception {
+        List<EntityGraph<ReplacedGraphRecord>> graphs = Stream.of("tags", "text").map(attribute -> {
+            EntityGraph<ReplacedGraphRecord> graph = addedEmf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+            graph.addAttributeNodes("notes", attribute);
+            return graph;
+        }).toList();
+        addedEmf.addNamedEntityGraph("Rng.used", graphs.get(0));
+        try (EntityManager manager = addedEmf.createEntityManager()) {
+            addedEmf.addNamedQuery("Rng.used", manager.createQuery(JPQL, ReplacedGraphRecord.class).setHint(FETCH, "Rng.used"));
+        }
+        whileReplacing(500_000, index -> addedEmf.addNamedEntityGraph("Rng.used", graphs.get(index % 2)), () -> {
+            try (EntityManager manager = addedEmf.createEntityManager()) {
+                for (int index = 0; index < 10_000; index++) {
+                    // Prepares the named query if its graph was replaced.
+                    manager.createNamedQuery("Rng.used", ReplacedGraphRecord.class).getHints();
+                }
+            }
+        });
+        // The last graph is the second one.
+        try (EntityManager manager = addedEmf.createEntityManager()) {
+            FetchGroup group = manager.createNamedQuery("Rng.used", ReplacedGraphRecord.class)
+                    .unwrap(ObjectLevelReadQuery.class).getFetchGroup();
+            assertTrue(group.containsAttribute("text"));
+            assertEquals(false, group.containsAttribute("tags"));
+        }
+    }
+
+    private static void whileReplacing(int rounds, IntConsumer replace, Runnable use) throws Exception {
+        AtomicBoolean done = new AtomicBoolean();
+        try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+            List<Future<?>> users = new ArrayList<>();
+            for (int thread = 0; thread < 2; thread++) {
+                users.add(threads.submit(() -> {
+                    while (!done.get()) {
+                        use.run();
+                    }
+                }));
+            }
+            try {
+                for (int index = 0; index < rounds; index++) {
+                    replace.accept(index);
+                }
+            } finally {
+                done.set(true);
+            }
+            for (Future<?> user : users) {
+                user.get();
             }
         }
     }

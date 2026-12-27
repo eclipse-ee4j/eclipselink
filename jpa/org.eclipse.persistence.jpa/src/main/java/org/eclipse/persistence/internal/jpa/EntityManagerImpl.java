@@ -3557,21 +3557,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[]{entityClass.getName()}));
         }
 
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-            result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-        }
-
-        if (descriptor.hasInheritance()){
-            while(descriptor.getInheritancePolicy().getParentDescriptor() != null){
-                descriptor = descriptor.getInheritancePolicy().getParentDescriptor();
-                for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-                    result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-                }
-            }
-        }
-
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor, getAbstractSession(), getMetamodel());
     }
 
     /**
