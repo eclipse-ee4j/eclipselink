@@ -146,6 +146,9 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /** Persistence unit properties from create factory. */
     protected Map<String, Object> properties;
 
+    /** The schema generation properties this factory was created with, set before the session is available. */
+    private Map<String, Object> schemaGenerationProperties;
+
     /**
      * INTERNAL: The following properties passed to createEMF cached and
      * processed on the emf directly. None of these properties processed during
@@ -275,6 +278,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     // supportedNonServerSessionProperties; [1] - all the rest.
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
+                    schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(properties);
 
                     // the call to setupImpl.deploy() finishes the session creation
                     AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties);
@@ -799,6 +803,16 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
         } else {
             return Collections.unmodifiableMap(properties);
         }
+    }
+
+    /**
+     * Return the properties for a new version of the metadata. The session may have been deployed by another factory, so
+     * its schema generation properties are not necessarily those of this one.
+     */
+    Map<String, Object> getPropertiesForNewVersion() {
+        Map<String, Object> currentProperties = getProperties();
+        return session == null
+                ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties, schemaGenerationProperties);
     }
 
     /**

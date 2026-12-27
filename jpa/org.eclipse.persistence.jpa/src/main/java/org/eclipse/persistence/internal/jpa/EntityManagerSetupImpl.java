@@ -548,6 +548,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_TERMINATE_STATEMENTS);
 
     /**
+     * Session property with the schema generation properties that the factory which deployed this version did not inherit.
+     */
+    private static final String REPLACED_SCHEMA_GENERATION = "eclipselink.internal.replaced-schema-generation";
+
+    /**
      * The properties of the last schema generation that this version has completed, or null.
      */
     private volatile Map<String, Object> completedSchemaGeneration;
@@ -1157,6 +1162,82 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             }
         }
         return values;
+    }
+
+    /**
+     * Return only the schema generation properties of the given ones.
+     */
+    static Map<String, Object> keepSchemaGenerationProperties(Map<String, Object> properties) {
+        Map<String, Object> schemaGenerationProperties = new HashMap<>(properties);
+        schemaGenerationProperties.keySet().retainAll(SCHEMA_GENERATION_PROPERTIES);
+        return schemaGenerationProperties;
+    }
+
+    /**
+     * Add the properties given to a refresh. Schema generation properties among them replace the inherited ones.
+     */
+    static void addRefreshProperties(Map<String, Object> deployProperties, Map<String, Object> refreshProperties) {
+        if (!keepSchemaGenerationProperties(refreshProperties).isEmpty()) {
+            deployProperties.remove(REPLACED_SCHEMA_GENERATION);
+        }
+        deployProperties.putAll(refreshProperties);
+    }
+
+    /**
+     * Return the properties for a factory that has used this version and moves to a newer one. The newer version may have
+     * stored data already, so the factory uses its own schema generation properties if those of the session could delete it.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    Map<String, Object> replaceInheritedSchemaGeneration(Map<String, Object> sessionProperties, Map<String, Object> factoryProperties) {
+        if (compositeMemberEmSetupImpls != null) {
+            // The members have the schema generation properties.
+            return sessionProperties;
+        }
+        Map<String, Object> inheritedProperties = new HashMap<>(sessionProperties);
+        Map<String, Object> replacedProperties = (Map<String, Object>) inheritedProperties.remove(REPLACED_SCHEMA_GENERATION);
+        if (replacedProperties != null) {
+            // The factory that deployed this version did not inherit them, but this one may need them.
+            inheritedProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
+            inheritedProperties.putAll(replacedProperties);
+        }
+        Map<String, Object> ownProperties = mergeMaps(factoryProperties, (Map) persistenceUnitInfo.getProperties());
+        if (!replacesSchemaGeneration(ownProperties, inheritedProperties)) {
+            return inheritedProperties;
+        }
+        Map<String, Object> newProperties = new HashMap<>(inheritedProperties);
+        newProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
+        newProperties.putAll(keepSchemaGenerationProperties(ownProperties));
+        newProperties.put(REPLACED_SCHEMA_GENERATION, keepSchemaGenerationProperties(inheritedProperties));
+        return newProperties;
+    }
+
+    /**
+     * Return whether a factory uses its own schema generation properties instead of the inherited ones: if those drop the
+     * tables, or if they run a script and its own ones neither do that nor drop the tables. A script may delete rows.
+     */
+    private boolean replacesSchemaGeneration(Map<String, ?> ownProperties, Map<String, ?> inheritedProperties) {
+        return dropsTables(inheritedProperties)
+                || runsScript(inheritedProperties) && !runsScript(ownProperties) && !dropsTables(ownProperties);
+    }
+
+    private boolean runsScript(Map<String, ?> props) {
+        return !hasConfigProperty(DDL_GENERATION, props) && generatesSchema(props)
+                && (hasConfigProperty(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props) || hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
+    }
+
+    private static boolean dropsTables(Map<String, ?> props) {
+        if (hasConfigProperty(DDL_GENERATION, props)) {
+            String ddlGeneration = getConfigPropertyAsString(DDL_GENERATION, props);
+            return writesDDLToDatabase(props)
+                    && (PersistenceUnitProperties.DROP_ONLY.equalsIgnoreCase(ddlGeneration) || PersistenceUnitProperties.DROP_AND_CREATE.equalsIgnoreCase(ddlGeneration));
+        }
+        String databaseAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props);
+        return SCHEMA_GENERATION_DROP_ACTION.equalsIgnoreCase(databaseAction) || SCHEMA_GENERATION_DROP_AND_CREATE_ACTION.equalsIgnoreCase(databaseAction);
+    }
+
+    private static boolean writesDDLToDatabase(Map<String, ?> props) {
+        String mode = getConfigPropertyAsString(PersistenceUnitProperties.DDL_GENERATION_MODE, props, PersistenceUnitProperties.DEFAULT_DDL_GENERATION_MODE);
+        return PersistenceUnitProperties.DDL_DATABASE_GENERATION.equals(mode) || PersistenceUnitProperties.DDL_BOTH_GENERATION.equals(mode);
     }
 
     /**

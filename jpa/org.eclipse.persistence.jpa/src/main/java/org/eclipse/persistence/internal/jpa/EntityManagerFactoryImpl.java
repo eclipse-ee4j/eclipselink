@@ -478,10 +478,10 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         }
         properties = EntityManagerFactoryProvider.withDefaults(properties);
         String sessionName = setupImpl.getSessionName();
-        Map<String, Object> existingProperties = delegate.getProperties();
+        Map<String, Object> existingProperties = delegate.getPropertiesForNewVersion();
         Map<String, Object> deployProperties = EntityManagerFactoryProvider.copyWithDefaults(existingProperties);
         if (properties != null){
-            deployProperties.putAll(properties);
+            EntityManagerSetupImpl.addRefreshProperties(deployProperties, properties);
         }
         EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(properties);
         EntityManagerFactoryDelegate oldDelegate = delegate;
@@ -632,7 +632,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     }
                     // A factory in use stays on its old version if only a refused factory needed another one.
                     if (storedImpl != null && !(storedImpl.isCreatedAfterRefusal() && delegate.session != null)) {
-                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), this);
+                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getPropertiesForNewVersion(), this);
                     }
                 }
             }
