@@ -5361,6 +5361,10 @@ persistence unit and not for a member. Without it, they share one session and
 the connection properties of the second factory are ignored, because the
 default session name does not include the connection properties of the members.
 
+All of this also applies to an `EntityAgent` whose connection properties are
+passed to `createEntityAgent`, except that with the mode `Transactional` it
+uses the other database as soon as its transaction begins.
+
 [[sthref971]]
 
 *Examples*

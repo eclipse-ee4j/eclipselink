@@ -67,6 +67,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
@@ -100,6 +101,7 @@ import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.sessions.CopyGroup;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.transaction.AbstractTransactionController;
 
@@ -166,23 +168,29 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         factory.verifyOpen();
         this.jta = factory.getTransactionType() == PersistenceUnitTransactionType.JTA;
         this.properties.putAll(factory.getProperties());
-        if (supplied != null) {
-            supplied.forEach((key, value) -> {
-                if (key instanceof String name && QueryHintsHandler.getSupportedHints().contains(name)) {
-                    properties.put(name, value);
-                }
-            });
-        }
+        Map<String, Object> own = copyProperties(supplied);
+        EntityManagerImpl.copyLegacyConnectionProperties(own);
         AbstractSession shared = factory.getAbstractSession();
         if (shared.isBroker()) {
-            SessionBroker broker = ((SessionBroker) shared).acquireClientSessionBroker();
+            SessionBroker broker = acquireClientSessionBroker((SessionBroker) shared,
+                    (Map<?, ?>) own.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
             this.session = broker;
             this.clients = broker.getSessionsByName().values().stream().map(ClientSession.class::cast).toList();
         } else {
-            ClientSession client = ((ServerSession) shared).acquireClientSession(properties);
+            ServerSession server = (ServerSession) shared;
+            // The session gets all supplied properties, as with an entity manager, for example those of a proxy connection.
+            ClientSession client = server.acquireClientSession(EntityManagerImpl.createConnectionPolicy(server, own), own);
             this.session = client;
             this.clients = List.of(client);
         }
+        // The first session of a persistence unit adds the name of the tenant id if each tenant has its own table.
+        own.forEach((name, value) -> {
+            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
+                    || EntityManagerProperties.ORACLE_PROXY_TYPE.equals(name)
+                    || shared.getMultitenantContextProperties().contains(name)) {
+                properties.put(name, value);
+            }
+        });
         try {
             factory.bindEntityListener(session);
             // The members of a broker use its commit manager.
@@ -198,6 +206,31 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             throw failure;
         }
+    }
+
+    /** Each member uses the connection properties that the supplied composite unit properties contain for it. */
+    private static SessionBroker acquireClientSessionBroker(SessionBroker shared, Map<?, ?> compositeUnitProperties) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        Map<String, Map<String, Object>> memberProperties = new HashMap<>();
+        shared.getSessionsByName().forEach((name, member) -> {
+            // The agent adds its own state to the properties of the member session, so never pass on the supplied map.
+            Map<String, Object> own = copyProperties(compositeUnitProperties == null ? null : (Map<?, ?>) compositeUnitProperties.get(name));
+            policies.put(name, EntityManagerImpl.createConnectionPolicy((ServerSession) member, own));
+            memberProperties.put(name, own);
+        });
+        return shared.acquireClientSessionBroker(policies, memberProperties);
+    }
+
+    static Map<String, Object> copyProperties(Map<?, ?> supplied) {
+        Map<String, Object> copy = new HashMap<>();
+        if (supplied != null) {
+            supplied.forEach((key, value) -> {
+                if (key instanceof String name) {
+                    copy.put(name, value);
+                }
+            });
+        }
+        return copy;
     }
 
     /** Visits the owned session and, for a composite persistence unit, its members. */
@@ -1891,18 +1924,110 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
     }
 
+    /** Whether the rows that this agent reads come from the database of the persistence unit, and not from an own login or pool. */
+    private static boolean usesUnitPool(ClientSession client) {
+        return client.getConnectionPolicy().isPooled()
+                && client.getConnectionPolicy().getPoolName().equals(client.getParent().getDefaultConnectionPolicy().getPoolName());
+    }
+
+    /** A connection of an external pool, for example that of a container, can already be back there after a transaction. */
+    private static boolean holdsUnitConnection(ClientSession client) {
+        return usesUnitPool(client) && client.getWriteConnections().values().stream().anyMatch(EntityAgentImpl::isOpen);
+    }
+
+    private static boolean isOpen(Accessor accessor) {
+        return !accessor.usesExternalConnectionPooling() || accessor.getDatasourceConnection() != null;
+    }
+
+    private ClientSession client(Class<?> type) {
+        return session instanceof SessionBroker broker ? (ClientSession) broker.getSessionForClass(type) : clients.get(0);
+    }
+
     private void completeCacheChanges() {
-        var shared = factory.getAbstractSession();
-        Set<EntityKey> refreshes = new LinkedHashSet<>(cacheRefreshes);
+        Set<EntityKey> refreshes = new LinkedHashSet<>();
+        for (EntityKey key : cacheRefreshes) {
+            // Without a refresh, the next read of the persistence unit loads the current row.
+            (usesUnitPool(client(key.type())) ? refreshes : cacheInvalidations).add(key);
+        }
         invalidateCacheChanges();
-        for (EntityKey key : refreshes) {
+        if (refreshes.isEmpty()) {
+            return;
+        }
+        if (clients.stream().anyMatch(EntityAgentImpl::holdsUnitConnection)) {
+            refreshWithOwnConnections(refreshes);
+        } else {
+            refresh(factory.getAbstractSession(), refreshes);
+        }
+    }
+
+    private static void refresh(AbstractSession reader, Set<EntityKey> keys) {
+        for (EntityKey key : keys) {
             ReadObjectQuery refresh = new ReadObjectQuery(key.type());
             refresh.setSelectionId(key.key());
             refresh.retrieveBypassCache();
             refresh.refreshIdentityMapResult();
             refresh.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
-            shared.executeQuery(refresh);
+            reader.executeQuery(refresh);
         }
+    }
+
+    /**
+     * Refreshes the cache with the connections that this agent keeps, because they can be the last ones of their pools.
+     */
+    private void refreshWithOwnConnections(Set<EntityKey> keys) {
+        Map<ClientSession, ClientSession> readers = new LinkedHashMap<>();
+        AbstractSession reader;
+        if (session instanceof SessionBroker broker) {
+            SessionBroker readerBroker = broker.getParent().acquireClientSessionBroker(lazyPolicies(broker), null);
+            broker.getSessionsByName().forEach((name, member) -> {
+                readerBroker.getSessionForName(name).release();
+                ClientSession memberReader = new CacheRefreshSession((ClientSession) member);
+                readerBroker.registerSession(name, (AbstractSession) memberReader);
+                readers.put((ClientSession) member, memberReader);
+            });
+            reader = readerBroker;
+        } else {
+            ClientSession client = clients.get(0);
+            ClientSession clientReader = new CacheRefreshSession(client);
+            readers.put(client, clientReader);
+            reader = clientReader;
+        }
+        // An agent with its own login or pool can use another database.
+        readers.keySet().removeIf(client -> !holdsUnitConnection(client));
+        Throwable failure = null;
+        try {
+            readers.forEach(EntityAgentImpl::moveConnections);
+            refresh(reader, keys);
+        } catch (RuntimeException | Error original) {
+            failure = original;
+        }
+        // The reader does not have a connection any more that was invalid.
+        readers.forEach((client, clientReader) -> moveConnections(clientReader, client));
+        failure = cleanup(failure, reader::release);
+        if (failure != null) {
+            rethrow(failure);
+        }
+    }
+
+    /** The sessions of the new broker are replaced, so they must not take connections. */
+    private static Map<String, ConnectionPolicy> lazyPolicies(SessionBroker broker) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        broker.getSessionsByName().forEach((name, member) -> {
+            ConnectionPolicy policy = (ConnectionPolicy) ((ClientSession) member).getParent().getDefaultConnectionPolicy().clone();
+            policy.setIsLazy(true);
+            policies.put(name, policy);
+        });
+        return policies;
+    }
+
+    private static void moveConnections(ClientSession from, ClientSession to) {
+        from.getWriteConnections().entrySet().removeIf(connection -> {
+            boolean open = isOpen(connection.getValue());
+            if (open) {
+                to.getWriteConnections().put(connection.getKey(), connection.getValue());
+            }
+            return open;
+        });
     }
 
     private static void suppress(Throwable failure, Throwable cleanup) {
