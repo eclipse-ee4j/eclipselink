@@ -70,15 +70,20 @@ import java.util.function.Supplier;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
+import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.jpa.metadata.listeners.PersistenceUnitListenerRegistry;
 import org.eclipse.persistence.internal.jpa.querydef.CommonAbstractCriteriaImpl;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
+import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.CommitManager;
+import org.eclipse.persistence.mappings.AggregateCollectionMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.DatabaseQuery;
@@ -120,6 +125,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private final Set<EntityKey> cacheInvalidations = new LinkedHashSet<>();
     private final Set<EntityKey> cacheRefreshes = new LinkedHashSet<>();
     private final Set<Class<?>> cacheClassInvalidations = new LinkedHashSet<>();
+    private Map<Object, ReportItem> projectedAggregates;
     private boolean refreshingResults;
     private final boolean jta;
     private Object joinedTransaction;
@@ -769,6 +775,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         Object previous = query.getProperty(EntityAgentProperties.READ_CONTEXT);
         query.setProperty(EntityAgentProperties.ENTITY_AGENT, Boolean.TRUE);
         query.setProperty(EntityAgentProperties.READ_CONTEXT, context);
+        Map<Object, ReportItem> previousAggregates = projectedAggregates;
+        if (query.isReportQuery()) {
+            projectedAggregates = new IdentityHashMap<>();
+            query.setProperty(EntityAgentProperties.PROJECTED_AGGREGATES, projectedAggregates);
+        }
         try (var scope = org.eclipse.persistence.internal.queries.FetchedLockContext.open(query)) {
             if (scope.context() != null) {
                 scope.context().attach(query);
@@ -776,6 +787,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             return read.get();
         } finally {
             context.clear();
+            if (query.isReportQuery()) {
+                projectedAggregates.clear();
+                projectedAggregates = previousAggregates;
+                query.removeProperty(EntityAgentProperties.PROJECTED_AGGREGATES);
+            }
             if (previous == null) {
                 query.removeProperty(EntityAgentProperties.READ_CONTEXT);
             } else {
@@ -869,7 +885,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                         if (internal) {
                             setSessionProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, result);
                         }
-                        detached = detach(result, group);
+                        detached = detach(result, group, query.getSourceMapping());
                     } finally {
                         if (internal) {
                             setSessionProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, previous);
@@ -985,6 +1001,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private final class AgentCopyGroup extends CopyGroup {
         private final List<DetachedValueHolder> holders = new ArrayList<>();
         private final List<DetachedReferenceGroup> references = new ArrayList<>();
+        private ReportItem projection;
+        private ClassDescriptor aggregateOwner;
+        private ClassDescriptor aggregate;
 
         private void finish() {
             holders.forEach(holder -> holder.resolver = null);
@@ -995,6 +1014,15 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
         @Override
         public Object createCopy(Object original) {
+            if (original instanceof Record record) {
+                ClassDescriptor descriptor = projection != null && projectedAggregates.get(record) == projection
+                        ? projection.getMapping().getReferenceDescriptor() : aggregate;
+                if (descriptor != null && record.getClass().equals(descriptor.getJavaClass())
+                        && descriptor.getCopyPolicy().getClass() == RecordCopyPolicy.class) {
+                    var policy = (RecordCopyPolicy) descriptor.getCopyPolicy();
+                    return policy.buildDetachedClone(record, session, this::detachRecordComponent);
+                }
+            }
             AgentCopies copies = (AgentCopies) getCopies();
             Object reference = copies.references.remove(copies.key(original));
             if (reference != null) {
@@ -1007,17 +1035,84 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
         @Override
         public boolean copyUnfetchedAttribute(DatabaseMapping mapping, Object original, Object copy) {
-            if (!(mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference)
-                    || !reference.usesIndirection()) {
-                return false;
+            // RecordCopyPolicy has already supplied all components to the canonical constructor.
+            if (original instanceof Record) {
+                return true;
             }
-            Object attribute = mapping.getAttributeValueFromObject(original);
+            if (mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference
+                    && reference.usesIndirection()) {
+                Object attribute = detachedAttribute(reference, mapping.getAttributeValueFromObject(original));
+                if (attribute != null) {
+                    mapping.setAttributeValueInObject(copy, attribute);
+                    return true;
+                }
+            }
+            if (mapping.isAggregateObjectMapping()
+                    || (mapping.isAggregateCollectionMapping() && mapping.getReferenceDescriptor().getJavaClass().isRecord())) {
+                // Keep the initialized descriptor and owning entity available to createCopy
+                // while the mapping recursively copies its value through ObjectBuilder.
+                ClassDescriptor previousOwner = aggregateOwner;
+                ClassDescriptor previous = aggregate;
+                if (!mapping.getDescriptor().isAggregateDescriptor()) {
+                    aggregateOwner = mapping.getDescriptor();
+                }
+                aggregate = mapping.getReferenceDescriptor();
+                try {
+                    mapping.buildCopy(copy, original, this);
+                    return true;
+                } finally {
+                    aggregate = previous;
+                    aggregateOwner = previousOwner;
+                }
+            }
+            return false;
+        }
+
+        private Object detachRecordComponent(DatabaseMapping mapping, Object value) {
+            if (mapping.isAggregateObjectMapping()) {
+                return copyAggregate(mapping.getReferenceDescriptor(), value);
+            }
+            if (mapping instanceof CollectionMapping collection) {
+                if (value instanceof org.eclipse.persistence.indirection.IndirectContainer<?> container
+                        && !container.isInstantiated()) {
+                    return detachedAttribute(collection, value);
+                }
+                if (!mapping.isManyToManyMapping() && !mapping.isOneToManyMapping() && !mapping.isAggregateCollectionMapping()) {
+                    return null;
+                }
+                // Use the mapped container type and the same copies as any to-one reference.
+                var policy = collection.getContainerPolicy();
+                Object copy = policy.containerInstance(policy.sizeFor(value));
+                for (Object iterator = policy.iteratorFor(value); policy.hasNext(iterator);) {
+                    Object element = policy.next(iterator, session);
+                    Object key = policy.keyFromIterator(iterator);
+                    Object member = element != null && collection instanceof AggregateCollectionMapping aggregates
+                            ? copyAggregate(aggregates.getReferenceDescriptor(element.getClass(), session), element)
+                            : session.copyInternal(element, this);
+                    policy.addInto(session.copyInternal(key, this), member, copy, session);
+                }
+                return copy;
+            }
+            return session.copyInternal(value, this);
+        }
+
+        private Object copyAggregate(ClassDescriptor descriptor, Object value) {
+            ClassDescriptor previous = aggregate;
+            aggregate = descriptor;
+            try {
+                return descriptor.getObjectBuilder().copyObject(value, this);
+            } finally {
+                aggregate = previous;
+            }
+        }
+
+        private Object detachedAttribute(org.eclipse.persistence.mappings.ForeignReferenceMapping reference, Object attribute) {
             org.eclipse.persistence.indirection.ValueHolderInterface<?> holder =
                     attribute instanceof org.eclipse.persistence.indirection.IndirectContainer container
                             ? container.getValueHolder()
                             : attribute instanceof org.eclipse.persistence.indirection.ValueHolderInterface<?> value ? value : null;
             if (holder == null || holder.isInstantiated()) {
-                return false;
+                return null;
             }
             while (holder instanceof org.eclipse.persistence.internal.indirection.DatabaseValueHolder<?> database
                     && database.getWrappedValueHolder() != null) {
@@ -1025,22 +1120,57 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             if (!(holder instanceof org.eclipse.persistence.internal.indirection.DatabaseValueHolder<?> database)
                     || database.getRow() == null) {
-                return false;
+                return null;
             }
             org.eclipse.persistence.indirection.ValueHolderInterface<?> detached;
-            if (mapping.isObjectReferenceMapping() && reference.getReferenceDescriptor().hasFetchGroupManager()) {
+            if (reference.isObjectReferenceMapping() && reference.getReferenceDescriptor().hasFetchGroupManager()) {
                 Object value = detachedReference(reference, database.getRow(), this);
                 detached = new org.eclipse.persistence.indirection.ValueHolder<>(value);
             } else {
-                DetachedValueHolder value = new DetachedValueHolder(mapping.getDescriptor().getJavaClass(),
-                        mapping.getAttributeName(), database.getRow());
+                ClassDescriptor source = reference.getDescriptor();
+                String path = reference.getAttributeName();
+                if ((aggregateOwner != null || projection != null) && source.isAggregateDescriptor()) {
+                    // An embeddable class has no standalone relationship mapping. Keep the owner's
+                    // path so a later fetch resolves the same mapping, even with attribute overrides.
+                    ClassDescriptor owner = aggregateOwner != null ? aggregateOwner : projection.getMapping().getDescriptor();
+                    var expression = projection == null ? null : projection.getAttributeExpression();
+                    while (owner.isAggregateDescriptor() && expression instanceof QueryKeyExpression key
+                            && key.getBaseExpression() instanceof QueryKeyExpression parent) {
+                        Class<?> root = parent.getBuilder().getQueryClass();
+                        if (root == null) {
+                            break;
+                        }
+                        owner = parent.getLeafMapping(null, session.getDescriptor(root), session).getDescriptor();
+                        expression = parent;
+                    }
+                    String nested = pathToMapping(owner, reference);
+                    if (nested != null) {
+                        source = owner;
+                        path = nested;
+                    }
+                }
+                DetachedValueHolder value = new DetachedValueHolder(source.getJavaClass(), path, database.getRow());
                 value.resolver = () -> loadAssociation(reference, value.getRow(), this);
                 holders.add(value);
                 detached = value;
             }
-            mapping.setAttributeValueInObject(copy, reference.getIndirectionPolicy().buildIndirectObject(detached));
-            return true;
+            return reference.getIndirectionPolicy().buildIndirectObject(detached);
         }
+    }
+
+    private static String pathToMapping(ClassDescriptor source, DatabaseMapping mapping) {
+        if (source == mapping.getDescriptor()) {
+            return mapping.getAttributeName();
+        }
+        for (DatabaseMapping nested : source.getMappings()) {
+            if (nested.isAggregateObjectMapping()) {
+                String path = pathToMapping(nested.getReferenceDescriptor(), mapping);
+                if (path != null) {
+                    return nested.getAttributeName() + "." + path;
+                }
+            }
+        }
+        return null;
     }
 
     /** A deferred association retains data only, never an agent, query or session. */
@@ -1120,7 +1250,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             read.dontCheckCache();
             read.setShouldRefreshIdentityMapResult(false);
         }
-        return materialize(query, () -> detach(session.executeQuery(query, row), copies));
+        return materialize(query, () -> detach(session.executeQuery(query, row), copies, query.getSourceMapping()));
     }
 
     private Object detachedReference(org.eclipse.persistence.mappings.ForeignReferenceMapping mapping,
@@ -1226,7 +1356,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
     }
 
-    private Object detach(Object value, CopyGroup copies) {
+    private Object detach(Object value, AgentCopyGroup copies) {
+        return detach(value, copies, null);
+    }
+
+    private Object detach(Object value, AgentCopyGroup copies, DatabaseMapping source) {
         if (value == null) {
             return null;
         }
@@ -1236,13 +1370,13 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             Collection<Object> result = value instanceof Set<?> ? new LinkedHashSet<>()
                     : value instanceof java.util.Vector<?> ? new java.util.Vector<>(collection.size()) : new ArrayList<>(collection.size());
             for (Object item : collection) {
-                result.add(detach(item, copies));
+                result.add(detach(item, copies, source));
             }
             return result;
         }
         if (value instanceof Map<?, ?> map) {
             Map<Object, Object> result = value instanceof java.util.Hashtable<?, ?> ? new java.util.Hashtable<>() : new LinkedHashMap<>();
-            map.forEach((key, item) -> result.put(detach(key, copies), detach(item, copies)));
+            map.forEach((key, item) -> result.put(detach(key, copies), detach(item, copies, source)));
             return result;
         }
         if (value instanceof Object[] row) {
@@ -1251,6 +1385,20 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 result[i] = detach(result[i], copies);
             }
             return result;
+        }
+        // Deferred element collections use the mapping's initialized descriptor, just like eager copies.
+        if (source instanceof AggregateCollectionMapping aggregates) {
+            return copies.copyAggregate(aggregates.getReferenceDescriptor(value.getClass(), session), value);
+        }
+        ReportItem projected = projectedAggregates == null ? null : projectedAggregates.get(value);
+        if (projected != null) {
+            ReportItem previous = copies.projection;
+            copies.projection = projected;
+            try {
+                return projected.getMapping().getReferenceDescriptor().getObjectBuilder().copyObject(value, copies);
+            } finally {
+                copies.projection = previous;
+            }
         }
         ClassDescriptor descriptor = session.getDescriptor(value);
         if (descriptor == null) {
@@ -1535,7 +1683,18 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             source = database.getWrappedValueHolder();
         }
         if (source instanceof DetachedValueHolder detached) {
-            DatabaseMapping mapping = descriptor(detached.sourceClass).getMappingForAttributeName(detached.attribute);
+            ClassDescriptor sourceDescriptor = descriptor(detached.sourceClass);
+            String path = detached.attribute;
+            int dot;
+            while ((dot = path.indexOf('.')) >= 0) {
+                DatabaseMapping embedded = sourceDescriptor.getObjectBuilder().getMappingForAttributeName(path.substring(0, dot));
+                if (embedded == null || !embedded.isAggregateObjectMapping()) {
+                    throw new IllegalArgumentException("Detached association is not mapped by this persistence unit");
+                }
+                sourceDescriptor = embedded.getReferenceDescriptor();
+                path = path.substring(dot + 1);
+            }
+            DatabaseMapping mapping = sourceDescriptor.getObjectBuilder().getMappingForAttributeName(path);
             if (!(mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference)) {
                 throw new IllegalArgumentException("Detached association is not mapped by this persistence unit");
             }

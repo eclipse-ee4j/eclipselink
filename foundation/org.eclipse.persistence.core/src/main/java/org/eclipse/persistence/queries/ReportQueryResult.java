@@ -28,6 +28,7 @@ import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ReportItem;
@@ -353,7 +354,7 @@ public class ReportQueryResult implements Serializable, Map {
                 int subRowEnd = rowSize;
                 if (mapping != null && mapping.isAggregateObjectMapping() && !item.hasJoining()) {
                     // Same width as used for the item offset in DatasourceCallQueryMechanism.computeAndSetItemOffset.
-                    subRowEnd = Math.min(itemIndex + mapping.getFields().size(), rowSize);
+                    subRowEnd = Math.min(itemIndex + item.getAggregateSelectionSize(), rowSize);
                 }
                 AbstractRecord subRow = row;
                 // Check if the sub-row is the whole row, then avoid building a subRow.
@@ -380,6 +381,12 @@ public class ReportQueryResult implements Serializable, Map {
                 }
                 if (mapping != null && mapping.isAggregateObjectMapping()){
                     value = ((AggregateObjectMapping)mapping).buildAggregateFromRow(subRow, null, null, joinManager, query, false, query.getSession(), true);
+                    // Only the owning mapping has the initialized descriptor needed to detach this projection.
+                    if (value != null && query.getProperty(EntityAgentProperties.PROJECTED_AGGREGATES) instanceof Map<?, ?> descriptors) {
+                        @SuppressWarnings("unchecked")
+                        Map<Object, ReportItem> aggregates = (Map<Object, ReportItem>) descriptors;
+                        aggregates.put(value, item);
+                    }
                 } else {
                     //TODO : Support prefrechedCacheKeys in report query
                     value = descriptor.getObjectBuilder().buildObject(query, subRow, joinManager);

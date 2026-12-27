@@ -53,6 +53,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 /**
  * <p><b>Purpose</b>: This is the copy policy for {@code java.lang.Record}.
@@ -121,7 +122,16 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     // Limited functionality: some complex nested objects should not be cloned.
     private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences) {
-        return cloneRecord(template, session, preserveReferences, null);
+        return cloneRecord(template, session, preserveReferences, null, null);
+    }
+
+    /**
+     * INTERNAL: Supply detached components before calling the canonical constructor.
+     * The source record may still be reachable through another object graph.
+     */
+    public Record buildDetachedClone(Record template, Session session,
+            BiFunction<DatabaseMapping, Object, Object> copyComponent) {
+        return cloneRecord(template, session, false, null, copyComponent);
     }
 
     /**
@@ -131,7 +141,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      *        and would skip mutable temporal cloning.
      */
     private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences,
-            ClassDescriptor nestedDescriptor) {
+            ClassDescriptor nestedDescriptor, BiFunction<DatabaseMapping, Object, Object> copyComponent) {
         try {
             @SuppressWarnings("unchecked")
             Class<R> recordClass = (Class<R>) template.getClass();
@@ -149,7 +159,12 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                     if (mapping != null && mapping.isAggregateObjectMapping()) {
                         childDescriptor = mapping.getReferenceDescriptor();
                     }
-                    value = cloneRecord(nested, session, preserveReferences, childDescriptor);
+                    value = cloneRecord(nested, session, preserveReferences, childDescriptor,
+                            childDescriptor == null ? null : copyComponent);
+                } else if (copyComponent != null && value != null && mapping != null
+                        && (mapping.isAggregateObjectMapping() || mapping.isForeignReferenceMapping())) {
+                    Object detached = copyComponent.apply(mapping, value);
+                    value = detached != null ? detached : cloneMappedValue(value, mapping, session);
                 } else if (mapping != null) {
                     value = preserveReferences
                             ? wrapCollection(value, mapping, session)
