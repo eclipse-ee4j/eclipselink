@@ -33,7 +33,8 @@ public class DeferredLockManager {
     protected Vector<ConcurrencyManager> deferredLocks;
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
-    protected boolean isThreadComplete;
+    /** Volatile so observing completion also observes the builder's earlier writes. */
+    protected volatile boolean isThreadComplete;
     /** acquireDeferredLock calls waiting for the matching releaseDeferredLock. Index 0 is the newest. */
     private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
     /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
@@ -243,6 +244,39 @@ public class DeferredLockManager {
      */
     public int completedDeferredLockCount() {
         return this.completedDeferredLocks.size();
+    }
+
+    /**
+     * Completed deferred-branch keys noted after {@code alreadyNoted} that are still deferred.
+     * Earlier notes belong to an outer scope and are not this merge's dependencies.
+     */
+    public void collectOutstandingCompletedDeferredLocks(int alreadyNoted, java.util.Collection<ConcurrencyManager> into) {
+        int size = this.completedDeferredLocks.size();
+        if (alreadyNoted < 0) {
+            alreadyNoted = 0;
+        }
+        Vector<ConcurrencyManager> deferred = getDeferredLocks();
+        for (int i = alreadyNoted; i < size; i++) {
+            ConcurrencyManager key = this.completedDeferredLocks.get(i);
+            if (key == null || containsIdentity(into, key)) {
+                continue;
+            }
+            for (int d = 0; d < deferred.size(); d++) {
+                if (deferred.get(d) == key) {
+                    into.add(key);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean containsIdentity(java.util.Collection<ConcurrencyManager> keys, ConcurrencyManager key) {
+        for (ConcurrencyManager existing : keys) {
+            if (existing == key) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void removeCompletedDeferredLocks() {

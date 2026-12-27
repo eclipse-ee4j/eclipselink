@@ -240,18 +240,22 @@ public class MergeManager {
     /**
      * Release each recorded acquire once. A failure is remembered and does not retry an earlier key.
      * Returns the first failure, or {@code firstFailure} when the loop itself added none.
-     * When this merge is the outermost deferred scope, the build-completion check runs before any
-     * recorded write lock is released. Finishing the nested lookup that deferred on B does not mean
-     * B's builder has finished, and a reader of A must not observe that partial object.
+     * If the deferred-build wait fails, the recorded write locks stay held and the failure is returned.
      */
     public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
-        if (defersReleaseUntilBuildCompletes()) {
-            try {
-                ConcurrencyManager.waitUntilDeferredBuildComplete(
-                        ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
-            } catch (RuntimeException | Error failure) {
-                if (firstFailure == null) {
-                    firstFailure = failure;
+        if (this.isTransitionedToDeferredLocks) {
+            ArrayList<ConcurrencyManager> dependencies = new ArrayList<ConcurrencyManager>();
+            if (defersReleaseUntilBuildCompletes(dependencies)) {
+                try {
+                    ConcurrencyManager.waitUntilDeferredDependenciesComplete(
+                            ConcurrencyManager.getDeferredLockManager(Thread.currentThread()),
+                            dependencies,
+                            this.baselineDepth == 0);
+                } catch (RuntimeException | Error failure) {
+                    if (firstFailure == null) {
+                        firstFailure = failure;
+                    }
+                    return firstFailure;
                 }
             }
         }
@@ -1538,16 +1542,18 @@ public class MergeManager {
     }
 
     /**
-     * True when {@code releaseDeferredLock} would observe thread depth 1 and wait before
-     * {@code releaseActiveLocksOnThread}. An outer deferred scope still owns that wait:
-     * its depth is above the acquires this cleanup releases, and this merge must not block it.
+     * With no outer scope, true when this merge recorded deferred builds and thread depth is at most
+     * the number of unreleased acquisitions. That is not limited to depth 1.
+     * With an outer scope, true when this merge recorded its own deferred builds and still holds write locks.
+     * Outer deferred locks are not collected. The wait does not release write locks and does not remove the manager.
      */
-    private boolean defersReleaseUntilBuildCompletes() {
-        if (!this.isTransitionedToDeferredLocks || this.baselineDepth > 0) {
+    private boolean defersReleaseUntilBuildCompletes(List<ConcurrencyManager> dependencies) {
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (current == null) {
             return false;
         }
-        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-        if (current == null || !current.hasDeferredLock()) {
+        current.collectOutstandingCompletedDeferredLocks(this.baselineCompletedDeferredLocks, dependencies);
+        if (dependencies.isEmpty()) {
             return false;
         }
         int releases = 0;
@@ -1555,6 +1561,12 @@ public class MergeManager {
             if (!this.acquisitions.get(i).released) {
                 releases++;
             }
+        }
+        if (releases == 0) {
+            return false;
+        }
+        if (this.baselineDepth > 0) {
+            return true;
         }
         return current.getThreadDepth() <= releases;
     }
