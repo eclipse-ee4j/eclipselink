@@ -513,6 +513,29 @@ public class CMPPolicy implements java.io.Serializable, Cloneable {
     }
 
     /**
+     * INTERNAL:
+     * Create an instance of the Id class from the object values of its attributes. The value of a derived id
+     * attribute is the key of the referenced entity.
+     *
+     * @param values the values by primary key field
+     */
+    public Object createPrimaryKeyInstance(Map<DatabaseField, Object> values) {
+        Class<?> pkClass = getPKClass();
+        boolean isRecord = pkClass.isRecord();
+        Object keyInstance = isRecord ? null : getPKClassInstance();
+        Map<String, Object> recordValues = new LinkedHashMap<>();
+        for (KeyElementAccessor accessor : getKeyClassFields()) {
+            Object value = values.get(accessor.getDatabaseField());
+            if (isRecord) {
+                recordValues.put(accessor.getAttributeName(), value);
+            } else {
+                accessor.setValue(keyInstance, value);
+            }
+        }
+        return isRecord ? createRecordInstance(pkClass, recordValues) : keyInstance;
+    }
+
+    /**
      * Build a record primary key class instance from its component values using
      * its canonical constructor. Records are immutable, so the default
      * no-arg-constructor + field-reflection approach used for bean id classes

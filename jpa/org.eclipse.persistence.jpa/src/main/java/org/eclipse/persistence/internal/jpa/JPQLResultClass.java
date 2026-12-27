@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -62,6 +63,7 @@ final class JPQLResultClass {
 
     // Produced by the core JPQL ReportItemBuilder before result-class adaptation.
     private static final String INCOMPATIBLE_RESULT = "eclipselink.jpql.incompatible-result";
+    private static final String RESULT_VARIABLE = "eclipselink.jpql.result-variable";
     private static final String CONSTRUCTOR = "eclipselink.jpql.implicit-constructor";
     private static final String PARAMETERS = "eclipselink.jpql.constructor-parameters";
     private static final Set<Class<?>> ADDITIONAL_SCALAR_TYPES = Set.of(
@@ -100,7 +102,8 @@ final class JPQLResultClass {
         query.setArgumentTypeNames(new ArrayList<>(original.getArgumentTypeNames()));
         List<ReportItem> items = query.getItems();
         if (Boolean.TRUE.equals(query.getProperty(CONSTRUCTOR))) {
-            items = ((ConstructorReportItem) items.get(0)).getReportItems();
+            ConstructorReportItem constructor = (ConstructorReportItem) items.get(0);
+            items = constructor instanceof TupleReportItem tuple ? tuple.getSelectItems() : constructor.getReportItems();
             query.setItems(new ArrayList<>(items));
         }
         query.removeProperty(CONSTRUCTOR);
@@ -153,7 +156,9 @@ final class JPQLResultClass {
         }
 
         if (resultClass == Tuple.class) {
-            // Tuple has its own result packaging; it is never a constructor target.
+            query.setItems(new ArrayList<>(List.of(new TupleReportItem(query, types))));
+            query.returnSingleAttribute();
+            query.setProperty(CONSTRUCTOR, Boolean.TRUE);
             return query;
         }
 
@@ -233,6 +238,7 @@ final class JPQLResultClass {
         report.setName(original.getName());
         ReportItem entity = new ReportItem("result", report.getExpressionBuilder());
         entity.setResultType(original.getReferenceClass());
+        entity.setAlias((String) original.getProperty(RESULT_VARIABLE));
         if (entityQuery.hasJoining()) {
             JoinedAttributeManager source = entityQuery.getJoinedAttributeManager();
             JoinedAttributeManager joined = new JoinedAttributeManager();

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -46,6 +47,15 @@ public class ReportItem implements Cloneable, java.io.Serializable {
 
     /** Name given for item, can be used to retrieve value from result. Useful if same field retrieved multiple times */
     protected String name;
+
+    /** The result variable of a JPQL select item, null if there is none. The name is never null, it may be generated. */
+    private String alias;
+
+    /** The number of items which the JPQL ID function added for a composite key, set at the first one of them. */
+    private int keyItemCount;
+
+    /** The entity of the composite key, set together with the number of its items. */
+    private ClassDescriptor keyDescriptor;
 
     /** Mapping which relates field to attribute, used to convert value and determine reference descriptor */
     protected DatabaseMapping mapping;
@@ -177,6 +187,32 @@ public class ReportItem implements Cloneable, java.io.Serializable {
 
     public String getName() {
         return name;
+    }
+
+    /** INTERNAL: Return the result variable of a JPQL select item, null if there is none. */
+    public String getAlias() {
+        return alias;
+    }
+
+    /** INTERNAL: Set the result variable of a JPQL select item. */
+    public void setAlias(String alias) {
+        this.alias = alias;
+    }
+
+    /** INTERNAL: Return how many items, starting with this one, are the composite key of a JPQL ID function, or 0. */
+    public int getKeyItemCount() {
+        return keyItemCount;
+    }
+
+    /** INTERNAL: Return the entity of the composite key which starts with this item. */
+    public ClassDescriptor getKeyDescriptor() {
+        return keyDescriptor;
+    }
+
+    /** INTERNAL: Mark this item as the first one of the composite key which a JPQL ID function selects. */
+    public void setCompositeKey(ClassDescriptor keyDescriptor, int keyItemCount) {
+        this.keyDescriptor = keyDescriptor;
+        this.keyItemCount = keyItemCount;
     }
 
     public int getResultIndex() {

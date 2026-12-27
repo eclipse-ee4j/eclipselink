@@ -41,6 +41,7 @@ import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Statement;
 import jakarta.persistence.TemporalType;
 import jakarta.persistence.Timeout;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.metamodel.Type;
 import jakarta.persistence.sql.ResultSetMapping;
@@ -528,7 +529,8 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
             query = new ReadAllQuery(resultClass);
         }
         else {
-            ResultSetMappingQuery resultSetMappingQuery = new ResultSetMappingQuery();
+            ResultSetMappingQuery resultSetMappingQuery = resultClass == Tuple.class
+                    ? new TupleResultQuery() : new ResultSetMappingQuery();
             resultSetMappingQuery.setResultClass(resultClass);
             query = resultSetMappingQuery;
         }

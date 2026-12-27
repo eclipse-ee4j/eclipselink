@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -678,7 +679,13 @@ final class ReportItemBuilder extends JPQLFunctionsAbstractBuilder {
         resultVariable = identificationVariable.getText();
 
         // Create the Expression that is added to the query as an attribute
+        int index = query.getItems().size();
         expression.getSelectExpression().accept(this);
+
+        // The ID function adds an item for every attribute of a composite key, the first one keeps the variable
+        if (query.getItems().size() > index) {
+            query.getItems().get(index).setAlias(resultVariable);
+        }
 
         resultVariable = null;
     }
@@ -796,10 +803,17 @@ final class ReportItemBuilder extends JPQLFunctionsAbstractBuilder {
 
     @Override
     public void visit(IdExpression expression) {
+        int index = query.getItems().size();
         super.visit(expression);
         if (expression.getStateFieldPathExpressions().size() > 1) {
             //if multiple @Id attributes exists
             multipleSelects = true;
+            // The arguments of a constructor expression are not items of the query
+            if (query.getItems().size() > index) {
+                String variable = ((IdentificationVariable) expression.getExpression()).getVariableName();
+                query.getItems().get(index).setCompositeKey(
+                        queryContext.getDeclaration(variable).getDescriptor(), query.getItems().size() - index);
+            }
         }
     }
 
