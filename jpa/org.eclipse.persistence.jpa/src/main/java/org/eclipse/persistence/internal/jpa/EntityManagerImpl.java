@@ -2952,10 +2952,6 @@ public class EntityManagerImpl implements JpaEntityManager {
                     isNewConnectionStringRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getConnectionString(), connectionString);
                 }
             }
-            // The same user may have a different password at another JDBC URL.
-            if (Boolean.TRUE.equals(isNewConnectionStringRequired) && isNewUserRequired == null && password != null) {
-                isNewPasswordRequired = !password.isEmpty();
-            }
             Boolean isNewDataSourceRequired = null;
             if (isNewJNDIConnectorRequired) {
                 isNewDataSourceRequired = Boolean.TRUE;
@@ -2971,6 +2967,12 @@ public class EntityManagerImpl implements JpaEntityManager {
                         }
                     }
                 }
+            }
+
+            // The same user may have a different password at another JDBC URL or data source.
+            if ((Boolean.TRUE.equals(isNewConnectionStringRequired) || Boolean.TRUE.equals(isNewDataSourceRequired))
+                    && isNewUserRequired == null && password != null) {
+                isNewPasswordRequired = !password.isEmpty();
             }
 
             if (isNewUserRequired != null || isNewPasswordRequired != null || isNewDriverRequired != null || isNewConnectionStringRequired != null || isNewDataSourceRequired != null) {

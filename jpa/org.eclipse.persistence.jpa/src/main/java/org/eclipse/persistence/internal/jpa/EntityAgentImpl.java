@@ -171,12 +171,6 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         Map<String, Object> own = copyProperties(supplied);
         EntityManagerImpl.copyLegacyConnectionProperties(own);
         AbstractSession shared = factory.getAbstractSession();
-        own.forEach((name, value) -> {
-            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
-                    || shared.getMultitenantContextProperties().contains(name)) {
-                properties.put(name, value);
-            }
-        });
         if (shared.isBroker()) {
             SessionBroker broker = acquireClientSessionBroker((SessionBroker) shared,
                     (Map<?, ?>) own.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
@@ -189,6 +183,14 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             this.session = client;
             this.clients = List.of(client);
         }
+        // The first session of a persistence unit adds the name of the tenant id if each tenant has its own table.
+        own.forEach((name, value) -> {
+            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
+                    || EntityManagerProperties.ORACLE_PROXY_TYPE.equals(name)
+                    || shared.getMultitenantContextProperties().contains(name)) {
+                properties.put(name, value);
+            }
+        });
         try {
             factory.bindEntityListener(session);
             // The members of a broker use its commit manager.
@@ -1930,9 +1932,20 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
     }
 
+    /**
+     * Whether the persistence unit can refresh its cache after this agent has read an entity. An agent that keeps its
+     * connection can hold the last one of the pool, and an agent with its own login or pool can use another database.
+     */
+    private boolean usesUnitConnections() {
+        return clients.stream().allMatch(client -> !client.hasWriteConnection() && client.getConnectionPolicy().isPooled()
+                && client.getConnectionPolicy().getPoolName().equals(client.getParent().getDefaultConnectionPolicy().getPoolName()));
+    }
+
     private void completeCacheChanges() {
         var shared = factory.getAbstractSession();
-        Set<EntityKey> refreshes = new LinkedHashSet<>(cacheRefreshes);
+        Set<EntityKey> refreshes = new LinkedHashSet<>();
+        // Without a refresh, the next read of the persistence unit loads the current row.
+        (usesUnitConnections() ? refreshes : cacheInvalidations).addAll(cacheRefreshes);
         invalidateCacheChanges();
         for (EntityKey key : refreshes) {
             ReadObjectQuery refresh = new ReadObjectQuery(key.type());

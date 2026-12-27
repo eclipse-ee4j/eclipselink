@@ -24,6 +24,7 @@ import java.util.UUID;
 
 import javax.sql.DataSource;
 
+import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityAgent;
@@ -33,12 +34,15 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.annotations.Multitenant;
+import org.eclipse.persistence.annotations.MultitenantType;
+import org.eclipse.persistence.annotations.TenantTableDiscriminator;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
@@ -67,6 +71,8 @@ import static org.junit.Assert.assertTrue;
  * because they share the cache of the persistence unit.
  */
 public class TestEntityAgentConnectionProperties {
+    private static final String DEFAULT_POOL = PersistenceUnitProperties.CONNECTION_POOL + "default.";
+
     private final String unitName = "agent-connection-" + UUID.randomUUID();
     private final String otherName = "agent-connection-other-" + UUID.randomUUID();
     private Connection unitDatabase;
@@ -88,13 +94,34 @@ public class TestEntityAgentConnectionProperties {
                 .property(PersistenceUnitProperties.JDBC_URL, url(unitName))
                 .property(PersistenceUnitProperties.JDBC_USER, "sa")
                 .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
-                .property(PersistenceUnitProperties.CONNECTION_POOL_MAX, "1")
+                .property(DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_INITIAL, "1")
+                .property(DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MIN, "1")
+                .property(DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MAX, "1")
                 .property(PersistenceUnitProperties.WEAVING, "false")
                 .property(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
         for (Class<?> entity : entities) {
             configuration.managedClass(entity);
         }
         return configuration.createEntityManagerFactory();
+    }
+
+    /** Both members use the database of the persistence unit, each with a pool of one connection. */
+    private EntityManagerFactory createCompositeFactory(Path jar, String first, String second) throws Exception {
+        SEPersistenceUnitInfo info = TestEntityAgentCompositeUnit.compositeUnit(jar, PersistenceUnitTransactionType.RESOURCE_LOCAL);
+        Map<String, Object> member = Map.of(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver",
+                PersistenceUnitProperties.JDBC_URL, url(unitName),
+                PersistenceUnitProperties.JDBC_USER, "sa",
+                PersistenceUnitProperties.JDBC_PASSWORD, "",
+                DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_INITIAL, "1",
+                DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MIN, "1",
+                DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MAX, "1");
+        Map<String, Object> properties = new HashMap<>();
+        properties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
+        properties.put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
+        properties.put(PersistenceUnitProperties.WEAVING, "false");
+        properties.put(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
+        properties.put(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, Map.of(first, member, second, member));
+        return Persistence.createEntityManagerFactory(info.getPersistenceUnitName(), properties);
     }
 
     @After
@@ -234,6 +261,23 @@ public class TestEntityAgentConnectionProperties {
         assertConnectionsReleased();
     }
 
+    /** The user is the same as in the persistence unit, but has another password. */
+    @Test(timeout = 20000)
+    public void otherDataSourceWithPassword() throws Exception {
+        try (var statement = otherDatabase.createStatement()) {
+            statement.execute("alter user SA set password 'other'");
+        }
+        Class<?> type = Class.forName("org.h2.jdbcx.JdbcDataSource");
+        DataSource dataSource = (DataSource) type.getConstructor().newInstance();
+        type.getMethod("setURL", String.class).invoke(dataSource, url(otherName));
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.NON_JTA_DATASOURCE, dataSource,
+                EntityManagerProperties.JDBC_USER, "sa", EntityManagerProperties.JDBC_PASSWORD, "other",
+                EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always))) {
+            assertNotNull(agent.find(Shelf.class, 2));
+        }
+        assertConnectionsReleased();
+    }
+
     @Test
     public void connectionPolicy() {
         ConnectionPolicy policy = (ConnectionPolicy) emf.unwrap(ServerSession.class).getDefaultConnectionPolicy().clone();
@@ -249,6 +293,7 @@ public class TestEntityAgentConnectionProperties {
         EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE,
                 ExclusiveConnectionMode.Always, EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false"));
         ServerSession server = emf.unwrap(ServerSession.class);
+        assertEquals(1, server.getDefaultConnectionPool().getMaxNumberOfConnections());
         try {
             assertEquals(0, server.getDefaultConnectionPool().getConnectionsAvailable().size());
             agent.insert(new Shelf(3, "exclusive"));
@@ -258,6 +303,117 @@ public class TestEntityAgentConnectionProperties {
         }
         assertConnectionsReleased();
         assertEquals(List.of(1, 3), ids(unitDatabase, "EA_CP_SHELF"));
+    }
+
+    /** The agent holds the only connection of the pool, so the refresh must not need another one. */
+    @Test(timeout = 20000)
+    public void refreshWithExclusiveConnection() throws Exception {
+        assertEquals("shelf", unitShelfName(1));
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE,
+                ExclusiveConnectionMode.Always))) {
+            rename(unitDatabase, 1, "first");
+            assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().begin();
+            assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().commit();
+        }
+        assertEquals("first", unitShelfName(1));
+        assertConnectionsReleased();
+    }
+
+    /** An agent with a connection that is not lazy keeps it after the transaction, also in the default mode. */
+    @Test(timeout = 20000)
+    public void refreshWithEagerConnection() throws Exception {
+        assertEquals("shelf", unitShelfName(1));
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false"))) {
+            rename(unitDatabase, 1, "first");
+            agent.getTransaction().begin();
+            assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().commit();
+        }
+        assertEquals("first", unitShelfName(1));
+        assertConnectionsReleased();
+    }
+
+    /** The refresh of a cover also loads the shelf, and the agent holds the only connection of the shelf's member. */
+    @Test(timeout = 20000)
+    public void refreshWithExclusiveConnectionOfOtherMember() throws Exception {
+        String covers = "agent-covers-" + UUID.randomUUID();
+        String shelves = "agent-shelves-" + UUID.randomUUID();
+        Path jar = TestEntityAgentCompositeUnit.memberJar(
+                TestEntityAgentCompositeUnit.member(covers, "RESOURCE_LOCAL", Cover.class)
+                + TestEntityAgentCompositeUnit.member(shelves, "RESOURCE_LOCAL", Shelf.class, Book.class));
+        try (EntityManagerFactory composite = createCompositeFactory(jar, covers, shelves)) {
+            Map<String, Object> override = Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES, Map.of(shelves,
+                    Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always)));
+            try (EntityAgent agent = composite.createEntityAgent(override)) {
+                agent.getTransaction().begin();
+                assertEquals("shelf", agent.get(Cover.class, 1, CacheStoreMode.REFRESH).shelf.name);
+                agent.getTransaction().commit();
+            }
+            TestEntityAgentCompositeUnit.assertConnectionsReleased(composite);
+        } finally {
+            Files.deleteIfExists(jar);
+        }
+    }
+
+    /** In this mode the agent keeps its connection after it has read an isolated entity, here a multitenant one. */
+    @Test(timeout = 20000)
+    public void refreshWithConnectionOfIsolatedEntity() throws Exception {
+        try (EntityManagerFactory isolated = createFactory(unitName + "-isolated", Shelf.class, Book.class, Note.class);
+                EntityAgent agent = isolated.createEntityAgent(Map.of(EntityManagerProperties.MULTITENANT_PROPERTY_DEFAULT, "first",
+                        EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Isolated))) {
+            agent.getTransaction().begin();
+            assertNull(agent.find(Note.class, 1));
+            assertEquals("shelf", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().commit();
+            assertEquals(0, isolated.unwrap(ServerSession.class).getDefaultConnectionPool().getConnectionsAvailable().size());
+        }
+    }
+
+    /** The rows of the other database do not get into the cache of the persistence unit. */
+    @Test(timeout = 20000)
+    public void refreshWithOtherUrl() throws Exception {
+        try (var statement = otherDatabase.createStatement()) {
+            statement.execute("insert into EA_CP_SHELF values (1, 'other')");
+        }
+        dropUnitBooks();
+        for (String mode : new String[] {ExclusiveConnectionMode.Always, ExclusiveConnectionMode.Transactional}) {
+            assertEquals("shelf", unitShelfName(1));
+            try (EntityAgent agent = emf.createEntityAgent(otherUrl(mode))) {
+                agent.getTransaction().begin();
+                assertEquals("other", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+                assertEquals(2, agent.get(Shelf.class, 2, CacheStoreMode.REFRESH).id);
+                assertEquals(2, agent.get(Book.class, 2, CacheStoreMode.REFRESH).id);
+                agent.getTransaction().commit();
+                if (mode.equals(ExclusiveConnectionMode.Always)) {
+                    assertEquals("other", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+                    assertEquals(2, agent.get(Book.class, 2, CacheStoreMode.REFRESH).id);
+                }
+            }
+            assertFalse(emf.getCache().contains(Shelf.class, 2));
+            assertEquals("shelf", unitShelfName(1));
+        }
+        assertConnectionsReleased();
+    }
+
+    /** A query for a book fails in the database of the persistence unit from now on. */
+    private void dropUnitBooks() throws SQLException {
+        try (var statement = unitDatabase.createStatement()) {
+            statement.execute("drop table EA_CP_BOOK");
+        }
+    }
+
+    private String unitShelfName(int id) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return em.find(Shelf.class, id).name;
+        }
+    }
+
+    private static void rename(Connection database, int id, String name) throws SQLException {
+        try (var statement = database.createStatement()) {
+            statement.execute("update EA_CP_SHELF set NAME = '" + name + "' where ID = " + id);
+        }
     }
 
     @Test
@@ -273,6 +429,7 @@ public class TestEntityAgentConnectionProperties {
     public void sessionProperties() {
         try (EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.ORACLE_PROXY_TYPE, 1, "unknown.property", "ignored"))) {
             assertEquals(1, agent.unwrap(ClientSession.class).getProperty(EntityManagerProperties.ORACLE_PROXY_TYPE));
+            assertEquals(1, agent.getProperties().get(EntityManagerProperties.ORACLE_PROXY_TYPE));
             assertFalse(agent.getProperties().containsKey("unknown.property"));
         }
     }
@@ -296,6 +453,26 @@ public class TestEntityAgentConnectionProperties {
         }
     }
 
+    /** Each tenant has its own table, and the first agent of the persistence unit already lists its tenant id. */
+    @Test
+    public void tenantWithOwnTable() throws Exception {
+        try (var statement = unitDatabase.createStatement()) {
+            statement.execute("create table EA_CP_LABEL_FIRST (ID integer primary key)");
+            statement.execute("create table EA_CP_LABEL_SECOND (ID integer primary key)");
+            statement.execute("insert into EA_CP_LABEL_FIRST values (1)");
+        }
+        try (EntityManagerFactory tenants = createFactory(unitName + "-tenant-tables", Label.class)) {
+            try (EntityAgent agent = tenants.createEntityAgent(Map.of("label.tenant", "FIRST"))) {
+                assertEquals("FIRST", agent.getProperties().get("label.tenant"));
+                assertNotNull(agent.find(Label.class, 1));
+            }
+            try (EntityAgent agent = tenants.createEntityAgent(Map.of("label.tenant", "SECOND"))) {
+                assertEquals("SECOND", agent.getProperties().get("label.tenant"));
+                assertNull(agent.find(Label.class, 1));
+            }
+        }
+    }
+
     /** The agent replaces the database of one member, the other member keeps its own. */
     @Test(timeout = 20000)
     public void otherUrlForMemberOfCompositeUnit() throws Exception {
@@ -305,18 +482,7 @@ public class TestEntityAgentConnectionProperties {
                 TestEntityAgentCompositeUnit.member(shelves, "RESOURCE_LOCAL", Shelf.class, Book.class)
                 + TestEntityAgentCompositeUnit.member(notes, "RESOURCE_LOCAL", PlainNote.class));
         try {
-            SEPersistenceUnitInfo info = TestEntityAgentCompositeUnit.compositeUnit(jar, PersistenceUnitTransactionType.RESOURCE_LOCAL);
-            Map<String, Object> member = Map.of(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver",
-                    PersistenceUnitProperties.JDBC_URL, url(unitName),
-                    PersistenceUnitProperties.JDBC_USER, "sa",
-                    PersistenceUnitProperties.JDBC_PASSWORD, "");
-            Map<String, Object> properties = new HashMap<>();
-            properties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
-            properties.put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
-            properties.put(PersistenceUnitProperties.WEAVING, "false");
-            properties.put(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
-            properties.put(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, Map.of(shelves, member, notes, member));
-            try (EntityManagerFactory composite = Persistence.createEntityManagerFactory(info.getPersistenceUnitName(), properties)) {
+            try (EntityManagerFactory composite = createCompositeFactory(jar, shelves, notes)) {
                 Map<String, Object> override = Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
                         Map.of(shelves, otherUrl(ExclusiveConnectionMode.Always)));
                 try (EntityAgent agent = composite.createEntityAgent(override)) {
@@ -325,6 +491,8 @@ public class TestEntityAgentConnectionProperties {
                     assertFalse(((ClientSession) session.getSessionForName(notes)).getConnectionPolicy().isExclusiveAlways());
                     assertNull(agent.find(Shelf.class, 1));
                     assertEquals(2, ((Book) agent.fetch(agent.find(Shelf.class, 2).books).get(0)).id);
+                    dropUnitBooks();
+                    assertEquals(2, agent.get(Book.class, 2, CacheStoreMode.REFRESH).id);
                     agent.getTransaction().begin();
                     agent.insert(new Shelf(3, "member"));
                     agent.insert(new PlainNote(3));
@@ -370,6 +538,17 @@ public class TestEntityAgentConnectionProperties {
         public int id;
     }
 
+    /** In a composite unit, the shelf can belong to another member. */
+    @Entity(name = "AgentCover")
+    @Table(name = "EA_CP_BOOK")
+    public static class Cover {
+        @Id
+        public int id;
+        @OneToOne
+        @JoinColumn(name = "SHELF_ID")
+        public Shelf shelf;
+    }
+
     @Entity(name = "AgentNote")
     @Table(name = "EA_CP_NOTE")
     @Multitenant
@@ -383,6 +562,15 @@ public class TestEntityAgentConnectionProperties {
         Note(int id) {
             this.id = id;
         }
+    }
+
+    @Entity(name = "AgentLabel")
+    @Table(name = "EA_CP_LABEL")
+    @Multitenant(MultitenantType.TABLE_PER_TENANT)
+    @TenantTableDiscriminator(contextProperty = "label.tenant")
+    public static class Label {
+        @Id
+        public int id;
     }
 
     @Entity(name = "AgentPlainNote")
