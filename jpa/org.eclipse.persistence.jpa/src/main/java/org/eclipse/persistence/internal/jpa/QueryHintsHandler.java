@@ -34,9 +34,11 @@
 //       - New Jakarta Persistence 3.2 Features
 package org.eclipse.persistence.internal.jpa;
 
+import java.io.Serializable;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.sql.Time;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -130,6 +132,13 @@ public class QueryHintsHandler {
 
     public static final String QUERY_HINT_PROPERTY = "eclipselink.query.hints";
     private static final String CACHE_STORE_REFRESH_PREVIOUS = "eclipselink.query.cache-store-refresh-previous";
+
+    private static final String NAMED_GRAPH_PROPERTY = "eclipselink.query.named-graph";
+    /** Hints that change the groups of a query, a graph sets them too. */
+    private static final Set<String> GROUP_HINTS = Set.of(QueryHints.JPA_FETCH_GRAPH, QueryHints.JPA_LOAD_GRAPH,
+            QueryHints.FETCH_GROUP, QueryHints.FETCH_GROUP_NAME, QueryHints.FETCH_GROUP_DEFAULT,
+            QueryHints.FETCH_GROUP_ATTRIBUTE, QueryHints.FETCH_GROUP_LOAD,
+            QueryHints.LOAD_GROUP, QueryHints.LOAD_GROUP_ATTRIBUTE);
 
     private QueryHintsHandler() {
     }
@@ -424,7 +433,12 @@ public class QueryHintsHandler {
             existingHints.put(hintName, hintValue);
 
             try {
-                return hint.apply(hintValue, shouldUseDefault, query, loader, activeSession);
+                NamedGraph namedGraph = GROUP_HINTS.contains(hintName) ? NamedGraph.after(hintName, hintValue, query) : null;
+                DatabaseQuery result = hint.apply(hintValue, shouldUseDefault, query, loader, activeSession);
+                if (namedGraph != null) {
+                    result.setProperty(NAMED_GRAPH_PROPERTY, namedGraph);
+                }
+                return result;
             } catch (EclipseLinkException exception) {
                 // Hint processing creates exceptions without a session. Attach the active session
                 // so that session-dependent message formatting (e.g. SQL logging level) applies.
@@ -1239,22 +1253,69 @@ public class QueryHintsHandler {
     }
 
     /**
+     * The graph that a query got by its name, and the hints that changed the groups of the query
+     * after it, in their order. The map of the hints has neither the order nor repeated hints.
+     */
+    private record NamedGraph(String hint, String name, boolean nativeFetchGroup, List<GroupHint> later) implements Serializable {
+
+        private record GroupHint(String name, Object value) implements Serializable {
+        }
+
+        /** Return what to keep in the query once the hint is applied to it, null if there is nothing to keep. */
+        static NamedGraph after(String hint, Object value, DatabaseQuery query) {
+            if (hint.equals(QueryHints.JPA_FETCH_GRAPH) || hint.equals(QueryHints.JPA_LOAD_GRAPH)) {
+                if (value instanceof String name && !name.isEmpty()) {
+                    return new NamedGraph(hint, name,
+                            query instanceof ObjectLevelReadQuery read && read.hasNativeFetchGroup(), List.of());
+                }
+                if (value instanceof EntityGraphImpl) {
+                    query.removeProperty(NAMED_GRAPH_PROPERTY);
+                }
+            }
+            if (!(query.getProperty(NAMED_GRAPH_PROPERTY) instanceof NamedGraph graph)) {
+                return null;
+            }
+            // Copies of the query share this object, so it is never changed.
+            List<GroupHint> hints = new ArrayList<>(graph.later);
+            hints.add(new GroupHint(hint, value));
+            return new NamedGraph(graph.hint, graph.name, graph.nativeFetchGroup, hints);
+        }
+
+        /** The query may have got another graph or group since. */
+        boolean isUsedBy(ObjectLevelReadQuery query) {
+            return hint.equals(QueryHints.JPA_LOAD_GRAPH) ? query.hasEntityGraphLoadGroup() : query.hasEntityGraphFetchGroup();
+        }
+
+        DatabaseQuery reapply(ObjectLevelReadQuery query, AbstractSession session) {
+            if (!nativeFetchGroup && query.hasNativeFetchGroup()) {
+                // It came after the graph, which must not take it for an earlier one.
+                query.setFetchGroup(null);
+            }
+            if (!query.hasEntityGraphLoadGroup() && query.getLoadGroup() != null) {
+                // A copied query shares this group with its original.
+                query.setLoadGroup(query.getLoadGroup().clone());
+            }
+            DatabaseQuery result = QueryHintsHandler.apply(hint, name, query, session.getLoader(), session);
+            for (GroupHint next : later) {
+                result = QueryHintsHandler.apply(next.name, next.value, result, session.getLoader(), session);
+            }
+            return result;
+        }
+    }
+
+    /**
      * Named queries resolve the name of a graph when they are prepared. Resolve it again in
      * those that use the replaced graph. A query may be in use, so a changed copy takes its place.
+     * The caller holds the lock of the session.
      */
     static void namedGraphReplaced(String graphName, AbstractSession session) {
-        synchronized (session) {
-            for (List<DatabaseQuery> queries : session.getQueries().values()) {
-                for (int index = 0; index < queries.size(); index++) {
-                    if (queries.get(index) instanceof ObjectLevelReadQuery query) {
-                        String hint = query.hasEntityGraphLoadGroup() ? QueryHints.JPA_LOAD_GRAPH
-                                : query.hasEntityGraphFetchGroup() ? QueryHints.JPA_FETCH_GRAPH : null;
-                        Map<String, Object> hints = get(query);
-                        if (hint != null && hints != null && graphName.equals(hints.get(hint))) {
-                            DatabaseQuery copy = query.isExpressionQuery() ? query.cloneForSharedQuery() : (DatabaseQuery) query.clone();
-                            queries.set(index, apply(hint, graphName, copy, session.getLoader(), session));
-                        }
-                    }
+        for (List<DatabaseQuery> queries : session.getQueries().values()) {
+            for (int index = 0; index < queries.size(); index++) {
+                if (queries.get(index) instanceof ObjectLevelReadQuery query
+                        && query.getProperty(NAMED_GRAPH_PROPERTY) instanceof NamedGraph graph
+                        && graph.name.equals(graphName) && graph.isUsedBy(query)) {
+                    ObjectLevelReadQuery copy = query.isExpressionQuery() ? query.cloneForSharedQuery() : (ObjectLevelReadQuery) query.clone();
+                    queries.set(index, graph.reapply(copy, session));
                 }
             }
         }

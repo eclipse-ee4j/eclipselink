@@ -1024,15 +1024,18 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     static <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph, AbstractSession session) {
         AttributeGroup group = ((EntityGraphImpl)entityGraph).getAttributeGroup().clone();
         group.setName(graphName);
-        AttributeGroup replaced = session.getAttributeGroups().put(graphName, group);
-        ClassDescriptor descriptor = session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType());
-        descriptor.addAttributeGroup(group);
-        if (replaced != null) {
-            ClassDescriptor previous = session.getDescriptor(replaced.getType());
-            if (previous != null && previous != descriptor) {
-                previous.getAttributeGroups().remove(graphName);
+        // The session, the descriptors and the named queries must agree on the graph, also after concurrent calls.
+        synchronized (session) {
+            AttributeGroup replaced = session.getAttributeGroups().put(graphName, group);
+            ClassDescriptor descriptor = session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType());
+            descriptor.addAttributeGroup(group);
+            if (replaced != null) {
+                ClassDescriptor previous = session.getDescriptor(replaced.getType());
+                if (previous != null && previous != descriptor) {
+                    previous.getAttributeGroups().remove(graphName);
+                }
+                QueryHintsHandler.namedGraphReplaced(graphName, session);
             }
-            QueryHintsHandler.namedGraphReplaced(graphName, session);
         }
     }
 

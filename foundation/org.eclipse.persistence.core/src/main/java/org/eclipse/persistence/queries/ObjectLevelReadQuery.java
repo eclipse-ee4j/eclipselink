@@ -3426,6 +3426,11 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         return entityGraphFetchGroup && this.fetchGroup != null && !this.fetchGroup.shouldIncludeDefaultAttributes();
     }
 
+    /** INTERNAL: Return true if the fetch group was set explicitly and does not come from a JPA graph. */
+    public boolean hasNativeFetchGroup() {
+        return nativeFetchGroup;
+    }
+
     /** INTERNAL: Return true if the load group comes from a JPA load graph. */
     public boolean hasEntityGraphLoadGroup() {
         return entityGraphLoadGroup;

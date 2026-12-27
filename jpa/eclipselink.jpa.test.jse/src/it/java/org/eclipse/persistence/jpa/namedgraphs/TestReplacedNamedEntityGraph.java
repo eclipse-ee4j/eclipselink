@@ -11,8 +11,15 @@
  */
 package org.eclipse.persistence.jpa.namedgraphs;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.Stream;
 
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityGraph;
@@ -161,6 +168,87 @@ public class TestReplacedNamedEntityGraph {
             assertEquals(false, names(manager.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.moved"));
             assertEquals(false, names(agent.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.moved"));
         }
+    }
+
+    /** The settings that follow the graph stay, all of them and in their order. */
+    @Test
+    public void namedQueriesKeepTheGroupSettingsAfterAReplacedGraph() {
+        String loadAttribute = "eclipselink.load-group.attribute";
+        String fetchAttribute = "eclipselink.fetch-group.attribute";
+        String fetchLoad = "eclipselink.fetch-group.load";
+        Map<String, List<Map.Entry<String, Object>>> queries = Map.of(
+                "Rng.keep.load", List.of(Map.entry(LOAD, "Rng.graph"), Map.entry(loadAttribute, "notes")),
+                "Rng.keep.loadFetch", List.of(Map.entry(LOAD, "Rng.graph"), Map.entry(fetchAttribute, "notes")),
+                "Rng.keep.fetch", List.of(Map.entry(FETCH, "Rng.graph"), Map.entry(fetchAttribute, "notes")),
+                "Rng.keep.fetchLoad", List.of(Map.entry(FETCH, "Rng.graph"), Map.entry(loadAttribute, "notes")),
+                "Rng.keep.off", List.of(Map.entry(FETCH, "Rng.graph"), Map.entry(fetchLoad, "false")),
+                "Rng.keep.offAndOn", List.of(Map.entry(FETCH, "Rng.graph"), Map.entry(fetchLoad, "false"),
+                        Map.entry(fetchAttribute, "notes"), Map.entry(fetchLoad, "true")),
+                "Rng.keep.before", List.of(Map.entry(loadAttribute, "notes"), Map.entry(LOAD, "Rng.graph")),
+                "Rng.keep.twice", List.of(Map.entry(LOAD, "Rng.graph"), Map.entry(loadAttribute, "notes"),
+                        Map.entry(loadAttribute, "tags")));
+        try (EntityManager manager = emf.createEntityManager()) {
+            queries.forEach((name, hints) -> emf.addNamedQuery(name, withHints(manager, hints)));
+        }
+        for (String attribute : List.of("tags", "tags", "notes", "tags")) {
+            addGraph("Rng.graph", attribute);
+            // What a query created now loads is what the named query has to load.
+            queries.forEach((name, hints) -> {
+                try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
+                    assertEquals(name + " with " + attribute, loaded(withHints(manager, hints).getSingleResult()),
+                            loaded(other.createNamedQuery(name, ReplacedGraphRecord.class).getSingleResult()));
+                }
+            });
+        }
+        try (EntityManager manager = emf.createEntityManager()) {
+            assertEquals(List.of("tags", "notes"),
+                    loaded(manager.createNamedQuery("Rng.keep.load", ReplacedGraphRecord.class).getSingleResult()));
+            manager.clear();
+            assertEquals(List.of("tags", "notes"),
+                    loaded(manager.createNamedQuery("Rng.keep.fetch", ReplacedGraphRecord.class).getSingleResult()));
+            manager.clear();
+            assertEquals(List.of(),
+                    loaded(manager.createNamedQuery("Rng.keep.off", ReplacedGraphRecord.class).getSingleResult()));
+        }
+    }
+
+    @Test
+    public void lookupsAgreeAfterConcurrentReplacements() throws Exception {
+        List<Class<?>> types = List.of(ReplacedGraphRecord.class, ReplacedGraphOther.class);
+        try (ExecutorService threads = Executors.newFixedThreadPool(types.size())) {
+            for (int round = 0; round < 2000; round++) {
+                CyclicBarrier start = new CyclicBarrier(types.size());
+                List<Callable<Void>> calls = new ArrayList<>();
+                for (Class<?> type : types) {
+                    EntityGraph<?> graph = emf.getMetamodel().entity(type).createEntityGraph();
+                    calls.add(() -> {
+                        start.await();
+                        emf.addNamedEntityGraph("Rng.concurrent", graph);
+                        return null;
+                    });
+                }
+                for (Future<Void> call : threads.invokeAll(calls)) {
+                    call.get();
+                }
+                try (EntityManager manager = emf.createEntityManager()) {
+                    for (Class<?> type : types) {
+                        assertEquals("round " + round + " " + type.getSimpleName(),
+                                emf.getNamedEntityGraphs(type).containsKey("Rng.concurrent"),
+                                names(manager.getEntityGraphs(type)).contains("Rng.concurrent"));
+                    }
+                }
+            }
+        }
+    }
+
+    private static TypedQuery<ReplacedGraphRecord> withHints(EntityManager manager, List<Map.Entry<String, Object>> hints) {
+        TypedQuery<ReplacedGraphRecord> query = manager.createQuery(JPQL, ReplacedGraphRecord.class);
+        hints.forEach(hint -> query.setHint(hint.getKey(), hint.getValue()));
+        return query;
+    }
+
+    private List<String> loaded(ReplacedGraphRecord row) {
+        return Stream.of("tags", "notes").filter(each -> emf.getPersistenceUnitUtil().isLoaded(row, each)).toList();
     }
 
     private static <T> List<String> names(List<EntityGraph<? super T>> graphs) {
