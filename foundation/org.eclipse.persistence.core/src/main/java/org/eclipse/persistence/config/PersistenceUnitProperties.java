@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1080,6 +1081,23 @@ public final class PersistenceUnitProperties {
      * <li>{@code false}
      * <li>{@code true} (DEFAULT)
      * </ul>
+     * <p>
+     * With {@code false} an {@code EntityManager} or {@code EntityAgent} can hold its write connection outside of
+     * transactions, too, until it is closed. Reads that don't use the write connection, see
+     * {@link #EXCLUSIVE_CONNECTION_MODE}, then need a second connection at the same time. If no connection of the pool
+     * is left, these reads wait until one is released. This does not apply to JTA data sources in the mode
+     * {@link ExclusiveConnectionMode#Transactional}. To avoid the wait, do one of the following:
+     * <ul>
+     * <li>allow at least one connection more than the number of {@code EntityManager}s and {@code EntityAgent}s that
+     * are open at the same time, and one more for each cursor that is open at the same time,
+     * see {@link #CONNECTION_POOL_MAX}
+     * <li>configure a separate read connection pool, see {@link #CONNECTION_POOL_READ}
+     * <li>use {@link ExclusiveConnectionMode#Always} to read through the write connection. Do not use this for an
+     * {@code EntityManager} with its own user or database unless the entities are isolated, because the entities it
+     * reads are otherwise stored in the shared cache and returned to others.
+     * </ul>
+     *
+     * @see #EXCLUSIVE_CONNECTION_MODE
      */
     public static final String EXCLUSIVE_CONNECTION_IS_LAZY = "eclipselink.jdbc.exclusive-connection.is-lazy";
 
