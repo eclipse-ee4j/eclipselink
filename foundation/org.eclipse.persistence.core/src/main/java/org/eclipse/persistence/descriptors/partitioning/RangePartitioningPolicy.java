@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -115,16 +116,10 @@ public class RangePartitioningPolicy extends FieldPartitioningPolicy {
     @Override
     public List<Accessor> getConnectionsForQuery(AbstractSession session, DatabaseQuery query, AbstractRecord arguments) {
         Object value = arguments.get(this.partitionField);
-        List<Accessor> accessors = null;
-        if (value == null) {
-            if (this.unionUnpartitionableQueries) {
-                accessors = new ArrayList<>(this.partitions.size());
-            } else {
-                return null;
-            }
-        } else {
-            accessors = new ArrayList<>(1);
+        if (value == null && !this.unionUnpartitionableQueries) {
+            return null;
         }
+        List<String> poolNames = new ArrayList<>(value == null ? this.partitions.size() : 1);
         int size = this.partitions.size();
         for (int index = 0; index < size; index++) {
             RangePartition partition = this.partitions.get(index);
@@ -134,16 +129,16 @@ public class RangePartitioningPolicy extends FieldPartitioningPolicy {
                     session.getPlatform().getPartitioningCallback().setPartitionId(index);
                     return null;
                 }
-                accessors.add(getAccessor(partition.getConnectionPool(), session, query, false));
+                poolNames.add(partition.getConnectionPool());
                 if (value != null) {
                     break;
                 }
             }
         }
-        if (accessors.isEmpty()) {
+        if (poolNames.isEmpty()) {
             return null;
         }
-        return accessors;
+        return getAccessors(poolNames, session, query, false);
     }
 
     /**

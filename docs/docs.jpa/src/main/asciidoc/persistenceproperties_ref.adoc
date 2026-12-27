@@ -3576,7 +3576,8 @@ link:#BABGHEBJ[Table 5-28] describes this persistence property's values.
 |`max` |Maximum number of connections.
 
 |`wait` |Amount of time (in milliseconds) to wait for a connection from
-the pool.
+the pool before an exception is thrown. The default is 180000 (3
+minutes). A value of 0 means wait forever.
 
 |`url` |URL of the JDBC for the connection.
 
@@ -3665,7 +3666,9 @@ link:#CHDBEFFF[Table 5-29] describes this persistence property's values.
 
 |`max` |Maximum number of connections.
 
-|`wait` |Amount of time it takes to get connections from the pool.
+|`wait` |Amount of time (in milliseconds) to wait for a connection from
+the pool before an exception is thrown. The default is 180000 (3
+minutes). A value of 0 means wait forever.
 
 |`url` |URL of the JDBC connection.
 
@@ -5185,9 +5188,9 @@ its write connection outside of transactions, too, until it is closed.
 Reads that do not use the write connection (see
 link:#jdbcexclusiveconnectionmode["jdbc.exclusive-connection.mode"]) then
 need a second connection at the same time. If no connection of the pool
-is left, these reads wait until one is released. This does not apply to
-JTA data sources in the mode `Transactional`. To avoid the wait, do one
-of the following:
+is left, these reads wait until one is released or fail after the `wait`
+timeout of the pool. This does not apply to JTA data sources in the mode
+`Transactional`. To avoid the wait, do one of the following:
 
 * Allow at least one connection more than the number of `EntityManager`
 and `EntityAgent` instances that are open at the same time, and one more

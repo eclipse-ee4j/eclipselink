@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -183,11 +184,7 @@ public class ValuePartitioningPolicy extends FieldPartitioningPolicy {
         if (value == null) {
             if (this.unionUnpartitionableQueries) {
                 // Use all connections.
-                List<Accessor> accessors = new ArrayList<>(this.partitions.size());
-                for (String poolName : this.partitions.values()) {
-                    accessors.add(getAccessor(poolName, session, query, false));
-                }
-                return accessors;
+                return getAccessors(this.partitions.values(), session, query, false);
             } else {
                 // Use default behavior.
                 return null;

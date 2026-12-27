@@ -1618,7 +1618,7 @@ marked as isolated in the unit of work.
 *Action*: Ensure that the descriptor is never accessed outside of a unit
 of work.
 
-== Concurrency Exceptions (2001 – 2009)
+== Concurrency Exceptions (2001 – 2011)
 
 `+ConcurrencyException+` is a development exception that is raised when
 a Java concurrency violation occurs. Only when a running thread is
@@ -1703,6 +1703,16 @@ thread threadNumber has a lock on the object, but thread
 anotherThreadNumber is building the object
 
 *Action*: Ensure that the number of attempts is within the limit.
+
+[.msg]#ECLIPSELINK-02011: No connection became available within \{0} ms in
+the connection pool "\{1}". The pool allows at most \{2} connections.#
+*Cause*: All connections of the pool were in use, and the thread did not
+get a released one within the wait timeout of the pool.
+
+*Action*: Check that the application releases its connections, for
+example by closing each `+EntityManager+`, or increase the maximum number
+of connections or the wait timeout of the pool. A wait timeout of 0 waits
+forever.
 
 == Conversion Exceptions (3001– 3008)
 
