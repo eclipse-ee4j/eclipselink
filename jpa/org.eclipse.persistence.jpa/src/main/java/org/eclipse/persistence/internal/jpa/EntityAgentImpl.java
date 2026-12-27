@@ -121,6 +121,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     /** The sessions that own connections: the client session itself, or all members of the broker. */
     private final List<ClientSession> clients;
     private final Map<String, Object> properties = new HashMap<>();
+    /**
+     * The query hints for find and refresh. Properties of the persistence unit are not among them, because some of
+     * their names, such as the one for batch writing, belong to a query hint with another meaning as well.
+     */
+    private final Map<String, Object> hints = new HashMap<>();
     private final Set<QueryImpl> queries = Collections.newSetFromMap(new IdentityHashMap<>());
     private final AgentTransaction transaction = new AgentTransaction();
     private final Map<EntityKey, ReadLock> readLocks = new LinkedHashMap<>();
@@ -167,10 +172,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         this.factory = Objects.requireNonNull(factory);
         factory.verifyOpen();
         this.jta = factory.getTransactionType() == PersistenceUnitTransactionType.JTA;
-        this.properties.putAll(factory.getProperties());
         Map<String, Object> own = copyProperties(supplied);
         EntityManagerImpl.copyLegacyConnectionProperties(own);
         AbstractSession shared = factory.getAbstractSession();
+        // Until the persistence unit is deployed, the factory returns only the properties that it was created with.
+        this.properties.putAll(factory.getProperties());
         if (shared.isBroker()) {
             SessionBroker broker = acquireClientSessionBroker((SessionBroker) shared,
                     (Map<?, ?>) own.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
@@ -185,7 +191,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
         // The first session of a persistence unit adds the name of the tenant id if each tenant has its own table.
         own.forEach((name, value) -> {
-            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
+            if (QueryHintsHandler.getSupportedHints().contains(name)) {
+                setHint(name, value);
+            } else if (EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
                     || EntityManagerProperties.ORACLE_PROXY_TYPE.equals(name)
                     || shared.getMultitenantContextProperties().contains(name)) {
                 properties.put(name, value);
@@ -699,7 +707,18 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 known.add(option);
             }
         }
-        return FindOptionUtils.parse(new HashMap<>(properties), known.toArray(FindOption[]::new));
+        Map<String, Object> defaults = new HashMap<>(hints);
+        addTimeoutUnit(defaults, QueryHints.QUERY_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
+        addTimeoutUnit(defaults, QueryHints.JDBC_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
+        addTimeoutUnit(defaults, QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT);
+        return FindOptionUtils.parse(defaults, known.toArray(FindOption[]::new));
+    }
+
+    /** A timeout of the agent without a time unit has the time unit of the persistence unit. */
+    private void addTimeoutUnit(Map<String, Object> defaults, String timeout, String unit) {
+        if (defaults.containsKey(timeout) && !defaults.containsKey(unit) && properties.get(unit) != null) {
+            defaults.put(unit, properties.get(unit));
+        }
     }
 
     @Override
@@ -1743,13 +1762,13 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     @Override
     public void setCacheRetrieveMode(CacheRetrieveMode mode) {
         verifyOpen();
-        properties.put(QueryHints.CACHE_RETRIEVE_MODE, Objects.requireNonNull(mode));
+        setHint(QueryHints.CACHE_RETRIEVE_MODE, Objects.requireNonNull(mode));
     }
 
     @Override
     public void setCacheStoreMode(CacheStoreMode mode) {
         verifyOpen();
-        properties.put(QueryHints.CACHE_STORE_MODE, Objects.requireNonNull(mode));
+        setHint(QueryHints.CACHE_STORE_MODE, Objects.requireNonNull(mode));
     }
 
     @Override
@@ -1773,7 +1792,15 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         } else if (name.equals(QueryHints.CACHE_STORE_MODE)) {
             setCacheStoreMode(mode(value, CacheStoreMode.class, CacheStoreMode.USE));
         } else if (QueryHintsHandler.getSupportedHints().contains(name)) {
-            properties.put(name, value);
+            setHint(name, value);
+        }
+    }
+
+    private void setHint(String name, Object value) {
+        properties.put(name, value);
+        // Batch writing is never valid for a read. The name also comes with the properties of a factory or another agent.
+        if (!QueryHints.BATCH_WRITING.equals(name)) {
+            hints.put(name, value);
         }
     }
 
