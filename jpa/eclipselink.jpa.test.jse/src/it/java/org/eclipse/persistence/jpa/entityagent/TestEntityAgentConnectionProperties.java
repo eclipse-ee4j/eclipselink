@@ -42,6 +42,9 @@ import jakarta.persistence.Table;
 
 import org.eclipse.persistence.annotations.Multitenant;
 import org.eclipse.persistence.annotations.MultitenantType;
+import org.eclipse.persistence.annotations.Partitioned;
+import org.eclipse.persistence.annotations.PinnedPartitioning;
+import org.eclipse.persistence.annotations.RoundRobinPartitioning;
 import org.eclipse.persistence.annotations.TenantTableDiscriminator;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.ExclusiveConnectionMode;
@@ -52,6 +55,7 @@ import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPolicy;
+import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.After;
 import org.junit.Before;
@@ -188,8 +192,9 @@ public class TestEntityAgentConnectionProperties {
 
     private static void assertAllConnectionsAvailable(ServerSession server) {
         assertEquals(0, server.getNumberOfNonPooledConnectionsUsed());
-        assertEquals(server.getDefaultConnectionPool().getTotalNumberOfConnections(),
-                server.getDefaultConnectionPool().getConnectionsAvailable().size());
+        for (ConnectionPool pool : server.getConnectionPools().values()) {
+            assertEquals(pool.getName(), pool.getTotalNumberOfConnections(), pool.getConnectionsAvailable().size());
+        }
     }
 
     /** In this mode the agent uses the other database for everything, also outside a transaction. */
@@ -406,6 +411,136 @@ public class TestEntityAgentConnectionProperties {
         }
     }
 
+    /** The other database is that of the pool to which the shelf is pinned, and the agent also keeps a connection of the default pool. */
+    @Test(timeout = 20000)
+    public void refreshOfPinnedEntity() throws Exception {
+        insertOtherShelf();
+        for (Map<String, String> mode : List.of(
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false"),
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "true"))) {
+            try (EntityManagerFactory unit = createFactory(unitName + "-pinned-" + mode.hashCode(), withPool("node2", mode),
+                    PinnedShelf.class, PinnedCover.class)) {
+                try (EntityAgent agent = unit.createEntityAgent()) {
+                    agent.setCacheStoreMode(CacheStoreMode.REFRESH);
+                    rename(otherDatabase, 1, "no transaction");
+                    assertEquals("no transaction", agent.get(PinnedShelf.class, 1).name);
+                    assertEquals("no transaction", cached(unit, PinnedShelf.class, 1).name);
+                    rename(otherDatabase, 1, "transaction");
+                    agent.getTransaction().begin();
+                    assertEquals("transaction", agent.get(PinnedShelf.class, 1).name);
+                    agent.getTransaction().commit();
+                    assertEquals("transaction", cached(unit, PinnedShelf.class, 1).name);
+                    // The refresh of an entity in the default pool also reads its eager relation, if that is not in the cache.
+                    unit.getCache().evictAll();
+                    rename(otherDatabase, 1, "relation");
+                    agent.getTransaction().begin();
+                    assertEquals("relation", agent.get(PinnedCover.class, 1).shelf.name);
+                    agent.getTransaction().commit();
+                    assertTrue(unit.getCache().contains(PinnedCover.class, 1));
+                    assertEquals("relation", cached(unit, PinnedShelf.class, 1).name);
+                }
+                assertAllConnectionsAvailable(unit.unwrap(ServerSession.class));
+            }
+        }
+    }
+
+    /** With this mode the agent reads everything with its first connection, but the cache gets the row of the pinned pool. */
+    @Test(timeout = 20000)
+    public void refreshOfPinnedEntityWithExclusiveConnection() throws Exception {
+        insertOtherShelf();
+        try (EntityManagerFactory unit = createFactory(unitName + "-pinned", withPool("node2",
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always)), PinnedShelf.class, PinnedCover.class);
+                EntityAgent agent = unit.createEntityAgent()) {
+            assertEquals("shelf", agent.get(PinnedCover.class, 1, CacheStoreMode.REFRESH).shelf.name);
+            assertEquals("other", cached(unit, PinnedShelf.class, 1).name);
+        }
+    }
+
+    /** The persistence unit fills its cache from the read pool, here with the other database. */
+    @Test(timeout = 20000)
+    public void refreshWithReadPool() throws Exception {
+        insertOtherShelf();
+        for (String lazy : List.of("false", "true")) {
+            try (EntityManagerFactory unit = createFactory(unitName + "-read-" + lazy, withPool("read",
+                    Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, lazy)), Shelf.class, Book.class)) {
+                try (EntityAgent agent = unit.createEntityAgent()) {
+                    rename(otherDatabase, 1, "no transaction");
+                    assertEquals("no transaction", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+                    assertEquals("no transaction", cachedShelf(unit, 1).name);
+                    rename(otherDatabase, 1, "transaction");
+                    agent.getTransaction().begin();
+                    assertEquals("shelf", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+                    agent.getTransaction().commit();
+                    assertEquals("transaction", cachedShelf(unit, 1).name);
+                }
+                assertAllConnectionsAvailable(unit.unwrap(ServerSession.class));
+            }
+        }
+    }
+
+    /** Otherwise the refresh throws an exception, after a transaction from commit(). */
+    @Test(timeout = 20000)
+    public void refreshOfTableInSelectedPoolOnly() throws Exception {
+        insertOtherShelf();
+        try (var statement = unitDatabase.createStatement()) {
+            statement.execute("drop table EA_CP_SHELF");
+        }
+        Map<String, String> eager = Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false");
+        try (EntityManagerFactory unit = createFactory(unitName + "-pinned", withPool("node2", eager), PinnedShelf.class);
+                EntityAgent agent = unit.createEntityAgent()) {
+            assertEquals("other", agent.get(PinnedShelf.class, 1, CacheStoreMode.REFRESH).name);
+            assertEquals("other", cached(unit, PinnedShelf.class, 1).name);
+            rename(otherDatabase, 1, "transaction");
+            agent.getTransaction().begin();
+            assertEquals("transaction", agent.get(PinnedShelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().commit();
+            assertEquals("transaction", cached(unit, PinnedShelf.class, 1).name);
+        }
+        try (EntityManagerFactory unit = createFactory(unitName + "-read", withPool("read", eager), Shelf.class, Book.class);
+                EntityAgent agent = unit.createEntityAgent()) {
+            assertEquals("transaction", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            assertEquals("transaction", cachedShelf(unit, 1).name);
+        }
+    }
+
+    /** The refresh does not wait for a connection of the next pool, if that is the pool whose only connection the agent keeps. */
+    @Test(timeout = 20000)
+    public void refreshWithRoundRobin() throws Exception {
+        try (EntityManagerFactory unit = createFactory(unitName + "-robin", withPool("node2",
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false",
+                        PersistenceUnitProperties.CONNECTION_POOL + "node2." + PersistenceUnitProperties.CONNECTION_POOL_URL, url(unitName))), RobinShelf.class)) {
+            try (EntityAgent agent = unit.createEntityAgent()) {
+                for (String name : List.of("first", "second", "third")) {
+                    rename(unitDatabase, 1, name);
+                    agent.getTransaction().begin();
+                    assertEquals(name, agent.get(RobinShelf.class, 1, CacheStoreMode.REFRESH).name);
+                    agent.getTransaction().commit();
+                    assertEquals(name, cached(unit, RobinShelf.class, 1).name);
+                }
+            }
+            assertAllConnectionsAvailable(unit.unwrap(ServerSession.class));
+        }
+    }
+
+    private void insertOtherShelf() throws SQLException {
+        try (var statement = otherDatabase.createStatement()) {
+            statement.execute("insert into EA_CP_SHELF values (1, 'other')");
+        }
+    }
+
+    /** The properties with another pool of one connection to the other database. */
+    private Map<String, String> withPool(String pool, Map<String, String> properties) {
+        String prefix = PersistenceUnitProperties.CONNECTION_POOL + pool + ".";
+        Map<String, String> all = new HashMap<>(Map.of(prefix + PersistenceUnitProperties.CONNECTION_POOL_URL, url(otherName),
+                prefix + PersistenceUnitProperties.CONNECTION_POOL_USER, "sa",
+                prefix + PersistenceUnitProperties.CONNECTION_POOL_PASSWORD, "",
+                prefix + PersistenceUnitProperties.CONNECTION_POOL_INITIAL, "1",
+                prefix + PersistenceUnitProperties.CONNECTION_POOL_MIN, "1",
+                prefix + PersistenceUnitProperties.CONNECTION_POOL_MAX, "1"));
+        all.putAll(properties);
+        return all;
+    }
+
     /** The lazy books of the cached shelf are read by the persistence unit and not in the next transaction of the agent. */
     @Test(timeout = 20000)
     public void refreshedShelfDoesNotUseAgent() throws Exception {
@@ -495,8 +630,12 @@ public class TestEntityAgentConnectionProperties {
 
     /** The shelf in the cache itself, because a find reads the row if the shelf is not there. */
     private static Shelf cachedShelf(EntityManagerFactory factory, int id) {
-        assertTrue(factory.getCache().contains(Shelf.class, id));
-        return (Shelf) factory.unwrap(AbstractSession.class).getIdentityMapAccessor().getFromIdentityMap(id, Shelf.class);
+        return cached(factory, Shelf.class, id);
+    }
+
+    private static <T> T cached(EntityManagerFactory factory, Class<T> type, int id) {
+        assertTrue(factory.getCache().contains(type, id));
+        return type.cast(factory.unwrap(AbstractSession.class).getIdentityMapAccessor().getFromIdentityMap(id, type));
     }
 
     private String unitShelfName(int id) {
@@ -642,6 +781,36 @@ public class TestEntityAgentConnectionProperties {
         @OneToOne
         @JoinColumn(name = "SHELF_ID")
         public Shelf shelf;
+    }
+
+    @Entity(name = "AgentPinnedShelf")
+    @Table(name = "EA_CP_SHELF")
+    @PinnedPartitioning(name = "AgentNode2", connectionPool = "node2")
+    @Partitioned("AgentNode2")
+    public static class PinnedShelf {
+        @Id
+        public int id;
+        public String name;
+    }
+
+    @Entity(name = "AgentPinnedCover")
+    @Table(name = "EA_CP_BOOK")
+    public static class PinnedCover {
+        @Id
+        public int id;
+        @OneToOne
+        @JoinColumn(name = "SHELF_ID")
+        public PinnedShelf shelf;
+    }
+
+    @Entity(name = "AgentRobinShelf")
+    @Table(name = "EA_CP_SHELF")
+    @RoundRobinPartitioning(name = "AgentRobin", connectionPools = {"default", "node2"})
+    @Partitioned("AgentRobin")
+    public static class RobinShelf {
+        @Id
+        public int id;
+        public String name;
     }
 
     @Entity(name = "AgentNote")

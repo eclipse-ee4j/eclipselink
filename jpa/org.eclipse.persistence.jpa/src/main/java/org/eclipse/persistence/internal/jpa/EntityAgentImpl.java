@@ -221,7 +221,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         return shared.acquireClientSessionBroker(policies, memberProperties);
     }
 
-    private static Map<String, Object> copyProperties(Map<?, ?> supplied) {
+    static Map<String, Object> copyProperties(Map<?, ?> supplied) {
         Map<String, Object> copy = new HashMap<>();
         if (supplied != null) {
             supplied.forEach((key, value) -> {
@@ -1940,8 +1940,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     /** A connection of an external pool, for example that of a container, can already be back there after a transaction. */
     private static boolean holdsUnitConnection(ClientSession client) {
-        return usesUnitPool(client) && client.getWriteConnections().values().stream().anyMatch(accessor ->
-                !accessor.usesExternalConnectionPooling() || accessor.getDatasourceConnection() != null);
+        return usesUnitPool(client) && client.getWriteConnections().values().stream().anyMatch(EntityAgentImpl::isOpen);
+    }
+
+    private static boolean isOpen(Accessor accessor) {
+        return !accessor.usesExternalConnectionPooling() || accessor.getDatasourceConnection() != null;
     }
 
     private ClientSession client(Class<?> type) {
@@ -1977,31 +1980,27 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     }
 
     /**
-     * Refreshes the cache through the connections that this agent keeps, because they can be the last ones of the pool.
-     * This needs a session that uses them for all reads, also those of eager relations. The session of the agent does
-     * not in every mode, and the lazy relations of the cached objects would refer to it.
+     * Refreshes the cache with the connections that this agent keeps, because they can be the last ones of their pools.
      */
     private void refreshWithOwnConnections(Set<EntityKey> keys) {
         Map<ClientSession, ClientSession> readers = new LinkedHashMap<>();
         AbstractSession reader;
         if (session instanceof SessionBroker broker) {
-            Map<String, ConnectionPolicy> policies = new HashMap<>();
-            Map<String, Map<String, Object>> memberProperties = new HashMap<>();
+            SessionBroker readerBroker = broker.getParent().acquireClientSessionBroker(lazyPolicies(broker), null);
             broker.getSessionsByName().forEach((name, member) -> {
-                policies.put(name, readerPolicy((ClientSession) member));
-                memberProperties.put(name, readerProperties((ClientSession) member));
+                readerBroker.getSessionForName(name).release();
+                ClientSession memberReader = new CacheRefreshSession((ClientSession) member);
+                readerBroker.registerSession(name, (AbstractSession) memberReader);
+                readers.put((ClientSession) member, memberReader);
             });
-            SessionBroker readerBroker = broker.getParent().acquireClientSessionBroker(policies, memberProperties);
-            broker.getSessionsByName().forEach((name, member) ->
-                    readers.put((ClientSession) member, (ClientSession) readerBroker.getSessionForName(name)));
             reader = readerBroker;
         } else {
             ClientSession client = clients.get(0);
-            ClientSession readerClient = client.getParent().acquireClientSession(readerPolicy(client), readerProperties(client));
-            readers.put(client, readerClient);
-            reader = readerClient;
+            ClientSession clientReader = new CacheRefreshSession(client);
+            readers.put(client, clientReader);
+            reader = clientReader;
         }
-        // The reader of another member, for example one with its own login, uses the pool of the persistence unit.
+        // An agent with its own login or pool can use another database.
         readers.keySet().removeIf(client -> !holdsUnitConnection(client));
         Throwable failure = null;
         try {
@@ -2010,31 +2009,33 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         } catch (RuntimeException | Error original) {
             failure = original;
         }
-        // The reader has other connections if it had to replace invalid ones.
-        readers.forEach((client, readerClient) -> moveConnections(readerClient, client));
+        // The reader does not have a connection any more that was invalid.
+        readers.forEach((client, clientReader) -> moveConnections(clientReader, client));
         failure = cleanup(failure, reader::release);
         if (failure != null) {
             rethrow(failure);
         }
     }
 
-    private static ConnectionPolicy readerPolicy(ClientSession client) {
-        ConnectionPolicy policy = (ConnectionPolicy) client.getParent().getDefaultConnectionPolicy().clone();
-        policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
-        policy.setIsLazy(true);
-        return policy;
-    }
-
-    /** The listeners of a connection can need the properties, for example those of a proxy connection. */
-    private static Map<String, Object> readerProperties(ClientSession client) {
-        Map<String, Object> properties = copyProperties(client.getProperties());
-        properties.remove(EntityAgentProperties.ENTITY_AGENT);
-        return properties;
+    /** The sessions of the new broker are replaced, so they must not take connections. */
+    private static Map<String, ConnectionPolicy> lazyPolicies(SessionBroker broker) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        broker.getSessionsByName().forEach((name, member) -> {
+            ConnectionPolicy policy = (ConnectionPolicy) ((ClientSession) member).getParent().getDefaultConnectionPolicy().clone();
+            policy.setIsLazy(true);
+            policies.put(name, policy);
+        });
+        return policies;
     }
 
     private static void moveConnections(ClientSession from, ClientSession to) {
-        to.getWriteConnections().putAll(from.getWriteConnections());
-        from.getWriteConnections().clear();
+        from.getWriteConnections().entrySet().removeIf(connection -> {
+            boolean open = isOpen(connection.getValue());
+            if (open) {
+                to.getWriteConnections().put(connection.getKey(), connection.getValue());
+            }
+            return open;
+        });
     }
 
     private static void suppress(Throwable failure, Throwable cleanup) {
