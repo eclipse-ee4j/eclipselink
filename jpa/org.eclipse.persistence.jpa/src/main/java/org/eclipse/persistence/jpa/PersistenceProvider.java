@@ -228,7 +228,7 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
 
     private URL configurationRootURL(PersistenceConfiguration configuration) {
         // All classes of a native image come from the executable, which is not an archive.
-        if ("runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) {
+        if (isNativeImage()) {
             return imageRootURL(configuration);
         }
 
@@ -268,6 +268,15 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                                                        new String[] {configuration.name()}));
         }
         return rootURL;
+    }
+
+    private static boolean isNativeImage() {
+        try {
+            return "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"));
+        } catch (SecurityException e) {
+            // Reading the property may be denied by SecurityManager, which a native image does not have
+            return false;
+        }
     }
 
     // Root URL which finds its entries, such as META-INF/orm.xml, as resources of the native image. The image does
