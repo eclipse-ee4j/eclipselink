@@ -74,6 +74,7 @@ import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -1689,6 +1690,36 @@ public class DatabaseAccessor extends DatasourceAccessor {
     }
 
     /**
+     * The columns whose generated values an INSERT returns: only the sequence number (identity) column,
+     * on H2, which returns every column with a generated or default value for RETURN_GENERATED_KEYS, in
+     * table order. The value read is the first column, which could otherwise be another one, such as a
+     * column filled from a sequence or with the current time. H2 first looks for a column with exactly the
+     * given name, so an undelimited name is given in the case in which H2 stores it: another, delimited column
+     * may differ from the identity column only in case.
+     * Null to let the driver choose, as other drivers return the identity column only.
+     */
+    private static String[] generatedKeyColumns(DatabaseCall call, AbstractSession session, Connection connection)
+            throws SQLException {
+        if (!session.getPlatform().isH2() || call.getQuery() == null || call.getQuery().getDescriptor() == null) {
+            return null;
+        }
+        DatabaseField field = call.getQuery().getDescriptor().getSequenceNumberField();
+        if (field == null) {
+            return null;
+        }
+        String name = field.getName();
+        if (!field.shouldUseDelimiters()) {
+            DatabaseMetaData metaData = connection.getMetaData();
+            if (metaData.storesUpperCaseIdentifiers()) {
+                name = name.toUpperCase(Locale.ENGLISH);
+            } else if (metaData.storesLowerCaseIdentifiers()) {
+                name = name.toLowerCase(Locale.ENGLISH);
+            }
+        }
+        return new String[] {name};
+    }
+
+    /**
      * Prepare the SQL statement for the call.
      * First check if the statement is cached before building a new one.
      * Currently the SQL string is used as the cache key, this may have to be switched if it becomes a performance problem.
@@ -1745,7 +1776,10 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 // PERF: Dynamic statements are used for dynamic SQL.
                 statement = allocateDynamicStatement(nativeConnection);
             } else if(call.shouldReturnGeneratedKeys()) {
-                statement = nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS);
+                String[] keyColumns = generatedKeyColumns(call, session, nativeConnection);
+                statement = keyColumns == null
+                        ? nativeConnection.prepareStatement(call.getSQLString(), Statement.RETURN_GENERATED_KEYS)
+                        : nativeConnection.prepareStatement(call.getSQLString(), keyColumns);
             } else {
                 statement = nativeConnection.prepareStatement(call.getSQLString());
             }

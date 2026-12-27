@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 Sei Syvalta. All rights reserved.
  *
@@ -30,6 +31,9 @@
 //       - 389090: JPA 2.1 DDL Generation Support (foreign key metadata support)
 //     04/04/2013-2.4.3 Guy Pelletier
 //       - 388564: Generated DDL does not match annotation
+//     12/03/2026: Doug Clarke
+//       - #3076: delimit the table qualifier in DDL as runtime SQL does
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -80,6 +84,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * DefaultTableGenerator is a utility class used to generate a default table schema for a EclipseLink project object.
@@ -138,6 +143,8 @@ public class DefaultTableGenerator {
 
     /** When this flag is 'false' EclipseLink will not attempt to create fk constraints. */
     protected boolean generateFKConstraints;
+
+    private Predicate<String> storedAsWritten = name -> true;
 
     /**
      * Default constructor
@@ -718,6 +725,46 @@ public class DefaultTableGenerator {
     /**
      * Build a table definition object from a database table object
      */
+    /**
+     * A mapped index names its table and schema as the mapping spells them, without delimiters. An index on
+     * the mapped table must name them as its table definition does, or a delimited schema or table would
+     * resolve to another table that has the undelimited name. An index on another table is kept as it is.
+     */
+    private static IndexDefinition indexOnTableDefinition(IndexDefinition index, DatabaseTable databaseTable,
+                                                          TableDefinition tableDefinition) {
+        boolean onThisTable = databaseTable.getQualifiedName().equals(index.getTargetTable())
+                || databaseTable.getName().equals(index.getTargetTable());
+        if (!onThisTable) {
+            return index;
+        }
+        IndexDefinition copy = new IndexDefinition();
+        copy.setName(index.getName());
+        copy.setIsUnique(index.isUnique());
+        copy.getFields().addAll(index.getFields());
+        copy.setTargetTable(tableDefinition.getFullName());
+        String qualifier = index.getQualifier();
+        copy.setQualifier(qualifier == null || qualifier.equals(databaseTable.getTableQualifier())
+                ? tableDefinition.getQualifier() : qualifier);
+        return copy;
+    }
+
+    // Delimit each name only if it is delimited in the mapping (Jakarta Persistence 3.2, section 2.15). The exception is
+    // an undelimited table in a delimited schema whose name the database stores the same without delimiters. DDL always
+    // reached that schema, and delimited the table like runtime SQL does (3263), so such a mapping has to keep working.
+    private boolean shouldDelimitName(DatabaseTable table) {
+        return table.shouldUseDelimitersForName()
+                || (table.shouldUseDelimiters() && storedAsWritten.test(table.getTableQualifier()));
+    }
+
+    /**
+     * INTERNAL:
+     * Set how to find out whether the database stores a name without delimiters as it is written. Without a database
+     * to ask, every name is taken to be.
+     */
+    void setStoredAsWritten(Predicate<String> storedAsWritten) {
+        this.storedAsWritten = storedAsWritten;
+    }
+
     protected TableDefinition getTableDefFromDBTable(DatabaseTable databaseTable) {
         TableDefinition tableDefinition = this.tableMap.get(databaseTable.getName());
 
@@ -725,13 +772,16 @@ public class DefaultTableGenerator {
             //table not built yet, simply built it
             tableDefinition = new TableDefinition();
             tableDefinition.setTable(databaseTable);
-            tableDefinition.setName(databaseTable.getNameDelimited(databasePlatform));
-            tableDefinition.setQualifier(databaseTable.getTableQualifier());
+            tableDefinition.setName(shouldDelimitName(databaseTable)
+                    ? databaseTable.getNameDelimited(databasePlatform) : databaseTable.getName());
+            tableDefinition.setQualifier(databaseTable.getTableQualifierDelimited(databasePlatform));
             if (databaseTable.hasUniqueConstraints()) {
                 addUniqueKeyConstraints(tableDefinition, databaseTable.getUniqueConstraints());
             }
             if (databaseTable.hasIndexes()) {
-                tableDefinition.getIndexes().addAll(databaseTable.getIndexes());
+                for (IndexDefinition index : databaseTable.getIndexes()) {
+                    tableDefinition.addIndex(indexOnTableDefinition(index, databaseTable, tableDefinition));
+                }
             }
             if (databaseTable.getCreationSuffix() !=null){
                 tableDefinition.setCreationSuffix(databaseTable.getCreationSuffix());

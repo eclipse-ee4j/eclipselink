@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2024 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -55,6 +55,10 @@ import java.util.List;
  * @since OracleAS TopLink 10<i>g</i> (10.0.3)
  */
 public abstract class DatasourceCall implements Call {
+    /** Pinned to the value computed before {@link #disableBindingForFunctionOfValues} was added. */
+    @Serial
+    private static final long serialVersionUID = -2894999582005123203L;
+
     // Back reference to query, unfortunately required for events.
     protected transient DatabaseQuery query;
 
@@ -76,6 +80,9 @@ public abstract class DatasourceCall implements Call {
      *  Defaults to null to indicate no preference and allows database platforms to determine
      */
     protected Boolean usesBinding;
+
+    // Whether binding is disabled only by disableBindingForFunctionOfValues().
+    private boolean bindingDisabledForFunctionOfValues;
 
     public enum ParameterType {
         LITERAL(1), MODIFY(2), TRANSLATION(3), CUSTOM_MODIFY(4), OUT(5), 
@@ -231,6 +238,27 @@ public abstract class DatasourceCall implements Call {
      */
     public void setUsesBinding(boolean usesBinding) {
         this.usesBinding = Boolean.valueOf(usesBinding);
+        this.bindingDisabledForFunctionOfValues = false;
+    }
+
+    /**
+     * INTERNAL:
+     * Disable binding because all arguments of a COALESCE or CASE are values. If nothing else disables it, the other
+     * values of the statement are printed so that they compare as if they were bound.
+     */
+    public void disableBindingForFunctionOfValues() {
+        if (!Boolean.FALSE.equals(this.usesBinding)) {
+            this.usesBinding = Boolean.FALSE;
+            this.bindingDisabledForFunctionOfValues = true;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Whether binding is disabled only by {@link #disableBindingForFunctionOfValues}.
+     */
+    public boolean isBindingDisabledForFunctionOfValues() {
+        return this.bindingDisabledForFunctionOfValues;
     }
 
     /**
@@ -1021,8 +1049,11 @@ public abstract class DatasourceCall implements Call {
                         case TRANSLATION:
                             value = null;
                             // Parameter expressions are used for nesting and correct mapping conversion of the value.
-                            if (parameter instanceof ParameterExpression) {
-                                value = ((ParameterExpression)parameter).getValue(translationRow, getQuery(), session);
+                            if (parameter instanceof ParameterExpression expression) {
+                                value = expression.getValue(translationRow, getQuery(), session);
+                                if (value == null) {
+                                    value = expression.getNullValueField(translationRow);
+                                }
                             } else {
                                 field = (DatabaseField)parameter;
                                 value = translationRow.get(field);
@@ -1204,9 +1235,13 @@ public abstract class DatasourceCall implements Call {
 
                         break;
                     case TRANSLATION: 
-                        if (parameterValue instanceof ParameterExpression) {
-                            field = ((ParameterExpression) parameterValue).getField();
-                            translatedValue = ((ParameterExpression) parameterValue).getValue(translationRow, query, session);
+                        if (parameterValue instanceof ParameterExpression expression) {
+                            field = expression.getField();
+                            translatedValue = expression.getValue(translationRow, query, session);
+                            if (translatedValue == null && Boolean.FALSE.equals(canBind)
+                                    && (!query.hasNullableArguments() || !query.getNullableArguments().contains(field))) {
+                                translatedValue = expression.getNullValueField(translationRow);
+                            }
                         } else {
                             field = (DatabaseField)parameterValue;
                             translatedValue = translationRow.get(field);
@@ -1429,7 +1464,8 @@ public abstract class DatasourceCall implements Call {
                         writer.write(")");
                     //handle null passed into ...IN (?) as a parameter
                     } else if (parameter instanceof DatabaseField && translationRow.get(parameter) == null){
-                        parametersValues.add(null);
+                        // Preserve type information for null binding, including scalar parameters beside an IN collection.
+                        parametersValues.add(parameter);
                         writer.write("(?)");
                     } else {
                         parametersValues.add(parameter);

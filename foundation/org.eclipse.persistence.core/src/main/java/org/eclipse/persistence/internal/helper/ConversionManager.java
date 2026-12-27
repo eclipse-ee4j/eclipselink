@@ -19,6 +19,10 @@
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
 //     13/01/2022-4.0.0 Tomas Kraus
 //       - 1391: JSON support in JPA
+//     11/28/2026-5.0 Doug Clarke
+//       - Convert OffsetDateTime to java.sql.Timestamp (follow-up to issue 2905), and fail beyond the range
+//         of a Timestamp,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.helper;
 
 import org.eclipse.persistence.config.SystemProperties;
@@ -45,6 +49,7 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -827,7 +832,8 @@ public class ConversionManager extends CoreConversionManager implements Serializ
     /**
      * INTERNAL:
      * Build a valid instance of java.sql.Timestamp from the given source object.
-     * @param sourceObject    Valid object of class java.sql.Timestamp, String, java.util.Date, or Long
+     * @param sourceObject    Valid object of class java.sql.Timestamp, String, java.util.Date, Calendar,
+     *                        java.time.LocalDateTime, java.time.OffsetDateTime, or Long
      */
     protected java.sql.Timestamp convertObjectToTimestamp(Object sourceObject) throws ConversionException {
         java.sql.Timestamp timestamp = null;
@@ -846,6 +852,18 @@ public class ConversionManager extends CoreConversionManager implements Serializ
             timestamp = Helper.timestampFromLong((Long)sourceObject);
         } else if (sourceObject instanceof LocalDateTime) {
             timestamp = Timestamp.valueOf((LocalDateTime) sourceObject);
+        } else if (sourceObject instanceof OffsetDateTime odt) {
+            // A TIMESTAMP WITH TIME ZONE value read for a java.sql.Timestamp attribute or version value:
+            // keep the same instant, as convertObjectToInstant does (issue 2905).
+            Instant instant = odt.toInstant();
+            try {
+                // Timestamp.from does not detect an instant beyond the range of epoch milliseconds
+                // (about 292 million years) and returns a wrapped value instead.
+                Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1000L), instant.getNano() / 1_000_000);
+            } catch (ArithmeticException outOfRange) {
+                throw ConversionException.couldNotBeConverted(sourceObject, ClassConstants.TIMESTAMP, outOfRange);
+            }
+            timestamp = Timestamp.from(instant);
         } else {
             throw ConversionException.couldNotBeConverted(sourceObject, ClassConstants.TIMESTAMP);
         }
@@ -873,6 +891,9 @@ public class ConversionManager extends CoreConversionManager implements Serializ
             instant = Instant.ofEpochMilli(((java.sql.Date) sourceObject).getTime());
         } else if (sourceObject instanceof java.sql.Timestamp) {
             instant = ((java.sql.Timestamp) sourceObject).toInstant();
+        } else if (sourceObject instanceof OffsetDateTime odt) {
+            // Handles OffsetDateTime for TIMESTAMP columns;
+            instant = odt.toInstant();
         } else if (sourceObject instanceof java.util.Date) {
             // handles sql.Time too
             instant = ((java.util.Date) sourceObject).toInstant();
@@ -969,7 +990,7 @@ public class ConversionManager extends CoreConversionManager implements Serializ
      *
      * @param sourceObject
      *            Valid object of class java.sql.Timestamp, String,
-     *            java.util.Date, or Long
+     *            java.util.Date, java.time.OffsetDateTime, or Long
      */
     protected java.time.LocalDateTime convertObjectToLocalDateTime(Object sourceObject) throws ConversionException {
         java.time.LocalDateTime localDateTime = null;
@@ -982,6 +1003,10 @@ public class ConversionManager extends CoreConversionManager implements Serializ
             localDateTime = java.time.LocalDateTime.parse(((String) sourceObject).replace(' ', 'T'), Helper.getDefaultDateTimeFormatter());
         } else if (sourceObject instanceof java.sql.Timestamp) {
             localDateTime = ((java.sql.Timestamp) sourceObject).toLocalDateTime();
+        } else if (sourceObject instanceof OffsetDateTime odt) {
+            // Handles OffsetDateTime for TIMESTAMP columns
+            // This will strip the offset and use the local date-time part directly
+            localDateTime = odt.toLocalDateTime();
         } else if (sourceObject instanceof java.util.Date) {
             // handles sql.Time, sql.Date
             Calendar cal = Helper.allocateCalendar();

@@ -17,6 +17,9 @@
 //       - 248293: JPA 2.0 Element Collections (part 2)
 //     10/25/2012-2.5 Guy Pelletier
 //       - 374688: JPA 2.1 Converter support
+//     12/19/2026: Doug Clarke
+//       - #3184: keep the translations of delimited fields of an element collection apart
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -41,5 +44,14 @@ public interface EmbeddableMapping {
     void addOverrideManyToManyMapping(ManyToManyMapping mapping);
     void addOverrideUnidirectionalOneToManyMapping(UnidirectionalOneToManyMapping mapping);
     void addFieldTranslation(DatabaseField sourceFieldName, String aggregateFieldName);
+
+    /**
+     * INTERNAL:
+     * Add a translation for a field of the embeddable. Unlike its name, the field tells if the name is delimited.
+     */
+    default void addFieldTranslation(DatabaseField sourceField, DatabaseField aggregateField) {
+        addFieldTranslation(sourceField, aggregateField.getName());
+    }
+
     void addNestedFieldTranslation(String attributeName, DatabaseField sourceField, String aggregateField);
 }

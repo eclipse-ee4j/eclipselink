@@ -25,6 +25,9 @@
 //       - 457480: NPE in  MethodAttributeAccessor.getAttributeValueFromObject
 //     01/29/2019-3.0 Sureshkumar Balakrishnan
 //       - 541873: ENTITYMANAGER.DETACH() TRIGGERS LAZY LOADING INTO THE PERSISTENCE CONTEXT
+//     12/02/2026: Doug Clarke
+//       - #3038: detach() followed by merge() must not delete orphanRemoval children
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.testing.tests.jpa.advanced;
 
 import jakarta.persistence.EntityExistsException;
@@ -73,8 +76,11 @@ import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.exceptions.ExceptionHandler;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.indirection.IndirectList;
@@ -103,6 +109,7 @@ import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.JpaQuery;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.eclipse.persistence.logging.DefaultSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.platform.server.ServerPlatform;
@@ -154,6 +161,9 @@ import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.framework.junit.JUnitTestCaseHelper;
 import org.eclipse.persistence.testing.models.jpa.advanced.Address;
 import org.eclipse.persistence.testing.models.jpa.advanced.AdvancedTableCreator;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachCustomer;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachCustomerNote;
+import org.eclipse.persistence.testing.models.jpa.advanced.DetachOrder;
 import org.eclipse.persistence.testing.models.jpa.advanced.Bungalow;
 import org.eclipse.persistence.testing.models.jpa.advanced.Buyer;
 import org.eclipse.persistence.testing.models.jpa.advanced.Canoe;
@@ -229,6 +239,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.Vector;
+import java.util.function.Consumer;
 
 /**
  * Test the EntityManager API using the advanced model.
@@ -332,6 +343,11 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
         tests.add("testNullifyAddressIn");
         tests.add("testQueryOnClosedEM");
         tests.add("testIncorrectBatchQueryHint");
+        tests.add("testQueryHintExceptionMessageRespectsSqlLogging");
+        tests.add("testNativeSqlDisabledExceptionMessageRespectsSqlLogging");
+        tests.add("testCursorRejectionRespectsSqlLogging");
+        tests.add("testDatabaseExceptionMessageRespectsLoggingProperties");
+        tests.add("testDatabaseExceptionRetryUsesEntityManagerUnitOfWork");
         tests.add("testFetchQueryHint");
         tests.add("testBatchQueryHint");
         tests.add("testQueryHints");
@@ -523,6 +539,7 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
 
         tests.add("testDetachChildObjects");
         tests.add("testDetachLazyLoadedCollection");
+        tests.add("testDetachMergeKeepsOrphanRemovalChildren");
         tests.add("testAutoCloseable");
 
 
@@ -6340,6 +6357,218 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
             errorMsg.insert(0, queryName + ":\n");
         }
         return errorMsg.toString();
+    }
+
+    /**
+     * Bug #1408
+     * A QueryException thrown while applying a query hint must respect the SQL logging level.
+     */
+    public void testQueryHintExceptionMessageRespectsSqlLogging() {
+        if (isOnServer()) {
+            return;
+        }
+        Consumer<EntityManager> action = em -> em.createNamedQuery("findAllSQLAddresses")
+                .setHint(QueryHints.QUERY_REDIRECTOR, "nonexistent.Something");
+        int errorCode = QueryException.CLASS_NOT_FOUND_WHILE_USING_QUERY_HINT;
+
+        String fine = getExceptionMessage(SessionLog.FINE, action, errorCode);
+        assertTrue("Query name and SQL should be included at FINE: " + fine, fine.contains("findAllSQLAddresses") && fine.contains("CMP3_ADDRESS"));
+        String off = getExceptionMessage(SessionLog.OFF, action, errorCode);
+        assertFalse("Query name should be suppressed at OFF: " + off, off.contains("findAllSQLAddresses"));
+        assertFalse("SQL should be suppressed at OFF: " + off, off.contains("CMP3_ADDRESS"));
+    }
+
+    /**
+     * Bug #1408
+     * The QueryException thrown when native SQL queries are disabled must respect the SQL logging level.
+     */
+    public void testNativeSqlDisabledExceptionMessageRespectsSqlLogging() {
+        if (isOnServer()) {
+            return;
+        }
+        String sql = "select * from CMP3_ADDRESS";
+        Consumer<EntityManager> action = em -> em.createNativeQuery(sql).getResultList();
+        int errorCode = QueryException.NATIVE_SQL_QUERIES_ARE_DISABLED;
+        boolean originalAllowNativeSQL = getServerSession().getProject().allowNativeSQLQueries();
+        try {
+            getServerSession().getProject().setAllowNativeSQLQueries(false);
+            String fine = getExceptionMessage(SessionLog.FINE, action, errorCode);
+            assertTrue("SQL should be included at FINE: " + fine, fine.contains(sql));
+            String off = getExceptionMessage(SessionLog.OFF, action, errorCode);
+            assertFalse("SQL should be suppressed at OFF: " + off, off.contains(sql));
+        } finally {
+            getServerSession().getProject().setAllowNativeSQLQueries(originalAllowNativeSQL);
+        }
+    }
+
+    public void testCursorRejectionRespectsSqlLogging() {
+        if (isOnServer()) {
+            return;
+        }
+        String sql = "SELECT cursor_marker FROM sample";
+        Consumer<EntityManager> action = em -> {
+            EntityManagerImpl manager = em.unwrap(EntityManagerImpl.class);
+            AbstractSession session = manager.getActiveSessionIfExists();
+            ReadObjectQuery read = new ReadObjectQuery();
+            read.setSQLString(sql);
+            EJBQueryImpl<Object> query = new EJBQueryImpl<>(read, manager) {
+                @Override
+                protected Object executeReadQuery() {
+                    throw new AssertionError("A ReadObjectQuery must be rejected before execution");
+                }
+            };
+            PersistenceException failure = Assert.assertThrows(PersistenceException.class, query::getResultCursor);
+            assertTrue(failure.getCause() instanceof QueryException);
+            assertSame(session, ((QueryException) failure.getCause()).getSession());
+            throw failure;
+        };
+        int code = QueryException.INCORRECT_QUERY_FOUND;
+        assertTrue(getExceptionMessage(SessionLog.INFO, action, code).contains(sql));
+        assertFalse(getExceptionMessage(SessionLog.OFF, action, code).contains(sql));
+    }
+
+    public void testDatabaseExceptionMessageRespectsLoggingProperties() {
+        if (isOnServer()) {
+            return;
+        }
+        String level = PersistenceUnitProperties.LOGGING_LEVEL;
+        String sql = PersistenceUnitProperties.CATEGORY_LOGGING_LEVEL_ + SessionLog.SQL;
+        String parameters = PersistenceUnitProperties.LOGGING_PARAMETERS;
+        assertDatabaseExceptionDetails("sqlOff", Map.of(level, "FINE", sql, "OFF"), false, false);
+        assertDatabaseExceptionDetails("globalOff", Map.of(level, "OFF"), false, false);
+        assertDatabaseExceptionDetails("globalOffSqlFine", Map.of(level, "OFF", sql, "FINE", parameters, "true"), false, false);
+        assertDatabaseExceptionDetails("defaultInfo", Map.of(level, "INFO"), true, false);
+        assertDatabaseExceptionDetails("showBinds", Map.of(level, "FINE", sql, "FINE", parameters, "true"), true, true);
+        assertDatabaseExceptionDetails("hideBinds", Map.of(level, "FINE", sql, "FINE", parameters, "false"), true, false);
+    }
+
+    private void assertDatabaseExceptionDetails(String sessionName, Map<String, String> logging,
+                                                boolean expectDetails, boolean expectBinds) {
+        Map<String, String> properties = new HashMap<>(JUnitTestCaseHelper.getDatabaseProperties());
+        properties.remove(PersistenceUnitProperties.CATEGORY_LOGGING_LEVEL_ + SessionLog.SQL);
+        properties.remove(PersistenceUnitProperties.LOGGING_PARAMETERS);
+        properties.putAll(logging);
+        properties.put(PersistenceUnitProperties.SESSION_NAME, sessionName);
+        properties.put(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.NONE);
+        properties.put(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true");
+
+        // Bootstrap configures the shared logger as well as the session logger.
+        SessionLog original = AbstractSessionLog.getLog();
+        String originalName = original.getSessionName();
+        AbstractSessionLog.setLog(new DefaultSessionLog());
+        try (EntityManagerFactory factory = Persistence.createEntityManagerFactory(getPersistenceUnitName(), properties);
+             EntityManager em = factory.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                String marker = "duplicateLakeName";
+                String insert = "INSERT INTO CMP3_LAKE (ID, NAME) VALUES (?1, ?2)";
+                assertEquals(1, em.createNativeQuery(insert).setParameter(1, -3309).setParameter(2, "original").executeUpdate());
+                Query duplicate = em.createNativeQuery(insert).setParameter(1, -3309).setParameter(2, marker);
+                PersistenceException failure = Assert.assertThrows(PersistenceException.class, duplicate::executeUpdate);
+                assertTrue(sessionName, failure.getCause() instanceof DatabaseException);
+                DatabaseException databaseException = (DatabaseException) failure.getCause();
+                assertTrue(sessionName, databaseException.getCause() instanceof SQLException);
+                SQLException jdbc = (SQLException) databaseException.getCause();
+
+                // The driver can include SQL in the message before EclipseLink's error code.
+                String message = failure.getMessage();
+                String errorCode = ExceptionMessageGenerator.getHeader("ErrorCodeHeader") + jdbc.getErrorCode();
+                int boundary = message.lastIndexOf(errorCode);
+                assertTrue(sessionName, boundary >= 0);
+                String details = message.substring(boundary + errorCode.length());
+                if (expectDetails) {
+                    assertTrue(sessionName, details.contains(ExceptionMessageGenerator.getHeader("CallHeader")));
+                    assertTrue(sessionName, details.contains(ExceptionMessageGenerator.getHeader("QueryHeader")));
+                    assertTrue(sessionName, details.contains("CMP3_LAKE"));
+                    assertEquals(sessionName, expectBinds, details.contains(marker));
+                } else {
+                    assertEquals(sessionName, "", details);
+                }
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        } finally {
+            AbstractSessionLog.setLog(original);
+            original.setSessionName(originalName);
+        }
+    }
+
+    public void testDatabaseExceptionRetryUsesEntityManagerUnitOfWork() {
+        if (isOnServer()) {
+            return;
+        }
+        EntityManagerFactory factory = getEntityManagerFactory();
+        Department department = new Department("Before retry");
+        factory.runInTransaction(setup -> setup.persist(department));
+        try {
+            EntityManager em = createEntityManager();
+            try {
+                UnitOfWork caller = em.unwrap(JpaEntityManager.class).getUnitOfWork();
+                ExceptionHandler original = caller.getExceptionHandler();
+                Department retried;
+                try {
+                    caller.setExceptionHandler(exception -> {
+                        caller.setExceptionHandler(original);
+                        if (!(exception instanceof DatabaseException failure)) {
+                            throw exception;
+                        }
+                        assertSame(caller, failure.getSession());
+                        failure.getQuery().setSQLString("SELECT * FROM CMP3_DEPT WHERE ID = " + department.getId());
+                        return failure.getSession().executeQuery(failure.getQuery());
+                    });
+                    // Outside a transaction the accessor can use a different session from the caller.
+                    retried = (Department) em.createNativeQuery("SELECT * FROM CMP3_MISSING_DEPT", Department.class).getSingleResult();
+                } finally {
+                    caller.setExceptionHandler(original);
+                }
+                assertTrue("The retry must return a managed entity", em.contains(retried));
+                beginTransaction(em);
+                retried.setName("After retry");
+                commitTransaction(em);
+
+                // Read a scalar directly from the database to bypass both persistence caches.
+                assertEquals("After retry", em.createNativeQuery("SELECT NAME FROM CMP3_DEPT WHERE ID = ?1")
+                        .setParameter(1, department.getId()).getSingleResult());
+            } finally {
+                closeEntityManagerAndTransaction(em);
+            }
+        } finally {
+            factory.runInTransaction(cleanup -> cleanup.remove(cleanup.find(Department.class, department.getId())));
+        }
+    }
+
+    /**
+     * Runs the action at the given SQL logging level and returns the message of the thrown exception as
+     * the user sees it. The QueryException may be wrapped (e.g. in a PersistenceException), whose message
+     * is fixed at wrapping time, so the outer message is returned.
+     */
+    private String getExceptionMessage(int sqlLogLevel, Consumer<EntityManager> action, int expectedErrorCode) {
+        ServerSession session = getServerSession();
+        boolean originalLoggingOff = session.isLoggingOff();
+        SessionLog originalLog = session.getSessionLog();
+        DefaultSessionLog log = new DefaultSessionLog();
+        log.setLevel(sqlLogLevel, SessionLog.SQL);
+        try {
+            session.setSessionLog(log);
+            EntityManager em = createEntityManager();
+            try {
+                action.accept(em);
+                fail("QueryException " + expectedErrorCode + " expected.");
+                return null;
+            } catch (RuntimeException exception) {
+                Throwable queryException = (exception instanceof QueryException) ? exception : exception.getCause();
+                assertTrue("Unexpected exception: " + exception, queryException instanceof QueryException);
+                assertEquals("Incorrect Exception thrown", expectedErrorCode, ((QueryException) queryException).getErrorCode());
+                return exception.getMessage();
+            } finally {
+                closeEntityManager(em);
+            }
+        } finally {
+            session.setSessionLog(originalLog);
+            session.setLoggingOff(originalLoggingOff);
+        }
     }
 
     /**
@@ -13192,6 +13421,69 @@ public class EntityManagerJUnitTestSuite extends JUnitTestCase {
         assertFalse(restproduktionswegNoCascadeDetach.isInstantiated());
         rollbackTransaction(em);
         closeEntityManager(em);
+    }
+
+    /**
+     * #3038: detach() instantiates the lazy cascade-DETACH notes collection. The notes
+     * refer back to the customer, which must not be registered again as a second managed
+     * clone. Otherwise the following merge() goes into that stray clone and orphanRemoval
+     * deletes the order at flush.
+     */
+    public void testDetachMergeKeepsOrphanRemovalChildren() {
+        final long customerId = 3038L;
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            DetachCustomer newCustomer = new DetachCustomer(customerId, "Customer 3038");
+            newCustomer.getOrders().add(new DetachOrder(30381L, "Order 3038", newCustomer));
+            newCustomer.getNotes().add(new DetachCustomerNote(30382L, "Note 3038", newCustomer));
+            em.persist(newCustomer);
+            commitTransaction(em);
+            em.clear();
+            getEntityManagerFactory().getCache().evictAll();
+
+            beginTransaction(em);
+            try {
+                DetachCustomer customer = em.find(DetachCustomer.class, customerId);
+                assertNotNull("Customer not found", customer);
+                assertEquals(1, customer.getOrders().size());
+
+                em.detach(customer);
+                assertFalse("Customer still managed after detach", em.contains(customer));
+                UnitOfWorkImpl uow = (UnitOfWorkImpl) em.unwrap(UnitOfWork.class);
+                for (Object clone : uow.getCloneMapping().keySet()) {
+                    assertFalse("A managed DetachCustomer was registered again during detach: " + clone,
+                            clone instanceof DetachCustomer);
+                }
+
+                DetachCustomer merged = em.merge(customer);
+                em.flush();
+
+                assertEquals("Merged customer lost its order", 1, merged.getOrders().size());
+                assertEquals("Order was deleted by orphanRemoval after detach/merge", 1L,
+                        countRows(em, "DETACH_ORDER", customerId));
+                assertEquals("Note was deleted by orphanRemoval after detach/merge", 1L,
+                        countRows(em, "DETACH_CUSTOMER_NOTE", customerId));
+            } finally {
+                if (isTransactionActive(em)) {
+                    rollbackTransaction(em);
+                }
+            }
+        } finally {
+            em.clear();
+            beginTransaction(em);
+            em.createNativeQuery("DELETE FROM DETACH_CUSTOMER_NOTE WHERE CUSTOMER_ID = " + customerId).executeUpdate();
+            em.createNativeQuery("DELETE FROM DETACH_ORDER WHERE CUSTOMER_ID = " + customerId).executeUpdate();
+            em.createNativeQuery("DELETE FROM DETACH_CUSTOMER WHERE ID = " + customerId).executeUpdate();
+            commitTransaction(em);
+            closeEntityManager(em);
+            getEntityManagerFactory().getCache().evictAll();
+        }
+    }
+
+    private static long countRows(EntityManager em, String table, long customerId) {
+        Object count = em.createNativeQuery("SELECT COUNT(*) FROM " + table + " WHERE CUSTOMER_ID = " + customerId).getSingleResult();
+        return ((Number) count).longValue();
     }
 
     public void testAutoCloseable() {

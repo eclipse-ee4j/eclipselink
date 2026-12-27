@@ -19,6 +19,15 @@
 //       - 458877 : Add national character support
 //     02/23/2015-2.6 Dalia Abo Sheasha
 //       - 460607: Change DatabasePlatform StoredProcedureTerminationToken to be configurable
+//     12/02/2026-5.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/03/2026-5.0 Doug Clarke
+//       - 2776: keep the serialVersionUID of earlier versions,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-5.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -43,6 +52,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.CallableStatement;
@@ -63,6 +73,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
 
@@ -76,6 +87,14 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class SQLServerPlatform extends DatabasePlatform {
+
+    /**
+     * The value computed for this class before it declared one (issue 2776), so that a
+     * serialized login, such as the one {@code RemoteSessionController.getLogin()} returns,
+     * stays compatible with versions that computed it.
+     */
+    @Serial
+    private static final long serialVersionUID = 6644494024443111513L;
     
     /** MSSQL-specific JDBC type constants */
     private static final int DATETIMEOFFSET_TYPE = -155;
@@ -1064,6 +1083,45 @@ public class SQLServerPlatform extends DatabasePlatform {
 
     @Override
     public void printSQLSelectStatement(DatabaseCall call, ExpressionSQLPrinter printer, SQLSelectStatement statement) {
+        List<Expression> orderBy = statement.getOrderByExpressions();
+        if (!statement.shouldDistinctBeUsed() && !statement.hasUnionExpressions()) {
+            // Bare parameters are invalid ORDER BY terms, and unbound integers are interpreted
+            // as select-list positions. A scalar subquery preserves the original value and binding.
+            for (int i = 0; i < orderBy.size(); i++) {
+                orderBy.set(i, wrapOrderByValue(orderBy.get(i)));
+            }
+        }
+        // SQL Server does not support NULLS FIRST / NULLS LAST syntax. Rewrite each such ORDER BY
+        // expression to the equivalent CASE workaround before printing:
+        //   col NULLS FIRST  →  (CASE WHEN col IS NULL THEN 0 ELSE 1 END), col
+        //   col NULLS LAST   →  (CASE WHEN col IS NULL THEN 1 ELSE 0 END), col
+        for (int i = 0; i < orderBy.size(); i++) {
+            Expression expr = orderBy.get(i);
+            if (expr instanceof FunctionExpression funcExpr) {
+                int selector = funcExpr.getOperator().getSelector();
+                if (selector == ExpressionOperator.NullsFirst || selector == ExpressionOperator.NullsLast) {
+                    // The base may be wrapped in an ASC/DESC FunctionExpression
+                    // The CASE predicate must use the bare field (no ASC/DESC keyword), while
+                    // the second sort term keeps the original ASC/DESC wrapper.
+                    Expression sortExpr = funcExpr.getBaseExpression();   // may be ASC/DESC or bare field
+                    Expression fieldExpr = sortExpr;                       // field for the CASE predicate
+                    if (sortExpr instanceof FunctionExpression sortFuncExpr) {
+                        int sortSelector = sortFuncExpr.getOperator().getSelector();
+                        if (sortSelector == ExpressionOperator.Ascending || sortSelector == ExpressionOperator.Descending) {
+                            fieldExpr = sortFuncExpr.getBaseExpression();  // unwrap to bare field
+                        }
+                    }
+                    // NULLS FIRST: nulls sort before non-nulls (null → 0, non-null → 1)
+                    // NULLS LAST:  nulls sort after  non-nulls (null → 1, non-null → 0)
+                    String nullValue    = (selector == ExpressionOperator.NullsFirst) ? "0" : "1";
+                    String nonNullValue = (selector == ExpressionOperator.NullsFirst) ? "1" : "0";
+                    // Use bare fieldExpr in the CASE predicate; keep sortExpr (with ASC/DESC) as the second term
+                    String caseSql = "(CASE WHEN ? IS NULL THEN " + nullValue + " ELSE " + nonNullValue + " END), ?";
+                    orderBy.set(i, fieldExpr.sql(caseSql, Arrays.asList(sortExpr)));
+                }
+            }
+        }
+
         ReadQuery query = statement.getQuery();
         if (query == null || !isVersion11OrHigher || !shouldUseRownumFiltering()) {
             super.printSQLSelectStatement(call, printer, statement);
@@ -1080,7 +1138,6 @@ public class SQLServerPlatform extends DatabasePlatform {
         
         // OFFSET + FETCH NEXT requires ORDER BY, so add an ordering if there are none
         // this SQL will satisfy the query parser without actually changing the ordering of the rows
-        List<Expression> orderBy = statement.getOrderByExpressions();
         if (orderBy.isEmpty()) {
             orderBy.add(statement.getBuilder().literal("ROW_NUMBER() OVER (ORDER BY (SELECT null))"));
         }
@@ -1103,6 +1160,24 @@ public class SQLServerPlatform extends DatabasePlatform {
         
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
+    }
+
+    private Expression wrapOrderByValue(Expression expression) {
+        if (expression.isValueExpression()) {
+            return expression.sql("(SELECT ?)", List.of());
+        }
+        if (expression instanceof FunctionExpression function) {
+            int selector = function.getOperator().getSelector();
+            if (selector == ExpressionOperator.Ascending || selector == ExpressionOperator.Descending
+                    || selector == ExpressionOperator.NullsFirst || selector == ExpressionOperator.NullsLast) {
+                Expression base = function.getBaseExpression();
+                Expression value = wrapOrderByValue(base);
+                if (value != base) {
+                    return function.getOperator().expressionForArguments(value, List.of());
+                }
+            }
+        }
+        return expression;
     }
 
     @Override
@@ -1157,4 +1232,35 @@ public class SQLServerPlatform extends DatabasePlatform {
         super.setParameterValueInDatabaseCall(parameter, statement, name, session);
     }
 
+
+
+    /**
+     * INTERNAL:
+     * SQL Server has no {@code DOUBLE} type ({@code FLOAT} is double precision) and an
+     * unsized {@code NVARCHAR} in a {@code CAST} is 30 characters long, so {@code DOUBLE} is
+     * printed as {@code FLOAT} and {@code STRING} as {@code NVARCHAR(MAX)}.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "NVARCHAR(MAX)";
+            case "DOUBLE" -> "FLOAT";
+            default -> super.getJPQLCastType(type);
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * {@code NVARCHAR(MAX)} holds a {@code TEXT} or {@code NVARCHAR(MAX)} value too, and casting
+     * it keeps the whole value, so a character value cast to {@code STRING} is cast too. SQL
+     * Server needs the {@code CAST} to compare a {@code TEXT} value, the type of a {@code @Lob}
+     * {@code String} field, with a character string.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
+    }
 }

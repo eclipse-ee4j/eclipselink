@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
@@ -17,6 +18,10 @@
 //       - 337323: Multi-tenant with shared schema support (part 2)
 //     09/09/2011-2.3.1 Guy Pelletier
 //       - 356197: Add new VPD type to MultitenantType
+//     12/12/2026: Doug Clarke
+//       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -49,6 +54,7 @@ import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 import org.eclipse.persistence.tools.profiler.QueryMonitor;
 
+import java.io.Serial;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -73,6 +79,9 @@ import java.util.Vector;
  * @since TOPLink/Java 1.0
  */
 public class ReadAllQuery extends ObjectLevelReadQuery {
+    @Serial
+    private static final long serialVersionUID = -5331860851379321384L;
+
     /** Used for collection and stream support. */
     protected ContainerPolicy containerPolicy;
 
@@ -308,6 +317,18 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
         // Don't use setters as that will trigger unprepare.
         cloneQuery.containerPolicy = containerPolicy.clone(cloneQuery);
         return cloneQuery;
+    }
+
+    @Override
+    protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        super.copyExpressions(alreadyDone);
+        if (startWithExpression != null) {
+            startWithExpression = startWithExpression.copiedVersionFrom(alreadyDone);
+        }
+        if (connectByExpression != null) {
+            connectByExpression = connectByExpression.copiedVersionFrom(alreadyDone);
+        }
+        orderSiblingsByExpressions = copyExpressions(orderSiblingsByExpressions, alreadyDone);
     }
 
     /**
@@ -861,7 +882,10 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
         if (hasJoining() && isExpressionQuery()) {
             // 1-m join fetching with pagination requires an order by.
-            if (this.joinedAttributeManager.isToManyJoin()
+            // An order by replaces the order of a hierarchical query, and is not valid in the first operand of a set
+            // operation query. The joined rows of these are not used to build the collections, see JoinedAttributeManager.
+            // A join left out of the statement keeps the ordering too, so that the pages stay in the same order.
+            if ((this.joinedAttributeManager.isToManyJoin() || this.joinedAttributeManager.hasSeparatedJoins()) && !hasHierarchicalExpressions() && !hasUnionExpressions()
                     && ((this.maxRows > 0) || (this.firstResult > 0) || this.containerPolicy.isCursorPolicy())) {
                 if (!hasOrderByExpressions()) {
                     for (DatabaseField primaryKey : this.descriptor.getPrimaryKeyFields()) {
@@ -885,6 +909,49 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
             // should be called after prepareSelectRow so that the call knows whether it returns ResultSet
             prepareResultSetAccessOptimization();
         }
+    }
+
+    /**
+     * INTERNAL:
+     * A to-many fetch join returns one row for each object of the collection.
+     * <ul>
+     * <li>Pagination then counts these rows. That is undefined for a fetch join of the query, but a query without one
+     * must not depend on the joins declared by its mappings.
+     * <li>The database joins before it builds a hierarchy, so it repeats the rows below an object for each of its joined
+     * rows. A cursor or a page then returns the object more than once.
+     * </ul>
+     * The collections are read apart in these cases. A cursor without a hierarchy keeps the joins, as it would read each
+     * collection by its own query. So does a query which locks or selects the joined rows.
+     */
+    @Override
+    void separateToManyJoins() {
+        boolean isPaginated = this.maxRows > 0 || this.firstResult > 0;
+        boolean isCursor = this.containerPolicy.isCursorPolicy();
+        boolean isHierarchical = hasHierarchicalExpressions() && (isPaginated || isCursor);
+        if (!isHierarchical && (!isPaginated || isCursor)) {
+            return;
+        }
+        if (isReportQuery() || !isExpressionQuery() || isLockQuery() || hasUnionExpressions() || hasPartialAttributeExpressions()
+                || hasAsOfClause()) {
+            return;
+        }
+        List<Expression> queryExpressions = new ArrayList<>();
+        if (getSelectionCriteria() != null) {
+            queryExpressions.add(getSelectionCriteria());
+        }
+        if (hasOrderByExpressions()) {
+            queryExpressions.addAll(getOrderByExpressions());
+        }
+        if (hasNonFetchJoinedAttributeExpressions()) {
+            queryExpressions.addAll(getNonFetchJoinAttributeExpressions());
+        }
+        if (this.startWithExpression != null) {
+            queryExpressions.add(this.startWithExpression);
+        }
+        if (this.orderSiblingsByExpressions != null) {
+            queryExpressions.addAll(this.orderSiblingsByExpressions);
+        }
+        this.joinedAttributeManager.separateToManyJoins(isHierarchical, true, queryExpressions);
     }
 
     /**

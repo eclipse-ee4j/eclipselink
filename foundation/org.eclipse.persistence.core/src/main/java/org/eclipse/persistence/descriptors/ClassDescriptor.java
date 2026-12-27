@@ -41,6 +41,9 @@
 //       - 474752: Address NPE for Embeddable with 1-M association
 //     07/09/2018-2.6 Jody Grassel
 //       - 536853: MapsID processing sets up to fail validation
+//     12/19/2026: Doug Clarke
+//       - #3184: do not translate the primary key of an aggregate collection again
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.descriptors;
 
 import org.eclipse.persistence.annotations.CacheKeyType;
@@ -3423,7 +3426,13 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
                 // Initialize the primary key fields
                 for (int index = 0; index < getPrimaryKeyFields().size(); index++) {
                     DatabaseField primaryKey = getPrimaryKeyFields().get(index);
-                    primaryKey = buildField(primaryKey);
+                    if (isAggregateCollectionDescriptor() && primaryKey.isTranslated()) {
+                        // 3184 - The mapping has already translated this field to a column of the collection table. It must
+                        // not be looked up, as a field of the aggregate with the name of that column is a different field.
+                        primaryKey.setTable(getTable(primaryKey.getTableName()));
+                    } else {
+                        primaryKey = buildField(primaryKey);
+                    }
                     primaryKey.setPrimaryKey(true);
                     getPrimaryKeyFields().set(index, primaryKey);
                 }

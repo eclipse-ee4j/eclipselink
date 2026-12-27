@@ -12,11 +12,15 @@
 
 // Contributors:
 //     Oracle - initial API and implementation
+//     11/27/2026-5.0 Doug Clarke
+//       - 2847: parse bare identifiers in a searched CASE WHEN as paths,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //
 package org.eclipse.persistence.jpa.jpql.tools.model.query;
 
 import java.io.IOException;
 import java.util.List;
+import org.eclipse.persistence.jpa.jpql.parser.ConditionalExpressionBNF;
 import org.eclipse.persistence.jpa.jpql.parser.InternalWhenClauseBNF;
 import org.eclipse.persistence.jpa.jpql.parser.ScalarExpressionBNF;
 import org.eclipse.persistence.jpa.jpql.parser.WhenClause;
@@ -192,7 +196,13 @@ public class WhenClauseStateObject extends AbstractConditionalClauseStateObject 
      * parse and to convert into a {@link StateObject}
      */
     public void parseWhen(String jpqlFragment) {
-        StateObject stateObject = buildStateObject(jpqlFragment, InternalWhenClauseBNF.ID);
+        StateObject parent = getParent();
+        // A searched CASE (no case operand) takes a conditional expression after WHEN, where a
+        // bare identifier is a path, not an entity type literal (see WhenClause)
+        String queryBNFId = (parent instanceof CaseExpressionStateObject) &&
+                            !((CaseExpressionStateObject) parent).hasCaseOperand() ?
+                            ConditionalExpressionBNF.ID : InternalWhenClauseBNF.ID;
+        StateObject stateObject = buildStateObject(jpqlFragment, queryBNFId);
         setConditional(stateObject);
     }
 

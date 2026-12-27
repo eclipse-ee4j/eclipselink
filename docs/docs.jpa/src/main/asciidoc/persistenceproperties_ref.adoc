@@ -3910,6 +3910,56 @@ system property `INTERACT_WITH_DB` and set its value to `false`.
 
 `DDL_GENERATION` must be set in order for this property to take effect.
 
+*Database schemas*
+
+When database schemas are created and dropped on the database (the
+`eclipselink.create-database-schemas` property, or the Jakarta
+Persistence `SchemaManager.create(true)` and `drop(true)`):
+
+* A schema is only dropped when it is empty. A schema that still holds
+objects the persistence unit does not map is kept.
+* A table generator that names a schema but no table keeps its counter in
+that schema's default sequence table, which other applications may share.
+Only the generator's own row is deleted, and the table is kept. A
+generator table that the persistence unit names is dropped.
+* On MySQL and MariaDB a schema is a whole database, which
+`DROP SCHEMA` drops with everything in it. EclipseLink never drops one:
+it drops the persistence unit's tables and sequences, and logs that the
+database was kept. Drop scripts do not contain `DROP SCHEMA`.
+* On SQL Server a refused `DROP SCHEMA` rolls back the whole transaction
+it runs in. Inside a transaction (the session's own, an external JTA
+one, or one opened directly on the connection), EclipseLink therefore
+does not drop the schema, and logs at INFO level that it was kept. Drop
+it outside a transaction if it is no longer needed.
+
+*Schema operations and transactions*
+
+Run schema generation, and the Jakarta Persistence `SchemaManager`
+operations, outside an active transaction where possible. Schema
+generation routinely issues statements that may fail, such as a check
+that a table exists or a drop of an object that is not there, and
+databases differ in what a failed or successful DDL statement does to an
+open transaction.
+
+When they run inside a transaction:
+
+* On H2, MySQL, MariaDB and Oracle, DDL statements commit implicitly.
+The caller's earlier work in the transaction is committed by the first
+DDL statement and can no longer be rolled back.
+* On Derby and Db2, a failed DDL statement is rolled back on its own, and
+the transaction goes on.
+* On PostgreSQL a failed statement aborts the whole transaction, and on
+SQL Server it can roll the whole transaction back. When the statements
+run on the connection of the session's own transaction, EclipseLink
+isolates or avoids the statements that routinely fail: table and schema
+existence checks, `CREATE SCHEMA` and `DROP SCHEMA`, creating and
+dropping tables and sequences, and dropping constraints. The caller's
+earlier work is then kept. Where the statements may run on other
+connections, for example from a server session in a JTA transaction or
+with external connection pooling, EclipseLink runs them as issued and
+the database's behaviour applies.
+* On other databases the behaviour depends on the database.
+
 [[sthref891]]
 
 *Examples*
@@ -6062,8 +6112,8 @@ _Solutions Guide for EclispeLink_
 
 === logging.level
 
-Use the `eclipselink.logging.level` property to specify a specific
-logging level and control the amount and detail that is emitted.
+Use `eclipselink.logging.level` to set the global logging level. To set
+the level for SQL alone, use `eclipselink.logging.level.sql`.
 
 [[sthref1017]]
 
@@ -6098,7 +6148,7 @@ logged.
 |`CONFIG` |Logs only login, JDBC connection, and database information.
 You may want to use this log level at deployment time.
 
-|`FINE` |Logs all SQL. You may want to use this log level during
+|`FINE` |Logs SQL statements. You may want to use this log level during
 debugging and testing, but not at production time.
 
 |`FINER` |Similar to `WARNING`, but includes stack trace. You may want
@@ -6112,12 +6162,35 @@ testing, but not at production time.
 |`ALL` |Logs at the same level as `FINEST`.
 |=======================================================================
 
+*Usage*
+
+EclipseLink traces SQL statements at `FINE` or more detailed SQL logging
+levels. Exception messages can include SQL even at the default `INFO`
+level. When the SQL category allows `SEVERE` messages, EclipseLink can
+append `Call` and `Query` details to database exceptions and `Query`
+details to query exceptions. See link:#sthref1026[logging.parameters]
+for control over bind values in these details.
+
+For EIS interactions, exception messages include the available function
+and query names when SQL logging is enabled. EclipseLink includes
+interaction input and entity values only when the session log displays
+bind values, as controlled by link:#sthref1026[logging.parameters].
+
+Set `eclipselink.logging.level.sql=OFF` to suppress these additions while
+keeping other categories enabled. Setting `eclipselink.logging.level=OFF`
+when creating the persistence unit disables session logging and suppresses
+these additions even if you set a separate SQL logging level.
+
+NOTE: EclipseLink preserves the JDBC driver's error message. For example,
+H2 can include the SQL statement in a duplicate-key error even when
+logging is `OFF`.
+
 [[sthref1019]]
 
 *Examples*
 
 link:#BEIEEBEJ[Example 5-64] shows how to use this property in the
-`peristence.xml` file.
+`persistence.xml` file.
 
 [[BEIEEBEJ]][[TLJPA953]]
 
@@ -6236,11 +6309,12 @@ http://wiki.eclipse.org/EclipseLink/Examples/JPA/CustomLogger
 
 === logging.parameters
 
-Use the `eclipselink.logging.parameters` property to define if SQL bind
-parameters are included in exceptions and logs.
+Use `eclipselink.logging.parameters` to control whether EclipseLink
+displays SQL bind values in logs and exception details.
 
-NOTE: This parameter applies to bind parameters only. Parameters are always
-displayed when not using binding.
+NOTE: This property applies only to bind values. When binding is disabled,
+values appear as SQL literals. Setting this property to `false` cannot
+redact SQL or JPQL literals or values in JDBC driver messages.
 
 [[sthref1027]]
 
@@ -6254,23 +6328,28 @@ link:#BABEIHHD[Table 5-61] describes this persistence property's values.
 
 |=========================================
 |*Value* |*Description*
-|`true` |(Default) Display the parameters.
-|`false` |Do not display the parameters.
+|`true` |Display bind values.
+|`false` |Hide bind values.
 |=========================================
 
 [[sthref1029]]
 
 *Usage*
 
-By default, when using `logging.level` of `FINE` (or greater), SQL bind
-parameters are displayed. Use this parameter to override the default
-behavior.
+If you omit this property, the default logger displays bind values only
+when the global `eclipselink.logging.level` is `FINE` or more detailed.
+At the default global level of `INFO`, setting only
+`eclipselink.logging.level.sql=FINE` traces SQL without bind values.
+
+An explicit `true` or `false` overrides this default wherever EclipseLink
+includes SQL details. The property does not enable SQL logging or add
+exception details on its own.
 
 [[sthref1030]]
 
 *Examples*
 
-link:#CHDCHGGF[Example 5-58] shows how to use this parameter in the
+link:#CHDDGCCE[Example 5-68] shows how to use this property in the
 `persistence.xml` file.
 
 [[CHDDGCCE]][[TLJPA961]]
@@ -6279,7 +6358,7 @@ link:#CHDCHGGF[Example 5-58] shows how to use this parameter in the
 
 [source,oac_no_warn]
 ----
-<paramter name="eclipselink.logging.parameters" value="false"/>
+<property name="eclipselink.logging.parameters" value="false"/>
 ----
 
 [[sthref1031]]

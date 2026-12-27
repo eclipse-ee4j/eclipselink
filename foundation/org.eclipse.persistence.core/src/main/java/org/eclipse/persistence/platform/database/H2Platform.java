@@ -19,6 +19,25 @@
 //
 //     09/14/2011-2.3.1 Guy Pelletier
 //       - 357533: Allow DDL queries to execute even when Multitenant entities are part of the PU
+//     12/03/2026: Doug Clarke
+//       - #3076: CREATE SCHEMA IF NOT EXISTS; DROP SCHEMA ... RESTRICT
+//         (with Claude Code (Anthropic) AI assistance)
+//     12/03/2026-5.0 Doug Clarke
+//       - 2776: map the Jakarta Persistence portable CAST targets to database types without truncating STRING,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/06/2026-5.0 Doug Clarke
+//       - 2776: CAST a character value to STRING too, as STRING holds any value,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/12/2026-5.0 Doug Clarke
+//       - 3127: honor eclipselink.jdbc.force-bind-parameters,
+//       - 3159: identity columns on H2 2.x,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     11/28/2026-5.0 Doug Clarke
+//       - FOR UPDATE after LIMIT/OFFSET and LOCALTIMESTAMP server time,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/18/2026 - Doug Clarke
+//       - Return local time and local timestamp without a time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -26,9 +45,14 @@ import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
+import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
+import org.eclipse.persistence.internal.expressions.ExtractOperator;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
@@ -37,9 +61,14 @@ import java.io.Serial;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.CallableStatement;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class H2Platform extends DatabasePlatform {
@@ -49,6 +78,8 @@ public class H2Platform extends DatabasePlatform {
     public H2Platform() {
         super();
         setPingSQL("SELECT 1");
+        // H2 2.x has no IDENTITY() function, so read the generated key from the insert
+        setSupportsReturnGeneratedKeys(true);
     }
 
     /**
@@ -65,11 +96,20 @@ public class H2Platform extends DatabasePlatform {
             return;
         }
         statement.setUseUniqueFieldAliases(true);
-        call.setFields(statement.printSQL(printer));
+        // H2 only accepts FOR UPDATE as the last clause of a query, after LIMIT/OFFSET
+        // ("... FOR UPDATE LIMIT ? OFFSET ?" is a syntax error on H2 1.4.200 through 2.5.252),
+        // so this statement's locking clause is printed after the pagination. Sub-selects are printed
+        // by the statement itself and keep their own locking clause in place.
+        call.setFields(statement.printSQL(printer, false));
         printer.printString(" LIMIT ");
         printer.printParameter(DatabaseCall.MAXROW_FIELD);
         printer.printString(" OFFSET ");
         printer.printParameter(DatabaseCall.FIRSTRESULT_FIELD);
+        // The same checks as SQLSelectStatement.printSQLForUpdateClause, so that a subclass that turns the
+        // locking clause off still gets none.
+        if (shouldPrintLockingClauseAfterWhereClause() && shouldPrintForUpdateClause()) {
+            statement.appendForUpdateClause(printer);
+        }
         call.setIgnoreFirstRowSetting(true);
         call.setIgnoreMaxResultsSetting(true);
     }
@@ -129,10 +169,11 @@ public class H2Platform extends DatabasePlatform {
      * INTERNAL
      * H2 has some issues with using parameters on certain functions and relations.
      * This allows statements to disable binding only in these cases.
+     * Binding stays enabled if the user forces it with {@code eclipselink.jdbc.force-bind-parameters}.
      */
     @Override
     public boolean isDynamicSQLRequiredForFunctions() {
-        return true;
+        return !shouldForceBindAllParameters();
     }
 
     @Override
@@ -163,7 +204,7 @@ public class H2Platform extends DatabasePlatform {
     @Override
     public void printFieldIdentityClause(Writer writer) throws ValidationException {
         try {
-            writer.append(" IDENTITY");
+            writer.append(" GENERATED BY DEFAULT AS IDENTITY");
         } catch (IOException e) {
             throw ValidationException.logIOError(e);
         }
@@ -226,7 +267,10 @@ public class H2Platform extends DatabasePlatform {
     public ValueReadQuery getTimestampQuery() {
         if (timestampQuery == null) {
             timestampQuery = new ValueReadQuery();
-            timestampQuery.setSQLString("SELECT CURRENT_TIMESTAMP()");
+            // CURRENT_TIMESTAMP is TIMESTAMP WITH TIME ZONE (OffsetDateTime on H2 2.x, org.h2.api.TimestampWithTimeZone
+            // on 1.4.200), which cannot be converted to the java.sql.Timestamp a timestamp locking policy expects.
+            // LOCALTIMESTAMP returns a java.sql.Timestamp on all H2 versions.
+            timestampQuery.setSQLString("SELECT LOCALTIMESTAMP");
             timestampQuery.setAllowNativeSQLQuery(true);
         }
         return timestampQuery;
@@ -240,6 +284,10 @@ public class H2Platform extends DatabasePlatform {
         addOperator(ExpressionOperator.simpleTwoArgumentFunction(ExpressionOperator.Nvl, "IFNULL"));
         addOperator(toNumberOperator());
         addOperator(monthsBetweenOperator());
+        addOperator(h2ExtractOperator());
+        // CURRENT_TIME and CURRENT_TIMESTAMP have a time zone and are read as OffsetTime and OffsetDateTime.
+        addOperator(ExpressionOperator.simpleFunctionNoParentheses(ExpressionOperator.LocalTime, "LOCALTIME"));
+        addOperator(ExpressionOperator.simpleFunctionNoParentheses(ExpressionOperator.LocalDateTime, "LOCALTIMESTAMP"));
     }
 
     /**
@@ -276,6 +324,21 @@ public class H2Platform extends DatabasePlatform {
         exOperator.setNodeClass(ClassConstants.FunctionExpression_Class);
         return exOperator;
     }
+     /**
+     * Help to generate SQL like WHERE (REDUCED = TRUE) instead of 
+     * WHERE (REDUCED = 1), which is compatible with H2's strict type system
+     * @param bool
+     * @param writer
+     * @throws IOException
+     */
+    @Override
+    protected void appendBoolean(Boolean bool, Writer writer) throws IOException {
+        if (bool) {
+            writer.write("TRUE");
+        } else {
+            writer.write("FALSE");
+        }
+    }
 
     @Override
     public boolean isH2() {
@@ -289,5 +352,150 @@ public class H2Platform extends DatabasePlatform {
     @Override
     public String getProcedureCallHeader() {
         return "CALL ";
+    }
+
+    /**
+     * INTERNAL
+     * Set the parameter in the JDBC statement at the given index.
+     * H2 requires {@link java.time.LocalTime} to be bound via {@code setTime()} rather than
+     * {@code setTimestamp()} (the base-class default). Binding as a TIMESTAMP causes H2 to
+     * compare a TIME column result against a TIMESTAMP value, which never matches.
+     */
+    @Override
+    public void setParameterValueInDatabaseCall(Object parameter,
+                                                PreparedStatement statement, int index, AbstractSession session)
+            throws SQLException {
+        if (parameter instanceof LocalTime) {
+            statement.setTime(index, java.sql.Time.valueOf((LocalTime) parameter));
+            return;
+        }
+        super.setParameterValueInDatabaseCall(parameter, statement, index, session);
+    }
+
+    /**
+     * INTERNAL
+     * Set the parameter in the JDBC callable statement with the given name.
+     * Same LocalTime fix as the indexed variant above.
+     */
+    @Override
+    public void setParameterValueInDatabaseCall(Object parameter,
+                                                CallableStatement statement, String name, AbstractSession session)
+            throws SQLException {
+        if (parameter instanceof LocalTime) {
+            statement.setTime(name, java.sql.Time.valueOf((LocalTime) parameter));
+            return;
+        }
+        super.setParameterValueInDatabaseCall(parameter, statement, name, session);
+    }
+
+    /**
+     * INTERNAL
+     * Print a {@link java.time.LocalTime} as the TIME that {@link #setParameterValueInDatabaseCall} would bind if
+     * the statement does not use binding only because all arguments of a COALESCE or CASE are values. A TIMESTAMP
+     * (the base-class default) never matches a TIME. Otherwise the base-class default is kept, as a LocalTime may be
+     * stored in a TIMESTAMP column.
+     */
+    @Override
+    public int appendParameterInternal(Call call, Writer writer, Object parameter) {
+        if (parameter instanceof LocalTime time && isBindingDisabledForFunctionOfValues(call)) {
+            try {
+                appendTime(java.sql.Time.valueOf(time), writer);
+            } catch (IOException e) {
+                throw ValidationException.fileError(e);
+            }
+            return 0;
+        }
+        return super.appendParameterInternal(call, writer, parameter);
+    }
+
+    // H2 does not accept EXTRACT(DATE FROM ...) or EXTRACT(TIME FROM ...) because
+    // DATE and TIME are not valid single-field datetime specifiers in H2's EXTRACT().
+    // We emulate them with CAST(col AS DATE) and CAST(col AS TIME) instead,
+    // which H2 supports natively and returns java.sql.Date / java.sql.Time respectively.
+    private static final class H2ExtractOperator extends ExtractOperator {
+
+        // DATE emulation: CAST(:first AS DATE)
+        private static final String[] DATE_STRINGS = new String[] {"CAST(", " AS DATE)"};
+        // TIME emulation: CAST(:first AS TIME)
+        private static final String[] TIME_STRINGS = new String[] {"CAST(", " AS TIME)"};
+
+        private H2ExtractOperator() {
+            super();
+        }
+
+        @Override
+        protected void printDateSQL(final Expression first, Expression second, final ExpressionSQLPrinter printer) {
+            printer.printString(DATE_STRINGS[0]);
+            first.printSQL(printer);
+            printer.printString(DATE_STRINGS[1]);
+        }
+
+        @Override
+        protected void printDateJava(final Expression first, Expression second, final ExpressionJavaPrinter printer) {
+            printer.printString(DATE_STRINGS[0]);
+            first.printJava(printer);
+            printer.printString(DATE_STRINGS[1]);
+        }
+
+        @Override
+        protected void printTimeSQL(final Expression first, Expression second, final ExpressionSQLPrinter printer) {
+            printer.printString(TIME_STRINGS[0]);
+            first.printSQL(printer);
+            printer.printString(TIME_STRINGS[1]);
+        }
+
+        @Override
+        protected void printTimeJava(final Expression first, Expression second, final ExpressionJavaPrinter printer) {
+            printer.printString(TIME_STRINGS[0]);
+            first.printJava(printer);
+            printer.printString(TIME_STRINGS[1]);
+        }
+    }
+
+    private static ExpressionOperator h2ExtractOperator() {
+        return new H2ExtractOperator();
+    }
+
+    /**
+     * Does not fail when the schema already exists.
+     */
+    @Override
+    public String getCreateDatabaseSchemaString(String schema) {
+        return "CREATE SCHEMA IF NOT EXISTS " + schema;
+    }
+
+    /**
+     * Refuses to drop a schema that still holds objects, also on a database that runs with
+     * DROP_RESTRICT=FALSE, where a plain DROP SCHEMA drops everything in the schema.
+     */
+    @Override
+    public String getDropDatabaseSchemaString(String schema) {
+        return "DROP SCHEMA " + schema + " RESTRICT";
+    }
+
+    /**
+     * INTERNAL:
+     * An H2 {@code VARCHAR} without a length holds the longest character string H2 allows,
+     * so {@code STRING} is printed as {@code VARCHAR} and no value is truncated.
+     */
+    @Override
+    public String getJPQLCastType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "STRING" -> "VARCHAR";
+            default -> super.getJPQLCastType(type);
+        };
+    }
+
+    /**
+     * INTERNAL:
+     * An unsized H2 {@code VARCHAR} holds a {@code CLOB} value too, and casting it
+     * keeps the whole value, so a character value cast to {@code STRING} is cast too.
+     */
+    @Override
+    public boolean isJPQLCastToStringUnbounded() {
+        return true;
     }
 }

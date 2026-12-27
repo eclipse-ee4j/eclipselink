@@ -13,6 +13,9 @@
 // Contributors:
 //     10/25/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/18/2026 - Doug Clarke
+//       - Skip INTERSECT ALL and EXCEPT ALL on H2, which does not support them,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.jpa.persistence32;
 
 import java.util.HashSet;
@@ -205,6 +208,10 @@ public class UnionCriteriaQueryTest extends AbstractPokemonSuite {
     //   )
     // )
     public void testIntersectAllWithNoSelection() {
+        if (emf.getDatabaseSession().getPlatform().isH2()) {
+            warning("Skipping testIntersectAllWithNoSelection because H2 does not support INTERSECT ALL");
+            return;
+        }
         try (EntityManager em = emf.createEntityManager()) {
             EntityTransaction et = em.getTransaction();
             try {
@@ -300,6 +307,10 @@ public class UnionCriteriaQueryTest extends AbstractPokemonSuite {
     //   EXCEPT ALL (SELECT t2.ID, t2.NAME FROM PERSISTENCE32_POKEMON t2 WHERE ((t2.NAME = ?) OR (t2.NAME = ?)))
     // )
     public void testExceptAllWithNoSelection() {
+        if (emf.getDatabaseSession().getPlatform().isH2()) {
+            warning("Skipping testExceptAllWithNoSelection because H2 does not support EXCEPT ALL");
+            return;
+        }
         try (EntityManager em = emf.createEntityManager()) {
             EntityTransaction et = em.getTransaction();
             try {

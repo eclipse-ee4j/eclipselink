@@ -40,6 +40,14 @@ public class CustomObjectInputStream extends ObjectInputStream {
 
     @Override
     public Class<?> resolveClass(ObjectStreamClass classDesc) throws ClassNotFoundException, IOException {
-        return m_conversionManager.convertClassNameToClass(classDesc.getName());
+        String name = classDesc.getName();
+        Class<?> primitive = ConversionManager.getPrimitiveClass(name);
+        if (primitive != null) {
+            return primitive;
+        }
+        // The stream filter runs after resolveClass. convertClassNameToClass initializes,
+        // so a rejected class would run its static initializer first.
+        // Construction of an allowed instance still initializes the class.
+        return Class.forName(name, false, m_conversionManager.getLoader());
     }
 }

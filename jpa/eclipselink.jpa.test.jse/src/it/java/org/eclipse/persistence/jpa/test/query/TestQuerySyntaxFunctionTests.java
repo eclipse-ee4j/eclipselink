@@ -14,6 +14,12 @@
 // Contributors:
 //     05/04/2022 - Will Dazey
 //       - Add support for partial parameter binding for DB2
+//     12/06/2026 - Doug Clarke
+//       - Issue 3049: add H2 and SQL Server expected SQL,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+//     12/18/2026 - Doug Clarke
+//       - Add H2 expected SQL to the SIZE tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.jpa.test.query;
 
 import java.util.List;
@@ -97,6 +103,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql.remove(0));
             }
@@ -108,6 +116,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql.remove(0));
             }
@@ -129,6 +139,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql.remove(0));
             }
@@ -146,6 +158,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql.remove(0));
             }
@@ -174,6 +188,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql2.remove(0));
             }
@@ -183,6 +199,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql2.remove(0));
             }
@@ -202,6 +220,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql2.remove(0));
             }
@@ -217,6 +237,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql2.remove(0));
             }
@@ -245,6 +267,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql3.remove(0));
             }
@@ -254,6 +278,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql3.remove(0));
             }
@@ -273,6 +299,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql3.remove(0));
             }
@@ -288,6 +316,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = UPPER(?))", _sql3.remove(0));
             }
@@ -319,7 +349,11 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql.remove(0));
             }else {
-                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                if(platform.isH2()) {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql.remove(0));
+                } else {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                }
             }
 
             query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = LOWER('HELLO WORLD')");
@@ -330,7 +364,11 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql.remove(0));
             }else {
-                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                if(platform.isH2()) {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql.remove(0));
+                } else {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                }
             }
 
             // -----------------------
@@ -351,7 +389,11 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql.remove(0));
             }else {
-                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                if(platform.isH2()) {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql.remove(0));
+                } else {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                }
             }
 
             CriteriaBuilder cb2 = em.getCriteriaBuilder();
@@ -368,7 +410,11 @@ public class TestQuerySyntaxFunctionTests {
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql.remove(0));
             }else {
-                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                if(platform.isH2()) {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql.remove(0));
+                } else {
+                    Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql.remove(0));
+                }
             }
         } finally {
             if (em.getTransaction().isActive()) {
@@ -395,6 +441,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql2.remove(0));
             }
@@ -404,6 +452,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql2.remove(0));
             }
@@ -423,6 +473,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql2.remove(0));
             }
@@ -438,6 +490,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql2.remove(0));
             }
@@ -466,6 +520,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql3.remove(0));
             }
@@ -475,6 +531,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql3.remove(0));
             }
@@ -494,6 +552,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql3.remove(0));
             }
@@ -509,6 +569,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LCASE(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LOWER(?))", _sql3.remove(0));
             }
@@ -541,6 +603,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -552,6 +618,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -564,6 +634,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || STRVAL2))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + STRVAL2))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || STRVAL2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql.remove(0));
             }
@@ -589,6 +663,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -606,6 +684,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql.remove(0));
             }
@@ -625,6 +707,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (? + (? + STRVAL2)))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ('HELLO' || (' ' || STRVAL2)))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql.remove(0));
             }
@@ -657,6 +743,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -668,6 +758,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -680,6 +774,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || STRVAL2))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + STRVAL2))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || STRVAL2))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql2.remove(0));
             }
@@ -705,6 +803,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -722,6 +824,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql2.remove(0));
             }
@@ -739,6 +845,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (? + (? + STRVAL2)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ('HELLO' || (' ' || STRVAL2)))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql2.remove(0));
             }
@@ -771,6 +881,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -782,6 +896,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -794,6 +912,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || STRVAL2))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || STRVAL2))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + STRVAL2))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || STRVAL2))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), STRVAL2))", _sql3.remove(0));
             }
@@ -819,6 +941,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -836,6 +962,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ' ') || ?))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(VARCHAR(? || ?) || ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ((? + ?) + ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (('HELLO' || ' ') || 'WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(CONCAT(?, ?), ?))", _sql3.remove(0));
             }
@@ -853,6 +983,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = VARCHAR(? || VARCHAR(? || STRVAL2)))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = (? + (? + STRVAL2)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = ('HELLO' || (' ' || STRVAL2)))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = CONCAT(?, CONCAT(?, STRVAL2)))", _sql3.remove(0));
             }
@@ -881,6 +1015,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -890,6 +1028,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -900,6 +1042,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -918,6 +1064,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -932,6 +1082,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -948,6 +1102,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql.remove(0));
             }
@@ -976,6 +1134,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -985,6 +1147,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -995,6 +1161,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1013,6 +1183,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1027,6 +1201,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1043,6 +1221,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql2.remove(0));
             }
@@ -1071,6 +1253,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1080,6 +1266,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1090,6 +1280,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1108,6 +1302,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1122,6 +1320,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(STRVAL1 || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT (STRVAL1 + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT (STRVAL1 || 'HELLO') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(STRVAL1, ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1138,6 +1340,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT VARCHAR(VARCHAR(STRVAL1 || ?) || ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT ((STRVAL1 + ?) + ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT ((STRVAL1 || 'HELLO') || 'WORLD') FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT CONCAT(CONCAT(STRVAL1, ?), ?) FROM QUERYSYNTAXENTITY", _sql3.remove(0));
             }
@@ -1166,6 +1372,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql.remove(0));
             }
@@ -1174,6 +1382,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql.remove(0));
@@ -1194,6 +1404,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql.remove(0));
             }
@@ -1208,6 +1420,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql.remove(0));
@@ -1237,6 +1451,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql2.remove(0));
             }
@@ -1245,6 +1461,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql2.remove(0));
@@ -1265,6 +1483,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql2.remove(0));
             }
@@ -1279,6 +1499,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql2.remove(0));
@@ -1308,6 +1530,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql3.remove(0));
             }
@@ -1316,6 +1540,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql3.remove(0));
@@ -1336,6 +1562,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql3.remove(0));
             }
@@ -1350,6 +1578,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?))", _sql3.remove(0));
@@ -1379,6 +1609,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql.remove(0));
             }
@@ -1387,6 +1619,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql.remove(0));
@@ -1407,6 +1641,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql.remove(0));
             }
@@ -1421,6 +1657,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql.remove(0));
@@ -1450,6 +1688,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql2.remove(0));
             }
@@ -1458,6 +1698,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql2.remove(0));
@@ -1479,6 +1721,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql2.remove(0));
             }
@@ -1493,6 +1737,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql2.remove(0));
@@ -1522,6 +1768,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql3.remove(0));
             }
@@ -1530,6 +1778,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql3.remove(0));
@@ -1550,6 +1800,8 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql3.remove(0));
             }
@@ -1564,6 +1816,8 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?))", _sql3.remove(0));
@@ -1595,6 +1849,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
             }
@@ -1603,6 +1861,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
@@ -1613,6 +1875,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
@@ -1637,6 +1903,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
             }
@@ -1651,6 +1921,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
@@ -1668,6 +1942,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql.remove(0));
@@ -1697,18 +1975,36 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
 
             query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING('HELLO WORLD', 1, 5)");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
 
             query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING('HELLO WORLD', 1, ?3)");
             query.setParameter(3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
 
             // -----------------------
 
@@ -1727,7 +2023,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
 
             CriteriaBuilder cb2 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery2 = cb2.createQuery(Object[].class);
@@ -1738,7 +2040,13 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
 
             CriteriaBuilder cb3 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery3 = cb3.createQuery(Object[].class);
@@ -1751,7 +2059,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam4, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql2.remove(0));
+            }
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -1768,6 +2082,7 @@ public class TestQuerySyntaxFunctionTests {
             return;
 
         EntityManager em = emf3.createEntityManager();
+        DatabasePlatform platform = getPlatform(emf3);
 
         try {
             Query query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(?1, ?2, ?3)");
@@ -1776,18 +2091,36 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
 
             query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING('HELLO WORLD', 1, 5)");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
 
             query = em.createQuery("SELECT s.strVal1 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING('HELLO WORLD', 1, ?3)");
             query.setParameter(3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
 
             // -----------------------
 
@@ -1806,7 +2139,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam3, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
 
             CriteriaBuilder cb2 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery2 = cb2.createQuery(Object[].class);
@@ -1817,7 +2156,13 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
 
             CriteriaBuilder cb3 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery3 = cb3.createQuery(Object[].class);
@@ -1830,7 +2175,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam4, 5);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR('HELLO WORLD', 1, 5))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(?, ?, ?))", _sql3.remove(0));
+            }
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -1859,6 +2210,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
             }
@@ -1867,6 +2222,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
@@ -1878,6 +2237,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
@@ -1904,6 +2267,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
             }
@@ -1918,6 +2285,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
@@ -1938,6 +2309,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql.remove(0));
@@ -1968,19 +2343,37 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(4, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
 
             query = em.createQuery("SELECT SUBSTRING('HELLO WORLD', 1, 5), s.strVal2 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(SUBSTRING(s.strVal2, 1, 5), 1, 2)");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
 
             query = em.createQuery("SELECT SUBSTRING('HELLO WORLD', 1, ?2), s.strVal2 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(SUBSTRING(s.strVal2, 1, ?2), 1, ?3)");
             query.setParameter(2, 5);
             query.setParameter(3, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
 
             // -----------------------
 
@@ -2001,7 +2394,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam4, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
 
             CriteriaBuilder cb2 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery2 = cb2.createQuery(Object[].class);
@@ -2012,7 +2411,13 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
 
             CriteriaBuilder cb3 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery3 = cb3.createQuery(Object[].class);
@@ -2028,7 +2433,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam6, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql2.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql2.remove(0));
+            }
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -2045,6 +2456,7 @@ public class TestQuerySyntaxFunctionTests {
             return;
 
         EntityManager em = emf3.createEntityManager();
+        DatabasePlatform platform = getPlatform(emf3);
 
         try {
             Query query = em.createQuery("SELECT SUBSTRING(?1, ?2, ?3), s.strVal2 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(SUBSTRING(s.strVal2, ?2, ?3), ?2, ?4)");
@@ -2054,19 +2466,37 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(4, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
 
             query = em.createQuery("SELECT SUBSTRING('HELLO WORLD', 1, 5), s.strVal2 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(SUBSTRING(s.strVal2, 1, 5), 1, 2)");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
 
             query = em.createQuery("SELECT SUBSTRING('HELLO WORLD', 1, ?2), s.strVal2 FROM QuerySyntaxEntity s WHERE s.strVal1 = SUBSTRING(SUBSTRING(s.strVal2, 1, ?2), 1, ?3)");
             query.setParameter(2, 5);
             query.setParameter(3, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
 
             // -----------------------
 
@@ -2087,7 +2517,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam4, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
 
             CriteriaBuilder cb2 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery2 = cb2.createQuery(Object[].class);
@@ -2098,7 +2534,13 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
 
             CriteriaBuilder cb3 = em.getCriteriaBuilder();
             CriteriaQuery<Object[]> cquery3 = cb3.createQuery(Object[].class);
@@ -2114,7 +2556,13 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(strParam6, 2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT SUBSTRING(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTRING(SUBSTRING(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT SUBSTR('HELLO WORLD', 1, 5), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, 1, 5), 1, 2))", _sql3.remove(0));
+            } else {
+                Assert.assertEquals("SELECT SUBSTR(?, ?, ?), STRVAL2 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = SUBSTR(SUBSTR(STRVAL2, ?, ?), ?, ?))", _sql3.remove(0));
+            }
         } finally {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
@@ -2140,6 +2588,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql.remove(0));
             }
@@ -2148,6 +2600,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql.remove(0));
@@ -2168,6 +2624,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql.remove(0));
             }
@@ -2182,6 +2642,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql.remove(0));
@@ -2211,6 +2675,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql2.remove(0));
             }
@@ -2219,6 +2687,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql2.remove(0));
@@ -2239,6 +2711,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql2.remove(0));
             }
@@ -2253,6 +2729,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql2.remove(0));
@@ -2282,6 +2762,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql3.remove(0));
             }
@@ -2290,6 +2774,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql3.remove(0));
@@ -2310,6 +2798,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql3.remove(0));
             }
@@ -2324,6 +2816,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(LTRIM(?)))", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('  HELLO WORD '))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(?))", _sql3.remove(0));
@@ -2354,6 +2850,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
             }
@@ -2362,6 +2862,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
@@ -2384,6 +2888,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
             }
@@ -2398,6 +2906,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDerby()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql.remove(0));
@@ -2428,6 +2940,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
             }
@@ -2437,6 +2953,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
             }
@@ -2458,6 +2978,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
             }
@@ -2473,6 +2997,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql2.remove(0));
             }
@@ -2502,6 +3030,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
             }
@@ -2511,6 +3043,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
             }
@@ -2532,6 +3068,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
             }
@@ -2547,6 +3087,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z()) {
                 Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT RTRIM(LTRIM(?)), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT TRIM('  HELLO WORD '), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = 23)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT TRIM(?), STRVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = ?)", _sql3.remove(0));
             }
@@ -2578,6 +3122,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql.remove(0));
             }
@@ -2589,6 +3137,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql.remove(0));
             }
@@ -2612,6 +3164,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql.remove(0));
             }
@@ -2629,6 +3185,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql.remove(0));
             }
@@ -2658,6 +3218,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql2.remove(0));
             }
@@ -2667,6 +3231,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql2.remove(0));
             }
@@ -2688,6 +3256,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql2.remove(0));
             }
@@ -2703,6 +3275,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql2.remove(0));
             }
@@ -2732,6 +3308,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql3.remove(0));
             }
@@ -2741,6 +3321,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql3.remove(0));
             }
@@ -2762,6 +3346,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql3.remove(0));
             }
@@ -2777,6 +3365,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH('HELLO WORLD'))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LEN(?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (11 = LENGTH('HELLO WORLD'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (? = LENGTH(?))", _sql3.remove(0));
             }
@@ -2805,6 +3397,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql.remove(0));
             }
@@ -2813,6 +3409,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql.remove(0));
@@ -2833,6 +3433,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql.remove(0));
             }
@@ -2847,6 +3451,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql.remove(0));
@@ -2876,6 +3484,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql2.remove(0));
             }
@@ -2884,6 +3496,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql2.remove(0));
@@ -2904,6 +3520,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql2.remove(0));
             }
@@ -2918,6 +3538,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql2.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql2.remove(0));
@@ -2947,6 +3571,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql3.remove(0));
             }
@@ -2955,6 +3583,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?)", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD')", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?)", _sql3.remove(0));
@@ -2975,6 +3607,10 @@ public class TestQuerySyntaxFunctionTests {
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql3.remove(0));
             }
@@ -2989,6 +3625,10 @@ public class TestQuerySyntaxFunctionTests {
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
             if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+                Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LEN(?) DESC", _sql3.remove(0));
+            } else if(platform.isH2()) {
                 Assert.assertEquals("SELECT INTVAL1, 'HELLO WORLD' FROM QUERYSYNTAXENTITY ORDER BY LENGTH('HELLO WORLD') DESC", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1, ? FROM QUERYSYNTAXENTITY ORDER BY LENGTH(?) DESC", _sql3.remove(0));
@@ -3021,6 +3661,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3032,6 +3676,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3044,6 +3692,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3067,6 +3719,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3084,6 +3740,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3103,6 +3763,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql.remove(0));
             }
@@ -3136,6 +3800,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3149,6 +3817,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3163,6 +3835,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3188,6 +3864,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3207,6 +3887,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3228,6 +3912,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql2.remove(0));
             }
@@ -3261,6 +3949,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3274,6 +3966,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3288,6 +3984,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3313,6 +4013,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3332,6 +4036,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3353,6 +4061,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('HI', 'ABCDEFGHIJKLMNOP'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?))", _sql3.remove(0));
             }
@@ -3385,6 +4097,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3396,6 +4112,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3408,6 +4128,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3433,6 +4157,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3450,6 +4178,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3471,6 +4203,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql.remove(0));
             }
@@ -3503,6 +4239,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3514,6 +4254,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3526,6 +4270,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3551,6 +4299,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3568,6 +4320,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3589,6 +4345,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql2.remove(0));
             }
@@ -3621,6 +4381,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3632,6 +4396,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3644,6 +4412,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3669,6 +4441,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3686,6 +4462,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3707,6 +4487,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = INSTR(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = CHARINDEX(?, ?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE('X', 'OXOOOOOXXOOOOOOXX', 3))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT INTVAL1 FROM QUERYSYNTAXENTITY WHERE (INTVAL1 = LOCATE(?, ?, ?))", _sql3.remove(0));
             }
@@ -3738,6 +4522,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3749,6 +4535,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3761,6 +4549,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3784,6 +4574,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3801,6 +4593,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3821,6 +4615,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql.remove(0));
             }
@@ -3852,6 +4648,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3863,6 +4661,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3875,6 +4675,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3898,6 +4700,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3915,6 +4719,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3935,6 +4741,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql2.remove(0));
             }
@@ -3966,6 +4774,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -3977,6 +4787,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -3989,6 +4801,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -4012,6 +4826,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -4029,6 +4845,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -4049,6 +4867,8 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM('A' FROM 'AAAHELLO WORDAA'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(? FROM ?))", _sql3.remove(0));
             }
@@ -4082,6 +4902,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4095,6 +4919,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4120,6 +4948,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4139,6 +4971,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql.remove(0));
             }
@@ -4172,6 +5008,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4185,6 +5025,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4210,6 +5054,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4229,6 +5077,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql2.remove(0));
             }
@@ -4262,6 +5114,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4275,6 +5131,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4300,6 +5160,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4319,6 +5183,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = RTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(TRAILING ? FROM ?))", _sql3.remove(0));
             }
@@ -4352,6 +5220,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4365,6 +5237,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4379,6 +5255,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4404,6 +5284,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4423,6 +5307,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4444,6 +5332,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql.remove(0));
             }
@@ -4477,6 +5369,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4490,6 +5386,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4504,6 +5404,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4529,6 +5433,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4548,6 +5456,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4569,6 +5481,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql2.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql2.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql2.remove(0));
             }
@@ -4602,6 +5518,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4615,6 +5535,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4629,6 +5553,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4654,6 +5582,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4673,6 +5605,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -4694,6 +5630,10 @@ public class TestQuerySyntaxFunctionTests {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING 'A' FROM ?))", _sql3.remove(0));
             } else if(platform.isOracle()) {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isSQLServer()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM(?, ?))", _sql3.remove(0));
+            } else if(platform.isH2()) {
+                Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = LTRIM('AAAHELLO WORDAA', 'A'))", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT STRVAL1 FROM QUERYSYNTAXENTITY WHERE (STRVAL1 = TRIM(LEADING ? FROM ?))", _sql3.remove(0));
             }
@@ -5572,7 +6512,7 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -5583,7 +6523,7 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -5604,7 +6544,7 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -5621,7 +6561,7 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql.size());
-            if (platform.isDB2Z() || platform.isDerby()) {
+            if (platform.isDB2Z() || platform.isDerby() || platform.isH2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql.remove(0));
             } else if(platform.isDB2()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql.remove(0));
@@ -5651,7 +6591,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -5660,7 +6602,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -5679,7 +6623,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -5694,7 +6640,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql2.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql2.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql2.remove(0));
@@ -5722,7 +6670,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -5731,7 +6681,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery("SELECT 1 FROM QuerySyntaxEntity s WHERE SIZE(s.colVal1) = 36");
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -5750,7 +6702,9 @@ public class TestQuerySyntaxFunctionTests {
             query.setParameter(intParam1, 36);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
@@ -5765,7 +6719,9 @@ public class TestQuerySyntaxFunctionTests {
             query = em.createQuery(cquery2);
             query.getResultList();
             Assert.assertEquals(1, _sql3.size());
-            if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
+            if(platform.isH2()) {
+                Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = 36)", _sql3.remove(0));
+            } else if(platform.isDB2Z() || platform.isDB2() || platform.isDerby()) {
                 Assert.assertEquals("SELECT 1 FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));
             } else {
                 Assert.assertEquals("SELECT ? FROM QUERYSYNTAXENTITY t0 WHERE ((SELECT COUNT(t1.ID) FROM COLTABLE1 t2, QUERYSYNTAXENTITY t1 WHERE (t2.ent_id = t0.ID)) = ?)", _sql3.remove(0));

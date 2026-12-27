@@ -68,6 +68,9 @@
 //     07/09/2018-2.6 Jody Grassel
 //       - 536853: MapsID processing sets up to fail validation
 
+//     12/19/2026: Doug Clarke
+//       - #3184: keep the translations of delimited fields of an element collection apart
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.jpa.metadata.accessors.mappings;
 
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_FETCH_EAGER;
@@ -467,7 +470,7 @@ public abstract class ObjectAccessor extends RelationshipAccessor {
                     translationFKField.setTable(defaultTable);
                 }
 
-                embeddableMapping.addFieldTranslation(translationFKField, fkField.getName());
+                embeddableMapping.addFieldTranslation(translationFKField, fkField);
             }
         }
     }

@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/21/2026 - Doug Clarke
+//       - Use a sample date after 1900-01-01, which H2 reads back correctly in every time zone,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.performance;
 
 import org.eclipse.persistence.Version;
@@ -82,7 +85,7 @@ public class ConcurrencyComparisonTestModel extends TestModel {
             empInsert.setSalary(100000);
             EmploymentPeriod employmentPeriod = new EmploymentPeriod();
             java.sql.Date startDate = Helper.dateFromString("1901-12-31");
-            java.sql.Date endDate = Helper.dateFromString("1895-01-01");
+            java.sql.Date endDate = Helper.dateFromString("1900-01-15");
             employmentPeriod.setEndDate(endDate);
             employmentPeriod.setStartDate(startDate);
             empInsert.setPeriod(employmentPeriod);

@@ -33,6 +33,7 @@ import org.eclipse.persistence.internal.helper.DatabaseType;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.querykeys.ManyToManyQueryKey;
 import org.eclipse.persistence.queries.Call;
@@ -47,6 +48,9 @@ import java.util.List;
  * <p><b>Purpose</b>: This exception is used for any problem that is detected with a query.
  */
 public class QueryException extends ValidationException {
+    // Preserve the 5.0 serialization ID from before the shared query formatter.
+    private static final long serialVersionUID = -8355133328542709120L;
+
     protected transient DatabaseQuery query;
     protected transient AbstractRecord queryArguments;
     public final static int ADDITIONAL_SIZE_QUERY_NOT_SPECIFIED = 6001;
@@ -561,11 +565,22 @@ public class QueryException extends ValidationException {
      */
     @Override
     public String getMessage() {
-        if (getQuery() == null) {
-            return super.getMessage();
-        } else {
-            return super.getMessage() + cr() + getIndentationString() + ExceptionMessageGenerator.getHeader("QueryHeader") + getQuery().toString();
+        if (getSession() != null && getSession().shouldLog(SessionLog.SEVERE, SessionLog.SQL) && getQuery() != null) {
+            return super.getMessage() + cr() + getIndentationString() + ExceptionMessageGenerator.getHeader("QueryHeader")
+                    + describeQuery(getQuery(), getSession());
         }
+        return super.getMessage();
+    }
+
+    static String describeQuery(DatabaseQuery query, AbstractSession session) {
+        if (!query.isObjectLevelModifyQuery() || session.shouldDisplayData()) {
+            return query.toString();
+        }
+        // Keep the entity type without invoking its toString(), which can reveal hidden values.
+        String queryName = query.getClass().getSimpleName();
+        Class<?> referenceClass = query.getReferenceClass();
+        String entityName = referenceClass == null ? "" : referenceClass.getSimpleName();
+        return entityName.isEmpty() ? queryName : queryName + "(" + entityName + ")";
     }
 
     /**

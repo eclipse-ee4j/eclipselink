@@ -16,12 +16,14 @@ package org.eclipse.persistence.internal.sessions.coordination.jgroups;
 
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.coordination.broadcast.BroadcastRemoteConnection;
+import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.sessions.serializers.Serializer;
 import org.jgroups.BytesMessage;
-import org.jgroups.ObjectMessage;
 import org.jgroups.JChannel;
 import org.jgroups.Message;
+import org.jgroups.ObjectMessage;
 import org.jgroups.Receiver;
 
 import java.io.Serial;
@@ -95,10 +97,19 @@ public class JGroupsRemoteConnection extends BroadcastRemoteConnection {
      */
     @Override
     protected Object executeCommandInternal(Object command) throws Exception {
-        Message message = null;
+        if (!(command instanceof byte[]) && this.rcm.getCommandProcessor() instanceof AbstractSession abstractSession) {
+            Serializer serializer = this.rcm.getSerializer();
+            if (serializer == null) {
+                serializer = JavaSerializer.instance;
+            }
+            command = JavaSerializer.serializeRemote(serializer, command, abstractSession);
+        }
+        Message message;
         if (command instanceof byte[]) {
-            message = new BytesMessage(null, (byte[])command);
+            message = new BytesMessage(null, (byte[]) command);
         } else {
+            // Application CommandProcessor implementations are not sessions.
+            // They published an ObjectMessage before byte messages were required.
             message = new ObjectMessage(null, command);
         }
 
@@ -131,11 +142,18 @@ public class JGroupsRemoteConnection extends BroadcastRemoteConnection {
 
         Object object = null;
         try {
-            Serializer serializer = this.rcm.getSerializer();
             if (message instanceof BytesMessage) {
-                object = serializer.deserialize(message.getArray(), (AbstractSession)this.rcm.getCommandProcessor());
-            } else {
+                Serializer serializer = this.rcm.getSerializer();
+                if (serializer == null) {
+                    serializer = JavaSerializer.instance;
+                }
+                CommandProcessor processor = this.rcm.getCommandProcessor();
+                AbstractSession session = processor instanceof AbstractSession abstractSession ? abstractSession : null;
+                object = JavaSerializer.deserializeRemoteCommand(serializer, message.getArray(), session);
+            } else if (!(this.rcm.getCommandProcessor() instanceof AbstractSession)) {
                 object = message.getObject();
+            } else {
+                throw new IllegalArgumentException("JGroups ObjectMessage is not accepted");
             }
         } catch (Exception exception) {
             failDeserializeMessage(null, exception);

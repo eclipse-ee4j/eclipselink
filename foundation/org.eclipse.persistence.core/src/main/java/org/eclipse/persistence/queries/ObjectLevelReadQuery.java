@@ -29,6 +29,8 @@
 //       - 458301 : Added check so that aggregate results won't attempt force version lock if locking type is set
 //     10/25/2023: Tomas Kraus
 //       - New Jakarta Persistence 3.2 Features
+//     12/14/2026: Doug Clarke
+//       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
@@ -65,10 +67,12 @@ import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -89,6 +93,9 @@ import java.util.concurrent.TimeUnit;
  * @since TOPLink/Java 1.0
  */
 public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
+    @Serial
+    private static final long serialVersionUID = -2914522852880156448L;
+
     /** Names of the possible lock mode types, JPA 1.0 and 2.0 */
     public static final String READ = "READ";
     public static final String WRITE = "WRITE";
@@ -616,21 +623,64 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
-     * Clone the query, including its selection criteria.
+     * Clone the query, including its expression graph. Expressions shared within
+     * the query must remain shared within the copy, but not with the original.
      * <p>
-     * Normally selection criteria are not cloned here as they are cloned
-     * later on during prepare.
+     * Ordinary query clones defer expression copying until preparation.
      */
     @Override
     public Object deepClone() {
         ObjectLevelReadQuery clone = (ObjectLevelReadQuery)clone();
-        if (getSelectionCriteria() != null) {
-            clone.setSelectionCriteria(getSelectionCriteria().clone());
-        }
-        if (defaultBuilder != null) {
-            clone.defaultBuilder = (ExpressionBuilder)defaultBuilder.clone();
-        }
+        clone.copyExpressions(new IdentityHashMap<>());
         return clone;
+    }
+
+    /**
+     * Copy the expression graph of a cloned query without invalidating its
+     * prepared calls. Subclasses must use the same map for their expressions.
+     */
+    protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
+        if (defaultBuilder != null) {
+            defaultBuilder = (ExpressionBuilder)defaultBuilder.copiedVersionFrom(alreadyDone);
+        }
+        if (getSelectionCriteria() != null) {
+            // The mechanism has already been cloned. Avoid the query setter,
+            // which would discard prepared SQL even for a non-SQL hint.
+            ((ExpressionQueryMechanism)getQueryMechanism()).setSelectionCriteria(
+                    getSelectionCriteria().copiedVersionFrom(alreadyDone));
+        }
+        orderByExpressions = copyExpressions(orderByExpressions, alreadyDone);
+        nonFetchJoinAttributeExpressions = copyExpressions(nonFetchJoinAttributeExpressions, alreadyDone);
+        partialAttributeExpressions = copyExpressions(partialAttributeExpressions, alreadyDone);
+        unionExpressions = copyExpressions(unionExpressions, alreadyDone);
+        if (additionalFields != null) {
+            additionalFields = new ArrayList<>(additionalFields);
+            for (int i = 0; i < additionalFields.size(); i++) {
+                if (additionalFields.get(i) instanceof Expression expression) {
+                    additionalFields.set(i, expression.copiedVersionFrom(alreadyDone));
+                }
+            }
+        }
+        if (joinedAttributeManager != null) {
+            joinedAttributeManager.copyExpressions(alreadyDone);
+        }
+        if (batchFetchPolicy != null && batchFetchPolicy.hasAttributes()) {
+            batchFetchPolicy.copyExpressions(alreadyDone);
+        }
+    }
+
+    /**
+     * Copy an expression list while retaining identities across the query graph.
+     */
+    protected static List<Expression> copyExpressions(List<Expression> expressions, Map<Expression, Expression> alreadyDone) {
+        if (expressions == null) {
+            return null;
+        }
+        List<Expression> copies = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            copies.add(expression.copiedVersionFrom(alreadyDone));
+        }
+        return copies;
     }
 
     /**
@@ -1059,6 +1109,8 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             // Set the query, as preprepare can be called directly.
             if (knownFailure.getQuery() == null) {
                 knownFailure.setQuery(this);
+            }
+            if (knownFailure.getSession() == null) {
                 knownFailure.setSession(session);
             }
             throw knownFailure;
@@ -1296,28 +1348,48 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         }
 
         Object result = executeObjectLevelReadQuery();
-        if (result != null) {
-            if (getLoadGroup() != null) {
-                Object resultToLoad  = result;
-                if (this.shouldIncludeData) {
-                    resultToLoad = ((ComplexQueryResult)result).getResult();
-                }
-                session.load(resultToLoad, getLoadGroup(), getDescriptor(), false);
-            } else {
-                FetchGroup executionFetchGroup = getExecutionFetchGroup();
-                if (executionFetchGroup != null) {
-                    LoadGroup lg = executionFetchGroup.toLoadGroupLoadOnly();
-                    if (lg != null) {
-                        Object resultToLoad  = result;
-                        if (this.shouldIncludeData) {
-                            resultToLoad = ((ComplexQueryResult)result).getResult();
-                        }
-                        session.load(resultToLoad, lg, getDescriptor(), true);
-                    }
+        loadResult(result, session);
+        return result;
+    }
+
+    private void loadResult(Object result, AbstractSession executionSession) {
+        if (result == null) {
+            return;
+        }
+        Object resultToLoad = result;
+        if (this.shouldIncludeData) {
+            resultToLoad = ((ComplexQueryResult) result).getResult();
+        }
+        loadSeparatedJoins(resultToLoad, executionSession);
+        if (getLoadGroup() != null) {
+            executionSession.load(resultToLoad, getLoadGroup(), getDescriptor(), false);
+        } else {
+            FetchGroup executionFetchGroup = getExecutionFetchGroup();
+            if (executionFetchGroup != null) {
+                LoadGroup lg = executionFetchGroup.toLoadGroupLoadOnly();
+                if (lg != null) {
+                    executionSession.load(resultToLoad, lg, getDescriptor(), true);
                 }
             }
         }
-        return result;
+    }
+
+    /**
+     * INTERNAL:
+     * Load the collections of the fetch joins which are left out of the statement.
+     *
+     * @param result the result of the query, or one object of a cursor
+     */
+    void loadSeparatedJoins(Object result, AbstractSession executionSession) {
+        if (result == null || result == InvalidObject.instance || result instanceof Cursor || !hasJoining()) {
+            return;
+        }
+        LoadGroup group = this.joinedAttributeManager.buildLoadGroupOfSeparatedJoins();
+        if (group != null) {
+            // The result may be a map.
+            Object objects = result instanceof Map<?, ?> map ? map.values() : result;
+            executionSession.load(objects, group, getDescriptor(), false);
+        }
     }
 
     /**
@@ -2077,6 +2149,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     protected void prepare() throws QueryException {
         super.prepare();
         prepareQuery();
+        prepareSeparatedJoins();
         if (hasJoining()) {
             this.joinedAttributeManager.computeJoiningMappingQueries(session);
         }
@@ -3346,6 +3419,69 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
+     * Leave to-many fetch joins which the statement cannot contain out of it. The query is prepared again when its
+     * pagination changes, so the joins left out before are first returned to the statement.
+     */
+    private void prepareSeparatedJoins() {
+        removeSeparatedJoinsFromBatch();
+        if (hasJoining()) {
+            this.joinedAttributeManager.restoreSeparatedJoins();
+            separateToManyJoins();
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Leave the to-many fetch joins which the statement cannot contain out of it, see {@link ReadAllQuery}.
+     */
+    void separateToManyJoins() {
+        // Only a query for many objects is paginated or hierarchical.
+    }
+
+    /**
+     * Read the collections left out of the statement in batches, if the query has no other type of batch fetching. The
+     * keys of one batch are passed as a list, which not every database supports for a composite key. Otherwise each
+     * collection is read by its own query. So is the collection of an object of a cursor, which has no other rows to
+     * read in the batch, and must not keep the rows of the objects it released.
+     */
+    private void addSeparatedJoinsToBatch() {
+        if (!hasJoining() || !this.joinedAttributeManager.hasSeparatedJoins() || this.descriptor.getPrimaryKeyFields().size() != 1
+                || (this instanceof ReadAllQuery query && query.getContainerPolicy().isCursorPolicy())) {
+            return;
+        }
+        List<Expression> separated = new ArrayList<>();
+        for (Expression expression : this.joinedAttributeManager.getSeparatedJoins()) {
+            // The collection of a joined reference is not read in batches.
+            ObjectExpression first = ((ObjectExpression)expression).getFirstNonAggregateExpressionAfterExpressionBuilder(new ArrayList<>(2));
+            if (first instanceof QueryKeyExpression attribute && attribute.shouldQueryToManyRelationship()) {
+                separated.add(expression);
+            }
+        }
+        if (separated.isEmpty()) {
+            return;
+        }
+        BatchFetchType replacedType = null;
+        boolean isNewPolicy = this.batchFetchPolicy == null;
+        if (isNewPolicy) {
+            this.batchFetchPolicy = new BatchFetchPolicy(BatchFetchType.IN);
+        } else if (!this.batchFetchPolicy.hasAttributes()) {
+            replacedType = this.batchFetchPolicy.getType();
+            this.batchFetchPolicy.setType(BatchFetchType.IN);
+        } else if (!this.batchFetchPolicy.isIN()) {
+            return;
+        }
+        this.batchFetchPolicy.addSeparatedJoins(separated, replacedType, isNewPolicy);
+    }
+
+    private void removeSeparatedJoinsFromBatch() {
+        if (this.batchFetchPolicy != null && this.batchFetchPolicy.removeSeparatedJoins() && !this.batchFetchPolicy.hasAttributes()) {
+            // Without a policy the query uses the batch fetching declared by the mappings.
+            this.batchFetchPolicy = null;
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Used to optimize joining by pre-computing the nested join queries for the mappings.
      */
     public void computeBatchReadMappingQueries() {
@@ -3376,6 +3512,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                 this.batchFetchPolicy.setBatchedMappings(getDescriptor().getObjectBuilder().getBatchFetchedAttributes());
             }
         }
+        addSeparatedJoinsToBatch();
         if (hasBatchReadAttributes()) {
             List<Expression> batchReadAttributeExpressions = getBatchReadAttributeExpressions();
             this.batchFetchPolicy.setAttributes(new ArrayList(batchReadAttributeExpressions.size()));

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -17,6 +18,7 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -24,6 +26,9 @@ import java.util.List;
  * This change record records the changes for AggregateCollectionMapping.
  */
 public class AggregateCollectionChangeRecord extends CollectionChangeRecord implements org.eclipse.persistence.sessions.changesets.AggregateCollectionChangeRecord {
+    @Serial
+    private static final long serialVersionUID = 7400324380922073229L;
+
     protected List<ObjectChangeSet> changedValues;
 
     /**
@@ -40,6 +45,18 @@ public class AggregateCollectionChangeRecord extends CollectionChangeRecord impl
     public AggregateCollectionChangeRecord(ObjectChangeSet owner) {
         super();
         this.owner = owner;
+    }
+
+    @Override
+    protected void copyMutableState(UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
+        super.copyMutableState(mergeTo, mergeFrom);
+        if (changedValues != null) {
+            List<ObjectChangeSet> copies = new ArrayList<>(changedValues.size());
+            for (ObjectChangeSet change : changedValues) {
+                copies.add(mergeTo.mergeObjectChanges(change, mergeFrom));
+            }
+            changedValues = copies;
+        }
     }
 
     /**

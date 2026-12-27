@@ -15,6 +15,9 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 //     11/22/2012-2.5 Guy Pelletier
 //       - 389090: JPA 2.1 DDL Generation Support (index metadata support)
+//     12/21/2026-5.0 Doug Clarke
+//       - #3076: keep whether the table generator declares its table, keep serialVersionUID
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.sequencing;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
@@ -38,6 +41,10 @@ import java.util.List;
  * There will be a row in the table for each sequence object.
  */
 public class TableSequence extends QuerySequence {
+    private static final long serialVersionUID = -7744382307001300083L;
+
+    private boolean tableDeclaredInSchema;
+
     /** Default sequence table name
      * @deprecated
      * Use an empty string as a default sequence table name instead,
@@ -139,6 +146,22 @@ public class TableSequence extends QuerySequence {
         result = 31 * result + (counterFieldName != null ? counterFieldName.hashCode() : 0);
         result = 31 * result + (nameFieldName != null ? nameFieldName.hashCode() : 0);
         return result;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the table generator declares this table by name, rather than using the default sequence table.
+     */
+    public boolean isTableDeclaredInSchema() {
+        return tableDeclaredInSchema;
+    }
+
+    /**
+     * INTERNAL:
+     * Set whether the table generator declares this table by name.
+     */
+    public void setTableDeclaredInSchema(boolean tableDeclaredInSchema) {
+        this.tableDeclaredInSchema = tableDeclaredInSchema;
     }
 
     public String getCounterFieldName() {

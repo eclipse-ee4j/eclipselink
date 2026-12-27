@@ -1,0 +1,407 @@
+#
+# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Distribution License v. 1.0, which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Contributors:
+#     Doug Clarke - initial version (issue 3181), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#     Doug Clarke - JDK 25 jobs (issue 3181), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#     Doug Clarke - 5.0 version: SDO tests, JDK 17 jobs, manual start only (issue 3224), developed with
+#       assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#
+
+# PR check for the 5.0 branch: master's pr-split.yml (issue 3181) adapted to 5.0 (issue 3224).
+# For now it only runs when started by hand. Pull requests to 5.0 are still checked by Jenkins only:
+# maven.yml on 5.0 runs for main and master, never for 5.0.
+# The last job fails unless the builds and all required test jobs passed.
+#
+# Start it from 5.0 ("Use workflow from: 5.0" in the Actions tab, or --ref 5.0). Started from master, the run
+# uses master's version of this file, which skips SDO and JDK 17.
+#   gh workflow run pr-split.yml --ref 5.0                        # tests 5.0 of this repository
+#   gh workflow run pr-split.yml --ref my-5.0-branch              # tests my-5.0-branch (based on 5.0)
+#   gh workflow run pr-split.yml --ref 5.0 -f ref=refs/pull/3327/merge   # tests PR 3327 merged into 5.0
+#   gh workflow run pr-split.yml --ref 5.0 -f repository=someone/eclipselink -f ref=their-branch
+# With repository and ref left empty, the run tests the branch it was started from.
+# With only repository set, it tests that repository's 5.0.
+#
+# Coverage is meant to be a superset of maven.yml and of the Jenkins PR job (etc/jenkins/pr_verify.groovy):
+#   - the build job runs maven.yml's profiles (staging, oss-release) over the whole reactor, tests skipped;
+#   - every other module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
+#     job whose module list is computed from the reactor, so a new module can't be left out;
+#   - SDO: the full SDO test suites (profile test-sdo, as the Jenkins PR job runs them), where maven.yml's
+#     test-lrg runs only the SDO SRG. SDO is removed in 6.0 (issue 3186), not in 5.0;
+#   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts and sbom.eclipse.org;
+#   - no etc/check-versions.sh: it belongs to the 6.0 reproducible-build changes (issue 3237) and isn't on 5.0;
+#   - extra: jpa.test.jse also runs on Derby;
+#   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
+#   - JDK: 5.0 supports JDK 17, 21 and 25, and all three are required. Everything is built and tested on
+#     JDK 21, like maven.yml and Jenkins. The named MySQL jobs and JPA JSE on Derby also run on JDK 17 and 25.
+#     JDK 17: 5.0 is compiled for Java 17 (release 17), but it can't be built on JDK 17 (checkstyle 14 needs
+#     Java 21, and the Javadoc uses {@snippet}, which needs JDK 18). So the JDK 17 jobs build on JDK 21 and run
+#     the tests on JDK 17, as a user on JDK 17 would, and check that the tests really ran on JDK 17.
+#     JDK 25: its own full build, and the test jobs compiled and run on JDK 25, required as on master
+#     (issue 3225). Every job name says which JDK it uses.
+
+name: PR check
+run-name: PR check (5.0) - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && '5.0') || github.ref) }}
+
+# Manual start only, for now. To check pull requests to 5.0 later, add:
+#   pull_request:
+#     branches: [ '5.0' ]
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Repository to test (empty = this repository)'
+        required: false
+        default: ''
+      ref:
+        description: 'Branch, tag, SHA or PR ref, e.g. refs/pull/N/merge (empty = the branch picked in "Use workflow from")'
+        required: false
+        default: ''
+
+# Own group, so runs never cancel or get cancelled by maven.yml.
+concurrency:
+  group: pr-check-5.0-${{ inputs.repository || github.repository }}-${{ inputs.ref || (inputs.repository && '5.0') || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -V -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn -Dgpg.skip=true -Dwarn.limit=15 -Dcomp.xlint=-Xlint:none -Dskip.jee.server.installation=true -DskipSurefireReport=true -DskipFailsafeReport=true -Daether.transport.http.retryHandler.count=8 -Daether.transport.http.retryHandler.interval=10000
+
+jobs:
+  build:
+    name: Build (JDK 21)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Checkout ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && '5.0') || github.ref }}
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || (inputs.repository && '5.0') || github.ref }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
+      # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
+      # maven.yml doesn't run on 5.0, so this finds master's cache (a branch can read the default branch's).
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      # Own cache (not setup-java's), so this workflow never writes into maven.yml's cache. Its own prefix, so
+      # it never replaces master's cache entries; it starts from master's when 5.0 has none yet.
+      # EclipseLink's own artifacts are excluded, so a PR under test can't leak into later runs.
+      - name: Drop any EclipseLink artifacts that came with the restored cache
+        run: rm -rf ~/.m2/repository/org/eclipse/persistence
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-5.0-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            pr-split-5.0-m2-
+            pr-split-m2-
+      # No test-lrg here: in the OXM and MOXy modules it overrides -DskipTests and runs their tests.
+      - name: Build and install the whole reactor (maven.yml's build profiles, no tests)
+        run: mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests | tee build.log; test "${PIPESTATUS[0]}" -eq 0
+      - name: Plan the test jobs
+        id: plan
+        shell: python
+        run: |
+          import json, os, re, subprocess
+          # Named jobs. Each lists the modules it tests; "amd" adds every module that depends on them.
+          # Profiles: maven.yml's (staging, test-lrg, mysql). SDO has no test-lrg suites of its own (test-lrg runs
+          # only its SRG), so it also gets test-sdo, the profile the Jenkins PR job uses for it.
+          legs = [
+              {'leg': 'Core LRG', 'pl': [':org.eclipse.persistence.core.test']},
+              {'leg': 'OXM LRG', 'pl': [':org.eclipse.persistence.oxm.test']},
+              {'leg': 'MOXy LRG', 'pl': [':org.eclipse.persistence.moxy']},
+              {'leg': 'SDO LRG', 'pl': [':org.eclipse.persistence.sdo'], 'profiles': 'test-sdo'},
+              {'leg': 'JPA test', 'pl': [':org.eclipse.persistence.jpa.test']},
+              {'leg': 'JPA testapps', 'pl': [':org.eclipse.persistence.jpa.testapps'], 'amd': True},
+              {'leg': 'JPA JSE, Spring, WDF', 'pl': [':org.eclipse.persistence.jpa.jse.test',
+                                                     ':org.eclipse.persistence.jpa.spring.test',
+                                                     ':org.eclipse.persistence.jpa.wdf.test']},
+          ]
+          not_tested = set()  # every module is tested (master skips SDO, issue 3186)
+          header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
+          def reactor(log_lines):
+              return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
+          everything = reactor(open('build.log'))
+          covered = set()
+          for leg in legs:
+              if leg.get('amd'):
+                  out = subprocess.run(['mvn', '-B', '-o', '-Pstaging,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
+                                        '-pl', ','.join(leg['pl']), '-amd'],
+                                       capture_output=True, text=True, check=True).stdout.splitlines()
+                  covered.update(reactor(out))
+              else:
+                  covered.update(p.lstrip(':') for p in leg['pl'])
+          missing = sorted(p.lstrip(':') for leg in legs for p in leg['pl'] if p.lstrip(':') not in everything)
+          if missing:
+              raise SystemExit(f'Modules named in the plan are not in the reactor: {missing}')
+          rest = [a for a in everything if a not in covered and a not in not_tested]
+          print('Not tested:', [a for a in everything if a in not_tested])
+          print(f'{len(everything)} modules in the reactor, {len(covered)} in named jobs, {len(rest)} in "Remaining modules":')
+          print('\n'.join(rest))
+          include = []
+          for leg in legs:
+              profiles = ','.join(filter(None, ['staging', 'test-lrg', 'mysql', leg.get('profiles')]))
+              cmd = f"verify -pl {','.join(leg['pl'])}{' -amd' if leg.get('amd') else ''} -P{profiles}"
+              include.append({'leg': leg['leg'] + ' (MySQL, JDK 21)', 'mysql': True, 'cmd': cmd})
+          include.append({'leg': 'Remaining modules (MySQL, JDK 21)', 'mysql': True,
+                          'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
+          include.append({'leg': 'JPA JSE (Derby, JDK 21)', 'mysql': False,
+                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
+          # JDK 17 and JDK 25, both required: every named MySQL job above, plus JPA JSE on Derby, runs again on
+          # each. The database-only jobs (Remaining modules, PostgreSQL, H2) run on JDK 21 only.
+          # JDK 17: 5.0 can't be built on JDK 17, so Maven and the compiler run on JDK 21 and Surefire and Failsafe
+          # fork the test JVMs on JDK 17 (-Djvm), as a user on JDK 17 runs the release-17 jars. derby-version
+          # selects Derby 10.16 (10.17 needs JDK 19), as Maven itself does on an older JDK. The test job checks
+          # the Java version in the reports.
+          # JDK 25: the tested modules are compiled and run on JDK 25, against the JDK 21 build of the rest.
+          # The "Build (JDK 25)" job compiles the whole reactor on JDK 25.
+          for jdk in (17, 25):
+              for leg in legs:
+                  profiles = ','.join(filter(None, ['staging', 'test-lrg', 'mysql', leg.get('profiles'),
+                                                    'derby-version' if jdk == 17 else None]))
+                  cmd = f"verify -pl {','.join(leg['pl'])}{' -amd' if leg.get('amd') else ''} -P{profiles}"
+                  include.append({'leg': f"{leg['leg']} (MySQL, JDK {jdk})", 'mysql': True, 'cmd': cmd,
+                                  **({'test_jdk': 17} if jdk == 17 else {'jdk': jdk})})
+              cmd = 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging' + (',derby-version' if jdk == 17 else '')
+              include.append({'leg': f'JPA JSE (Derby, JDK {jdk})', 'mysql': False, 'cmd': cmd,
+                              **({'test_jdk': 17} if jdk == 17 else {'jdk': jdk})})
+          for leg in include:
+              if leg.get('test_jdk'):
+                  leg['cmd'] += ' -Djvm=$JAVA_HOME_17_X64/bin/java'
+          # The Core and JPA tests on other databases. -fae runs every module even after a failure.
+          # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
+          # (container started by the test job), H2 embedded file database ~/h2/ecltests. Each job runs its
+          # modules one after the other on one database (5.0 has no test.db.per-module, see issue 3221 on master).
+          # Both are required: the 5.0 ports of the PostgreSQL fixes are in (issue 3238); H2 needs the 5.0
+          # port of the H2 fixes (PR 3327) and fails on 5.0 until it is merged.
+          databases = [('PostgreSQL', 'pgsql', False), ('H2', 'h2', False)]
+          for label, profile, optional in databases:
+              for name, pl in [('Core LRG', ':org.eclipse.persistence.core.test'),
+                               ('JPA test, JPA JSE', ':org.eclipse.persistence.jpa.test,:org.eclipse.persistence.jpa.jse.test'),
+                               ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
+                  include.append({'leg': f"{name} ({label}, JDK 21{', allowed to fail' if optional else ''})", 'mysql': False,
+                                  'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': optional,
+                                  'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'})
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('matrix=' + json.dumps({'include': include}) + '\n')
+      - name: Package the installed EclipseLink artifacts
+        run: tar -C ~/.m2/repository -czf el-m2.tgz org/eclipse/persistence
+      - uses: actions/upload-artifact@v7
+        with:
+          name: el-m2
+          path: el-m2.tgz
+          retention-days: 2
+
+  test:
+    name: ${{ matrix.leg }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    continue-on-error: ${{ matrix.allow_failure == true }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - name: Start MySQL
+        if: matrix.mysql
+        run: |
+          sudo systemctl start mysql.service
+          mysql -e 'SET GLOBAL log_bin_trust_function_creators = 1;' -uroot -proot
+          mysql -e 'CREATE DATABASE ecltests;' -uroot -proot
+      - name: Start PostgreSQL
+        if: matrix.pgsql
+        run: |
+          # A required job: don't fail it because of one failed image download.
+          for i in 1 2 3; do docker pull -q postgres:17 && break; sleep 15; done
+          docker run -d --name postgres -p 5432:5432 \
+            -e POSTGRES_USER=scott -e POSTGRES_PASSWORD=tiger -e POSTGRES_DB=ecltests postgres:17
+          for i in $(seq 1 60); do
+            docker exec postgres pg_isready -h localhost -U scott -d ecltests && exit 0
+            sleep 2
+          done
+          docker logs postgres; exit 1
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ needs.build.outputs.sha }}
+      # The JDK 17 jobs install JDK 17 first, for the variable JAVA_HOME_17_X64 that points the test JVMs at it,
+      # then JDK 21 (the next step), which becomes the default and runs Maven.
+      - uses: actions/setup-java@v6
+        if: matrix.test_jdk
+        with:
+          distribution: 'zulu'
+          java-version: ${{ matrix.test_jdk }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: ${{ matrix.jdk || 21 }}
+      # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
+      # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-5.0-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            pr-split-5.0-m2-
+            pr-split-m2-
+      - uses: actions/download-artifact@v8
+        with:
+          name: el-m2
+      - name: Restore the installed EclipseLink artifacts
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mkdir -p ~/.m2/repository
+          tar -C ~/.m2/repository -xzf el-m2.tgz
+      - name: Test
+        id: test
+        # -nsu: never replace the EclipseLink snapshots built above with published ones.
+        # Jobs that are allowed to fail stay green, with a warning, so the last job's check counts only required ones.
+        continue-on-error: ${{ matrix.allow_failure == true }}
+        run: mvn $MAVEN_ARGS -nsu ${{ matrix.cmd }}
+      - name: Report a failure that is allowed
+        if: steps.test.outcome == 'failure'
+        run: echo "::warning title=${{ matrix.leg }}::Tests failed in a job that is allowed to fail. See the Test step and the test counts in the Result job."
+      # A setting in a pom that replaced -Djvm would make the job pass on JDK 21 without anyone noticing.
+      - name: Check the test JVM's Java version (JDK 17 jobs)
+        if: matrix.test_jdk && !cancelled()
+        env:
+          TEST_JDK: ${{ matrix.test_jdk }}
+        run: |
+          reports=$(find . \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print)
+          test -n "$reports" || { echo "::error::No test reports found"; exit 1; }
+          versions=$(echo "$reports" | xargs grep -ho '<property name="java.specification.version" value="[^"]*"' | sort | uniq -c)
+          echo "$versions"
+          if echo "$versions" | grep -v "value=\"$TEST_JDK\"" | grep -q .; then
+            echo "::error::Some tests did not run on JDK $TEST_JDK"; exit 1
+          fi
+      - name: Collect test reports
+        if: always()
+        env:
+          LEG: ${{ strategy.job-index }}-${{ matrix.db || (matrix.mysql && 'MySQL' || 'Derby') }}${{ format(' JDK {0}', matrix.jdk || matrix.test_jdk || 21) }}
+        run: |
+          mkdir -p reports
+          find . -path ./reports -prune -o \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print \
+            | while read -r f; do d="reports/${LEG}/$(dirname "$f" | sed 's|^\./||; s|/target/.*||; s|/|_|g')"; mkdir -p "$d"; cp "$f" "$d/"; done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reports-${{ strategy.job-index }}
+          path: reports
+          retention-days: 7
+
+  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job. Required.
+  # Reads the caches but never saves them.
+  build-jdk25:
+    name: Build (JDK 25)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || (inputs.repository && '5.0') || github.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 25
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-5.0-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            pr-split-5.0-m2-
+            pr-split-m2-
+      - name: Build and install the whole reactor on JDK 25 (no tests)
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests
+
+  summary:
+    name: Result
+    needs: [build, build-jdk25, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: reports-*
+          path: reports
+          merge-multiple: true
+      - name: Summarize
+        shell: python
+        run: |
+          import glob, os, collections
+          import xml.etree.ElementTree as ET
+          totals = collections.defaultdict(lambda: [0, 0, 0, 0])
+          for f in glob.glob('reports/*/*/TEST-*.xml'):
+              leg = os.path.basename(os.path.dirname(os.path.dirname(f)))
+              module = os.path.basename(os.path.dirname(f)) + ' (' + leg.split('-', 1)[1] + ')'
+              try:
+                  r = ET.parse(f).getroot()
+              except ET.ParseError:
+                  continue
+              suites = [r] if r.tag == 'testsuite' else r.findall('testsuite')
+              for s in suites:
+                  t = totals[module]
+                  t[0] += int(s.get('tests', 0)); t[1] += int(s.get('failures', 0))
+                  t[2] += int(s.get('errors', 0)); t[3] += int(s.get('skipped', 0))
+          lines = ['### Tests per module', '',
+                   f'Commit: `${{ needs.build.outputs.sha }}` ({os.environ.get("REPO")} @ {os.environ.get("REF")})', '',
+                   '| Module | Tests | Failures | Errors | Skipped |', '|---|---:|---:|---:|---:|']
+          grand = [0, 0, 0, 0]
+          for m in sorted(totals):
+              t = totals[m]; grand = [a + b for a, b in zip(grand, t)]
+              lines.append(f'| {m} | {t[0]} | {t[1]} | {t[2]} | {t[3]} |')
+          lines.append(f'| **Total** | **{grand[0]}** | **{grand[1]}** | **{grand[2]}** | **{grand[3]}** |')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('\n'.join(lines) + '\n')
+          print('\n'.join(lines))
+        env:
+          REPO: ${{ inputs.repository || github.repository }}
+          REF: ${{ inputs.ref || (inputs.repository && '5.0') || github.ref }}
+      # Runs whatever happened above, so a failed, cancelled or skipped job can't leave this check green.
+      # Jobs that are allowed to fail don't count (none on 5.0 today; set allow_failure on a job to add one).
+      - name: Fail unless the builds and all required test jobs passed
+        if: always()
+        run: |
+          echo "build: ${{ needs.build.result }}, JDK 25 build: ${{ needs.build-jdk25.result }}, tests: ${{ needs.test.result }}"
+          test "${{ needs.build.result }}" = success && test "${{ needs.build-jdk25.result }}" = success \
+            && test "${{ needs.test.result }}" = success

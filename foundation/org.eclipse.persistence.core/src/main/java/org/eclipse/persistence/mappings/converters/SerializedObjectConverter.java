@@ -142,8 +142,9 @@ public class SerializedObjectConverter implements Converter, ClassNameConversion
             }
             data = text;
         }
+        Object serialData = data;
         try {
-            return this.serializer.deserialize(data, session);
+            return JavaSerializer.callIgnoringRemoteState(() -> this.serializer.deserialize(serialData, session));
         } catch (Exception exception) {
             throw DescriptorException.notDeserializable(getMapping(), exception);
         }
@@ -159,7 +160,7 @@ public class SerializedObjectConverter implements Converter, ClassNameConversion
             return null;
         }
         try {
-            return this.serializer.serialize(attributeValue, session);
+            return JavaSerializer.callIgnoringRemoteState(() -> this.serializer.serialize(attributeValue, session));
         } catch (Exception exception) {
             throw DescriptorException.notSerializable(getMapping(), exception);
         }

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -16,6 +17,7 @@ package org.eclipse.persistence.internal.sessions;
 
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 
+import java.io.Serial;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -25,6 +27,9 @@ import java.util.Map;
  * Only needs to track unique keys added/removed.
  */
 public class DirectMapChangeRecord extends DeferrableChangeRecord {
+    @Serial
+    private static final long serialVersionUID = -6335538695637138391L;
+
     protected HashMap addObjectsList;
     protected HashMap removeObjectsList;
 
@@ -34,6 +39,17 @@ public class DirectMapChangeRecord extends DeferrableChangeRecord {
 
     public DirectMapChangeRecord(ObjectChangeSet owner) {
         this.owner = owner;
+    }
+
+    @Override
+    protected void copyMutableState(UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
+        super.copyMutableState(mergeTo, mergeFrom);
+        if (addObjectsList != null) {
+            addObjectsList = new HashMap(addObjectsList);
+        }
+        if (removeObjectsList != null) {
+            removeObjectsList = new HashMap(removeObjectsList);
+        }
     }
 
     /**

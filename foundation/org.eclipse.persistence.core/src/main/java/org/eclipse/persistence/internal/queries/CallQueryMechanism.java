@@ -140,8 +140,14 @@ public class CallQueryMechanism extends DatasourceCallQueryMechanism {
                     call.setQuery(query);
                     this.calls.set(index, call);
                 }
-                if (call instanceof DatabaseCall) {
-                    configureDatabaseCall((DatabaseCall)call);
+                if (call instanceof DatabaseCall databaseCall) {
+                    configureDatabaseCall(databaseCall);
+                    // Only the INSERT into the first table reads the generated key (see insertObject()). An
+                    // INSERT into a secondary table must not ask for one: nothing would read the keys or
+                    // release its statement.
+                    if (index > 0) {
+                        databaseCall.setShouldReturnGeneratedKeys(false);
+                    }
                 }
                 call.prepare(executionSession);
             }

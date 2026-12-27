@@ -99,6 +99,9 @@
 //       - 375101: Date and Calendar should not require @Temporal.
 //     13/01/2022-4.0.0 Tomas Kraus
 //       - 1391: JSON support in JPA
+//     12/19/2026: Doug Clarke
+//       - #3184: keep the translations of delimited fields of an element collection apart
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.internal.jpa.metadata.accessors.mappings;
 
 import java.util.ArrayList;
@@ -301,7 +304,7 @@ public abstract class MappingAccessor extends MetadataAccessor {
             embeddableMapping.addNestedFieldTranslation(overrideName, overrideField, aggregatesMappingField.getName());
         } else {
             // Set the field name translation on the mapping.
-            embeddableMapping.addFieldTranslation(overrideField, aggregatesMappingField.getName());
+            embeddableMapping.addFieldTranslation(overrideField, aggregatesMappingField);
         }
     }
 
