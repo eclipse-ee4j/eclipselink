@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -62,6 +63,11 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
      */
     @Override
     public ObjectChangeSet createObjectChangeSet(Object clone, Object backUp, org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet changeSet, boolean isNew, AbstractSession session, ClassDescriptor descriptor) {
+        // An entity that tracks its changes is its own backup. A different one comes from an owner that compares,
+        // for example a child entity with an inherited embeddable. The listener does not know a replaced embeddable.
+        if (!isNew && backUp != null && backUp != clone) {
+            return createObjectChangeSetThroughComparison(clone, backUp, changeSet, isNew, session, descriptor);
+        }
         ObjectChangeSet changes = null;
         if (!isNew) {
             AttributeChangeListener listener = (AttributeChangeListener)((ChangeTracker)clone)._persistence_getPropertyChangeListener();
@@ -159,7 +165,10 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
      */
     @Override
     public void setAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor, String mappingAttribute){
-        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(new AggregateAttributeChangeListener(descriptor, uow, (AttributeChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener(), mappingAttribute, aggregate));
+        AttributeChangeListener parentListener = (AttributeChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener();
+        // A parent without a listener compares. It does not clear the changes of a listener, for example on refresh.
+        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null
+                : new AggregateAttributeChangeListener(descriptor, uow, parentListener, mappingAttribute, aggregate));
 
         // set change trackers for nested aggregates
         Iterator<DatabaseMapping> i = descriptor.getMappings().iterator();
