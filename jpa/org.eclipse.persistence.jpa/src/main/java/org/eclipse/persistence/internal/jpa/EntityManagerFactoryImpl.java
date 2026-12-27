@@ -71,6 +71,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
+import org.eclipse.persistence.jpa.exceptions.EntityManagerSetupException;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
@@ -609,7 +610,8 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     synchronized (EntityManagerFactoryProvider.emSetupImpls){
                         storedImpl = EntityManagerFactoryProvider.emSetupImpls.get(sessionName);
                     }
-                    if (storedImpl != null) {
+                    // A factory in use stays on its old version if only a refused factory needed another one.
+                    if (storedImpl != null && !(storedImpl.isCreatedAfterRefusal() && delegate.session != null)) {
                         delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), this);
                     }
                 }
@@ -617,7 +619,42 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
             currentDelegate = delegate;
         }
 
-        return currentDelegate.createEntityManagerImpl(properties, syncType);
+        try {
+            return currentDelegate.createEntityManagerImpl(properties, syncType);
+        } catch (PersistenceException e) {
+            if (!isRefusedByOldVersion(currentDelegate, e)) {
+                throw e;
+            }
+        }
+        return replaceOldVersion(currentDelegate).createEntityManagerImpl(properties, syncType);
+    }
+
+    private static boolean isRefusedByOldVersion(EntityManagerFactoryDelegate delegate, PersistenceException exception) {
+        EntityManagerSetupImpl setupImpl = delegate.getSetupImpl();
+        return setupImpl != null && setupImpl.isMetadataExpired()
+                && exception.getCause() instanceof EntityManagerSetupException cause
+                && cause.getErrorCode() == EntityManagerSetupException.ATTEMPTED_REDEPLOY_WITHOUT_CLOSE;
+    }
+
+    /**
+     * Use the current version instead of an old one that must not generate its schema. If the factories of the current
+     * version have been closed, there is none, and this factory creates it.
+     */
+    private synchronized EntityManagerFactoryDelegate replaceOldVersion(EntityManagerFactoryDelegate oldDelegate) {
+        delegate.verifyOpen();
+        if (delegate == oldDelegate) {
+            EntityManagerSetupImpl oldSetupImpl = oldDelegate.getSetupImpl();
+            EntityManagerSetupImpl currentSetupImpl;
+            synchronized (EntityManagerFactoryProvider.emSetupImpls) {
+                currentSetupImpl = EntityManagerFactoryProvider.emSetupImpls.get(oldSetupImpl.getSessionName());
+                if (currentSetupImpl == null) {
+                    currentSetupImpl = oldSetupImpl.refreshMetadata(null);
+                    currentSetupImpl.setIsCreatedAfterRefusal();
+                }
+            }
+            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), this);
+        }
+        return delegate;
     }
 
     /**
