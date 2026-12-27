@@ -1037,7 +1037,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                 if (previous != null && previous != descriptor) {
                     previous.getAttributeGroups().remove(graphName);
                 }
-                QueryHintsHandler.namedGraphReplaced(graphName, session);
+                QueryHintsHandler.namedGraphReplaced(graphName, replaced, group, session);
             }
         }
     }

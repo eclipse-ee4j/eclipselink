@@ -12,6 +12,7 @@
 package org.eclipse.persistence.jpa.namedgraphs;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -185,9 +186,9 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
-    /** The settings that follow the graph stay, all of them and in their order. */
+    /** A named query with a graph and other settings for its groups stays as it was added. */
     @Test
-    public void namedQueriesKeepTheGroupSettingsAfterAReplacedGraph() {
+    public void namedQueriesWithGroupSettingsDoNotChange() {
         String loadAttribute = "eclipselink.load-group.attribute";
         String fetchAttribute = "eclipselink.fetch-group.attribute";
         String fetchLoad = "eclipselink.fetch-group.load";
@@ -202,16 +203,20 @@ public class TestReplacedNamedEntityGraph {
                 "Rng.keep.before", List.of(Map.entry(loadAttribute, "notes"), Map.entry(LOAD, "Rng.graph")),
                 "Rng.keep.twice", List.of(Map.entry(LOAD, "Rng.graph"), Map.entry(loadAttribute, "notes"),
                         Map.entry(loadAttribute, "tags")));
+        Map<String, List<String>> added = new HashMap<>();
         try (EntityManager manager = emf.createEntityManager()) {
-            queries.forEach((name, hints) -> emf.addNamedQuery(name, withHints(manager, hints)));
+            queries.forEach((name, hints) -> {
+                emf.addNamedQuery(name, withHints(manager, hints));
+                manager.clear();
+                added.put(name, loaded(withHints(manager, hints).getSingleResult()));
+            });
         }
         for (String attribute : List.of("tags", "tags", "notes", "tags")) {
             addGraph("Rng.graph", attribute);
-            // What a query created now loads is what the named query has to load.
-            queries.forEach((name, hints) -> {
-                try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
-                    assertEquals(name + " with " + attribute, loaded(withHints(manager, hints).getSingleResult()),
-                            loaded(other.createNamedQuery(name, ReplacedGraphRecord.class).getSingleResult()));
+            queries.keySet().forEach(name -> {
+                try (EntityManager manager = emf.createEntityManager()) {
+                    assertEquals(name + " with " + attribute, added.get(name),
+                            loaded(manager.createNamedQuery(name, ReplacedGraphRecord.class).getSingleResult()));
                 }
             });
         }
@@ -227,29 +232,100 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
-    /** A load group after a load graph replaces what the graph loads, but not what it excludes. */
+    /** A graph that the application cleared again has no effect on the named query. */
     @Test
-    public void namedQueriesWithALaterLoadGroupUseTheExclusionsOfTheReplacedGraph() {
-        LoadGroup loadGroup = new LoadGroup();
-        loadGroup.addAttribute("notes");
-        List<Map.Entry<String, Object>> hints = List.of(Map.entry(LOAD, "Rng.graph"), Map.entry("eclipselink.load-group", loadGroup));
-        try (EntityManager manager = emf.createEntityManager()) {
-            emf.addNamedQuery("Rng.exclusions", withHints(manager, hints));
-        }
-        for (boolean excluded : new boolean[] {true, false, true}) {
-            EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
-            graph.addAttributeNodes("tags");
-            if (excluded) {
-                graph.removeAttributeNode("text");
-            }
-            emf.addNamedEntityGraph("Rng.graph", graph);
-            try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
-                for (ReplacedGraphRecord row : List.of(withHints(manager, hints).getSingleResult(),
-                        other.createNamedQuery("Rng.exclusions", ReplacedGraphRecord.class).getSingleResult())) {
-                    assertEquals(!excluded, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
-                    assertEquals(List.of("notes"), loaded(row));
+    public void clearedGraphDoesNotReturnToNamedQueries() {
+        addGraphWithoutText();
+        for (String cleared : new String[] {null, ""}) {
+            for (boolean clearedFirst : new boolean[] {true, false}) {
+                LoadGroup loadGroup = new LoadGroup();
+                loadGroup.addAttribute("tags");
+                try (EntityManager manager = emf.createEntityManager()) {
+                    TypedQuery<ReplacedGraphRecord> query = withHints(manager, List.of(Map.entry(LOAD, "Rng.graph")));
+                    if (clearedFirst) {
+                        query.setHint(LOAD, cleared).setHint("eclipselink.load-group", loadGroup);
+                    } else {
+                        query.setHint("eclipselink.load-group", loadGroup).setHint(LOAD, cleared);
+                    }
+                    emf.addNamedQuery("Rng.cleared", query);
+                    for (String hint : HINTS) {
+                        emf.addNamedQuery("Rng.cleared." + hint, withHints(manager, List.of(Map.entry(hint, "Rng.graph")))
+                                .setHint(hint, cleared));
+                    }
+                }
+                for (int round = 0; round < 3; round++) {
+                    assertFetched("Rng.cleared", round, true);
+                    for (String hint : HINTS) {
+                        assertNamedQuery("Rng.cleared." + hint, null);
+                    }
+                    addGraphWithoutText();
                 }
             }
+        }
+    }
+
+    /** Changes that the application made to the groups of the graph itself stay too. */
+    @Test
+    public void replacedGraphKeepsChangesOfItsGroups() {
+        for (boolean executed : new boolean[] {false, true}) {
+            addGraph("Rng.graph", "tags");
+            try (EntityManager manager = emf.createEntityManager()) {
+                for (String hint : HINTS) {
+                    for (String change : List.of("none", "added", "removed")) {
+                        TypedQuery<ReplacedGraphRecord> source = withHints(manager, List.of(Map.entry(hint, "Rng.graph")));
+                        if (executed) {
+                            source.getSingleResult();
+                            manager.clear();
+                        }
+                        ObjectLevelReadQuery query = source.unwrap(ObjectLevelReadQuery.class);
+                        AttributeGroup group = hint.equals(FETCH) ? query.getFetchGroup() : query.getLoadGroup();
+                        if (change.equals("added")) {
+                            group.addAttribute("notes");
+                        } else if (change.equals("removed")) {
+                            group.removeAttribute("tags");
+                        }
+                        emf.addNamedQuery("Rng.changed." + change + "." + hint, source);
+                    }
+                }
+            }
+            for (String attribute : List.of("tags", "notes", "", "tags", "tags,notes", "tags")) {
+                // Some of them are equal to a changed group.
+                EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+                Stream.of(attribute.split(",")).filter(each -> !each.isEmpty()).forEach(each -> graph.addAttributeNodes(each));
+                emf.addNamedEntityGraph("Rng.graph", graph);
+                for (String hint : HINTS) {
+                    // This one has only the graph, so it follows it, also if it was executed before.
+                    try (EntityManager manager = emf.createEntityManager()) {
+                        assertEquals(attribute, String.join(",", loaded(manager.createNamedQuery("Rng.changed.none." + hint,
+                                ReplacedGraphRecord.class).getSingleResult())));
+                    }
+                    assertNamedQuery("Rng.changed.removed." + hint, null);
+                    try (EntityManager manager = emf.createEntityManager()) {
+                        assertEquals(List.of("tags", "notes"), loaded(manager.createNamedQuery("Rng.changed.added." + hint,
+                                ReplacedGraphRecord.class).getSingleResult()));
+                    }
+                }
+            }
+        }
+    }
+
+    /** A graph can also exclude attributes. */
+    @Test
+    public void replacedGraphWithExclusionsIsUsedByNamedQueries() {
+        for (boolean executed : new boolean[] {false, true}) {
+            addGraphWithoutText();
+            try (EntityManager manager = emf.createEntityManager()) {
+                TypedQuery<ReplacedGraphRecord> source = withHints(manager, List.of(Map.entry(LOAD, "Rng.graph")));
+                if (executed) {
+                    source.getSingleResult();
+                }
+                emf.addNamedQuery("Rng.exclusions", source);
+            }
+            assertFetched("Rng.exclusions", 0, false);
+            addGraph("Rng.graph", "tags");
+            assertFetched("Rng.exclusions", 1, true);
+            addGraphWithoutText();
+            assertFetched("Rng.exclusions", 2, false);
         }
     }
 
@@ -360,31 +436,35 @@ public class TestReplacedNamedEntityGraph {
             assertFetched("Rng.removed.before", round, false);
             assertFetched("Rng.removed.loadGraph", round, true);
             assertFetched("Rng.removed.fetchGraph", round, false);
+            if (round > 0) {
+                // This graph has the removed attributes.
+                EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+                graph.addAttributeNodes("tags", "notes", "text");
+                emf.addNamedEntityGraph("Rng.graph", graph);
+            }
             addGraph("Rng.graph", "tags");
         }
     }
 
-    /** An attribute that a hint added stays, also if the graph excluded it before. */
+    /** An attribute that a hint adds to those that the graph excludes stays as it is, too. */
     @Test
     public void replacedGraphKeepsAttributesThatItExcluded() {
         List<Map.Entry<String, Object>> hints = List.of(Map.entry(LOAD, "Rng.graph"),
                 Map.entry("eclipselink.fetch-group.attribute", "text"));
         for (boolean executed : new boolean[] {false, true}) {
             addGraphWithoutText();
+            boolean text;
             try (EntityManager manager = emf.createEntityManager()) {
                 TypedQuery<ReplacedGraphRecord> source = withHints(manager, hints);
                 if (executed) {
                     source.getSingleResult();
                 }
                 emf.addNamedQuery("Rng.excluded", source);
+                manager.clear();
+                text = emf.getPersistenceUnitUtil().isLoaded(source.getSingleResult(), "text");
             }
             for (int round = 0; round < 3; round++) {
-                try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
-                    ReplacedGraphRecord expected = withHints(manager, hints).getSingleResult();
-                    ReplacedGraphRecord row = other.createNamedQuery("Rng.excluded", ReplacedGraphRecord.class).getSingleResult();
-                    assertEquals(emf.getPersistenceUnitUtil().isLoaded(expected, "text"), emf.getPersistenceUnitUtil().isLoaded(row, "text"));
-                    assertEquals(loaded(expected), loaded(row));
-                }
+                assertFetched("Rng.excluded", round, text);
                 if (round == 0) {
                     addGraph("Rng.graph", "tags");
                 } else {
