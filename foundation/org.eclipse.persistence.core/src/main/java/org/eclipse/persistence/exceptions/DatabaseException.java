@@ -17,6 +17,7 @@ package org.eclipse.persistence.exceptions;
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.Call;
@@ -222,7 +223,9 @@ public class DatabaseException extends EclipseLinkException {
                 writer.write(cr());
                 writer.write(getIndentationString());
                 writer.write(ExceptionMessageGenerator.getHeader("CallHeader"));
-                if (getAccessor() == null) {
+                // The detailed EIS formatter can print the entire input row.
+                if (getAccessor() == null || (getCall() instanceof DatasourceCall call
+                        && call.isEISInteraction() && !context.shouldDisplayData())) {
                     writer.write(getCall().toString());
                 } else if (getCall() instanceof DatabaseCall databaseCall && !context.shouldDisplayData()) {
                     // Call formatters may use a missing or different query session to display binds.
