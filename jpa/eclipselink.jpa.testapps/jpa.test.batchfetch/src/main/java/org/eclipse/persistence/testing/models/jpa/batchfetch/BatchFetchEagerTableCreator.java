@@ -21,8 +21,8 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 /**
  * Parent and child tables of the eager ({@link EagerParent}), lazy ({@link LazyParent})
- * and eagerly woven ({@link WovenEagerParent}) models, and the tables of {@link EagerOwner}, {@link EagerItem}
- * and {@link EagerPart}.
+ * and eagerly woven ({@link WovenEagerParent}) models, and the tables of {@link EagerOwner}, {@link EagerItem},
+ * {@link EagerPart} and {@link EagerNode}.
  */
 public class BatchFetchEagerTableCreator extends TableCreator {
     public BatchFetchEagerTableCreator() {
@@ -35,6 +35,7 @@ public class BatchFetchEagerTableCreator extends TableCreator {
         addTableDefinition(buildOwnerTable());
         addTableDefinition(buildItemTable());
         addTableDefinition(buildPartTable());
+        addTableDefinition(buildNodeTable());
     }
 
     public TableDefinition buildParentTable(String kind) {
@@ -83,6 +84,15 @@ public class BatchFetchEagerTableCreator extends TableCreator {
         table.setName("BATCH_IN_EAGER_PART");
         table.addField(buildIdField());
         table.addField(buildReferenceField("ITEM_ID", "BATCH_IN_EAGER_ITEM.ID"));
+        return table;
+    }
+
+    public TableDefinition buildNodeTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_EAGER_NODE");
+        table.addField(buildIdField());
+        table.addField(buildNameField());
+        table.addField(buildReferenceField("PARENT_ID", "BATCH_IN_EAGER_NODE.ID"));
         return table;
     }
 

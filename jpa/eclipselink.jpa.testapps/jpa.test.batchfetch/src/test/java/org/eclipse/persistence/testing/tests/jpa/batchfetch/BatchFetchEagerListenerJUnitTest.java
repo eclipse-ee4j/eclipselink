@@ -79,6 +79,8 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testSerializingSavedResultDoesNotCacheDeletedObject"));
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testReadingSavedResultOfCachedParentDoesNotCacheDeletedObject"));
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testCursorDoesNotCacheDeletedObject"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testReadingSavedResultOfFailedQueryDoesNotCacheDeletedObject"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testJoinBatchFetch"));
         return suite;
     }
 
@@ -201,6 +203,52 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
      */
     public void testReadingSavedResultOfCachedParentDoesNotCacheDeletedObject() {
         verifyDeletedChildIsNotCached(result -> new ArrayList<>(result), true);
+    }
+
+    /**
+     * The listener saves the result of the nested batch, which is done first, and fails the query.
+     */
+    public void testReadingSavedResultOfFailedQueryDoesNotCacheDeletedObject() {
+        long id = createParentsWithChild();
+        try {
+            List<Collection<?>> results = new ArrayList<>();
+            RuntimeException failure = new IllegalStateException("Expected by the test");
+            try {
+                select("SELECT p FROM EagerParent p WHERE p.id >= " + id, EagerParent.class, result -> {
+                    results.add(result);
+                    throw failure;
+                });
+                fail("The query does not fail");
+            } catch (RuntimeException ex) {
+                assertSame("Wrong exception", failure, ex);
+            }
+            assertEquals("Wrong number of batches", 1, results.size());
+            deleteChild(id + 1);
+            verifyNotCached(id + 1);
+            assertEquals("Wrong children", selectedChildIds.get(0), results.get(0).stream().map(child -> ((EagerChild)child).getId()).toList());
+            verifyNotCached(id + 1);
+        } finally {
+            deleteParentsWithChild(id);
+        }
+    }
+
+    /**
+     * Batch fetching with a join in both directions overflowed the stack too.
+     */
+    public void testJoinBatchFetch() {
+        ServerSession session = JUnitTestCase.getServerSession(getPersistenceUnitName());
+        List<ForeignReferenceMapping> mappings = List.of(
+                (ForeignReferenceMapping)session.getDescriptor(EagerParent.class).getMappingForAttributeName("children"),
+                (ForeignReferenceMapping)session.getDescriptor(EagerChild.class).getMappingForAttributeName("parent"));
+        try {
+            mappings.forEach(mapping -> mapping.setBatchFetchType(BatchFetchType.JOIN));
+            // No other test may use the same query, it is prepared for JOIN.
+            List<EagerParent> parents = select("SELECT p FROM EagerParent p WHERE p.id > 0", EagerParent.class, result -> { });
+            assertEquals("Not all parents are selected", NUM_PARENTS, parents.size());
+            parents.forEach(BatchFetchEagerListenerJUnitTest::verifyParent);
+        } finally {
+            mappings.forEach(mapping -> mapping.setBatchFetchType(BatchFetchType.IN));
+        }
     }
 
     /**

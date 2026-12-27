@@ -28,6 +28,7 @@
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.EagerOwner</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.EagerItem</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.EagerPart</class>
+		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.EagerNode</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.EagerNameConverter</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.LazyParent</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.LazyChild</class>

@@ -48,7 +48,7 @@ public class PendingBatchResult {
     private final CacheKey parentCacheKey;
     /** The objects built for the source objects by their row, shared by the results of all source objects. */
     private final Map<AbstractRecord, Object> builtObjects;
-    /** Set when the mapping has taken over the rows, see {@link #getObjects()}. */
+    /** Set when the execution of the query is done or has failed, see {@link #getObjects()}. */
     private volatile boolean isExecuted;
 
     public PendingBatchResult(ReadAllQuery query, AbstractSession session, List<AbstractRecord> rows, CacheKey parentCacheKey) {
@@ -81,7 +81,7 @@ public class PendingBatchResult {
     }
 
     /**
-     * The execution of the query is done, from now on the objects are built for the source objects.
+     * The execution of the query is done or has failed, the objects are only built for the source objects from now on.
      */
     public void setIsExecuted() {
         this.isExecuted = true;

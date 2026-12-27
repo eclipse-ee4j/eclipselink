@@ -37,6 +37,7 @@ import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.InvalidObject;
 import org.eclipse.persistence.internal.helper.ThreadCursoredList;
+import org.eclipse.persistence.internal.queries.ActiveBatch;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.DatasourceCallQueryMechanism;
 import org.eclipse.persistence.internal.queries.PendingBatchList;
@@ -92,8 +93,8 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
     protected List<Expression> orderSiblingsByExpressions;
     protected Direction direction;
 
-    /** Used by batch fetching to defer building the objects, see PendingBatchList. */
-    protected boolean shouldBuildResultsOnDemand;
+    /** The batch this query is executed for, used to defer building the objects, see PendingBatchList. */
+    private transient ActiveBatch activeBatch;
 
     /**
      * Specifies the direction in which the hierarchy is traversed in a
@@ -625,7 +626,9 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
                     result = registerResultInUnitOfWork(rows, (UnitOfWorkImpl)this.session, this.translationRow, true);//
                 } else if ((sopObject == null) && canBuildResultsOnDemand(rows)) {
                     // Issue #2885: the batch fetching caller builds the objects when they are requested
-                    result = new PendingBatchList(new PendingBatchResult(this, this.session, rows, null));
+                    PendingBatchResult pendingResult = new PendingBatchResult(this, this.session, rows, null);
+                    this.activeBatch.addExecutingResult(pendingResult);
+                    result = new PendingBatchList(pendingResult);
                 } else {
                     if (rows instanceof ThreadCursoredList) {
                         result = this.containerPolicy.containerInstance();
@@ -793,29 +796,22 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
     /**
      * INTERNAL:
-     * Return if the query may return its rows as a {@link PendingBatchList} instead of building the objects.
-     * This is used by batch fetching.
+     * Set the batch this query is executed for. The query may return its rows as a {@link PendingBatchList} then,
+     * instead of building the objects.
      */
-    public boolean shouldBuildResultsOnDemand() {
-        return this.shouldBuildResultsOnDemand;
+    public void setActiveBatch(ActiveBatch activeBatch) {
+        this.activeBatch = activeBatch;
     }
 
     /**
      * INTERNAL:
-     * Set if the query may return its rows as a {@link PendingBatchList} instead of building the objects.
-     * The objects are then built by the caller as required. This is used by batch fetching.
-     */
-    public void setShouldBuildResultsOnDemand(boolean shouldBuildResultsOnDemand) {
-        this.shouldBuildResultsOnDemand = shouldBuildResultsOnDemand;
-    }
-
-    /**
-     * INTERNAL:
-     * Return if the objects of the rows can be built after the query was executed.
+     * Return if the objects of the rows are built after the query was executed, because an enclosing batch has
+     * selected some of them already.
      * Anything that processes the built objects as part of the execution rules it out.
      */
     protected boolean canBuildResultsOnDemand(List<AbstractRecord> rows) {
-        if (!this.shouldBuildResultsOnDemand || !this.shouldIncludeData || (rows instanceof ThreadCursoredList)
+        if ((this.activeBatch == null) || (rows instanceof ThreadCursoredList) || !this.activeBatch.isCoveredByEnclosing(rows)
+                || !this.shouldIncludeData
                 || !this.containerPolicy.isCollectionPolicy()
                 || hasJoining() || shouldCacheQueryResults() || shouldRefreshIdentityMapResult()
                 || (getLoadGroup() != null) || this.descriptor.hasTablePerClassPolicy()) {

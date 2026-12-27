@@ -22,6 +22,7 @@ import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.BatchFetchEagerTableCreator;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerItem;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerNameConverter;
+import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerNode;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerOwner;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerPart;
 
@@ -41,6 +42,8 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
     private static final long ITEM_ID = 20;
     /** The part of the second item. */
     private static final long PART_ID = 200;
+    /** The child of the second child in the tree. */
+    private static final long LEAF_ID = 200;
 
     public BatchFetchEagerOverlapJUnitTest() {
         super();
@@ -58,6 +61,8 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchEagerOverlapJUnitTest("testBulkDelete"));
         suite.addTest(new BatchFetchEagerOverlapJUnitTest("testBulkUpdate"));
         suite.addTest(new BatchFetchEagerOverlapJUnitTest("testBulkDeleteOfNestedBatch"));
+        suite.addTest(new BatchFetchEagerOverlapJUnitTest("testBulkDeleteInTree"));
+        suite.addTest(new BatchFetchEagerOverlapJUnitTest("testBulkUpdateInTree"));
         return suite;
     }
 
@@ -91,11 +96,48 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
      */
     public void testBulkDeleteOfNestedBatch() {
         readWhile("item2", em -> em.createQuery("DELETE FROM EagerPart p WHERE p.id = " + PART_ID).executeUpdate());
-        EntityManager em = createEntityManager();
-        try {
-            assertNull("The deleted part is found", em.find(EagerPart.class, PART_ID));
-        } finally {
-            closeEntityManager(em);
+        assertNull("The deleted part is found", find(EagerPart.class, PART_ID));
+    }
+
+    /**
+     * The nested batch is of the same relationship, but has other source objects.
+     */
+    public void testBulkDeleteInTree() {
+        readTreeWhile(em -> em.createQuery("DELETE FROM EagerNode n WHERE n.id = " + LEAF_ID).executeUpdate());
+        assertNull("The deleted node is found", find(EagerNode.class, LEAF_ID));
+    }
+
+    public void testBulkUpdateInTree() {
+        readTreeWhile(em -> em.createQuery("UPDATE EagerNode n SET n.name = 'new' WHERE n.id = " + LEAF_ID).executeUpdate());
+        assertEquals("The old name is found", "new", find(EagerNode.class, LEAF_ID).getName());
+    }
+
+    /**
+     * Read two roots with one child each, which has one child each. Commit the change when the second child is
+     * being built.
+     */
+    private void readTreeWhile(Consumer<EntityManager> change) {
+        inTransaction(em -> {
+            em.createNativeQuery("UPDATE BATCH_IN_EAGER_NODE SET PARENT_ID = NULL").executeUpdate();
+            em.createQuery("DELETE FROM EagerNode n").executeUpdate();
+            for (long id = 1; id <= 2; id++) {
+                EagerNode root = new EagerNode(id, "root" + id);
+                EagerNode child = new EagerNode(id * 10, "child" + id);
+                EagerNode leaf = new EagerNode(id * 100, "leaf" + id);
+                root.getChildren().add(child);
+                child.getChildren().add(leaf);
+                em.persist(leaf);
+                em.persist(child);
+                em.persist(root);
+            }
+        });
+        List<EagerNode> roots = readWhile("child2", change, "SELECT n FROM EagerNode n WHERE n.id <= 2 ORDER BY n.id", EagerNode.class);
+        for (EagerNode root : roots) {
+            assertEquals("Wrong number of children of root " + root.getId(), 1, root.getChildren().size());
+            EagerNode child = root.getChildren().get(0);
+            assertEquals("Wrong child of root " + root.getId(), root.getId() * 10, child.getId());
+            assertEquals("Wrong number of children of child " + child.getId(), 1, child.getChildren().size());
+            assertEquals("Wrong child of child " + child.getId(), root.getId() * 100, child.getChildren().get(0).getId());
         }
     }
 
@@ -119,6 +161,14 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
                 em.persist(owner);
             }
         });
+        List<EagerOwner> owners = readWhile(builtName, change, "SELECT o FROM EagerOwner o ORDER BY o.id", EagerOwner.class);
+        for (EagerOwner owner : owners) {
+            assertEquals("Wrong number of items of owner " + owner.getId(), 1, owner.getItems().size());
+            assertEquals("Wrong item of owner " + owner.getId(), owner.getId() * 10, owner.getItems().get(0).getId());
+        }
+    }
+
+    private <T> List<T> readWhile(String builtName, Consumer<EntityManager> change, String jpql, Class<T> type) {
         // Evicting only invalidates the objects.
         JUnitTestCase.getServerSession(getPersistenceUnitName()).getIdentityMapAccessor().initializeAllIdentityMaps();
 
@@ -134,13 +184,10 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
                     }
                 }
             });
-            List<EagerOwner> owners = em.createQuery("SELECT o FROM EagerOwner o ORDER BY o.id", EagerOwner.class).getResultList();
-            assertEquals("Not all owners are selected", 2, owners.size());
+            List<T> objects = em.createQuery(jpql, type).getResultList();
+            assertEquals("Not all objects are selected", 2, objects.size());
             assertEquals("Nothing was changed while reading", 1, changes.get());
-            for (EagerOwner owner : owners) {
-                assertEquals("Wrong number of items of owner " + owner.getId(), 1, owner.getItems().size());
-                assertEquals("Wrong item of owner " + owner.getId(), owner.getId() * 10, owner.getItems().get(0).getId());
-            }
+            return objects;
         } finally {
             EagerNameConverter.setReadListener(null);
             closeEntityManager(em);
@@ -148,9 +195,13 @@ public class BatchFetchEagerOverlapJUnitTest extends JUnitTestCase {
     }
 
     private EagerItem findItem() {
+        return find(EagerItem.class, ITEM_ID);
+    }
+
+    private <T> T find(Class<T> type, long id) {
         EntityManager em = createEntityManager();
         try {
-            return em.find(EagerItem.class, ITEM_ID);
+            return em.find(type, id);
         } finally {
             closeEntityManager(em);
         }
