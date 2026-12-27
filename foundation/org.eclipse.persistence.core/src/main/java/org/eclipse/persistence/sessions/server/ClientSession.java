@@ -723,24 +723,29 @@ public class ClientSession extends AbstractSession {
         if (!this.isActive) {
             return;
         }
-        try {
-            if (this.eventManager != null) {
-                this.eventManager.preReleaseClientSession();
-            }
-        } finally {
+        Throwable failure = null;
+        if (this.eventManager != null) {
             try {
-                //removed is Lazy check as we should always release the connection once
-                //the client session has been released.  It is also required for the
-                //behavior of a subclass ExclusiveIsolatedClientSession
-                if (hasWriteConnection()) {
-                    this.parent.releaseClientSession(this);
-                }
-            } finally {
-                // we are not inactive until the connection is  released
-                // Also if that fails, otherwise a later query keeps its connection.
-                this.isActive = false;
+                callListeners(this.eventManager::preReleaseClientSession);
+            } catch (RuntimeException | Error ex) {
+                failure = ex;
             }
         }
+        try {
+            //removed is Lazy check as we should always release the connection once
+            //the client session has been released.  It is also required for the
+            //behavior of a subclass ExclusiveIsolatedClientSession
+            if (hasWriteConnection()) {
+                this.parent.releaseClientSession(this);
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = ServerSession.addFailure(failure, ex);
+        } finally {
+            // we are not inactive until the connection is  released
+            // Also if that fails, otherwise a later query keeps its connection.
+            this.isActive = false;
+        }
+        ServerSession.throwFailure(failure);
         log(SessionLog.FINER, SessionLog.CONNECTION, "client_released");
         if (this.eventManager != null) {
             this.eventManager.postReleaseClientSession();

@@ -682,6 +682,56 @@ public class TestConnectionStateAfterFailure {
         }
     }
 
+    /** This listener doesn't get a connection, it may have used all of them. */
+    @Test(timeout = 10000)
+    public void failedReleaseListenerOfClientSession() {
+        for (ConnectionPolicy policy : List.of(exclusive(), eager())) {
+            for (Throwable thrown : List.of(failure, new AssertionError("test listener"))) {
+                ClientSession client = server.acquireClientSession(policy);
+                client.beginTransaction();
+                client.executeNonSelectingSQL("delete from STATE_ROW");
+                executeIn(client, "second", "delete from STATE_ROW");
+                client.commitTransaction();
+                onReleaseClient = event -> {
+                    openTransaction(client.getWriteConnection());
+                    for (Accessor accessor : client.getWriteConnections().values()) {
+                        execute((Connection) accessor.getDatasourceConnection(), "set schema TENANT_A");
+                    }
+                    throwUnchecked(thrown);
+                };
+                assertSame(thrown, assertThrows(Throwable.class, client::release));
+                onReleaseClient = event -> { };
+                assertNextClientIsClean();
+            }
+        }
+    }
+
+    /** Closing the connection must neither commit the work of the listener nor hide its exception. */
+    @Test(timeout = 10000)
+    public void failedReleaseListenerOfClientSessionWithSeparateConnection() {
+        addExternalPool("external");
+        ConnectionPolicy external = exclusive();
+        external.setPoolName("external");
+        ConnectionPolicy nonPooled = new ConnectionPolicy(server.getLogin());
+        nonPooled.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+        for (ConnectionPolicy policy : List.of(external, nonPooled)) {
+            ClientSession client = server.acquireClientSession(policy);
+            client.executeSQL("select ID from STATE_ROW");
+            onReleaseClient = event -> {
+                openTransaction(client.getWriteConnection());
+                throw failure;
+            };
+            onRelease = event -> {
+                throw new IllegalStateException("test release");
+            };
+            assertSame(failure, assertThrows(IllegalStateException.class, client::release));
+            assertEquals("test release", failure.getSuppressed()[0].getMessage());
+            assertTrue(connections.get(connections.size() - 1).closed);
+            onReleaseClient = event -> { };
+            assertNextClientIsClean();
+        }
+    }
+
     /** The listener of one connection acquires another one, whose listener may even acquire the first one again. */
     @Test(timeout = 10000)
     public void releaseListenerAcquiresExternalConnection() {
@@ -818,12 +868,24 @@ public class TestConnectionStateAfterFailure {
     }
 
     private static void openTransaction(SessionEvent event) {
+        openTransaction(accessor(event));
+    }
+
+    private static void openTransaction(Accessor accessor) {
+        Connection connection = (Connection) accessor.getDatasourceConnection();
         try {
-            connection(event).setAutoCommit(false);
+            connection.setAutoCommit(false);
         } catch (SQLException e) {
             throw new AssertionError(e);
         }
-        execute(connection(event), INSERT);
+        execute(connection, INSERT);
+    }
+
+    private static void throwUnchecked(Throwable failure) {
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw (RuntimeException) failure;
     }
 
     private static void execute(Connection connection, String sql) {
