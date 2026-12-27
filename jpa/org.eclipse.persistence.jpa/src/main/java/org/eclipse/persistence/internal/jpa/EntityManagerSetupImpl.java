@@ -139,6 +139,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.WeakHashMap;
@@ -502,6 +503,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * A newer version may have data in the tables then.
      */
     private volatile boolean isDeployedAfterRefresh = false;
+
+    /**
+     * Set if no one has refreshed the metadata to get this version: an old version has refused a factory, and there was
+     * no current one.
+     */
+    private volatile boolean isCreatedAfterRefusal = false;
 
     /**
      * All properties that decide what the schema generation does.
@@ -1126,7 +1133,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             for (String property : SCHEMA_GENERATION_PROPERTIES) {
                 Object value = getConfigProperty(property, props);
                 // Don't keep a Reader, Writer or Connection. The new object is never equal to another value.
-                values.put(property, value == null || value instanceof String ? value : new Object());
+                // All other values are used as text, so Boolean.FALSE is the same as "false".
+                values.put(property, value instanceof AutoCloseable ? new Object() : Objects.toString(value, null));
             }
         }
         return values;
@@ -3331,6 +3339,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         return state == STATE_INITIAL;
     }
 
+    boolean isCreatedAfterRefusal() {
+        return isCreatedAfterRefusal;
+    }
+
+    void setIsCreatedAfterRefusal() {
+        isCreatedAfterRefusal = true;
+    }
+
     /**
      * Used to indicate that an EntityManagerFactoryImpl based on this
      * EntityManagerSetupImpl has been refreshed.  This means this EntityManagerSetupImpl
@@ -4822,7 +4838,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 SessionManager.getManager().getSessions().remove(sessionName, getSession());
                 setIsMetadataExpired(true);
             }
-            if (EntityManagerFactoryProvider.emSetupImpls.get(sessionName).equals(this)){
+            // There is no current version if its factories have been closed.
+            if (this.equals(EntityManagerFactoryProvider.emSetupImpls.get(sessionName))) {
                 EntityManagerFactoryProvider.emSetupImpls.remove(sessionName);
             }
             //stop this EntityManagerSetupImpl's session from processing refresh commands. The new session should listen instead.

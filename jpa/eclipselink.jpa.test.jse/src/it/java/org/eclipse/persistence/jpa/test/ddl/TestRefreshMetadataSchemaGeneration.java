@@ -77,6 +77,9 @@ public class TestRefreshMetadataSchemaGeneration {
     private static final Map<String, Object> DROP_AND_CREATE = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
             PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
 
+    private static final Map<String, Object> CREATE = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION);
+
     private static final Map<String, Object> DROP = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
             PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
 
@@ -88,7 +91,7 @@ public class TestRefreshMetadataSchemaGeneration {
     /** Everything that creates the tables in the database. */
     private static final List<Map<String, Object>> CREATING_PROPERTIES = List.of(
             DROP_AND_CREATE,
-            Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION),
+            CREATE,
             Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND),
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE),
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
@@ -199,6 +202,13 @@ public class TestRefreshMetadataSchemaGeneration {
         secondFactoryKeepsCommittedRow(Map.of());
     }
 
+    @Test
+    public void oldVersionWithABooleanPropertyIsUsedByASecondFactory() throws SQLException {
+        Map<String, Object> properties = new HashMap<>(DROP_AND_CREATE);
+        properties.put(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_DATABASE_SCHEMAS, Boolean.FALSE);
+        secondFactoryKeepsCommittedRow(properties);
+    }
+
     private void secondFactoryKeepsCommittedRow(Map<String, Object> properties) throws SQLException {
         try (EntityManagerFactoryImpl factory = createLazyFactory(properties);
                 EntityManagerFactoryImpl second = createLazyFactory(properties)) {
@@ -209,6 +219,95 @@ public class TestRefreshMetadataSchemaGeneration {
             // This is the first use of the second factory, and it does not switch to the new version.
             second.runInTransaction(em -> em.persist(new Row(2)));
             assertEquals(2, countRows());
+        }
+    }
+
+    @Test
+    public void refreshingFactoryIsClosedBeforeTheSecondOneIsUsed() throws SQLException {
+        try (EntityManagerFactoryImpl second = createLazyFactory(CREATE);
+                EntityManagerFactoryImpl third = createLazyFactory(CREATE)) {
+            refreshInsertAndClose();
+            insertRow(second);
+            assertEquals(2, countRows());
+            // Both use the same new version.
+            third.createEntityManager().close();
+            assertSame(second.unwrap().getSetupImpl(), third.unwrap().getSetupImpl());
+        }
+    }
+
+    @Test
+    public void refreshingFactoryIsClosedBeforeTheSecondOneIsRefused() throws SQLException {
+        try (EntityManagerFactoryImpl second = createLazyFactory(CREATE)) {
+            refreshInsertAndClose();
+            assertThrows(PersistenceException.class, second::getMetamodel);
+            assertRefused(second.unwrap());
+            insertRow(second);
+            assertEquals(2, countRows());
+            second.getMetamodel();
+        }
+    }
+
+    @Test
+    public void refreshingFactoryIsClosedBeforeTheSecondOneIsRefreshed() throws SQLException {
+        try (EntityManagerFactoryImpl second = createLazyFactory(CREATE)) {
+            refreshInsertAndClose();
+            second.refreshMetadata(null);
+            insertRow(second);
+            assertEquals(2, countRows());
+        }
+    }
+
+    @Test
+    public void refreshingFactoryIsClosedWhileTheSecondOneIsInUse() throws SQLException {
+        try (EntityManagerFactoryImpl second = createLazyFactory(CREATE)) {
+            second.createEntityManager().close();
+            EntityManagerFactoryDelegate old = second.unwrap();
+            refreshInsertAndClose();
+            insertRow(second);
+            assertSame(old, second.unwrap());
+            assertEquals(2, countRows());
+        }
+    }
+
+    @Test
+    public void factoryInUseKeepsItsRowsIfAnotherOneIsRefused() throws SQLException {
+        try (EntityManagerFactoryImpl second = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl refused = createLazyFactory(CREATE)) {
+            refreshInsertAndClose();
+            // This has the settings of the closed factory now, and must not drop its tables.
+            insertRow(second);
+            EntityManagerFactoryDelegate old = second.unwrap();
+            refused.createEntityManager().close();
+            second.createEntityManager().close();
+            assertSame(old, second.unwrap());
+            assertEquals(2, countRows());
+            // A refresh still replaces the old version.
+            refused.refreshMetadata(NO_SCHEMA_GENERATION);
+            second.createEntityManager().close();
+            assertSame(refused.unwrap().getSetupImpl(), second.unwrap().getSetupImpl());
+        }
+    }
+
+    @Test
+    public void factoryInUseKeepsItsRowsIfTheRefreshingOneIsClosed() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                EntityManagerFactoryImpl refused = createLazyFactory(CREATE)) {
+            insertRow(factory);
+            try (EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                second.refreshMetadata(null);
+            }
+            refused.createEntityManager().close();
+            factory.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** The current version is gone afterwards, only the old one is left. */
+    private void refreshInsertAndClose() {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE)) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
+            factory.runInTransaction(em -> em.persist(new Row(2)));
         }
     }
 
@@ -324,10 +423,10 @@ public class TestRefreshMetadataSchemaGeneration {
                 EntityManagerFactoryImpl second = createLazyFactory(properties)) {
             factory.createEntityManager().close();
             factory.refreshMetadata(NO_SCHEMA_GENERATION);
-            script.getBuffer().setLength(0);
+            int length = script.getBuffer().length();
             assertRefused(second.unwrap());
             second.createEntityManager().close();
-            assertTrue(script.toString(), script.toString().contains("REFRESHED_ROW"));
+            assertTrue(script.toString(), script.toString().substring(length).contains("REFRESHED_ROW"));
         }
     }
 
@@ -466,6 +565,19 @@ public class TestRefreshMetadataSchemaGeneration {
             factory.createEntityManager().close();
             factory.refreshMetadata(compositeProperties(memberProperties, NO_SCHEMA_GENERATION));
             assertRefused(second.unwrap());
+        }
+    }
+
+    @Test
+    public void refreshingCompositeUnitIsClosedBeforeTheSecondOneIsUsed() throws Exception {
+        Map<String, Object> memberProperties = createCompositeUnit();
+        try (EntityManagerFactoryImpl second = createLazyFactory(compositeProperties(memberProperties, CREATE))) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(compositeProperties(memberProperties, DROP_AND_CREATE))) {
+                factory.createEntityManager().close();
+                factory.refreshMetadata(null);
+            }
+            assertRefused(second.unwrap());
+            second.createEntityManager().close();
         }
     }
 
