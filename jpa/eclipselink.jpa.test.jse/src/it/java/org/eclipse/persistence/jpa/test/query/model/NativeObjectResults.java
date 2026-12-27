@@ -25,6 +25,13 @@ public interface NativeObjectResults {
 
     @MappedSuperclass
     class Base {
+
+        protected Base() {
+        }
+
+        /** Takes the columns of the queries, but an entity which is a Base is not replaced by a new Base. */
+        public Base(Integer id, String name) {
+        }
     }
 
     record Row(Integer id, String name) implements Named {

@@ -26,6 +26,7 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.NativeObjectItem;
 import org.eclipse.persistence.jpa.test.query.model.NativeObjectResults;
+import org.eclipse.persistence.jpa.test.query.model.NativeObjectRoot;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -46,7 +47,8 @@ public class TestNativeQueryObjectClass {
     private static final String COLUMNS = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID";
 
     @Emf(name = "native-query-object-class", createTables = DDLGen.DROP_CREATE,
-            classes = {NativeObjectItem.class, NativeObjectResults.Base.class, NativeObjectResults.Queries.class})
+            classes = {NativeObjectItem.class, NativeObjectResults.Base.class, NativeObjectResults.Queries.class,
+                    NativeObjectRoot.class, NativeObjectRoot.Leaf.class, NativeObjectRoot.Sibling.class})
     private EntityManagerFactory emf;
 
     @Before
@@ -55,6 +57,9 @@ public class TestNativeQueryObjectClass {
             em.createStatement("delete from NativeObjectItem").execute();
             em.persist(new NativeObjectItem(1, "first"));
             em.persist(new NativeObjectItem(2, "second"));
+            em.createStatement("delete from NativeObjectRoot").execute();
+            em.persist(new NativeObjectRoot.Leaf(1));
+            em.persist(new NativeObjectRoot.Sibling(2));
         });
     }
 
@@ -164,6 +169,30 @@ public class TestNativeQueryObjectClass {
                 assertEquals(List.of(1, 2), handler.createNamedQuery("NativeObjectItem.int", type).getResultList());
             }
         });
+    }
+
+    @Test
+    public void classBetweenEntities() {
+        withHandlers(handler -> assertEquals(List.of(NativeObjectRoot.Leaf.class),
+                handler.createNamedQuery("NativeObjectRoot.leaves", NativeObjectRoot.Middle.class).getResultList()
+                        .stream().map(Object::getClass).toList()));
+    }
+
+    @Test
+    public void declaredEntityStaysManaged() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (NativeObjectResults.Base item : em.createNamedQuery("NativeObjectItem.entity",
+                    NativeObjectResults.Base.class).getResultList()) {
+                assertTrue(em.contains(item));
+            }
+        }
+    }
+
+    @Test
+    public void parentEntityOverridesDeclaredEntity() {
+        withHandlers(handler -> assertEquals(List.of(NativeObjectRoot.Leaf.class, NativeObjectRoot.Sibling.class),
+                handler.createNamedQuery("NativeObjectRoot.all", NativeObjectRoot.class).getResultList()
+                        .stream().map(Object::getClass).toList()));
     }
 
     @Test

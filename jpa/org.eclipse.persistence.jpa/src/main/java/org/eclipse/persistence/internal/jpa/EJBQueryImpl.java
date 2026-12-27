@@ -274,8 +274,14 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         }
         // the values of a primitive type are boxed
         Class<?> declared = ConversionManager.getObjectClass(queryResultType(named));
-        return declared != null && resultClass.isAssignableFrom(declared) && session.getDescriptor(resultClass) == null
-                && (Modifier.isAbstract(resultClass.getModifiers()) || session.getDescriptor(declared) != null);
+        return declared != null && resultClass.isAssignableFrom(declared) && !hasDescriptor(resultClass, session)
+                && (Modifier.isAbstract(resultClass.getModifiers()) || hasDescriptor(declared, session));
+    }
+
+    /** Whether the class itself has a descriptor. {@code getDescriptor} also returns the one of a superclass. */
+    private static boolean hasDescriptor(Class<?> type, AbstractSession session) {
+        var descriptor = session.getDescriptor(type);
+        return descriptor != null && descriptor.getJavaClass() == type;
     }
 
     /** Retain invocation settings while keeping the newly constructed native result identity. */
