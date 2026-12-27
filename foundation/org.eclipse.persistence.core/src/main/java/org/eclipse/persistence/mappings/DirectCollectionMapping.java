@@ -590,6 +590,11 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
 
         clone.setSourceKeyFields(cloneFields(getSourceKeyFields()));
         clone.setReferenceKeyFields(cloneFields(getReferenceKeyFields()));
+        if (this.directField != null) {
+            clone.directField = this.directField.clone();
+        }
+        // Its statement contains the reference table.
+        clone.insertQuery = (DataModifyQuery)this.insertQuery.clone();
 
         if(this.changeSetDeleteQuery != null) {
             clone.changeSetDeleteQuery = (ModifyQuery)this.changeSetDeleteQuery.clone();

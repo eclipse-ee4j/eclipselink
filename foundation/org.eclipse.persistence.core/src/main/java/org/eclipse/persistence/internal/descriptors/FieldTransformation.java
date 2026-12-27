@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,8 +26,21 @@ import org.eclipse.persistence.mappings.transformers.FieldTransformer;
  * @author  mmacivor
  * @since OracleAS TopLink 10<i>g</i> (10.0.3)
  */
-public abstract class FieldTransformation implements java.io.Serializable {
+public abstract class FieldTransformation implements Cloneable, java.io.Serializable {
     public DatabaseField field;
+
+    @Override
+    public FieldTransformation clone() {
+        try {
+            FieldTransformation clone = (FieldTransformation) super.clone();
+            if (this.field != null) {
+                clone.field = this.field.clone();
+            }
+            return clone;
+        } catch (CloneNotSupportedException exception) {
+            throw new InternalError(exception);
+        }
+    }
 
     public DatabaseField getField() {
         return field;

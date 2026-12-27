@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -111,6 +112,21 @@ public class SelectedFieldsLockingPolicy extends FieldsLockingPolicy {
     @Override
     protected List<DatabaseField> getFieldsToCompare(org.eclipse.persistence.internal.helper.DatabaseTable table, AbstractRecord transRow, AbstractRecord modifyRow) {
         return getLockFields(table);
+    }
+
+    @Override
+    public Object clone() {
+        SelectedFieldsLockingPolicy clone = (SelectedFieldsLockingPolicy) super.clone();
+        // The tables of the fields are set when the descriptor is initialized.
+        clone.lockFields = new ArrayList<>(this.lockFields.size());
+        for (DatabaseField field : this.lockFields) {
+            clone.lockFields.add(field.clone());
+        }
+        clone.lockFieldsByTable = new HashMap<>(4);
+        for (Map.Entry<DatabaseTable, List<DatabaseField>> entry : this.lockFieldsByTable.entrySet()) {
+            clone.lockFieldsByTable.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        }
+        return clone;
     }
 
     /**

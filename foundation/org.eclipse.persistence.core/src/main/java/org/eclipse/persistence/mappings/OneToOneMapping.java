@@ -485,6 +485,9 @@ public class OneToOneMapping extends ObjectReferenceMapping implements Relationa
     @Override
     public Object clone() {
         OneToOneMapping clone = (OneToOneMapping)super.clone();
+        // Changed when the clone is initialized, while this mapping can be in use.
+        clone.insertableFields = new HashSet<>(this.insertableFields);
+        clone.updatableFields = new HashSet<>(this.updatableFields);
         if(this.mechanism == null) {
             clone.setForeignKeyFields(new ArrayList<>(getForeignKeyFields().size()));
             clone.setSourceToTargetKeyFields(new HashMap<>(getSourceToTargetKeyFields().size()));

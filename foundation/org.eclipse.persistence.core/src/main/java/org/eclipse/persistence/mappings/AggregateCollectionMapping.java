@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2018, 2024 IBM Corporation. All rights reserved.
  *
@@ -632,8 +633,8 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
     public Object clone() {
         AggregateCollectionMapping mappingObject = (AggregateCollectionMapping)super.clone();
         mappingObject.setTargetForeignKeyToSourceKeys(new HashMap<>(getTargetForeignKeyToSourceKeys()));
-        mappingObject.setSourceKeyFields(new ArrayList<>(getSourceKeyFields()));
-        mappingObject.setTargetForeignKeyFields(new ArrayList<>(getTargetForeignKeyFields()));
+        mappingObject.setSourceKeyFields(cloneFields(getSourceKeyFields()));
+        mappingObject.setTargetForeignKeyFields(cloneFields(getTargetForeignKeyFields()));
         mappingObject.aggregateToSourceFields = new HashMap<>(this.aggregateToSourceFields);
         mappingObject.nestedAggregateToSourceFields = new HashMap<>(this.nestedAggregateToSourceFields);
         if (this.delimitedAggregateToSourceFields != null) {

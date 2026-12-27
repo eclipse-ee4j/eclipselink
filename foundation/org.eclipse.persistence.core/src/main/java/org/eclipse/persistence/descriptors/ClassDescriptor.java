@@ -1351,6 +1351,17 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             }
             clonedDescriptor.setPrimaryKeyFields(primaryKeyList);
 
+            // The primary key fields of the additional tables
+            if (this.additionalTablePrimaryKeyFields != null) {
+                Map<DatabaseTable, Map<DatabaseField, DatabaseField>> additionalFields = new HashMap<>();
+                this.additionalTablePrimaryKeyFields.forEach((table, keyFields) -> {
+                    Map<DatabaseField, DatabaseField> clonedKeyFields = new HashMap<>();
+                    keyFields.forEach((source, target) -> clonedKeyFields.put(source.clone(), target.clone()));
+                    additionalFields.put(table, clonedKeyFields);
+                });
+                clonedDescriptor.additionalTablePrimaryKeyFields = additionalFields;
+            }
+
             // fields.
             clonedDescriptor.setFields(new ArrayList<>());
 
