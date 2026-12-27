@@ -41,10 +41,16 @@ import jakarta.persistence.Table;
         query = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = NativeObjectResults.Child.class)
 @NamedNativeQuery(name = "NativeObjectItem.string",
         query = "SELECT NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = String.class)
+@NamedNativeQuery(name = "NativeObjectItem.characters",
+        query = "SELECT NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = Character[].class)
 @NamedNativeQuery(name = "NativeObjectItem.long",
         query = "SELECT ID FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = Long.class)
 @NamedNativeQuery(name = "NativeObjectItem.int",
         query = "SELECT ID FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = int.class)
+@NamedNativeQuery(name = "NativeObjectItem.decimalAsInteger",
+        query = "SELECT CAST(1.75 AS DECIMAL(5, 2)) FROM NATIVE_OBJECT_ITEM WHERE ID = 1", resultClass = Integer.class)
+@NamedNativeQuery(name = "NativeObjectItem.decimalAsInt",
+        query = "SELECT CAST(1.75 AS DECIMAL(5, 2)) FROM NATIVE_OBJECT_ITEM WHERE ID = 1", resultClass = int.class)
 @NamedNativeQuery(name = "NativeObjectItem.mapping",
         query = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID",
         columns = @ColumnResult(name = "NAME", type = String.class))

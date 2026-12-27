@@ -45,8 +45,10 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.metamodel.Type;
 import jakarta.persistence.sql.ResultSetMapping;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Date;
@@ -59,9 +61,11 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.descriptors.PersistenceObject;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
@@ -111,6 +115,9 @@ import static org.eclipse.persistence.queries.ObjectLevelReadQuery.DONT_USE_DIST
  * executed.
  */
 public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
+
+    /** Property of a native query without a declared result which was given the result type {@code Object}. */
+    private static final String OBJECT_RESULT = EJBQueryImpl.class.getName() + ".objectResult";
 
     private final Map<Class<?>, Option> options = new LinkedHashMap<>();
     private final List<Cursor> cursors = new ArrayList<>();
@@ -254,6 +261,9 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                 } else if (!acceptsDeclaredResult(named, resultClass, session)) {
                     databaseQuery = buildSQLDatabaseQuery(resultClass, named.getSQLString(), session.getLoader(), session);
                     copyNativeQuerySettings(named, databaseQuery);
+                } else if (resultClass == Object.class && named.isDataReadQuery()) {
+                    databaseQuery = (DatabaseQuery) named.clone();
+                    databaseQuery.setProperty(OBJECT_RESULT, Boolean.TRUE);
                 }
             } else {
                 databaseQuery = JPQLResultClass.adapt(named, resultClass, executionContext.getSession());
@@ -265,8 +275,8 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
 
     /**
      * Whether a native query is used as it was declared, because the given type only is a supertype of its
-     * results. A type which can be the result class of a native query itself, such as another entity or a
-     * class constructed from the columns, overrides the declared result class.
+     * results. A type which can be the result class of a native query itself, such as another entity,
+     * {@code Object[]}, {@code Number} or a class constructed from the columns, overrides the declared result class.
      */
     private static boolean acceptsDeclaredResult(DatabaseQuery named, Class<?> resultClass, AbstractSession session) {
         if (resultClass == Object.class) {
@@ -274,14 +284,49 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         }
         // the values of a primitive type are boxed
         Class<?> declared = ConversionManager.getObjectClass(queryResultType(named));
-        return declared != null && resultClass.isAssignableFrom(declared) && !hasDescriptor(resultClass, session)
-                && (Modifier.isAbstract(resultClass.getModifiers()) || hasDescriptor(declared, session));
+        if (declared == null || !resultClass.isAssignableFrom(declared)) {
+            return false;
+        }
+        // abstract, but a result class itself: the row or the number as the driver returned it
+        if (resultClass == Object[].class || resultClass == Number.class) {
+            return false;
+        }
+        if (hasDescriptor(resultClass, session)) {
+            return false;
+        }
+        return !canTakeColumns(resultClass) || extendsEntity(resultClass, session)
+                || isMappedSuperclassOf(resultClass, session.getDescriptor(declared), session);
     }
 
     /** Whether the class itself has a descriptor. {@code getDescriptor} also returns the one of a superclass. */
     private static boolean hasDescriptor(Class<?> type, AbstractSession session) {
         var descriptor = session.getDescriptor(type);
         return descriptor != null && descriptor.getJavaClass() == type;
+    }
+
+    /** A class which only extends an entity can't be constructed, because it is taken for the entity. */
+    private static boolean extendsEntity(Class<?> type, AbstractSession session) {
+        // getDescriptor of the class depends on whether there is an active persistence context
+        for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
+            if (hasDescriptor(parent, session)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the class has a constructor for the columns of a query. How many there are is not known yet. */
+    private static boolean canTakeColumns(Class<?> type) {
+        // weaving adds a constructor with a PersistenceObject
+        return !Modifier.isAbstract(type.getModifiers())
+                && Arrays.stream(type.getDeclaredConstructors()).map(Constructor::getParameterTypes)
+                        .anyMatch(types -> types.length > 0 && types[0] != PersistenceObject.class);
+    }
+
+    private static boolean isMappedSuperclassOf(Class<?> type, ClassDescriptor entity, AbstractSession session) {
+        // the project of a session broker has no mapped superclasses, only the ones of its members
+        return entity != null
+                && session.getSessionForClass(entity.getJavaClass()).getMappedSuperclass(type.getName()) != null;
     }
 
     /** Retain invocation settings while keeping the newly constructed native result identity. */
@@ -1265,8 +1310,13 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         if (!query.isReadQuery()) {
             throw new IllegalStateException("A statement cannot be used as a typed query");
         }
-        if (query.getEJBQLString() == null && query.isUserDefined() && query.isDataReadQuery()
-                && resultType != Object.class) {
+        if (query.getEJBQLString() == null && query.isUserDefined() && query.isDataReadQuery()) {
+            if (resultType == Object.class) {
+                // the rows are read as they are, only the type is recorded
+                cloneSharedQuery();
+                getDatabaseQueryInternal().setProperty(OBJECT_RESULT, Boolean.TRUE);
+                return (TypedQuery<R>) this;
+            }
             DatabaseQuery typed = buildSQLDatabaseQuery(resultType, query.getSQLString(), QueryHintsHandler.getNonCacheHints(query),
                     executionContext.getSession().getLoader(), executionContext.getSession());
             copyNativeQuerySettings(query, typed);
@@ -1313,6 +1363,9 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                 return item.getMapping().getAttributeClassification();
             }
             return null;
+        }
+        if (query.isDataReadQuery() && Boolean.TRUE.equals(query.getProperty(OBJECT_RESULT))) {
+            return Object.class;
         }
         return query.getReferenceClass();
     }

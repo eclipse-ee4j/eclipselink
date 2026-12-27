@@ -47,8 +47,23 @@ public class NativeObjectRoot {
         }
     }
 
+    /** Not an entity either, but takes the columns of the query. */
+    public static class ConcreteMiddle extends Middle {
+
+        protected ConcreteMiddle() {
+        }
+
+        protected ConcreteMiddle(int id) {
+            super(id);
+        }
+
+        public ConcreteMiddle(int id, String kind) {
+            super(id);
+        }
+    }
+
     @Entity(name = "Leaf")
-    public static class Leaf extends Middle {
+    public static class Leaf extends ConcreteMiddle {
 
         protected Leaf() {
         }

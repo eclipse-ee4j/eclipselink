@@ -16,9 +16,11 @@ import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.TypedQuery;
+import jakarta.persistence.TypedQueryReference;
 
 import java.io.Serializable;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -31,7 +33,9 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -48,7 +52,8 @@ public class TestNativeQueryObjectClass {
 
     @Emf(name = "native-query-object-class", createTables = DDLGen.DROP_CREATE,
             classes = {NativeObjectItem.class, NativeObjectResults.Base.class, NativeObjectResults.Queries.class,
-                    NativeObjectRoot.class, NativeObjectRoot.Leaf.class, NativeObjectRoot.Sibling.class})
+                    NativeObjectRoot.class, NativeObjectRoot.Leaf.class, NativeObjectRoot.Sibling.class,
+                    NativeObjectResults.Summarized.class})
     private EntityManagerFactory emf;
 
     @Before
@@ -60,6 +65,8 @@ public class TestNativeQueryObjectClass {
             em.createStatement("delete from NativeObjectRoot").execute();
             em.persist(new NativeObjectRoot.Leaf(1));
             em.persist(new NativeObjectRoot.Sibling(2));
+            em.createStatement("delete from NativeObjectSummarized").execute();
+            em.persist(new NativeObjectResults.Summarized(1, "first"));
         });
     }
 
@@ -164,8 +171,8 @@ public class TestNativeQueryObjectClass {
             assertEquals(List.of("first", "second"),
                     handler.createNamedQuery("NativeObjectItem.string", CharSequence.class).getResultList());
             assertEquals(List.of(1L, 2L),
-                    handler.createNamedQuery("NativeObjectItem.long", Number.class).getResultList());
-            for (Class<?> type : List.of(Number.class, Comparable.class, Serializable.class, Integer.class, int.class)) {
+                    handler.createNamedQuery("NativeObjectItem.long", Comparable.class).getResultList());
+            for (Class<?> type : List.of(Comparable.class, Serializable.class, Integer.class, int.class)) {
                 assertEquals(List.of(1, 2), handler.createNamedQuery("NativeObjectItem.int", type).getResultList());
             }
         });
@@ -176,6 +183,20 @@ public class TestNativeQueryObjectClass {
         withHandlers(handler -> assertEquals(List.of(NativeObjectRoot.Leaf.class),
                 handler.createNamedQuery("NativeObjectRoot.leaves", NativeObjectRoot.Middle.class).getResultList()
                         .stream().map(Object::getClass).toList()));
+    }
+
+    @Test
+    public void concreteClassBetweenEntities() {
+        // has a constructor for the columns, but is taken for an entity, because it extends one
+        Consumer<EntityHandler> leaf = handler -> assertEquals(NativeObjectRoot.Leaf.class,
+                handler.createNamedQuery("NativeObjectRoot.leaves", NativeObjectRoot.ConcreteMiddle.class)
+                        .getSingleResult().getClass());
+        withHandlers(leaf);
+        // the session of an active persistence context finds descriptors in another way
+        emf.runInTransaction(em -> {
+            em.find(NativeObjectRoot.class, 1);
+            leaf.accept(em);
+        });
     }
 
     @Test
@@ -209,6 +230,75 @@ public class TestNativeQueryObjectClass {
                     .getResultList().get(0).getName());
             assertEquals("first", handler.createNamedQuery("NativeObjectItem.entity", Object[].class)
                     .getResultList().get(0)[1]);
+        });
+    }
+
+    @Test
+    public void superclassOverridesDeclaredEntity() {
+        withHandlers(handler -> {
+            NativeObjectResults.Summary summary = handler.createNamedQuery("NativeObjectSummarized.all",
+                    NativeObjectResults.Summary.class).getSingleResult();
+            assertEquals(NativeObjectResults.Summary.class, summary.getClass());
+            assertEquals("1 first", summary.label);
+            // these can't be constructed from the columns
+            for (Class<?> type : List.of(NativeObjectResults.EmptySummary.class, NativeObjectResults.AbstractSummary.class)) {
+                assertEquals(NativeObjectResults.Summarized.class,
+                        handler.createNamedQuery("NativeObjectSummarized.all", type).getSingleResult().getClass());
+            }
+        });
+    }
+
+    @Test
+    public void objectArrayOverridesDeclaredArray() {
+        withHandlers(handler -> {
+            assertArrayEquals(new Object[] {"first"},
+                    handler.createNamedQuery("NativeObjectItem.characters", Object[].class).getResultList().get(0));
+            for (Class<?> type : List.of(Object.class, Serializable.class, Comparable[].class, Character[].class)) {
+                assertArrayEquals(new Character[] {'f', 'i', 'r', 's', 't'}, (Character[]) handler
+                        .createNamedQuery("NativeObjectItem.characters", type).getResultList().get(0));
+            }
+        });
+    }
+
+    @Test
+    public void numberOverridesDeclaredNumber() {
+        withHandlers(handler -> {
+            for (String name : List.of("NativeObjectItem.decimalAsInteger", "NativeObjectItem.decimalAsInt")) {
+                // not converted to the declared type, which would cut off the decimals
+                Number number = handler.createNamedQuery(name, Number.class).getSingleResult();
+                assertEquals(1.75, number.doubleValue(), 0);
+                assertEquals(1, handler.createNamedQuery(name, Comparable.class).getSingleResult());
+            }
+        });
+    }
+
+    @Test
+    public void registeredQueryKeepsObject() {
+        withHandlers(handler -> {
+            String name = handler.getClass().getSimpleName();
+            Map<String, TypedQuery<Object>> queries = Map.of(
+                    name + ".ofType", handler.createNativeQuery(COLUMN).ofType(Object.class),
+                    name + ".named", handler.createNamedQuery("NativeObjectItem.column", Object.class),
+                    name + ".native", handler.createNativeQuery(COLUMN, Object.class));
+            queries.forEach((key, query) -> {
+                TypedQueryReference<Object> reference = emf.addNamedQuery(key, query);
+                assertEquals(Object.class, reference.getResultType());
+                assertNames(handler.createQuery(reference));
+                assertNames(handler.createQuery(emf.getNamedQueries(Object.class).get(key)));
+                assertNames(handler.createNamedQuery(key, Object.class));
+                assertEquals("first", handler.createNamedQuery(key, String.class).getResultList().get(0));
+            });
+            // the query which was created with a type is not changed itself
+            assertFalse(emf.getNamedQueries(Object.class).containsKey("NativeObjectItem.column"));
+        });
+    }
+
+    @Test
+    public void resultTypeHint() {
+        withHandlers(handler -> {
+            Object row = handler.createNativeQuery(COLUMNS).setHint("eclipselink.result-type", "Map")
+                    .ofType(Object.class).getResultList().get(0);
+            assertTrue(row instanceof Map<?, ?>);
         });
     }
 
