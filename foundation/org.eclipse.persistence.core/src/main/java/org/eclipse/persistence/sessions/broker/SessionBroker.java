@@ -36,6 +36,7 @@ import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.SessionBrokerIdentityMapAccessor;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sequencing.Sequence;
@@ -602,6 +603,14 @@ public class SessionBroker extends DatabaseSessionImpl {
                 }
                 //prevent them from being re-added in the case of a logout/login
                 databaseSession.setJPAQueriesProcessed(true);
+            }
+
+            // Copy named attribute groups (JPA entity graphs), super.initializeDescriptors() adds them to the session and the descriptors.
+            // JPA queries may use them. For a class in several members take those of the member the broker uses for it.
+            for (AttributeGroup group : databaseSession.getProject().getAttributeGroups().values()) {
+                if (sessionName.equals(getSessionNamesByClass().get(group.getType()))) {
+                    getProject().getAttributeGroups().put(group.getName(), group);
+                }
             }
 
             // assign session name to each query

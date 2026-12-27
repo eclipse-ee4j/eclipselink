@@ -33,6 +33,10 @@
         <class>org.eclipse.persistence.jpa.namedgraphs.model.CyclicGraphRoot</class>
         <class>org.eclipse.persistence.jpa.namedgraphs.model.DuplicateGraphRoot</class>
         <class>org.eclipse.persistence.jpa.namedgraphs.model.UnrelatedGraphRoot</class>
+        <class>org.eclipse.persistence.jpa.namedgraphs.model.CompositeGraphModels$Book</class>
+        <class>org.eclipse.persistence.jpa.namedgraphs.model.CompositeGraphModels$Novel</class>
+        <class>org.eclipse.persistence.jpa.namedgraphs.model.CompositeGraphModels$Publisher</class>
+        <class>org.eclipse.persistence.jpa.namedgraphs.model.CompositeGraphModels$Shop</class>
         <class>org.eclipse.persistence.jpa.graphfetchoptions.model.GraphFetchRoot</class>
         <class>org.eclipse.persistence.jpa.graphfetchoptions.model.GraphFetchChild</class>
         <class>org.eclipse.persistence.jpa.graphfetchoptions.model.GraphFetchDetail</class>

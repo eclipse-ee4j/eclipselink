@@ -136,6 +136,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -6774,7 +6775,8 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
 
     @Override
     public Map<String, AttributeGroup> getAttributeGroups() {
-        return super.getAttributeGroups();
+        Map<String, AttributeGroup> groups = super.getAttributeGroups();
+        return groups == null ? Collections.emptyMap() : groups;
     }
 
     /**

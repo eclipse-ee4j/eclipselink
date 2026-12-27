@@ -4394,7 +4394,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         updateCompositeMembersProperties(compositeMemberPuInfos, predeployProperties);
         // Don't log these properties - may contain passwords. The properties will be logged by contained persistence units.
         Map compositeMemberMapOfProperties = (Map)getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, predeployProperties);
-        this.compositeMemberEmSetupImpls = new HashSet<>(compositeMemberPuInfos.size());
+        // The order matters: the broker uses the last member that has a class, see MetadataProcessor.getCompositeMemberProjects().
+        this.compositeMemberEmSetupImpls = new LinkedHashSet<>(compositeMemberPuInfos.size());
         this.processor = new MetadataProcessor();
         if (enableWeaving) {
             this.weaver = new PersistenceWeaver(new HashMap<>());
