@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -531,20 +532,24 @@ public abstract class DatasourceAccessor implements Accessor {
         try {
             if (this.datasourceConnection != null) {
                 if (isDatasourceConnected()) {
-                    if(currentSession != null) {
-                        currentSession.preReleaseConnection(this);
+                    try {
+                        if(currentSession != null) {
+                            currentSession.preReleaseConnection(this);
+                        }
+                        if(customizer != null && customizer.isActive()) {
+                            customizer.clear();
+                        }
+                    } finally {
+                        // Also if a listener fails, the connection belongs to an external pool.
+                        closeDatasourceConnection();
                     }
-                    if(customizer != null && customizer.isActive()) {
-                        customizer.clear();
-                    }
-                    closeDatasourceConnection();
                 }
-                this.datasourceConnection = null;
             }
         } catch (DatabaseException exception) {
             // Ignore
-            this.datasourceConnection = null;
         } finally {
+            // Also if a listener fails, otherwise the closed connection would be used again.
+            this.datasourceConnection = null;
             currentSession = null;
         }
     }
