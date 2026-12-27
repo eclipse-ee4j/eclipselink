@@ -6652,12 +6652,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * Copy statements counts into UOW properties.
      */
     private void copyStatementsCountIntoProperties(){
-        Accessor accessor = null;
-        try {
-            accessor = getAccessor();
-        } catch(DatabaseException exception){
-            //ignore for bug 290703
-        }
+        // Don't use getAccessor(), in a transaction it acquires a connection if there is none.
+        Collection<Accessor> accessors = getAccessors();
+        Accessor accessor = accessors == null || accessors.isEmpty() ? null : accessors.iterator().next();
         if(accessor!=null && accessor instanceof DatasourceAccessor){
             getProperties().put(DatasourceAccessor.READ_STATEMENTS_COUNT_PROPERTY, ((DatasourceAccessor) accessor).getReadStatementsCount());
             getProperties().put(DatasourceAccessor.WRITE_STATEMENTS_COUNT_PROPERTY, ((DatasourceAccessor) accessor).getWriteStatementsCount());
