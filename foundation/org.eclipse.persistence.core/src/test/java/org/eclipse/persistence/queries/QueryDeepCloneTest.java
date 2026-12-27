@@ -41,6 +41,31 @@ class QueryDeepCloneTest {
         assertEquals(5772248097944633353L, ObjectStreamClass.lookup(JoinedAttributeManager.class).getSerialVersionUID());
     }
 
+    /** Verify that a copied query does not share its groups with the original. */
+    @Test
+    void cloneCopiesGroups() {
+        ReadAllQuery query = new ReadAllQuery(Object.class);
+        LoadGroup loadGroup = new LoadGroup();
+        loadGroup.addAttribute("child.name");
+        loadGroup.setIsConcurrent(true);
+        query.setLoadGroup(loadGroup);
+        FetchGroup fetchGroup = new FetchGroup();
+        fetchGroup.addAttribute("child.name");
+        query.setFetchGroup(fetchGroup);
+
+        for (Object copied : List.of(query.clone(), query.deepClone(), query.cloneForSharedQuery())) {
+            ReadAllQuery copy = (ReadAllQuery)copied;
+            assertEquals(loadGroup, copy.getLoadGroup());
+            assertTrue(copy.getLoadGroup().isConcurrent());
+            copy.getLoadGroup().addAttribute("child.other");
+            copy.getFetchGroup().addAttribute("child.other");
+            assertFalse(loadGroup.containsAttribute("child.other"));
+            assertFalse(fetchGroup.containsAttribute("child.other"));
+            // The query itself uses the group that it was given.
+            assertSame(loadGroup, query.getLoadGroup());
+        }
+    }
+
     /**
      * Verify that copying a shared query detaches the expression graph while preserving
      * shared nodes and prepared state, and ordinary cloning remains shallow.
