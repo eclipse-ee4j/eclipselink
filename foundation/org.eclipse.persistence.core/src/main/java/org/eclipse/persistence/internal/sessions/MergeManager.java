@@ -240,8 +240,21 @@ public class MergeManager {
     /**
      * Release each recorded acquire once. A failure is remembered and does not retry an earlier key.
      * Returns the first failure, or {@code firstFailure} when the loop itself added none.
+     * When this merge is the outermost deferred scope, the build-completion check runs before any
+     * recorded write lock is released. Finishing the nested lookup that deferred on B does not mean
+     * B's builder has finished, and a reader of A must not observe that partial object.
      */
     public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
+        if (defersReleaseUntilBuildCompletes()) {
+            try {
+                ConcurrencyManager.waitUntilDeferredBuildComplete(
+                        ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+            } catch (RuntimeException | Error failure) {
+                if (firstFailure == null) {
+                    firstFailure = failure;
+                }
+            }
+        }
         for (int i = 0; i < this.acquisitions.size(); i++) {
             MergeLockAcquisition acquisition = this.acquisitions.get(i);
             if (acquisition.released) {
@@ -1522,6 +1535,28 @@ public class MergeManager {
      */
     public void setLockThread(Thread lockThread) {
         this.lockThread = lockThread;
+    }
+
+    /**
+     * True when {@code releaseDeferredLock} would observe thread depth 1 and wait before
+     * {@code releaseActiveLocksOnThread}. An outer deferred scope still owns that wait:
+     * its depth is above the acquires this cleanup releases, and this merge must not block it.
+     */
+    private boolean defersReleaseUntilBuildCompletes() {
+        if (!this.isTransitionedToDeferredLocks || this.baselineDepth > 0) {
+            return false;
+        }
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (current == null || !current.hasDeferredLock()) {
+            return false;
+        }
+        int releases = 0;
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            if (!this.acquisitions.get(i).released) {
+                releases++;
+            }
+        }
+        return current.getThreadDepth() <= releases;
     }
 
     private boolean hasAcquisition(CacheKey key, int id) {

@@ -948,6 +948,68 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
+     * Wait until the deferred locks on this thread have finished building.
+     * Does not release write locks and does not remove the manager. {@link #releaseDeferredLock()}
+     * uses that extra step when it is the outermost release. Merge cleanup uses the same wait
+     * so a key it is about to publish stays unreadable, then releases only the acquires it recorded.
+     */
+    public static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager) {
+        if (lockManager == null || !lockManager.hasDeferredLock()) {
+            return;
+        }
+        Thread currentThread = Thread.currentThread();
+        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), lockManager.getDeferredLocks().get(0));
+    }
+
+    /**
+     * The depth-1 branch of {@link #releaseDeferredLock()} waits here before any active lock is released.
+     * {@code diag} is only the cache key named in a stuck-thread log. Passing the deferred key, or the
+     * key whose release is waiting, does not choose which lock is released.
+     */
+    private static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager, ReadLockManager readLockManager,
+            ConcurrencyManager diag) {
+        Thread currentThread = Thread.currentThread();
+        // Other builders treat this thread as done with its own work and will walk its deferred locks.
+        // Clearing the flag before the wait would keep both sides from ever observing completion.
+        lockManager.setIsThreadComplete(true);
+        final long whileStartTimeMillis = System.currentTimeMillis();
+        boolean registered = false;
+        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+        try {
+            while (true) {
+                boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
+                // 2612538 - the default size of Map (32) is appropriate
+                Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
+                if (isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), isBuildObjectCompleteSlow)) {
+                    return;
+                }
+                if (!registered) {
+                    registered = true;
+                    THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.add(currentThread);
+                }
+                try {
+                    Thread.sleep(20);
+                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(diag, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                } catch (InterruptedException interrupted) {
+                    AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, interrupted);
+                    throw ConcurrencyException.waitWasInterrupted(interrupted.getMessage());
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            // The interrupt path already logged the InterruptedException before wrapping it.
+            if (!(failure instanceof ConcurrencyException)) {
+                AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, failure);
+            }
+            throw failure;
+        } finally {
+            if (registered) {
+                THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
+            }
+            clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+        }
+    }
+
+    /**
      * Release the deferred lock.
      * This uses a deadlock detection and resolution algorithm to avoid cache deadlocks.
      * The deferred lock manager keeps track of the lock for a thread, so that other
@@ -979,63 +1041,19 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
 
-        lockManager.setIsThreadComplete(true);
-
-        final long whileStartTimeMillis = System.currentTimeMillis();
-        boolean releaseAllLocksAquiredByThreadAlreadyPerformed = false;
-        boolean currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete = false;
-
-        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-        // Thread have three stages, one where they are doing work (i.e. building objects)
-        // two where they are done their own work but may be waiting on other threads to finish their work,
-        // and a third when they and all the threads they are waiting on are done.
-        // This is essentially a busy wait to determine if all the other threads are done.
-        while (true) {
-            boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
-            try{
-                // 2612538 - the default size of Map (32) is appropriate
-                Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
-                if (isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), isBuildObjectCompleteSlow)) {// Thread job done.
-                    // Remove from debug metadata the fact that the current thread needed to wait
-                    // for one or more build objects to be completed by other threads.
-                    if(currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete) {
-                        THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
-                    }
-                    clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-                    lockManager.releaseActiveLocksOnThread();
-                    // The log below can throw. Do not release these locks again from the catch.
-                    releaseAllLocksAquiredByThreadAlreadyPerformed = true;
-                    removeDeferredLockManager(currentThread);
-                    AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "deferred_locks_released", currentThread.getName());
-                    return;
-                } else {// Not done yet, wait and check again.
-                    try {
-                        // Add debug metadata to concurrency manager state
-                        // The current thread will now be waiting for other threads to build the object(s) it could not acquire
-                        if(!currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete) {
-                            currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete = true;
-                            THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.add(currentThread);
-                        }
-                        Thread.sleep(20);
-                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
-                    } catch (InterruptedException interrupted) {
-                        THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
-                        AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, interrupted);
-                        releaseAllLocksAcquiredByThread(lockManager);
-                        releaseAllLocksAquiredByThreadAlreadyPerformed = true;
-                        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-                        throw ConcurrencyException.waitWasInterrupted(interrupted.getMessage());
-                    }
-                }
-            } catch (Error | Exception error) {
-                if (!releaseAllLocksAquiredByThreadAlreadyPerformed) {
-                    THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
-                    AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, error);
-                    releaseAllLocksAcquiredByThread(lockManager);
-                    clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-                }
-                throw error;
+        boolean released = false;
+        try {
+            waitUntilDeferredBuildComplete(lockManager, readLockManager, this);
+            lockManager.releaseActiveLocksOnThread();
+            // The log below can throw. Do not release these locks again from the catch.
+            released = true;
+            removeDeferredLockManager(currentThread);
+            AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "deferred_locks_released", currentThread.getName());
+        } catch (RuntimeException | Error failure) {
+            if (!released) {
+                releaseAllLocksAcquiredByThread(lockManager);
             }
+            throw failure;
         }
     }
 
