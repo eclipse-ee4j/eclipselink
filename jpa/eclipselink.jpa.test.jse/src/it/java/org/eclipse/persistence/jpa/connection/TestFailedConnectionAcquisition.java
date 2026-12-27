@@ -231,6 +231,7 @@ public class TestFailedConnectionAcquisition {
         });
         assertEquals(2, acquired.get());
         assertNothingInUse();
+        assertEquals("country", find(Map.of()));
         assertFalse(pooledAccessor().isInTransaction());
         assertTrue(pooledAccessor().getConnection().getAutoCommit());
     }

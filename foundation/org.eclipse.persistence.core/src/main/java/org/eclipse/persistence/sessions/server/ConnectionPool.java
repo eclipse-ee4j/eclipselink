@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -336,6 +337,8 @@ public class ConnectionPool {
         connection.reset();
 
         this.connectionsUsed.remove(connection);
+        // Not at the end, a waiting thread can also build a new connection if the disconnect fails.
+        notify();
 
         if (!connection.isValid()) {
             this.checkConnections = true;
@@ -354,7 +357,6 @@ public class ConnectionPool {
         if (this.owner.isInProfile()) {
             this.owner.updateProfile(MONITOR_HEADER + this.name, this.connectionsUsed.size());
         }
-        notify();
     }
 
     /**

@@ -513,8 +513,13 @@ public abstract class DatasourceAccessor implements Accessor {
         session.incrementProfile(SessionProfiler.Disconnects);
         session.startOperationProfile(SessionProfiler.ConnectionManagement);
         try {
-            releaseCustomizer();
-            closeDatasourceConnection();
+            Throwable failure = clearCustomizerAndClose(null);
+            customizer = null;
+            if (failure instanceof Error error) {
+                throw error;
+            } else if (failure != null) {
+                throw (RuntimeException)failure;
+            }
             this.datasourceConnection = null;
             this.isInTransaction = true;
         } finally {
@@ -529,29 +534,62 @@ public abstract class DatasourceAccessor implements Accessor {
      */
     @Override
     public void closeConnection() {
+        Throwable failure = null;
         try {
-            if (this.datasourceConnection != null) {
-                if (isDatasourceConnected()) {
-                    try {
-                        if(currentSession != null) {
-                            currentSession.preReleaseConnection(this);
-                        }
-                        if(customizer != null && customizer.isActive()) {
-                            customizer.clear();
-                        }
-                    } finally {
-                        // Also if a listener fails, the connection belongs to an external pool.
-                        closeDatasourceConnection();
+            if (this.datasourceConnection != null && isDatasourceConnected()) {
+                try {
+                    if(currentSession != null) {
+                        currentSession.preReleaseConnection(this);
                     }
+                } catch (RuntimeException | Error ex) {
+                    failure = ex;
                 }
+                failure = clearCustomizerAndClose(failure);
             }
-        } catch (DatabaseException exception) {
-            // Ignore
         } finally {
             // Also if a listener fails, otherwise the closed connection would be used again.
             this.datasourceConnection = null;
             currentSession = null;
         }
+        // Ignore a DatabaseException
+        if (failure instanceof Error error) {
+            throw error;
+        } else if (failure != null && !(failure instanceof DatabaseException)) {
+            throw (RuntimeException)failure;
+        }
+    }
+
+    /**
+     * Clear the customization while the connection is open, and close the connection in any case.
+     *
+     * @return the failure to report: the first one that is not a DatabaseException, with the others as suppressed
+     */
+    private Throwable clearCustomizerAndClose(Throwable failure) {
+        try {
+            if(customizer != null && customizer.isActive()) {
+                customizer.clear();
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = addFailure(failure, ex);
+        }
+        try {
+            closeDatasourceConnection();
+        } catch (RuntimeException | Error ex) {
+            failure = addFailure(failure, ex);
+        }
+        return failure;
+    }
+
+    private static Throwable addFailure(Throwable first, Throwable next) {
+        if (first == null || first == next) {
+            return next;
+        }
+        if (first instanceof DatabaseException && !(next instanceof DatabaseException)) {
+            next.addSuppressed(first);
+            return next;
+        }
+        first.addSuppressed(next);
+        return first;
     }
 
     /**
