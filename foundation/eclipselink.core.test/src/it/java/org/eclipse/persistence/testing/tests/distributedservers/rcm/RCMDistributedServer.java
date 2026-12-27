@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +22,7 @@ import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.sessions.coordination.TransportManager;
 import org.eclipse.persistence.testing.tests.distributedservers.DistributedServer;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 
 
 public class RCMDistributedServer extends DistributedServer {
@@ -41,8 +43,8 @@ public class RCMDistributedServer extends DistributedServer {
         cm.getDiscoveryManager().setAnnouncementDelay(0);
         // ovewrite default to use RMI registry naming service
         cm.getTransportManager().setNamingServiceType(TransportManager.REGISTRY_NAMING_SERVICE);
-        // set full rmi URL of local host
-        cm.setUrl("rmi://localhost:1099");
+        // set full rmi URL of the registry of this test run
+        RMITestRegistry.configure(cm);
         // turn on cache sync with RCM
         ((AbstractSession)session).setShouldPropagateChanges(true);
         cm.setServerPlatform(new NoServerPlatform(new DatabaseSessionImpl()));

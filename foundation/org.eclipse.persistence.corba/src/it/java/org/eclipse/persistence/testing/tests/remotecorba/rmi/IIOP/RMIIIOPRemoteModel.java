@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,11 +15,12 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.remotecorba.rmi.IIOP;
 
-import java.rmi.*;
+import java.rmi.RemoteException;
 
-import javax.naming.*;
+import javax.naming.NamingException;
 
 import org.eclipse.persistence.testing.tests.remote.*;
+import org.eclipse.persistence.testing.tests.remotecorba.CorbaTestNameServer;
 import org.eclipse.persistence.sessions.*;
 import org.eclipse.persistence.sessions.remote.rmi.iiop.*;
 import org.eclipse.persistence.testing.framework.TestProblemException;
@@ -32,32 +34,18 @@ public class RMIIIOPRemoteModel extends RemoteModel {
 
     public RMIConnection createConnection() {
         RMIServerManager serverManager = null;
-        Context initialNamingContext = null;
-        try {
-            initialNamingContext = new InitialContext();
-        } catch (NamingException exception) {
-            System.out.println("Naming Exception " + exception);
-        }
-        ;
-        // Set the client security manager
-        try {
-            System.setSecurityManager(new RMISecurityManager());
-        } catch (Exception exception) {
-            System.out.println("Security violation " + exception);
-        }
-
         // Get the remote factory object from the Registry
         try {
-            serverManager = (RMIServerManager)initialNamingContext.lookup("SERVER-MANAGER");
-        } catch (Exception exception) {
-            throw new TestProblemException(exception.toString());
+            serverManager = (RMIServerManager)CorbaTestNameServer.createInitialContext().lookup("SERVER-MANAGER");
+        } catch (NamingException exception) {
+            throw new TestProblemException("Lookup failed:", exception);
         }
 
         RMIConnection rmiConnection = null;
         try {
             rmiConnection = new RMIConnection(serverManager.createRemoteSessionController());
         } catch (RemoteException exception) {
-            System.out.println("Error in invocation " + exception);
+            throw new TestProblemException("Create remote session failed:", exception);
         }
 
         return rmiConnection;

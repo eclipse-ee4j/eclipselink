@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,15 +16,15 @@
 package org.eclipse.persistence.testing.tests.remotecorba.suncorba;
 
 import java.lang.reflect.Constructor;
-import java.util.Properties;
 
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.corba.sun.CORBARemoteSessionController;
 import org.eclipse.persistence.sessions.remote.corba.sun.CORBARemoteSessionControllerDispatcher;
+import org.eclipse.persistence.testing.framework.TestProblemException;
+import org.eclipse.persistence.testing.tests.remotecorba.CorbaTestNameServer;
 import org.omg.CORBA.ORB;
+import org.omg.CORBA.UserException;
 import org.omg.CosNaming.NameComponent;
-import org.omg.CosNaming.NamingContext;
-import org.omg.CosNaming.NamingContextHelper;
 
 public class CORBAServerManagerController extends _CORBAServerManagerImplBase {
     protected Session session;
@@ -69,34 +70,18 @@ public class CORBAServerManagerController extends _CORBAServerManagerImplBase {
     }
 
     public static void start(Session session) {
-        start(session, "CORBAServer", null, true);
+        start(session, "CORBAServer", null);
     }
 
-    public static NameComponent start(Session session, String nameToBind, String controllerClassName,
-                                      boolean wait) {
+    public static void start(Session session, String nameToBind, String controllerClassName) {
         try {
-            // Initialize the ORB.
-            ORB orb = ORB.init(new String[0], new Properties());
-
+            ORB orb = CorbaTestNameServer.createORB();
             CORBAServerManagerController server = new CORBAServerManagerController(session, controllerClassName);
             orb.connect(server);
-            org.omg.CORBA.Object objRef = orb.resolve_initial_references("NameService");
-            NamingContext ncRef = NamingContextHelper.narrow(objRef);
-            NameComponent nc = new NameComponent(nameToBind, "");
-            NameComponent[] path = { nc };
-            ncRef.rebind(path, server);
-            java.lang.Object sync = new Object();
-            if (wait) {
-                synchronized (sync) {
-                    sync.wait();
-                }
-            }
-            System.out.println(server + " is ready.");
-            return nc;
-        } catch (Exception exception) {
-            System.out.println("CORBA Error");
-            exception.printStackTrace();
+            NameComponent[] path = { new NameComponent(nameToBind, "") };
+            CorbaTestNameServer.getNamingContext(orb).rebind(path, server);
+        } catch (UserException exception) {
+            throw new TestProblemException("Server manager not started:", exception);
         }
-        return null;
     }
 }

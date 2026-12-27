@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -33,8 +34,7 @@ import org.eclipse.persistence.testing.framework.TestCase;
 import org.eclipse.persistence.testing.framework.TestErrorException;
 import org.eclipse.persistence.testing.models.employee.domain.Employee;
 import org.eclipse.persistence.testing.models.employee.relational.EmployeeProject;
-
-import java.rmi.registry.LocateRegistry;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 
 public abstract class DistributedCacheMergeTest extends TestCase {
     private OptimisticLockingPolicy policy1 = null;
@@ -55,12 +55,6 @@ public abstract class DistributedCacheMergeTest extends TestCase {
         originalSession = getExecutor().getSession();
         originalSession.getIdentityMapAccessor().initializeAllIdentityMaps();
         createObject();
-
-        try {
-            LocateRegistry.createRegistry(41099);
-        } catch (Exception e) {
-            //hopefully this exception is just because the registry already exists
-        }
 
         cluster1Session = buildSession("cluster1");
         cluster1Session.login();
@@ -97,8 +91,8 @@ public abstract class DistributedCacheMergeTest extends TestCase {
         cm.getDiscoveryManager().setAnnouncementDelay(0);
         // ovewrite default to use RMI registry naming service
         cm.getTransportManager().setNamingServiceType(TransportManager.REGISTRY_NAMING_SERVICE);
-        // set full rmi URL of local host
-        cm.setUrl("rmi://localhost:41099");
+        // set full rmi URL of the registry of this test run
+        RMITestRegistry.configure(cm);
         // turn on cache sync with RCM
         session.setShouldPropagateChanges(true);
         cm.setServerPlatform(getSession().getServerPlatform());

@@ -122,12 +122,15 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.rmi.Naming;
 import java.rmi.RemoteException;
+import java.rmi.registry.Registry;
 import java.security.PrivilegedActionException;
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -1381,7 +1384,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 RMIServerSessionManager manager = null;
                 // Make sure RMI registry is started.
                 try {
-                    java.rmi.registry.LocateRegistry.createRegistry(1099);
+                    java.rmi.registry.LocateRegistry.createRegistry(getRegistryPort(serverName));
                 } catch (Exception exception) {
                     System.out.println("Security violation " + exception);
                 }
@@ -1405,6 +1408,25 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     throw ValidationException.invalidValueForProperty(serverName, PersistenceUnitProperties.REMOTE_SERVER_NAME, exception);
                 }
             }
+        }
+    }
+
+    /**
+     * Returns the port of the RMI registry in the server name, for example 2099 for
+     * {@code rmi://localhost:2099/name}, or the default port 1099 if there is none.
+     * The host can be missing, as in {@link Naming}: {@code rmi://:2099/name} is port 2099 of the local host.
+     */
+    static int getRegistryPort(String serverName) {
+        try {
+            URI uri = new URI(serverName);
+            int port = uri.getPort();
+            String authority = uri.getAuthority();
+            if (port < 0 && uri.getHost() == null && authority != null && authority.startsWith(":")) {
+                port = new URI(null, "localhost" + authority, null, null, null).getPort();
+            }
+            return port > 0 ? port : Registry.REGISTRY_PORT;
+        } catch (URISyntaxException exception) {
+            return Registry.REGISTRY_PORT;
         }
     }
 

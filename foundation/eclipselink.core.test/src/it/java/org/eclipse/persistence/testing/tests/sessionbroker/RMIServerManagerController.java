@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,7 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.rmi.RMIRemoteSessionController;
 import org.eclipse.persistence.sessions.remote.rmi.RMIRemoteSessionControllerDispatcher;
 import org.eclipse.persistence.testing.framework.TestProblemException;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 
 import java.rmi.Naming;
 import java.rmi.RMISecurityManager;
@@ -62,11 +64,7 @@ public class RMIServerManagerController extends UnicastRemoteObject implements R
         }
 
         // Make sure RMI registry is started.
-        try {
-            java.rmi.registry.LocateRegistry.createRegistry(1099);
-        } catch (Exception exception) {
-            System.out.println("Security violation " + exception);
-        }
+        RMITestRegistry.start();
 
         // Create local instance of the factory
         try {
@@ -84,7 +82,7 @@ public class RMIServerManagerController extends UnicastRemoteObject implements R
 
         // Put the local instance into the Registry
         try {
-            Naming.rebind("SERVER-BROKER-MANAGER", manager);
+            Naming.rebind(RMITestRegistry.getUrl("SERVER-BROKER-MANAGER"), manager);
         } catch (Exception exception) {
             throw new TestProblemException(exception.toString());
         }

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,6 +27,7 @@ import org.eclipse.persistence.testing.framework.TestProblemException;
 import org.eclipse.persistence.testing.framework.TestSuite;
 import org.eclipse.persistence.testing.models.employee.domain.Employee;
 import org.eclipse.persistence.testing.tests.employee.EmployeeBasicTestModel;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 import org.eclipse.persistence.tools.schemaframework.SchemaManager;
 
 import java.rmi.Naming;
@@ -86,7 +88,7 @@ public class RMISessionBrokerRemoteModel extends org.eclipse.persistence.testing
 
         // Get the remote factory object from the Registry
         try {
-            serverManager = (RMISessionBrokerServerManager)Naming.lookup("SERVER-BROKER-MANAGER");
+            serverManager = (RMISessionBrokerServerManager)Naming.lookup(RMITestRegistry.getUrl("SERVER-BROKER-MANAGER"));
         } catch (Exception exception) {
             throw new TestProblemException(exception.toString());
         }
