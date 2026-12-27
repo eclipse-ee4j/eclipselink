@@ -752,21 +752,19 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         if (accessors == null) {
             return;
     }
-        Accessor failedAccessor = null;
         try {
-            for (Accessor accessor : accessors) {
-                failedAccessor = accessor;
+            // Loop over a copy, a retry replaces the dead connection in the map of a client session.
+            for (Accessor accessor : new ArrayList<>(accessors)) {
                 basicBeginTransaction(accessor);
             }
         } catch (RuntimeException exception) {
-            // If begin failed, rollback ones already started.
-            for (Accessor accessor : accessors) {
-                if (accessor == failedAccessor) {
-                    break;
+            // If begin failed, rollback ones already started, also those that replaced a dead one.
+            for (Accessor accessor : new ArrayList<>(accessors)) {
+                if (accessor.isInTransaction()) {
+                    try {
+                        accessor.rollbackTransaction(this);
+                    } catch (RuntimeException ignore) { }
                 }
-                try {
-                    accessor.rollbackTransaction(this);
-                } catch (RuntimeException ignore) { }
             }
             throw exception;
         }
