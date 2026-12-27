@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -33,6 +33,7 @@ import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
@@ -71,8 +72,6 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -113,7 +112,8 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
     protected boolean bypassDefaultNullValueCheck;
 
     /**
-     * PERF: Indicates if this mapping's attribute is a simple atomic value and cannot be modified, only replaced.
+     * PERF: Indicates whether an in-place edit of this attribute is a persistent change.
+     * False does not mean the shared cache may keep the instance.
      * This is a tri-state to allow user to set to true or false, as default is false but
      * some data-types such as Calendar or byte[] or converter types may be desired to be used as mutable.
      */
@@ -172,6 +172,8 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
      * only replaced.
      * This is false by default unless a mutable converter is used such as the SerializedObjectConverter.
      * This can be set to false in this case, or if a Calendar or byte[] is desired to be used as a mutable value it can be set to true.
+     * <p>
+     * False means an in-place edit is not a change. It does not mean the shared cache may keep this instance.
      */
     public boolean isMutable() {
         if (isMutable == null) {
@@ -186,6 +188,8 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
      * only replaced.
      * This is false by default unless a mutable converter is used such as the SerializedObjectConverter.
      * This can be set to false in this case, or if a Calendar or byte[] is desired to be used as a mutable value it can be set to true.
+     * <p>
+     * False means an in-place edit is not a change. It does not mean the shared cache may keep this instance.
      */
     public void setIsMutable(boolean isMutable) {
         if (isMutable) {
@@ -198,10 +202,18 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
     /**
      * INTERNAL:
      * Clone the attribute from the clone and assign it to the backup.
+     * A mutable value is copied so an in-place edit remains a change.
+     * A value that is not mutable keeps the working instance: deferred change
+     * detection treats {@code ==} as unchanged, and the shared cache already
+     * holds a different copy.
      */
     @Override
     public void buildBackupClone(Object clone, Object backup, UnitOfWorkImpl unitOfWork) {
-        buildClone(clone, null, backup, null, unitOfWork);
+        if (isMutable()) {
+            buildClone(clone, null, backup, null, unitOfWork);
+        } else {
+            setAttributeValueInObject(backup, getAttributeValueFromObject(clone));
+        }
     }
 
     /**
@@ -243,8 +255,8 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
     /**
      * INTERNAL:
      * Clone the attribute from the original and assign it to the clone.
-     * If mutability is configured to be true, clone the attribute if it is an instance of
-     * byte[], java.util.Calendar or java.util.Date (or their subclasses).
+     * A {@code Date} or {@code Calendar} is copied even when the mapping is not mutable.
+     * {@code byte[]} and {@code char[]} are copied only when the mapping is mutable.
      */
     public void buildCloneValue(Object original, Object clone, AbstractSession session) {
         Object attributeValue = getAttributeValueFromObject(original);
@@ -257,38 +269,39 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
      * Clone the actual value represented by this mapping.  Do set the cloned value into the object.
      */
     protected Object buildCloneValue(Object attributeValue, AbstractSession session) {
-        Object newAttributeValue = attributeValue;
-        if (isMutable() && attributeValue != null) {
-            // EL Bug 252047 - Mutable attributes are not cloned when isMutable is enabled on a Direct Mapping
-            if (attributeValue instanceof byte[]) {
-                int length = ((byte[]) attributeValue).length;
-                byte[] arrayCopy = new byte[length];
-                System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
-                newAttributeValue = arrayCopy;
-            } else if (attributeValue instanceof Byte[]) {
-                int length = ((Byte[]) attributeValue).length;
-                Byte[] arrayCopy = new Byte[length];
-                System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
-                newAttributeValue = arrayCopy;
-            } else if (attributeValue instanceof char[]) {
-                int length = ((char[]) attributeValue).length;
-                char[] arrayCopy = new char[length];
-                System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
-                newAttributeValue = arrayCopy;
-            } else if (attributeValue instanceof Character[]) {
-                int length = ((Character[]) attributeValue).length;
-                Character[] arrayCopy = new Character[length];
-                System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
-                newAttributeValue = arrayCopy;
-            } else if (attributeValue instanceof Date) {
-                newAttributeValue = ((Date)attributeValue).clone();
-            } else if (attributeValue instanceof Calendar) {
-                newAttributeValue = ((Calendar)attributeValue).clone();
-            } else {
-                newAttributeValue = getObjectValue(getFieldValue(attributeValue, session), session);
-            }
+        if (attributeValue == null) {
+            return null;
         }
-        return newAttributeValue;
+        // One copy for Date and Calendar, whether or not the mapping is mutable.
+        Object copied = TemporalValueCopy.copy(attributeValue);
+        if (copied != attributeValue) {
+            return copied;
+        }
+        if (!isMutable()) {
+            return attributeValue;
+        }
+        if (attributeValue instanceof byte[]) {
+            int length = ((byte[]) attributeValue).length;
+            byte[] arrayCopy = new byte[length];
+            System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
+            return arrayCopy;
+        } else if (attributeValue instanceof Byte[]) {
+            int length = ((Byte[]) attributeValue).length;
+            Byte[] arrayCopy = new Byte[length];
+            System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
+            return arrayCopy;
+        } else if (attributeValue instanceof char[]) {
+            int length = ((char[]) attributeValue).length;
+            char[] arrayCopy = new char[length];
+            System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
+            return arrayCopy;
+        } else if (attributeValue instanceof Character[]) {
+            int length = ((Character[]) attributeValue).length;
+            Character[] arrayCopy = new Character[length];
+            System.arraycopy(attributeValue, 0, arrayCopy, 0, length);
+            return arrayCopy;
+        }
+        return getObjectValue(getFieldValue(attributeValue, session), session);
     }
 
     /**
@@ -1184,11 +1197,25 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
 
     /**
      * INTERNAL:
+     * The cloning list is fixed when the descriptor is initialized, so only the
+     * declared type can be checked. An {@code Object} field is not included.
+     */
+    private boolean isolatesTemporalValue() {
+        Class<?> classification = getAttributeClassification();
+        return classification != null
+                && (CoreClassConstants.UTILDATE.isAssignableFrom(classification)
+                        || CoreClassConstants.CALENDAR.isAssignableFrom(classification));
+    }
+
+    /**
+     * INTERNAL:
      * Return if this mapping requires its attribute value to be cloned.
      */
     @Override
     public boolean isCloningRequired() {
-        return isMutable() || getDescriptor().getCopyPolicy().buildsNewInstance();
+        return isMutable()
+                || isolatesTemporalValue()
+                || getDescriptor().getCopyPolicy().buildsNewInstance();
     }
 
     /**
@@ -1264,13 +1291,14 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
             }
         }
         if (row.hasSopObject()) {
-            return getAttributeValueFromObject(row.getSopObject());
+            // The serialized object is not a JDBC value. Copy before the cache stores it.
+            return TemporalValueCopy.copy(getAttributeValueFromObject(row.getSopObject()));
         }
         // PERF: Direct variable access.
         Object fieldValue = row.get(getField());
         Object attributeValue = getObjectValue(fieldValue, executionSession);
-
-        return attributeValue;
+        // Copy the JDBC value. The protected-cache return above already used buildCloneValue.
+        return TemporalValueCopy.copy(attributeValue);
     }
 
     /**
@@ -1294,7 +1322,7 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
             return getObjectValueWithoutClassCheck(resultSet.getInt(columnNumber), session);
         }
         Object fieldValue = accessor.getObject(resultSet, getField(), metaData, columnNumber, platform, true, session);
-        return getObjectValue(fieldValue, session);
+        return TemporalValueCopy.copy(getObjectValue(fieldValue, session));
     }
 
     @Override

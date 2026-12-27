@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -44,6 +44,15 @@ public interface CopyPolicy extends Cloneable, Serializable {
      * Return a shallow clone of the object for usage with object copying, or unit of work backup cloning.
      */
     Object buildClone(Object object, Session session) throws DescriptorException;
+
+    /**
+     * Return the backup clone. The default is {@link #buildClone}.
+     * A policy overrides this when a non-mutable {@code Date} or {@code Calendar}
+     * must stay the working instance so deferred change detection still sees {@code ==}.
+     */
+    default Object buildBackupClone(Object object, Session session) throws DescriptorException {
+        return buildClone(object, session);
+    }
 
     /**
      * Return a shallow clone of the object for usage with the unit of work working copy.

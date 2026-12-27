@@ -2749,6 +2749,8 @@ public final class PersistenceUnitProperties {
      * is assumed that temporal fields are replaced, and the temporal object not
      * changed directly. Enabling mutable temporal fields will cause weaving of
      * attribute change tracking to be disabled.
+     * Copies for thread isolation do not depend on this flag. The flag still
+     * controls change detection and weaving.
      */
     public static final String TEMPORAL_MUTABLE = "eclipselink.temporal.mutable";
 

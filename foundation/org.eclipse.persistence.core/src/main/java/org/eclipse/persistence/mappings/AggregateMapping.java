@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -163,7 +163,8 @@ public abstract class AggregateMapping extends DatabaseMapping {
         if (attributeValue == null) {
             return null;
         } else  if (attributeValue instanceof Record) {
-            return referenceDescriptor.getCopyPolicy().buildClone(attributeValue, unitOfWork);
+            // Merge stays on buildClone. Backup shares non-mutable Date and Calendar components.
+            return referenceDescriptor.getCopyPolicy().buildBackupClone(attributeValue, unitOfWork);
         }
         return getObjectBuilder(attributeValue, unitOfWork).buildBackupClone(attributeValue, unitOfWork);
     }
