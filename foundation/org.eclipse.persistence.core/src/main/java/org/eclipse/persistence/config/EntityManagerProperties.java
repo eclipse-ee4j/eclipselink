@@ -225,7 +225,8 @@ public final class EntityManagerProperties {
      * to {@code true} for any entity;
      * <li>set {@link #EXCLUSIVE_CONNECTION_MODE} to {@link ExclusiveConnectionMode#Always}. With
      * {@link ExclusiveConnectionMode#Transactional}, reads use the database of the persistence unit until EclipseLink
-     * starts its transaction, usually at the first write.
+     * starts its transaction, usually at the first write. For a member of a composite persistence unit, set the mode in
+     * the map of the member in {@link #COMPOSITE_UNIT_PROPERTIES}; it has no effect on the members outside of that map.
      * </ul>
      * The cache retrieve and store modes are not sufficient, because they do not apply to relationships.
      * <p>
@@ -235,7 +236,10 @@ public final class EntityManagerProperties {
      * always reads the numbers from the database of the persistence unit.
      * <p>
      * A separate {@code EntityManagerFactory} for each database avoids all of these limits. If
-     * {@code eclipselink.session-name} is set, it has to be different for each of them.
+     * {@code eclipselink.session-name} is set, it has to be different for each of them. Factories of the same composite
+     * persistence unit always need a different {@code eclipselink.session-name}, set for the composite persistence unit
+     * and not for a member. Without it, they share one session and the connection properties of the second factory are
+     * ignored.
      * <p>
      * This property alters ConnectionPolicy.
      * The property cannot be applied to existing active persistence unit context.

@@ -5318,7 +5318,9 @@ because the `isolation` attribute of `@Cache` overrides it.
 * Set `eclipselink.jdbc.exclusive-connection.mode` to `Always` for the
 `EntityManager`. With `Transactional`, reads use the database of the
 persistence unit until EclipseLink starts its transaction, usually at the
-first write.
+first write. In a composite persistence unit, set the mode in the map of the
+member in `eclipselink.composite-unit.properties`, next to its connection
+properties; it has no effect on the members if it is set outside of that map.
 * Use the allocation size 1 for generated IDs. Preallocated sequence numbers
 belong to the persistence unit too, so numbers from one database can be used
 in the other and lead to duplicate keys. Do not use a sequence connection
@@ -5328,7 +5330,11 @@ numbers from the database of the persistence unit.
 The cache retrieve and store modes are not sufficient, because they do not
 apply to relationships. A separate `EntityManagerFactory` for each database
 avoids all of these limits. If `eclipselink.session-name` is set, it has to be
-different for each of them.
+different for each of them. Factories of the same composite persistence unit
+always need a different `eclipselink.session-name`, set for the composite
+persistence unit and not for a member. Without it, they share one session and
+the connection properties of the second factory are ignored, because the
+default session name does not include the connection properties of the members.
 
 [[sthref971]]
 
