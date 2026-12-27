@@ -790,7 +790,12 @@ public class ClientSession extends AbstractSession {
         if (isInTransaction()) {
             basicBeginTransaction(writeConnection);
         }
-        return getWriteConnections().get(poolName);
+        Accessor accessor = getWriteConnections().get(poolName);
+        if (accessor == null) {
+            // The retry failed too, and the exception handler ignored the failure.
+            throw DatabaseException.databaseAccessorNotConnected();
+        }
+        return accessor;
     }
 
     /**
