@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -580,7 +580,12 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
             if ((fetchedAttributesCached == null || fetchedAttributesCached.contains(attributeName)) && !fetchedAttributesClone.contains(attributeName)) {
                 mapping.buildClone(cachedObject, null, workingClone, null, uow);
                 if (workingClone != backupClone) {
-                    mapping.buildClone(workingClone, null, backupClone, null, uow);
+                    // buildClone copies a non-mutable Date, so deferred detection would flush setTime.
+                    if (mapping.isAbstractDirectMapping()) {
+                        mapping.buildBackupClone(workingClone, backupClone, uow);
+                    } else {
+                        mapping.buildClone(workingClone, null, backupClone, null, uow);
+                    }
                 }
             }else if (mapping.isAggregateObjectMapping()){
                 if (mapping.getReferenceDescriptor().hasFetchGroupManager()){

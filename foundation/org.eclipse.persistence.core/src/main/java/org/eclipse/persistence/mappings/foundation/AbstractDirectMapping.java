@@ -1092,10 +1092,13 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
             Object attributeValue = getAttributeValueFromObject(source);
             Object targetAttribute = getAttributeValueFromObject(target);
             if (!compareObjectValues(attributeValue, targetAttribute, mergeManager.getSession())) {
-                setAttributeValueInObject(target, buildCloneValue(attributeValue, mergeManager.getSession()));
+                // The managed value and the change record must be the same clone.
+                // The detached source can still be edited after merge.
+                Object clonedValue = buildCloneValue(attributeValue, mergeManager.getSession());
+                setAttributeValueInObject(target, clonedValue);
                 //set the value first, if the owner is new ( or aggregate) the change set may be created directly
                 //from the target.
-                this.descriptor.getObjectChangePolicy().raiseInternalPropertyChangeEvent(target, getAttributeName(), targetAttribute, attributeValue);
+                this.descriptor.getObjectChangePolicy().raiseInternalPropertyChangeEvent(target, getAttributeName(), targetAttribute, clonedValue);
             }
         } else {
             setAttributeValueInObject(target, buildCloneValue(getAttributeValueFromObject(source), mergeManager.getSession()));

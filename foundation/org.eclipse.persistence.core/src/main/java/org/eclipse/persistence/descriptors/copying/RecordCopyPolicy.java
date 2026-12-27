@@ -123,7 +123,23 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      */
     @Override
     public Object buildBackupClone(Object object, Session session) throws DescriptorException {
+        // A subclass that overrides buildClone is choosing its own copy, including converted values.
+        // The stock policy still shares a non-mutable Date or Calendar with the working record.
+        if (buildCloneIsOverridden()) {
+            return buildClone(object, session);
+        }
         return cloneRecord((Record) object, session, false, true);
+    }
+
+    private boolean buildCloneIsOverridden() {
+        if (getClass() == RecordCopyPolicy.class) {
+            return false;
+        }
+        try {
+            return getClass().getMethod("buildClone", Object.class, Session.class).getDeclaringClass() != RecordCopyPolicy.class;
+        } catch (NoSuchMethodException missing) {
+            return false;
+        }
     }
 
     @Override

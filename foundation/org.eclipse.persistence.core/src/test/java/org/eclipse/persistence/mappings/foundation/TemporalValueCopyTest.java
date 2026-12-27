@@ -23,6 +23,7 @@ import java.util.TimeZone;
 
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.descriptors.copying.AbstractCopyPolicy;
 import org.eclipse.persistence.descriptors.copying.InstantiationCopyPolicy;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
@@ -202,6 +203,28 @@ class TemporalValueCopyTest {
         long cached = cache.date.getTime();
         working.date.setTime(cached + 8_000L);
         assertEquals(cached, cache.date.getTime());
+    }
+
+    @Test
+    void mergeChangeEventKeepsTheClone() {
+        ClassDescriptor descriptor = holderDescriptor(new ShallowCopyPolicy());
+        preInitialize(descriptor, session);
+        RecordingChangePolicy policy = new RecordingChangePolicy();
+        descriptor.setObjectChangePolicy(policy);
+        Holder source = sample();
+        long replaced = source.date.getTime();
+        Holder target = new Holder();
+        target.date = new Date(replaced - 10_000L);
+        MergeManager mergeManager = new MergeManager(session);
+        mergeManager.mergeCloneIntoWorkingCopy();
+        named(descriptor, "date").mergeIntoObject(target, false, source, mergeManager, session);
+
+        assertNotSame(source.date, target.date);
+        assertEquals(replaced, target.date.getTime());
+        assertSame(target.date, policy.eventNewValue);
+        source.date.setTime(replaced + 20_000L);
+        assertEquals(replaced, target.date.getTime());
+        assertEquals(replaced, ((Date) policy.eventNewValue).getTime());
     }
 
     @Test
@@ -416,6 +439,33 @@ class TemporalValueCopyTest {
         assertEquals(recordWorking.when().getTime(), recordBackup.when().getTime());
     }
 
+    @Test
+    void subclassThatDoesNotOverrideBuildCloneSharesTemporal() {
+        ClassDescriptor descriptor = new ClassDescriptor();
+        descriptor.setJavaClass(WhenRecord.class);
+        descriptor.setCopyPolicy(new StockRecordPolicy());
+        addDirect(descriptor, "when", "WHEN");
+        preInitialize(descriptor, session);
+        WhenRecord working = new WhenRecord(new Date(1_800_000_000_000L));
+        WhenRecord backup = (WhenRecord) descriptor.getObjectBuilder().buildBackupClone(working, unitOfWork);
+        assertSame(working.when(), backup.when());
+    }
+
+    @Test
+    void subclassThatOverridesBuildCloneCopiesTheBackup() {
+        ClassDescriptor descriptor = new ClassDescriptor();
+        descriptor.setJavaClass(TitledRecord.class);
+        descriptor.setCopyPolicy(new DeepTitlePolicy());
+        addDirect(descriptor, "title", "TITLE");
+        preInitialize(descriptor, session);
+        TitledRecord working = new TitledRecord(new TitleValue("First"));
+        TitledRecord backup = (TitledRecord) descriptor.getObjectBuilder().buildBackupClone(working, unitOfWork);
+        assertNotSame(working.title(), backup.title());
+        assertEquals("First", backup.title().text);
+        working.title().text = "Second";
+        assertEquals("First", backup.title().text);
+    }
+
     private Holder workingCopy(ClassDescriptor descriptor, Holder cache) {
         registerCloning(descriptor);
         Holder working = (Holder) descriptor.getCopyPolicy().buildClone(cache, session);
@@ -568,5 +618,44 @@ class TemporalValueCopyTest {
     }
 
     record RecordEntity(Date when, byte[] payload) {
+    }
+
+    record WhenRecord(Date when) {
+    }
+
+    static final class TitleValue {
+        String text;
+
+        TitleValue(String text) {
+            this.text = text;
+        }
+    }
+
+    record TitledRecord(TitleValue title) {
+    }
+
+    static final class StockRecordPolicy extends RecordCopyPolicy {
+    }
+
+    static final class DeepTitlePolicy extends RecordCopyPolicy {
+        @Override
+        public Object buildClone(Object original, Session session) throws DescriptorException {
+            TitledRecord titled = (TitledRecord) original;
+            return new TitledRecord(new TitleValue(titled.title().text));
+        }
+    }
+
+    static final class RecordingChangePolicy extends DeferredChangeDetectionPolicy {
+        Object eventNewValue;
+
+        @Override
+        public boolean isObjectChangeTrackingPolicy() {
+            return true;
+        }
+
+        @Override
+        public void raiseInternalPropertyChangeEvent(Object source, String propertyName, Object oldValue, Object newValue) {
+            this.eventNewValue = newValue;
+        }
     }
 }
