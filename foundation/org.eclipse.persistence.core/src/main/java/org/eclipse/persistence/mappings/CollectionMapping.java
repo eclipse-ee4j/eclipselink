@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -2112,6 +2113,21 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         DataModifyQuery query = new DataModifyQuery();
         query.setSQLString(sqlString);
         setCustomDeleteAllQuery(query);
+    }
+
+    /**
+     * INTERNAL:
+     * The mapping of the map keys belongs to the same descriptor.
+     */
+    @Override
+    public void setDescriptor(ClassDescriptor descriptor) {
+        super.setDescriptor(descriptor);
+        if (this.containerPolicy.isMappedKeyMapPolicy()) {
+            MappedKeyMapContainerPolicy policy = (MappedKeyMapContainerPolicy) this.containerPolicy;
+            if (policy.getKeyMapping() != null) {
+                policy.setDescriptorForKeyMapping(descriptor);
+            }
+        }
     }
 
     /**

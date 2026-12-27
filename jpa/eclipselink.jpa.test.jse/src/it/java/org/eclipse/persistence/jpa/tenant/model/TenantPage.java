@@ -45,6 +45,7 @@ public class TenantPage {
     @Id
     private int book;
     @Id
+    @Column(name = "PAGE_NO")
     private int number;
     @Version
     private int version;
