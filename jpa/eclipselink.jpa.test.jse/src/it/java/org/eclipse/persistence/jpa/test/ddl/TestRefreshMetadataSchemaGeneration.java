@@ -77,6 +77,24 @@ public class TestRefreshMetadataSchemaGeneration {
     private static final Map<String, Object> DROP_AND_CREATE = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
             PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
 
+    /** Everything that creates the tables in the database. */
+    private static final List<Map<String, Object>> CREATING_PROPERTIES = List.of(
+            DROP_AND_CREATE,
+            Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION),
+            Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND),
+            Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE),
+            Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
+            Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_OR_EXTEND),
+            Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
+                    new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)")));
+
+    private static final Map<String, Object> NO_SCHEMA_GENERATION = Map.of(
+            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
+            PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.NONE);
+
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
@@ -153,12 +171,10 @@ public class TestRefreshMetadataSchemaGeneration {
 
     @Test
     public void oldVersionIsUsedByASecondFactory() throws SQLException {
-        secondFactoryKeepsCommittedRow(DROP_AND_CREATE);
-    }
-
-    @Test
-    public void oldVersionIsUsedByASecondFactoryWithDdlGeneration() throws SQLException {
-        secondFactoryKeepsCommittedRow(Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE));
+        for (Map<String, Object> properties : CREATING_PROPERTIES) {
+            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+            secondFactoryKeepsCommittedRow(properties);
+        }
     }
 
     private void secondFactoryKeepsCommittedRow(Map<String, Object> properties) throws SQLException {
@@ -185,22 +201,67 @@ public class TestRefreshMetadataSchemaGeneration {
         onlyTheSecondFactoryGeneratesTheSchema(Map.of(
                 PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
                 PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, new StringWriter()));
-        execute("DROP TABLE REFRESHED_ROW");
         onlyTheSecondFactoryGeneratesTheSchema(Map.of(
                 PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY,
                 PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.NONE));
     }
 
+    @Test
+    public void onlyTheSecondFactoryCreatesTheTables() throws SQLException {
+        // These change the database or are not valid, but create no tables.
+        for (String action : List.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_POPULATE_ACTION, "unknown")) {
+            onlyTheSecondFactoryGeneratesTheSchema(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, action));
+        }
+        for (String action : List.of(PersistenceUnitProperties.DROP_ONLY, "unknown")) {
+            onlyTheSecondFactoryGeneratesTheSchema(Map.of(PersistenceUnitProperties.DDL_GENERATION, action));
+        }
+        onlyTheSecondFactoryGeneratesTheSchema(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                new RepeatableScript("CREATE SEQUENCE IF NOT EXISTS OTHER_SEQUENCE")));
+    }
+
     private void onlyTheSecondFactoryGeneratesTheSchema(Map<String, Object> firstProperties) throws SQLException {
-        try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+        for (Map<String, Object> secondProperties : CREATING_PROPERTIES) {
+            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+            try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                    EntityManagerFactoryImpl second = createLazyFactory(secondProperties)) {
+                factory.createEntityManager().close();
+                factory.refreshMetadata(NO_SCHEMA_GENERATION);
+                // The old version never created the tables, so the second factory must not start without them.
+                assertRefused(second.unwrap());
+                // This switches to the new version.
+                insertRow(second);
+                assertEquals(1, countRows());
+            }
+        }
+    }
+
+    @Test
+    public void anotherFactoryDropsTheTablesOfTheOldVersion() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
                 EntityManagerFactoryImpl second = createLazyFactory(DROP_AND_CREATE)) {
             factory.createEntityManager().close();
-            factory.refreshMetadata(null);
-            // The old version never had the tables, so the second factory must not start without them.
+            createFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION)).close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
             assertRefused(second.unwrap());
-            // This switches to the new version.
             insertRow(second);
             assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void onlyTheSecondFactoryRunsALoadScript() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                        new RepeatableScript("INSERT INTO REFRESHED_ROW (ID) VALUES (2)")))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(null);
+            // The second factory must not start without its data.
+            assertRefused(second.unwrap());
+            insertRow(second);
+            assertEquals(2, countRows());
         }
     }
 
@@ -248,6 +309,38 @@ public class TestRefreshMetadataSchemaGeneration {
 
     @Test
     public void oldCompositeUnitDoesNotGenerateTheSchemaOfItsMember() throws Exception {
+        Map<String, Object> memberProperties = createCompositeUnit();
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(compositeProperties(memberProperties, DROP_AND_CREATE))) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            factory.refreshMetadata(null);
+            insertRow(factory);
+            assertRefused(old);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void onlyTheSecondCompositeUnitCreatesTheTablesOfItsMember() throws Exception {
+        Map<String, Object> memberProperties = createCompositeUnit();
+        Map<String, Object> drop = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
+        try (EntityManagerFactoryImpl factory = createLazyFactory(compositeProperties(memberProperties, drop));
+                EntityManagerFactoryImpl second = createLazyFactory(compositeProperties(memberProperties, DROP_AND_CREATE))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(compositeProperties(memberProperties, NO_SCHEMA_GENERATION));
+            assertRefused(second.unwrap());
+        }
+    }
+
+    private Map<String, Object> compositeProperties(Map<String, Object> memberProperties, Map<String, Object> schemaProperties) {
+        Map<String, Object> properties = new HashMap<>(memberProperties);
+        properties.putAll(schemaProperties);
+        return Map.of(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, Map.of(name + "-member", properties));
+    }
+
+    /** Turns the unit into a composite one with a single member, and returns the properties of that member. */
+    private Map<String, Object> createCompositeUnit() throws IOException {
         Path members = folder.newFile("members.jar").toPath();
         try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(members))) {
             jar.putNextEntry(new JarEntry("META-INF/persistence.xml"));
@@ -271,20 +364,12 @@ public class TestRefreshMetadataSchemaGeneration {
         unit.setManagedClassNames(List.of());
         unit.setJarFileUrls(List.of(members.toUri().toURL()));
         unit.getProperties().put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
-        Map<String, Object> memberProperties = new HashMap<>(DROP_AND_CREATE);
+        Map<String, Object> memberProperties = new HashMap<>();
         for (String property : List.of(PersistenceUnitProperties.JDBC_DRIVER, PersistenceUnitProperties.JDBC_URL,
                 PersistenceUnitProperties.JDBC_USER, PersistenceUnitProperties.JDBC_PASSWORD)) {
             memberProperties.put(property, unit.getProperties().remove(property));
         }
-        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
-        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES,
-                Map.of(name + "-member", memberProperties)))) {
-            EntityManagerFactoryDelegate old = factory.unwrap();
-            factory.refreshMetadata(null);
-            insertRow(factory);
-            assertRefused(old);
-            assertEquals(1, countRows());
-        }
+        return memberProperties;
     }
 
     @Test

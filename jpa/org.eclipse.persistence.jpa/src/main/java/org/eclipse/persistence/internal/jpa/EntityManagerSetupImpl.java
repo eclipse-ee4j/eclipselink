@@ -144,6 +144,7 @@ import java.util.StringTokenizer;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 
 import org.eclipse.persistence.annotations.CacheIsolationType;
 import org.eclipse.persistence.annotations.IdValidation;
@@ -507,6 +508,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Set once this version has generated its schema in the database.
      */
     private volatile boolean isSchemaGenerated = false;
+
+    /**
+     * Set while the tables that this version has created exist, as far as its own schema generation is concerned.
+     */
+    private volatile boolean areTablesCreated = false;
 
     /**
      * Used to distinguish the various DDL options.
@@ -910,7 +916,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
                     if (!isMetadataExpired || !generatesSchema(deployProperties, false)) {
                         writeDDL(deployProperties, classLoaderToUse);
-                    } else if (isSchemaGenerated || !generatesSchema(deployProperties, true)) {
+                    } else if ((isSchemaGenerated || !generatesSchema(deployProperties, true)) && !createsMissingTables(deployProperties)) {
                         session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
                     } else {
                         // Skipping could leave the factory without its tables.
@@ -1074,15 +1080,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     private boolean generatesSchema(Map<String, ?> props, boolean databaseOnly) {
         if (compositeMemberEmSetupImpls != null) {
-            Map<?, ?> memberProperties = (Map<?, ?>) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, props);
-            for (EntityManagerSetupImpl member : compositeMemberEmSetupImpls) {
-                @SuppressWarnings("unchecked")
-                Map<String, ?> properties = (Map<String, ?>) memberProperties.get(member.getPersistenceUnitInfo().getPersistenceUnitName());
-                if (member.generatesSchema(properties, databaseOnly)) {
-                    return true;
-                }
-            }
-            return false;
+            return anyMember(props, (member, properties) -> member.generatesSchema(properties, databaseOnly));
         }
         if (hasConfigProperty(DDL_GENERATION, props)) {
             String mode = getConfigPropertyAsString(PersistenceUnitProperties.DDL_GENERATION_MODE, props, PersistenceUnitProperties.DEFAULT_DDL_GENERATION_MODE);
@@ -1095,6 +1093,40 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 || !databaseOnly && !SCHEMA_GENERATION_NONE_ACTION.equalsIgnoreCase(scriptsAction)
                 // A load script does not need an action.
                 || (!hasConfigProperty(SCHEMA_GENERATION_DATABASE_ACTION, props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
+    }
+
+    /**
+     * Return whether the condition is true for any member of this composite unit and its own properties.
+     */
+    private boolean anyMember(Map<String, ?> props, BiPredicate<EntityManagerSetupImpl, Map<String, ?>> condition) {
+        Map<?, ?> memberProperties = (Map<?, ?>) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, props);
+        for (EntityManagerSetupImpl member : compositeMemberEmSetupImpls) {
+            @SuppressWarnings("unchecked")
+            Map<String, ?> properties = (Map<String, ?>) memberProperties.get(member.getPersistenceUnitInfo().getPersistenceUnitName());
+            if (condition.test(member, properties)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the given properties create tables in the database that this version has not created.
+     */
+    private boolean createsMissingTables(Map<String, ?> props) {
+        if (compositeMemberEmSetupImpls != null) {
+            return anyMember(props, EntityManagerSetupImpl::createsMissingTables);
+        }
+        if (areTablesCreated || !generatesSchema(props, true)) {
+            return false;
+        }
+        String action = hasConfigProperty(DDL_GENERATION, props) ? getConfigPropertyAsString(DDL_GENERATION, props)
+                : getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props, SCHEMA_GENERATION_NONE_ACTION);
+        return switch (action.toLowerCase(Locale.ROOT)) {
+            case SCHEMA_GENERATION_CREATE_ACTION, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION, PersistenceUnitProperties.CREATE_ONLY,
+                 PersistenceUnitProperties.DROP_AND_CREATE, PersistenceUnitProperties.CREATE_OR_EXTEND -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -5015,7 +5047,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                                   SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE + ", " +
                                   SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE;
             session.log(SessionLog.WARNING, SessionLog.PROPERTIES, "ddl_generation_unknown_property_value", new Object[] {generationSourceProperty, generationSource, persistenceUnitInfo.getPersistenceUnitName(), validOptions});
+            return;
         }
+        areTablesCreated = tableCreationType != TableCreationType.DROP;
     }
 
     /**
@@ -5030,6 +5064,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
 
         generateDefaultTables(mgr, ddlType);
+        areTablesCreated = ddlType != TableCreationType.DROP;
     }
 
     /**
