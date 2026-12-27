@@ -555,7 +555,7 @@ public class ConcurrencyManager implements Serializable {
                             setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justificationForReturningFalse.toString());
                         }
                         return false;
-                    } else if (currentLockManager.isThreadComplete()) {
+                    } else if (currentLockManager.isThreadComplete() || currentLockManager.isNestedWaitForThread(thread)) {
                         activeThread = deferedLock.getActiveThread();
                         // The lock may suddenly finish and no longer have an active thread.
                         if (activeThread != null) {
@@ -984,6 +984,9 @@ public class ConcurrencyManager implements Serializable {
         // Leaving the flag clear would keep both sides from ever observing completion.
         if (markThreadComplete) {
             lockManager.setIsThreadComplete(true);
+        } else if (dependencies != null) {
+            // Do not set isThreadComplete. That would let a waiter on an outer active lock finish.
+            lockManager.setNestedWaitDependencies(dependencies);
         }
         final long whileStartTimeMillis = System.currentTimeMillis();
         boolean registered = false;
@@ -1101,6 +1104,9 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
         // Outermost release still drops every active lock. Do not pop the paired id twice.
+        // A nested merge left its cycle list in place so the other builder could finish. It must not
+        // affect this release, which is the one that sets isThreadComplete.
+        lockManager.clearNestedWaitDependencies();
         lockManager.pollPairedAcquire();
 
         // If the set is null or empty, means there is no deferred lock for this thread, return.

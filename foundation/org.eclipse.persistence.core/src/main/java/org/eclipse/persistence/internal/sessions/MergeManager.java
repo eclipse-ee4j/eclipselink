@@ -255,6 +255,16 @@ public class MergeManager {
                     if (firstFailure == null) {
                         firstFailure = failure;
                     }
+                    // The recorded write locks and the outer write lock stay held.
+                    // releaseOne, releaseActiveLocksOnThread, and dropFinishedDeferredPairs do not run.
+                    DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                    if (current != null) {
+                        if (this.baselineDepth == 0) {
+                            current.setIsThreadComplete(false);
+                        }
+                        current.clearNestedWaitDependencies();
+                    }
+                    restoreDeferredDepth();
                     return firstFailure;
                 }
             }

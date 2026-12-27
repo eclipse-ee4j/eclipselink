@@ -39,6 +39,11 @@ public class DeferredLockManager {
     private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
     /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
     private final ArrayList<ConcurrencyManager> completedDeferredLocks = new ArrayList<ConcurrencyManager>(2);
+    /**
+     * Dependencies of a nested merge wait. Not {@link #isThreadComplete}: that flag would let every
+     * waiter treat outer active locks as finished. Published as one list so readers see a stable snapshot.
+     */
+    private volatile ArrayList<ConcurrencyManager> nestedWaitDependencies;
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -209,6 +214,43 @@ public class DeferredLockManager {
      */
     public void setIsThreadComplete(boolean isThreadComplete) {
         this.isThreadComplete = isThreadComplete;
+    }
+
+    /**
+     * The checking thread owns a key this nested wait is blocked on.
+     * Only that cycle may continue. Other waiters still see {@link #isThreadComplete()} false.
+     */
+    public boolean isNestedWaitForThread(Thread thread) {
+        ArrayList<ConcurrencyManager> waiting = this.nestedWaitDependencies;
+        if (waiting == null || thread == null) {
+            return false;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            ConcurrencyManager key = waiting.get(i);
+            if (key != null && key.isAcquired() && key.getActiveThread() == thread) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void setNestedWaitDependencies(List<ConcurrencyManager> dependencies) {
+        if (dependencies == null || dependencies.isEmpty()) {
+            this.nestedWaitDependencies = null;
+            return;
+        }
+        ArrayList<ConcurrencyManager> copy = new ArrayList<ConcurrencyManager>(dependencies.size());
+        for (int i = 0; i < dependencies.size(); i++) {
+            ConcurrencyManager key = dependencies.get(i);
+            if (key != null) {
+                copy.add(key);
+            }
+        }
+        this.nestedWaitDependencies = copy.isEmpty() ? null : copy;
+    }
+
+    public void clearNestedWaitDependencies() {
+        this.nestedWaitDependencies = null;
     }
 
     /**
