@@ -539,6 +539,9 @@ public class ConcurrencyManager implements Serializable {
         Vector<ConcurrencyManager> deferredLocks = lockManager.getDeferredLocks();
         for (Iterator<ConcurrencyManager> iterator = deferredLocks.iterator(); iterator.hasNext();) {
             ConcurrencyManager deferedLock = iterator.next();
+            if (lockManager.defersOnlyNestedDependencies() && !lockManager.isNestedDependency(deferedLock)) {
+                continue;
+            }
             Thread activeThread = null;
             if (deferedLock.isAcquired()) {
                 activeThread = deferedLock.getActiveThread();
@@ -556,6 +559,7 @@ public class ConcurrencyManager implements Serializable {
                         }
                         return false;
                     } else if (currentLockManager.isThreadComplete() || currentLockManager.isNestedWaitForThread(thread)) {
+                        boolean partnerWalk = currentLockManager.isNestedWaitForThread(thread) && Thread.currentThread() == thread;
                         activeThread = deferedLock.getActiveThread();
                         // The lock may suddenly finish and no longer have an active thread.
                         if (activeThread != null) {
@@ -568,6 +572,9 @@ public class ConcurrencyManager implements Serializable {
                             if (!isBuildObjectOnThreadComplete(activeThread, recursiveSet, currentChainOfThreads, deadLockDiagnostic)) {
                                 return false;
                             }
+                        }
+                        if (partnerWalk) {
+                            currentLockManager.markNestedWaitObserved(thread);
                         }
                     } else {
                         if (deadLockDiagnostic && parentChainOfThreads != null) {
@@ -994,7 +1001,8 @@ public class ConcurrencyManager implements Serializable {
         try {
             while (true) {
                 boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
-                if (dependenciesComplete(currentThread, dependencies, isBuildObjectCompleteSlow)) {
+                if (dependenciesComplete(currentThread, dependencies, isBuildObjectCompleteSlow)
+                        && lockManager.nestedWaitPartnersObserved()) {
                     return;
                 }
                 if (!registered) {
@@ -1016,6 +1024,9 @@ public class ConcurrencyManager implements Serializable {
             }
             throw failure;
         } finally {
+            if (!markThreadComplete) {
+                lockManager.clearNestedWaitDependencies();
+            }
             if (registered) {
                 THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
             }

@@ -41,9 +41,10 @@ public class DeferredLockManager {
     private final ArrayList<ConcurrencyManager> completedDeferredLocks = new ArrayList<ConcurrencyManager>(2);
     /**
      * Dependencies of a nested merge wait. Not {@link #isThreadComplete}: that flag would let every
-     * waiter treat outer active locks as finished. Published as one list so readers see a stable snapshot.
+     * waiter treat outer active locks as finished. The owner is the thread that held the key when the
+     * wait started. Published as one list so readers see a stable snapshot.
      */
-    private volatile ArrayList<ConcurrencyManager> nestedWaitDependencies;
+    private volatile ArrayList<NestedWaitPartner> nestedWaitPartners;
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -217,17 +218,74 @@ public class DeferredLockManager {
     }
 
     /**
-     * The checking thread owns a key this nested wait is blocked on.
-     * Only that cycle may continue. Other waiters still see {@link #isThreadComplete()} false.
+     * {@code thread} held a nested-wait dependency when that wait started.
+     * A later acquirer of the same key is not a partner.
      */
     public boolean isNestedWaitForThread(Thread thread) {
-        ArrayList<ConcurrencyManager> waiting = this.nestedWaitDependencies;
+        ArrayList<NestedWaitPartner> waiting = this.nestedWaitPartners;
         if (waiting == null || thread == null) {
             return false;
         }
         for (int i = 0; i < waiting.size(); i++) {
-            ConcurrencyManager key = waiting.get(i);
-            if (key != null && key.isAcquired() && key.getActiveThread() == thread) {
+            if (waiting.get(i).ownerAtStart == thread) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The partner thread finished the cycle walk that this list made possible.
+     */
+    public void markNestedWaitObserved(Thread thread) {
+        ArrayList<NestedWaitPartner> waiting = this.nestedWaitPartners;
+        if (waiting == null || thread == null) {
+            return;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            NestedWaitPartner partner = waiting.get(i);
+            if (partner.ownerAtStart == thread) {
+                partner.observed = true;
+            }
+        }
+    }
+
+    /**
+     * True when every original owner has observed the cycle, or no longer holds its key.
+     */
+    public boolean nestedWaitPartnersObserved() {
+        ArrayList<NestedWaitPartner> waiting = this.nestedWaitPartners;
+        if (waiting == null) {
+            return true;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            NestedWaitPartner partner = waiting.get(i);
+            if (partner.observed) {
+                continue;
+            }
+            ConcurrencyManager key = partner.key;
+            if (key == null || !key.isAcquired() || key.getActiveThread() != partner.ownerAtStart) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * While a nested wait list is installed, completion ignores other deferred keys on this manager.
+     */
+    public boolean defersOnlyNestedDependencies() {
+        return this.nestedWaitPartners != null;
+    }
+
+    public boolean isNestedDependency(ConcurrencyManager key) {
+        ArrayList<NestedWaitPartner> waiting = this.nestedWaitPartners;
+        if (waiting == null || key == null) {
+            return false;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            if (waiting.get(i).key == key) {
                 return true;
             }
         }
@@ -236,21 +294,36 @@ public class DeferredLockManager {
 
     public void setNestedWaitDependencies(List<ConcurrencyManager> dependencies) {
         if (dependencies == null || dependencies.isEmpty()) {
-            this.nestedWaitDependencies = null;
+            this.nestedWaitPartners = null;
             return;
         }
-        ArrayList<ConcurrencyManager> copy = new ArrayList<ConcurrencyManager>(dependencies.size());
+        ArrayList<NestedWaitPartner> copy = new ArrayList<NestedWaitPartner>(dependencies.size());
         for (int i = 0; i < dependencies.size(); i++) {
             ConcurrencyManager key = dependencies.get(i);
-            if (key != null) {
-                copy.add(key);
+            if (key == null) {
+                continue;
+            }
+            Thread owner = key.getActiveThread();
+            if (owner != null) {
+                copy.add(new NestedWaitPartner(key, owner));
             }
         }
-        this.nestedWaitDependencies = copy.isEmpty() ? null : copy;
+        this.nestedWaitPartners = copy.isEmpty() ? null : copy;
     }
 
     public void clearNestedWaitDependencies() {
-        this.nestedWaitDependencies = null;
+        this.nestedWaitPartners = null;
+    }
+
+    private static final class NestedWaitPartner {
+        final ConcurrencyManager key;
+        final Thread ownerAtStart;
+        volatile boolean observed;
+
+        NestedWaitPartner(ConcurrencyManager key, Thread ownerAtStart) {
+            this.key = key;
+            this.ownerAtStart = ownerAtStart;
+        }
     }
 
     /**
