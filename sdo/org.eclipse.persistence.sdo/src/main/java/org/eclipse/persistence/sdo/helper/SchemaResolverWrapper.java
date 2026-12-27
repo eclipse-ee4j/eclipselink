@@ -46,6 +46,8 @@ public class SchemaResolverWrapper {
     private final Set<String> deniedIds;
     /** Not a real schema. Callers turn this into a skip instead of reopening the URL. */
     private static final Source DENIED = new StreamSource();
+    /** The id was already recorded. The caller still holds the source that must be read. */
+    private static final Source DUPLICATE = new StreamSource();
     /** Definition for this define. Nested includes share it. Another define does not. */
     private final DefaultSchemaResolver.Definition definition;
 
@@ -91,10 +93,17 @@ public class SchemaResolverWrapper {
             return sourceXSD;
         }
         try {
-            // Duplicate and unhandled keep the source already in hand. Denial must not.
             Source resolved = resolveIdentified(publicIdOf(sourceXSD), sourceXSD.getSystemId());
             if (resolved == DENIED) {
                 return null;
+            }
+            if (resolved == DUPLICATE) {
+                // A StreamSource, or a SAXSource that already has an InputSource, can be read.
+                // An empty DOM or SAX source cannot, so the application gets one resolveEntity call.
+                if (needsEntityOnDuplicate(sourceXSD)) {
+                    return resolvedEntity(publicIdOf(sourceXSD), sourceXSD.getSystemId());
+                }
+                return sourceXSD;
             }
             if (resolved != null) {
                 return resolved;
@@ -103,6 +112,28 @@ public class SchemaResolverWrapper {
             throw SDOException.errorResolvingSchema(ex);
         }
         return sourceXSD;
+    }
+
+    /** The unmarshaller throws if it is given a DOM node or SAX input that is still null. */
+    private static boolean needsEntityOnDuplicate(Source source) {
+        if (source instanceof DOMSource domSource) {
+            return domSource.getNode() == null;
+        }
+        if (source instanceof SAXSource saxSource) {
+            return saxSource.getInputSource() == null;
+        }
+        return false;
+    }
+
+    private Source resolvedEntity(String publicId, String systemId) throws Exception {
+        InputSource application = schemaResolver.resolveEntity(publicId, systemId);
+        if (application == null) {
+            return null;
+        }
+        if (application.getSystemId() == null) {
+            application.setSystemId(systemId);
+        }
+        return new SAXSource(application);
     }
 
     private static boolean systemIdOnly(Source source) {
@@ -167,7 +198,10 @@ public class SchemaResolverWrapper {
     public Source resolveSchema(String publicId, String systemId) {
         try {
             Source resolved = resolveIdentified(publicId, systemId);
-            return resolved == DENIED ? null : resolved;
+            if (resolved == DENIED || resolved == DUPLICATE) {
+                return null;
+            }
+            return resolved;
         } catch (Exception ex) {
             throw SDOException.errorResolvingSchema(ex);
         }
@@ -184,7 +218,7 @@ public class SchemaResolverWrapper {
             return DENIED;
         }
         if (!addSchemaToList(systemId)) {
-            return null;
+            return DUPLICATE;
         }
         InputSource application = schemaResolver.resolveEntity(publicId, systemId);
         if (application != null) {

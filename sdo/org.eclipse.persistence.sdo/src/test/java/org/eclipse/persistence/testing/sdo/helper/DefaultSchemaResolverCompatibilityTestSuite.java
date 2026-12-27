@@ -15,14 +15,18 @@
 package org.eclipse.persistence.testing.sdo.helper;
 
 import java.io.IOException;
-import java.io.StringReader;
 import java.io.OutputStream;
+import java.io.StringReader;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -38,6 +42,7 @@ import java.util.jar.JarOutputStream;
 
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.Source;
+import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
@@ -361,6 +366,345 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
                     namesFrom(reverse, hostIn(later, "../early/other.xsd")));
         } finally {
             deleteTree(top);
+        }
+    }
+
+    @Test
+    public void falseDoctypeTokenIsDeniedAfterOneFetch() throws Exception {
+        for (String body : List.of("<doctype></foo>", "<foo doctype>", "<foo>&doctype;</foo>")) {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                AtomicInteger reads = new AtomicInteger();
+                server.createContext("/", exchange -> {
+                    reads.incrementAndGet();
+                    byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, payload.length);
+                    exchange.getResponseBody().write(payload);
+                    exchange.close();
+                });
+                server.start();
+                String root = "http://127.0.0.1:" + server.getAddress().getPort() + "/app/root.xsd";
+                try {
+                    definedTypes(new StreamSource(root), new DefaultSchemaResolver());
+                    fail("Accepted a false doctype token: " + body);
+                } catch (RuntimeException expected) {
+                    assertEquals(body, 1, reads.get());
+                }
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    @Test
+    public void duplicateEmptyDomSourceResolvesEntityOnce() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        String child = schema("Child", null);
+        SchemaResolver resolver = new SchemaResolver() {
+            @Override
+            public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                DOMSource dom = new DOMSource();
+                dom.setSystemId("urn:child");
+                return dom;
+            }
+
+            @Override
+            public InputSource resolveEntity(String publicId, String systemId) {
+                calls.incrementAndGet();
+                return new InputSource(new StringReader(child));
+            }
+        };
+        StreamSource host = new StreamSource(new StringReader(schema("Host", "child.xsd")), "urn:host");
+        assertEquals(Set.of("Host", "Child"), namesFrom(resolver, host));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void duplicateSaxSourceWithoutInputResolvesEntityOnce() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        String child = schema("Child", null);
+        SchemaResolver resolver = new SchemaResolver() {
+            @Override
+            public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                IdOnlySaxSource source = new IdOnlySaxSource();
+                source.setSystemId("urn:child");
+                return source;
+            }
+
+            @Override
+            public InputSource resolveEntity(String publicId, String systemId) {
+                calls.incrementAndGet();
+                return new InputSource(new StringReader(child));
+            }
+        };
+        StreamSource host = new StreamSource(new StringReader(schema("Host", "child.xsd")), "urn:host");
+        assertEquals(Set.of("Host", "Child"), namesFrom(resolver, host));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void duplicateReadableSourcesDoNotResolveEntity() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-duplicate-readable");
+        try {
+            Path child = top.resolve("child.xsd");
+            Files.writeString(child, schema("Child", null));
+            String childId = child.toUri().toString();
+            AtomicInteger streamCalls = new AtomicInteger();
+            SchemaResolver streamResolver = new SchemaResolver() {
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return new StreamSource(childId);
+                }
+
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    streamCalls.incrementAndGet();
+                    return null;
+                }
+            };
+            StreamSource streamHost = new StreamSource(new StringReader(schema("Host", "child.xsd")), "urn:host");
+            assertEquals(Set.of("Host", "Child"), namesFrom(streamResolver, streamHost));
+            assertEquals(0, streamCalls.get());
+
+            AtomicInteger saxCalls = new AtomicInteger();
+            SchemaResolver saxResolver = new SchemaResolver() {
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return new SAXSource(new InputSource(childId));
+                }
+
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    saxCalls.incrementAndGet();
+                    return null;
+                }
+            };
+            StreamSource saxHost = new StreamSource(new StringReader(schema("Host", "child.xsd")), "urn:host");
+            assertEquals(Set.of("Host", "Child"), namesFrom(saxResolver, saxHost));
+            assertEquals(0, saxCalls.get());
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void httpBodyOverTheCapIsNotReadToTheEnd() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger written = new AtomicInteger();
+            CountDownLatch done = new CountDownLatch(1);
+            int total = 12 * 1024 * 1024;
+            byte[] prefix = ("<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:review'>"
+                    + "<xs:annotation><xs:documentation>").getBytes(StandardCharsets.UTF_8);
+            byte[] suffix = ("</xs:documentation></xs:annotation><xs:complexType name='Huge'><xs:sequence>"
+                    + "<xs:element name='value' type='xs:string'/></xs:sequence></xs:complexType></xs:schema>")
+                    .getBytes(StandardCharsets.UTF_8);
+            server.createContext("/", exchange -> {
+                try {
+                    exchange.sendResponseHeaders(200, total);
+                    OutputStream out = exchange.getResponseBody();
+                    out.write(prefix);
+                    written.addAndGet(prefix.length);
+                    byte[] spaces = new byte[8192];
+                    Arrays.fill(spaces, (byte) ' ');
+                    int left = total - prefix.length - suffix.length;
+                    while (left > 0) {
+                        int chunk = Math.min(spaces.length, left);
+                        out.write(spaces, 0, chunk);
+                        written.addAndGet(chunk);
+                        left -= chunk;
+                    }
+                    out.write(suffix);
+                    written.addAndGet(suffix.length);
+                } catch (IOException closed) {
+                    // The cap closed the stream before the rest of the body.
+                } finally {
+                    exchange.close();
+                    done.countDown();
+                }
+            });
+            server.start();
+            String root = "http://127.0.0.1:" + server.getAddress().getPort() + "/app/root.xsd";
+            try {
+                definedTypes(new StreamSource(root), new DefaultSchemaResolver());
+                fail("Document over the cap was accepted");
+            } catch (RuntimeException expected) {
+                assertTrue(done.await(20, TimeUnit.SECONDS));
+                assertTrue("Read the whole response: " + written.get(), written.get() < total);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void delegatingResolverJarSharesOneCap() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-jar-cap");
+        try {
+            Path small = top.resolve("small.jar");
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(small))) {
+                writeEntryBytes(zip, "types/pad.bin", new byte[1024 * 1024]);
+                writePaddedSchema(zip, "types/target.xsd", "Expected", 1024);
+            }
+            HttpFetch smallFetch = serveJar(small);
+            try {
+                assertEquals(Set.of("Host", "Expected"), namesFrom(delegateResolver(), jarHost(smallFetch.root)));
+            } finally {
+                smallFetch.server.stop(0);
+            }
+
+            // Stored bytes are the download, so the cap has to close the socket before that entry ends.
+            Path inflated = top.resolve("inflated.jar");
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(inflated))) {
+                writeStoredPaddedSchema(zip, "types/target.xsd", "Huge", 12 * 1024 * 1024);
+            }
+            HttpFetch inflatedFetch = serveJar(inflated);
+            try {
+                assertEquals(Set.of("Host"), namesFrom(delegateResolver(), jarHost(inflatedFetch.root)));
+                assertTrue("Stored entry was fully downloaded: " + inflatedFetch.written.get(),
+                        inflatedFetch.written.get() < Files.size(inflated));
+            } finally {
+                inflatedFetch.server.stop(0);
+            }
+
+            // Deflated entries are small on the wire, so a finished download still shares one inflated budget.
+            Path shared = top.resolve("shared.jar");
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(shared))) {
+                writeEntryBytes(zip, "types/pad.bin", new byte[6 * 1024 * 1024]);
+                writePaddedSchema(zip, "types/target.xsd", "Wide", 4 * 1024 * 1024);
+            }
+            HttpFetch sharedFetch = serveJar(shared);
+            try {
+                assertEquals(Set.of("Host"), namesFrom(delegateResolver(), jarHost(sharedFetch.root)));
+            } finally {
+                sharedFetch.server.stop(0);
+            }
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    private static StreamSource jarHost(String root) {
+        return new StreamSource(new StringReader(schema("Host", "target.xsd")), root);
+    }
+
+    private static void writeEntryBytes(ZipOutputStream zip, String name, byte[] body) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(body);
+        zip.closeEntry();
+    }
+
+    private static void writePaddedSchema(ZipOutputStream zip, String name, String type, int total) throws IOException {
+        byte[] prefix = ("<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:review'>"
+                + "<xs:annotation><xs:documentation>").getBytes(StandardCharsets.UTF_8);
+        byte[] suffix = ("</xs:documentation></xs:annotation><xs:complexType name='" + type + "'><xs:sequence>"
+                + "<xs:element name='value' type='xs:string'/></xs:sequence></xs:complexType></xs:schema>")
+                .getBytes(StandardCharsets.UTF_8);
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(prefix);
+        byte[] spaces = new byte[8192];
+        Arrays.fill(spaces, (byte) ' ');
+        int left = total - prefix.length - suffix.length;
+        while (left > 0) {
+            int chunk = Math.min(spaces.length, left);
+            zip.write(spaces, 0, chunk);
+            left -= chunk;
+        }
+        zip.write(suffix);
+        zip.closeEntry();
+    }
+
+    /** STORED so the archive size is the entry size and a partial read is visible on the socket. */
+    private static void writeStoredPaddedSchema(ZipOutputStream zip, String name, String type, int total) throws IOException {
+        byte[] prefix = ("<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:review'>"
+                + "<xs:annotation><xs:documentation>").getBytes(StandardCharsets.UTF_8);
+        byte[] suffix = ("</xs:documentation></xs:annotation><xs:complexType name='" + type + "'><xs:sequence>"
+                + "<xs:element name='value' type='xs:string'/></xs:sequence></xs:complexType></xs:schema>")
+                .getBytes(StandardCharsets.UTF_8);
+        int pad = total - prefix.length - suffix.length;
+        byte[] spaces = new byte[8192];
+        Arrays.fill(spaces, (byte) ' ');
+        CRC32 crc = new CRC32();
+        crc.update(prefix);
+        int left = pad;
+        while (left > 0) {
+            int chunk = Math.min(spaces.length, left);
+            crc.update(spaces, 0, chunk);
+            left -= chunk;
+        }
+        crc.update(suffix);
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(total);
+        entry.setCompressedSize(total);
+        entry.setCrc(crc.getValue());
+        zip.putNextEntry(entry);
+        zip.write(prefix);
+        left = pad;
+        while (left > 0) {
+            int chunk = Math.min(spaces.length, left);
+            zip.write(spaces, 0, chunk);
+            left -= chunk;
+        }
+        zip.write(suffix);
+        zip.closeEntry();
+    }
+
+    private static HttpFetch serveJar(Path jar) throws IOException {
+        byte[] payload = Files.readAllBytes(jar);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger written = new AtomicInteger();
+        server.createContext("/app.jar", exchange -> {
+            try {
+                exchange.sendResponseHeaders(200, payload.length);
+                OutputStream out = exchange.getResponseBody();
+                int offset = 0;
+                while (offset < payload.length) {
+                    int chunk = Math.min(8192, payload.length - offset);
+                    out.write(payload, offset, chunk);
+                    written.addAndGet(chunk);
+                    offset += chunk;
+                }
+            } catch (IOException closed) {
+                // The cap closed the archive before the rest was sent.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        String root = "jar:http://127.0.0.1:" + server.getAddress().getPort() + "/app.jar!/types/main.xsd";
+        return new HttpFetch(server, root, written);
+    }
+
+    private static final class HttpFetch {
+        private final HttpServer server;
+        private final String root;
+        private final AtomicInteger written;
+
+        private HttpFetch(HttpServer server, String root, AtomicInteger written) {
+            this.server = server;
+            this.root = root;
+            this.written = written;
+        }
+    }
+
+    /** System id without the InputSource {@link SAXSource#setSystemId} would create. */
+    private static final class IdOnlySaxSource extends SAXSource {
+        private String id;
+
+        @Override
+        public void setSystemId(String systemId) {
+            id = systemId;
+        }
+
+        @Override
+        public String getSystemId() {
+            return id;
+        }
+
+        @Override
+        public InputSource getInputSource() {
+            return null;
         }
     }
 

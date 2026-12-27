@@ -34,7 +34,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
@@ -133,7 +132,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
     /**
      * Parser callbacks, including a separate delegate that never opened a definition.
      * Null leaves the entity to the parser and {@code javax.xml.accessExternalDTD}.
-     * Schema bytes are opened by {@link #openContainedSchema}.
+     * Schema bytes are opened by {@link #loadCallerSchema}.
      */
     @Override
     public InputSource resolveEntity(String publicId, String systemId) {
@@ -447,13 +446,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
             String external = opened.toURL().toExternalForm();
             try (InputStream in = http.getInputStream()) {
                 try {
-                    // The remote bytes are parsed by this builder. They are not passed on
-                    // to the shared unmarshaller, which CodeQL still treats as an XXE sink.
+                    // Parsed here so the shared unmarshaller is not given this response stream.
                     Document document = parseSecure(bounded(in), external);
                     return Opened.document(document);
                 } catch (SAXException ex) {
-                    if (doctypeRejected(ex)) {
-                        // A catalog or the default parser still has to see this document.
+                    if (disallowDoctypeDecl(ex)) {
+                        // Only that feature failure is left as a URL for a catalog or the default parser.
                         return Opened.parserUrl();
                     }
                     return Opened.deny();
@@ -491,11 +489,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
         }
     }
 
-    private static boolean doctypeRejected(Throwable failure) {
+    /** True only when the secure builder rejected a DOCTYPE. Other "doctype" text is not that failure. */
+    private static boolean disallowDoctypeDecl(Throwable failure) {
         Throwable current = failure;
         while (current != null) {
             String message = current.getMessage();
-            if (message != null && message.toLowerCase(Locale.ROOT).contains("doctype")) {
+            if (message != null && message.contains("disallow-doctype-decl")) {
                 return true;
             }
             current = current.getCause();
@@ -615,54 +614,17 @@ public class DefaultSchemaResolver implements SchemaResolver {
         } catch (URISyntaxException ex) {
             return Opened.deny();
         }
-        if (request == null) {
+        if (request == null || request.getRawQuery() != null || request.getRawFragment() != null) {
             return Opened.deny();
         }
-        byte[] archiveBody = readRemoteArchive(request);
-        if (archiveBody == null) {
-            return Opened.deny();
-        }
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archiveBody))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (!entryName.equals(entry.getName()) || entry.isDirectory()) {
-                    // Preceding entries are still decompressed to reach the one we checked.
-                    if (readCapped(zip) == null) {
-                        return Opened.deny();
-                    }
-                    continue;
-                }
-                byte[] body = readCapped(zip);
-                if (body == null) {
-                    return Opened.deny();
-                }
-                try {
-                    String external = jarLocation.toURL().toExternalForm();
-                    return Opened.document(parseSecure(new ByteArrayInputStream(body), external));
-                } catch (SAXException ex) {
-                    // A doctype in a remote archive is not handed to a client that follows redirects.
-                    return Opened.deny();
-                }
-            }
-            return Opened.deny();
-        } catch (IOException ex) {
-            return Opened.deny();
-        }
-    }
-
-    /**
-     * Download one archive without following redirects. The bytes stay inside this
-     * method except as the input of {@link #parseSecure}.
-     */
-    private byte[] readRemoteArchive(URI archive) {
-        if (archive.getRawQuery() != null || archive.getRawFragment() != null) {
-            return null;
-        }
+        // One ceiling for the download and every decompressed entry, including on a delegate
+        // that has no definition. The archive is not buffered, so it is not kept with the entry.
+        ByteBudget budget = newJarBudget();
         HttpURLConnection connection = null;
         try {
-            URLConnection raw = archive.toURL().openConnection();
+            URLConnection raw = request.toURL().openConnection();
             if (!(raw instanceof HttpURLConnection http)) {
-                return null;
+                return Opened.deny();
             }
             connection = http;
             http.setInstanceFollowRedirects(false);
@@ -671,17 +633,85 @@ public class DefaultSchemaResolver implements SchemaResolver {
             http.setReadTimeout(5000);
             int status = http.getResponseCode();
             if (status < 200 || status >= 300) {
-                return null;
+                return Opened.deny();
             }
-            try (InputStream in = http.getInputStream()) {
-                return readCapped(in);
+            String external = jarLocation.toURL().toExternalForm();
+            try (InputStream in = http.getInputStream();
+                    ZipInputStream zip = new ZipInputStream(new BudgetStream(in, budget))) {
+                ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    boolean wanted = entryName.equals(entry.getName()) && !entry.isDirectory();
+                    if (!wanted) {
+                        if (!discardEntry(zip, budget)) {
+                            return Opened.deny();
+                        }
+                        continue;
+                    }
+                    byte[] body = readEntry(zip, budget);
+                    if (body == null) {
+                        return Opened.deny();
+                    }
+                    try {
+                        return Opened.document(parseSecure(new ByteArrayInputStream(body), external));
+                    } catch (SAXException ex) {
+                        // A doctype in a remote archive is not handed to a client that follows redirects.
+                        return Opened.deny();
+                    }
+                }
+                return Opened.deny();
             }
         } catch (IOException ex) {
-            return null;
+            return Opened.deny();
         } finally {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    /** Eight MiB shared by this jar's download and its decompressed entries. */
+    private ByteBudget newJarBudget() {
+        Definition definition = state();
+        int cap = MAX_DOCUMENT_BYTES;
+        if (definition != direct) {
+            cap = Math.min(cap, Math.max(definition.bytesRemaining, 0));
+        }
+        return new ByteBudget(cap, definition != direct);
+    }
+
+    /** Count decompressed bytes from an entry we do not keep. Stop when the ceiling is hit. */
+    private boolean discardEntry(InputStream in, ByteBudget budget) throws IOException {
+        byte[] buffer = new byte[8192];
+        while (true) {
+            if (budget.remaining() <= 0) {
+                return in.read() < 0;
+            }
+            int count = in.read(buffer, 0, Math.min(buffer.length, budget.remaining()));
+            if (count < 0) {
+                return true;
+            }
+            if (!budget.take(count)) {
+                return false;
+            }
+        }
+    }
+
+    /** Keep one entry only while it fits in the bytes still left. */
+    private byte[] readEntry(InputStream in, ByteBudget budget) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        while (true) {
+            if (budget.remaining() <= 0) {
+                return in.read() < 0 ? out.toByteArray() : null;
+            }
+            int count = in.read(buffer, 0, Math.min(buffer.length, budget.remaining()));
+            if (count < 0) {
+                return out.toByteArray();
+            }
+            if (!budget.take(count)) {
+                return null;
+            }
+            out.write(buffer, 0, count);
         }
     }
 
@@ -1279,6 +1309,77 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
         Source source() {
             return source;
+        }
+    }
+
+    /** Bytes still allowed for one remote jar: the download and every decompressed entry. */
+    private final class ByteBudget {
+        private int remaining;
+        private final boolean track;
+
+        private ByteBudget(int remaining, boolean track) {
+            this.remaining = remaining;
+            this.track = track;
+        }
+
+        private int remaining() {
+            return remaining;
+        }
+
+        private boolean take(int count) {
+            if (count < 0 || count > remaining) {
+                return false;
+            }
+            remaining -= count;
+            if (track && count > 0) {
+                charge(count);
+            }
+            return true;
+        }
+    }
+
+    /** Counts archive bytes against the jar ceiling and stops instead of reading past it. */
+    private static final class BudgetStream extends InputStream {
+        private final InputStream in;
+        private final ByteBudget budget;
+
+        private BudgetStream(InputStream in, ByteBudget budget) {
+            this.in = in;
+            this.budget = budget;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int count = read(one, 0, 1);
+            return count < 0 ? -1 : (one[0] & 0xff);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (length == 0) {
+                return 0;
+            }
+            if (budget.remaining() <= 0) {
+                int extra = in.read();
+                if (extra < 0) {
+                    return -1;
+                }
+                throw new IOException("schema document exceeds the byte limit");
+            }
+            int count = in.read(buffer, offset, Math.min(length, budget.remaining()));
+            if (count < 0) {
+                return -1;
+            }
+            if (!budget.take(count)) {
+                throw new IOException("schema document exceeds the byte limit");
+            }
+            return count;
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
         }
     }
 
