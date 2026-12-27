@@ -3643,12 +3643,15 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * (see {@link #supportsTruncateAfterReferencingTablesEmptied()}), the
      * referenced tables are truncated instead: the database rejects the
      * statement while any referencing table still has rows, including one
-     * the metadata cannot see. Elsewhere a {@code DELETE FROM} relies on the
-     * metadata read, which only reports the foreign keys the connection
-     * account may see: a cascading foreign key from a table the account
-     * cannot see cannot be detected by any portable metadata read, so on
-     * those platforms the caller must be able to see every foreign key
-     * referencing the truncated tables.
+     * the metadata cannot see. H2 and MySQL empty the tables with
+     * {@code TRUNCATE TABLE} while their foreign key checks are suspended
+     * for the duration of the sequence, which does not cascade into a
+     * referencing table the metadata cannot see. Elsewhere a {@code DELETE
+     * FROM} relies on the metadata read, which only reports the foreign
+     * keys the connection account may see: a cascading foreign key from a
+     * table the account cannot see cannot be detected by any portable
+     * metadata read, so on those platforms the caller must be able to see
+     * every foreign key referencing the truncated tables.
      * <p>
      * The truncation of the whole set is attempted even if a statement failed:
      * the tables that can be emptied are emptied, then the first failure is
