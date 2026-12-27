@@ -16,6 +16,7 @@ package org.eclipse.persistence.testing.sdo.helper;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +36,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import com.sun.net.httpserver.HttpServer;
@@ -47,12 +50,16 @@ import org.eclipse.persistence.sdo.helper.SchemaResolver;
 import org.junit.Assume;
 import org.junit.Test;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.XMLFilterImpl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Defines schemas through SDO and checks the types that were actually built.
@@ -187,6 +194,238 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
         Set<String> names = new TreeSet<>();
         SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
         StreamSource source = new StreamSource(new StringReader(schema("Host", "shared.xsd")), root);
+        for (Object type : helper.define(source, resolver)) {
+            names.add(((Type) type).getName());
+        }
+        return names;
+    }
+
+    @Test
+    public void catalogSuppliedForSystemIdRootIsNotFetched() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            server.createContext("/", exchange -> {
+                reads.incrementAndGet();
+                byte[] content = schema("Server", null).getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, content.length);
+                exchange.getResponseBody().write(content);
+                exchange.close();
+            });
+            server.start();
+            String root = "http://127.0.0.1:" + server.getAddress().getPort() + "/app/root.xsd";
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver() {
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    return new InputSource(new StringReader(schema("Catalog", null)));
+                }
+            };
+            assertEquals(Set.of("Catalog"), definedTypes(new StreamSource(root), resolver));
+            assertEquals(0, reads.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void refusedSystemIdRootIsNotFetched() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger reads = new AtomicInteger();
+            server.createContext("/", exchange -> {
+                reads.incrementAndGet();
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            });
+            server.start();
+            String root = "http://127.0.0.1:" + server.getAddress().getPort() + "/app/root.xsd";
+            AtomicInteger calls = new AtomicInteger();
+            DefaultSchemaResolver resolver = new DefaultSchemaResolver() {
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    calls.incrementAndGet();
+                    throw new IllegalArgumentException("Application declined this location");
+                }
+            };
+            try {
+                definedTypes(new StreamSource(root), resolver);
+                fail("Denied root was accepted");
+            } catch (RuntimeException expected) {
+                assertEquals(1, calls.get());
+                assertEquals(0, reads.get());
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void suppliedSaxReaderRejectsTheDocument() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        XMLReader reader = new XMLFilterImpl(SAXParserFactory.newDefaultNSInstance().newSAXParser().getXMLReader()) {
+            @Override
+            public void parse(InputSource input) throws SAXException {
+                calls.incrementAndGet();
+                throw new SAXException("Document rejected by application");
+            }
+        };
+        try {
+            definedTypes(new SAXSource(reader, new InputSource("http://127.0.0.1/app/root.xsd")), new DefaultSchemaResolver());
+            fail("Supplied reader was not called");
+        } catch (RuntimeException expected) {
+            assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    public void systemIdOnlyIncludeIsLoadedOnce() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-system-id");
+        try {
+            Path child = top.resolve("canonical.xsd");
+            Files.writeString(child, schema("Child", null));
+            String childId = child.toUri().toString();
+            SchemaResolver resolver = new SchemaResolver() {
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return new StreamSource(childId);
+                }
+
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    return null;
+                }
+            };
+            String root = "http://127.0.0.1/app/root.xsd";
+            StreamSource host = new StreamSource(new StringReader(schema("Host", "mapped.xsd")), root);
+            assertEquals(Set.of("Host", "Child"), namesFrom(resolver, host));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void unhandledLocalRootStillLoads() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-unhandled");
+        try {
+            Path host = top.resolve("host.xsd");
+            Files.writeString(host, schema("Host", null));
+            SchemaResolver resolver = new SchemaResolver() {
+                private final DefaultSchemaResolver delegate = new DefaultSchemaResolver();
+
+                @Override
+                public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                    return delegate.resolveSchema(sourceXSD, namespace, schemaLocation);
+                }
+
+                @Override
+                public InputSource resolveEntity(String publicId, String systemId) {
+                    return null;
+                }
+            };
+            assertEquals(Set.of("Host"), namesFrom(resolver, new StreamSource(host.toUri().toString())));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void reusedDelegateKeepsEachDirectory() throws Exception {
+        Path top = Files.createTempDirectory("el-schema-delegate-dirs");
+        try {
+            SchemaResolver forward = delegateResolver();
+            SchemaResolver backward = delegateResolver();
+            for (SchemaResolver resolver : List.of(forward, backward)) {
+                List<String> order = resolver == forward ? List.of("First", "Second") : List.of("Second", "First");
+                for (String name : order) {
+                    Path dir = Files.createDirectories(top.resolve(resolver == forward ? "forward" : "backward").resolve(name));
+                    Files.writeString(dir.resolve("child.xsd"), schema(name, null));
+                    assertEquals(Set.of("Host", name), namesFrom(resolver, hostIn(dir, "child.xsd")));
+                }
+            }
+            Path first = Files.createDirectories(top.resolve("widen").resolve("first"));
+            Path second = Files.createDirectories(top.resolve("widen").resolve("second"));
+            Files.writeString(first.resolve("child.xsd"), schema("Child", null));
+            Files.writeString(first.resolve("other.xsd"), schema("Other", null));
+            SchemaResolver reused = delegateResolver();
+            assertEquals(Set.of("Host", "Child"), namesFrom(reused, hostIn(first, "child.xsd")));
+            assertEquals(namesFrom(delegateResolver(), hostIn(second, "../first/other.xsd")),
+                    namesFrom(reused, hostIn(second, "../first/other.xsd")));
+
+            Path early = Files.createDirectories(top.resolve("reverse").resolve("early"));
+            Path later = Files.createDirectories(top.resolve("reverse").resolve("later"));
+            Files.writeString(early.resolve("child.xsd"), schema("Early", null));
+            Files.writeString(early.resolve("other.xsd"), schema("Other", null));
+            SchemaResolver reverse = delegateResolver();
+            assertEquals(Set.of("Host", "Early"), namesFrom(reverse, hostIn(early, "child.xsd")));
+            assertEquals(namesFrom(delegateResolver(), hostIn(later, "../early/other.xsd")),
+                    namesFrom(reverse, hostIn(later, "../early/other.xsd")));
+        } finally {
+            deleteTree(top);
+        }
+    }
+
+    @Test
+    public void malformedHttpResponseIsNotReadToTheEnd() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            AtomicInteger written = new AtomicInteger();
+            CountDownLatch done = new CountDownLatch(1);
+            byte[] body = new byte[2 * 1024 * 1024];
+            server.createContext("/", exchange -> {
+                try {
+                    exchange.sendResponseHeaders(200, body.length);
+                    OutputStream out = exchange.getResponseBody();
+                    int offset = 0;
+                    while (offset < body.length) {
+                        int chunk = Math.min(8192, body.length - offset);
+                        out.write(body, offset, chunk);
+                        written.addAndGet(chunk);
+                        offset += chunk;
+                    }
+                } catch (IOException closed) {
+                    // The parser stopped on the first byte and closed the stream.
+                } finally {
+                    exchange.close();
+                    done.countDown();
+                }
+            });
+            server.start();
+            String root = "http://127.0.0.1:" + server.getAddress().getPort() + "/app/root.xsd";
+            try {
+                definedTypes(new StreamSource(root), new DefaultSchemaResolver());
+                fail("Malformed document was accepted");
+            } catch (RuntimeException expected) {
+                assertTrue(done.await(10, TimeUnit.SECONDS));
+                assertTrue("Read the whole response: " + written.get(), written.get() > 0 && written.get() < body.length);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static SchemaResolver delegateResolver() {
+        return new SchemaResolver() {
+            private final DefaultSchemaResolver delegate = new DefaultSchemaResolver();
+
+            @Override
+            public Source resolveSchema(Source sourceXSD, String namespace, String schemaLocation) {
+                return delegate.resolveSchema(sourceXSD, namespace, schemaLocation);
+            }
+
+            @Override
+            public InputSource resolveEntity(String publicId, String systemId) {
+                return null;
+            }
+        };
+    }
+
+    private static StreamSource hostIn(Path dir, String include) {
+        return new StreamSource(new StringReader(schema("Host", include)), dir.resolve("main.xsd").toUri().toString());
+    }
+
+    private static Set<String> namesFrom(SchemaResolver resolver, StreamSource source) {
+        Set<String> names = new TreeSet<>();
+        SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
         for (Object type : helper.define(source, resolver)) {
             names.add(((Type) type).getName());
         }
@@ -626,7 +865,7 @@ public class DefaultSchemaResolverCompatibilityTestSuite {
         }
     }
 
-    private static Set<String> definedTypes(StreamSource source, DefaultSchemaResolver resolver) {
+    private static Set<String> definedTypes(Source source, SchemaResolver resolver) {
         SDOXSDHelper helper = (SDOXSDHelper) new SDOHelperContext().getXSDHelper();
         Set<String> names = new TreeSet<>();
         for (Object type : helper.define(source, resolver)) {

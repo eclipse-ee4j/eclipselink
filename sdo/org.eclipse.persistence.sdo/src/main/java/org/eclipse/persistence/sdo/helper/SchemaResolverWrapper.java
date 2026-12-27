@@ -15,7 +15,9 @@
 package org.eclipse.persistence.sdo.helper;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.xml.transform.Source;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
@@ -40,6 +42,10 @@ import org.xml.sax.InputSource;
 public class SchemaResolverWrapper {
     private final SchemaResolver schemaResolver;
     private final List<String> systemIdList;
+    /** Locations this define refused. A later lookup must not hand them back to the parser. */
+    private final Set<String> deniedIds;
+    /** Not a real schema. Callers turn this into a skip instead of reopening the URL. */
+    private static final Source DENIED = new StreamSource();
     /** Definition for this define. Nested includes share it. Another define does not. */
     private final DefaultSchemaResolver.Definition definition;
 
@@ -52,6 +58,7 @@ public class SchemaResolverWrapper {
     public SchemaResolverWrapper(SchemaResolver resolver) {
         schemaResolver = resolver;
         systemIdList = new ArrayList<>();
+        deniedIds = new HashSet<>();
         if (resolver instanceof DefaultSchemaResolver defaultResolver) {
             definition = defaultResolver.openDefinition();
         } else {
@@ -70,52 +77,61 @@ public class SchemaResolverWrapper {
 
     /**
      * Resolve the Source if only a system ID is specified.
+     * A supplied SAX reader is the application's parser and is not replaced.
+     * A StAX reader is the document. Its system id remains the base URI.
      */
     public Source resolveSchema(Source sourceXSD) {
-        Source resolvedSchemaSource = null;
-        if(sourceXSD instanceof StreamSource streamSource) {
-            if(null == streamSource.getInputStream() && null == streamSource.getReader()) {
-                resolvedSchemaSource = resolveSchema(streamSource.getPublicId(), streamSource.getSystemId());
-            }
-        } else if(sourceXSD instanceof SAXSource saxSource) {
-            InputSource inputSource = saxSource.getInputSource();
-            if(null == inputSource) {
-               resolvedSchemaSource = resolveSchema(saxSource.getSystemId());
-            } else if(null == inputSource.getByteStream() && null == inputSource.getCharacterStream()){
-                resolvedSchemaSource = resolveSchema(inputSource.getPublicId(), inputSource.getSystemId());
-            }
-        } else if(sourceXSD instanceof DOMSource domSource) {
-            if(null == domSource.getNode()) {
-                resolvedSchemaSource = resolveSchema(domSource.getSystemId());
-            }
-        } else if(sourceXSD instanceof StAXSource) {
-            // The reader is the document. Its system id remains the base URI.
-            return sourceXSD;
-        } else if(null != sourceXSD.getSystemId()) {
-            resolvedSchemaSource = resolveSchema(sourceXSD.getSystemId());
-        }
-        if(resolvedSchemaSource != null) {
-            return resolvedSchemaSource;
-        }
-        if (sourceHasContent(sourceXSD)) {
+        if (sourceXSD instanceof SAXSource saxSource && saxSource.getXMLReader() != null) {
             return sourceXSD;
         }
-        return null;
+        if (sourceXSD instanceof StAXSource) {
+            return sourceXSD;
+        }
+        if (!systemIdOnly(sourceXSD)) {
+            return sourceXSD;
+        }
+        try {
+            // Duplicate and unhandled keep the source already in hand. Denial must not.
+            Source resolved = resolveIdentified(publicIdOf(sourceXSD), sourceXSD.getSystemId());
+            if (resolved == DENIED) {
+                return null;
+            }
+            if (resolved != null) {
+                return resolved;
+            }
+        } catch (Exception ex) {
+            throw SDOException.errorResolvingSchema(ex);
+        }
+        return sourceXSD;
     }
 
-    private static boolean sourceHasContent(Source source) {
+    private static boolean systemIdOnly(Source source) {
         if (source instanceof StreamSource streamSource) {
-            return streamSource.getInputStream() != null || streamSource.getReader() != null;
+            return streamSource.getInputStream() == null && streamSource.getReader() == null
+                    && streamSource.getSystemId() != null;
         }
         if (source instanceof SAXSource saxSource) {
             InputSource inputSource = saxSource.getInputSource();
-            return inputSource != null
-                    && (inputSource.getByteStream() != null || inputSource.getCharacterStream() != null);
+            if (inputSource == null) {
+                return saxSource.getSystemId() != null;
+            }
+            return inputSource.getByteStream() == null && inputSource.getCharacterStream() == null
+                    && (inputSource.getSystemId() != null || saxSource.getSystemId() != null);
         }
         if (source instanceof DOMSource domSource) {
-            return domSource.getNode() != null;
+            return domSource.getNode() == null && domSource.getSystemId() != null;
         }
-        return false;
+        return source.getSystemId() != null;
+    }
+
+    private static String publicIdOf(Source source) {
+        if (source instanceof StreamSource streamSource) {
+            return streamSource.getPublicId();
+        }
+        if (source instanceof SAXSource saxSource && saxSource.getInputSource() != null) {
+            return saxSource.getInputSource().getPublicId();
+        }
+        return null;
     }
 
 
@@ -149,37 +165,48 @@ public class SchemaResolverWrapper {
     }
 
     public Source resolveSchema(String publicId, String systemId) {
-        if(!addSchemaToList(systemId)) {
-            return null;
-        }
         try {
-            InputSource inputSource = resolveCallerSource(publicId, systemId);
-            if(inputSource != null) {
-                if (inputSource.getSystemId() == null) {
-                    inputSource.setSystemId(systemId);
-                }
-                return new SAXSource(inputSource);
-            }
-        } catch(Exception ex) {
+            Source resolved = resolveIdentified(publicId, systemId);
+            return resolved == DENIED ? null : resolved;
+        } catch (Exception ex) {
             throw SDOException.errorResolvingSchema(ex);
         }
-        return null;
     }
 
     /**
-     * The caller passed this schema in. Later external entities still use {@link SchemaResolver#resolveEntity}
-     * directly, so a missing base must not replace the root with an empty stream.
+     * Honor {@link SchemaResolver#resolveEntity} before any URL is opened.
+     * Null from the application is an unhandled lookup, not a refusal.
+     * A recorded denial stays closed so the parser cannot fetch it later.
+     * A duplicate id is null when the caller does not already hold that source.
      */
-    private InputSource resolveCallerSource(String publicId, String systemId) throws Exception {
-        if(schemaResolver instanceof DefaultSchemaResolver defaultResolver) {
+    private Source resolveIdentified(String publicId, String systemId) throws Exception {
+        if (systemId == null || deniedIds.contains(systemId)) {
+            return DENIED;
+        }
+        if (!addSchemaToList(systemId)) {
+            return null;
+        }
+        InputSource application = schemaResolver.resolveEntity(publicId, systemId);
+        if (application != null) {
+            if (application.getSystemId() == null) {
+                application.setSystemId(systemId);
+            }
+            return new SAXSource(application);
+        }
+        if (schemaResolver instanceof DefaultSchemaResolver defaultResolver) {
             defaultResolver.setCallerSuppliedSchema(true);
             try {
-                return defaultResolver.openContainedSchema(publicId, systemId);
+                DefaultSchemaResolver.Loaded loaded = defaultResolver.loadCallerSchema(publicId, systemId);
+                if (loaded.denied()) {
+                    deniedIds.add(systemId);
+                    return DENIED;
+                }
+                return loaded.source();
             } finally {
                 defaultResolver.setCallerSuppliedSchema(false);
             }
         }
-        return schemaResolver.resolveEntity(publicId, systemId);
+        return null;
     }
 
     /**

@@ -34,17 +34,24 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.Source;
+import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 /**
  * <p><b>Purpose</b>: Default implementation of the org.eclipse.persistence.sdo.helper.SchemaResolver interface
@@ -53,7 +60,7 @@ import org.xml.sax.InputSource;
  * <li> A relative schemaLocation is resolved against baseSchemaLocation when that base is set, otherwise against the current schema system id
  * <li> The resolved URI is returned only when it stays under the configured base, or under the first schema of the current definition when that base is unset. Nested documents do not move that boundary. Same scheme, same authority, and a path that does not leave the base directory are required. Absolute http, https, file, and jar locations are skipped unless they stay under the configured base. A jar location must stay inside that jar
  * <li> Jar entries are read from the archive path that already passed the containment check
- * <li> File and http(s) documents are opened here. Only a 2xx body, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. Http(s) requests use the application proxy settings and the percent-encoding of the path that was allowed. Redirects are not followed. Repeated URLs reuse a cached body for the current definition
+ * <li> File and http(s) documents are opened here. Only a 2xx response, or a file whose real path is inside the base directory and is not reached through a link, is returned. Every other file or http(s) result is skipped, including a raw query, so the parser does not open that URI. An http(s) schema is parsed here with external entities disabled, and only that document is returned. A document the application catalog must still read is left as a URL for the default parser. Redirects are not followed. One definition keeps a bounded cache of documents it already accepted. The bytes read from one document, and the bytes retained for one definition, are capped
  * <li> Each define keeps that trusted directory, the caller-supplied flag, and the body cache on its own definition. Nested includes share it. Another define on the same resolver does not, including one that runs at the same time. The fallback direct instance does not retain those bytes
  * <li> A location is percent-decoded once. If a further decode would leave that directory, the location is rejected instead of opening a different resource. file://localhost is a local file. Any other file authority is rejected
  * <li> This class is not installed as the parser entity resolver. Imports and includes are opened here. External DTDs and entities stay with the parser and {@code javax.xml.accessExternalDTD}. A subclass that declares {@code resolveEntity} is still installed
@@ -63,6 +70,10 @@ import org.xml.sax.InputSource;
  */
 public class DefaultSchemaResolver implements SchemaResolver {
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
+    /** One schema, including a decompressed jar entry, cannot grow without a limit. */
+    private static final int MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
+    /** Bytes kept for a single define. Another define starts again. */
+    private static final int MAX_BYTES_PER_DEFINITION = 8 * 1024 * 1024;
 
     private String baseSchemaLocation;
     /**
@@ -130,78 +141,62 @@ public class DefaultSchemaResolver implements SchemaResolver {
     }
 
     /**
-     * Open a caller-supplied schema or an import that already passed containment.
-     * Not used for parser entity callbacks. A fragment, a query, or a denied
-     * document is null so the parser cannot treat an empty stream as success.
+     * Open a caller-supplied schema that already passed containment.
+     * Not used for parser entity callbacks. {@link Loaded#denied()} is a refusal.
+     * {@link Loaded#unhandled()} leaves the caller's own source in place.
+     * A fragment, a query, or a failed file or http(s) open is a refusal so the
+     * parser cannot fetch that URI itself.
      */
-    InputSource openContainedSchema(String publicId, String systemId) {
+    Loaded loadCallerSchema(String publicId, String systemId) {
         Definition definition = state();
         if (systemId == null) {
-            return null;
+            return Loaded.deny();
         }
         try {
             URI location = new URI(systemId);
             if (location.getRawFragment() != null || location.getRawQuery() != null) {
-                return null;
+                return Loaded.deny();
             }
             boolean callerRoot = definition.callerSuppliedSchema && getBaseSchemaLocation() == null;
             if (callerRoot && !isFileHttpOrJar(location)) {
-                return null;
+                return Loaded.unhandled();
             }
             String baseLoc = getBaseSchemaLocation();
             if (location.isAbsolute()) {
                 String boundary = baseLoc != null ? baseLoc : (callerRoot ? systemId : null);
                 if (boundary != null && (callerRoot || staysUnderBase(boundary, location))) {
-                    return contained(entityFor(boundary, location));
+                    return loaded(boundary, location);
                 }
-                return null;
+                return Loaded.deny();
             }
             if (baseLoc == null) {
-                return null;
+                return Loaded.unhandled();
             }
             URI resolved = resolveRelative(baseLoc, systemId);
             if (resolved == null) {
-                return null;
+                return Loaded.deny();
             }
             if (resolved.getRawFragment() != null || resolved.getRawQuery() != null || !staysUnderBase(baseLoc, resolved)) {
-                return null;
+                return Loaded.deny();
             }
-            return contained(entityFor(baseLoc, resolved));
+            return loaded(baseLoc, resolved);
         } catch (Exception e) {
-            return null;
+            return Loaded.deny();
         }
     }
 
-    /** An empty denial must not become a successful parse. */
-    private static InputSource contained(InputSource source) {
-        if (source == null || source.getSystemId() == null) {
-            return null;
-        }
-        return source;
-    }
-
-    private static InputSource emptyEntity() {
-        return new InputSource(new ByteArrayInputStream(new byte[0]));
-    }
-
-    private InputSource entityFor(String boundary, URI opened) throws Exception {
+    private Loaded loaded(String boundary, URI opened) throws Exception {
         URI request = requestUri(opened);
         if (request == null || !staysUnderBase(boundary, request)) {
-            return emptyEntity();
+            return Loaded.deny();
         }
         String external = request.toURL().toExternalForm();
         Opened live = openIfRequired(boundary, request, external);
-        if (live.denied || (live.body == null && isFileHttpOrJar(request))) {
-            return emptyEntity();
+        Source source = toSource(live, request, external);
+        if (source == null) {
+            return Loaded.deny();
         }
-        if (live.body != null) {
-            InputSource source = new InputSource(new ByteArrayInputStream(live.body));
-            source.setSystemId(external);
-            return source;
-        }
-        InputSource allowed = new InputSource();
-        allowed.setSystemId(external);
-        return allowed;
+        return Loaded.of(source);
     }
 
     /**
@@ -222,8 +217,23 @@ public class DefaultSchemaResolver implements SchemaResolver {
         }
         String external = request.toURL().toExternalForm();
         Opened live = openIfRequired(boundary, request, external);
-        if (live.denied || (live.body == null && isFileHttpOrJar(request))) {
+        return toSource(live, request, external);
+    }
+
+    /**
+     * A file or jar entry keeps the bytes and the system id together. An http(s)
+     * document parsed here is a DOM. A catalog document is the URL alone so the
+     * default parser, not this pre-parse, resolves its DTD.
+     */
+    private static Source toSource(Opened live, URI request, String external) {
+        if (live.denied) {
             return null;
+        }
+        if (live.document != null) {
+            return new DOMSource(live.document, external);
+        }
+        if (live.parserUrl) {
+            return new StreamSource(external);
         }
         if (live.body != null) {
             // StreamSource drops its system id once a stream is set, so a relative
@@ -231,6 +241,9 @@ public class DefaultSchemaResolver implements SchemaResolver {
             InputSource inputSource = new InputSource(new ByteArrayInputStream(live.body));
             inputSource.setSystemId(external);
             return new SAXSource(inputSource);
+        }
+        if (isFileHttpOrJar(request)) {
+            return null;
         }
         return new StreamSource(external);
     }
@@ -279,11 +292,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
      */
     private Opened openIfRequired(String boundary, URI opened, String cacheKey) {
         Definition definition = state();
-        Map<String, byte[]> openedBodies = definition == direct ? null : definition.openedBodies;
+        // direct is shared by later defines on a delegate, so it must not keep documents.
+        Map<String, Opened> openedBodies = definition == direct ? null : definition.cached;
         if (openedBodies != null && cacheKey != null) {
-            byte[] cached = openedBodies.get(cacheKey);
+            Opened cached = openedBodies.get(cacheKey);
             if (cached != null) {
-                return Opened.body(cached);
+                return cached;
             }
         }
         String scheme = opened.getScheme();
@@ -300,13 +314,13 @@ public class DefaultSchemaResolver implements SchemaResolver {
         } else {
             live = Opened.pass();
         }
-        if (openedBodies != null && !live.denied && live.body != null && cacheKey != null) {
-            openedBodies.put(cacheKey, live.body);
+        if (openedBodies != null && cacheKey != null && live.cacheable()) {
+            openedBodies.put(cacheKey, live);
         }
         return live;
     }
 
-    private static Opened openFile(String boundary, URI opened) {
+    private Opened openFile(String boundary, URI opened) {
         if (opened.getRawQuery() != null || opened.getRawFragment() != null) {
             return Opened.deny();
         }
@@ -344,7 +358,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
      * The stream is opened on {@code realTarget} after the walk agrees that path is the one
      * inside the directory. The walked names are not opened, so a different path cannot be substituted.
      */
-    private static Opened readBelow(Path realDirectory, Path realTarget) {
+    private Opened readBelow(Path realDirectory, Path realTarget) {
         if (!isInsideDirectory(realDirectory, realTarget)) {
             return Opened.deny();
         }
@@ -381,8 +395,8 @@ public class DefaultSchemaResolver implements SchemaResolver {
         }
         Path accepted = realTarget;
         try (InputStream in = Files.newInputStream(accepted, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] body = in.readAllBytes();
-            if (!accepted.toRealPath().equals(realTarget) || linkBelow(realDirectory, accepted)) {
+            byte[] body = readCapped(in);
+            if (body == null || !accepted.toRealPath().equals(realTarget) || linkBelow(realDirectory, accepted)) {
                 return Opened.deny();
             }
             return Opened.body(body);
@@ -409,7 +423,7 @@ public class DefaultSchemaResolver implements SchemaResolver {
         return false;
     }
 
-    private static Opened openHttp(URI opened) {
+    private Opened openHttp(URI opened) {
         if (opened.getRawQuery() != null || opened.getRawFragment() != null) {
             return Opened.deny();
         }
@@ -426,13 +440,25 @@ public class DefaultSchemaResolver implements SchemaResolver {
             http.setConnectTimeout(5000);
             http.setReadTimeout(5000);
             int status = http.getResponseCode();
-            if (status >= 200 && status < 300) {
-                try (InputStream in = http.getInputStream()) {
-                    return Opened.body(in.readAllBytes());
+            if (status < 200 || status >= 300) {
+                // Includes 3xx. The Location is a different resource and is not requested.
+                return Opened.deny();
+            }
+            String external = opened.toURL().toExternalForm();
+            try (InputStream in = http.getInputStream()) {
+                try {
+                    // The remote bytes are parsed by this builder. They are not passed on
+                    // to the shared unmarshaller, which CodeQL still treats as an XXE sink.
+                    Document document = parseSecure(bounded(in), external);
+                    return Opened.document(document);
+                } catch (SAXException ex) {
+                    if (doctypeRejected(ex)) {
+                        // A catalog or the default parser still has to see this document.
+                        return Opened.parserUrl();
+                    }
+                    return Opened.deny();
                 }
             }
-            // Includes 3xx. The Location is a different resource and is not requested.
-            return Opened.deny();
         } catch (IOException ex) {
             return Opened.deny();
         } finally {
@@ -440,6 +466,74 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 connection.disconnect();
             }
         }
+    }
+
+    /**
+     * Parse schema text with external entities disabled. The factory and the
+     * builder stay in this method so the configuration is the one that parses.
+     */
+    private static Document parseSecure(InputStream in, String systemId) throws IOException, SAXException {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        try {
+            factory.setNamespaceAware(true);
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            DocumentBuilder builder = factory.newDocumentBuilder();
+            InputSource input = new InputSource(in);
+            input.setSystemId(systemId);
+            return builder.parse(input);
+        } catch (ParserConfigurationException ex) {
+            throw new IOException(ex);
+        }
+    }
+
+    private static boolean doctypeRejected(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null && message.toLowerCase(Locale.ROOT).contains("doctype")) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private InputStream bounded(InputStream in) {
+        return new BoundedInputStream(in, documentCap(), state());
+    }
+
+    private int documentCap() {
+        Definition definition = state();
+        if (definition == direct) {
+            return MAX_DOCUMENT_BYTES;
+        }
+        return Math.min(MAX_DOCUMENT_BYTES, Math.max(definition.bytesRemaining, 0));
+    }
+
+    private byte[] readCapped(InputStream in) throws IOException {
+        int cap = documentCap();
+        if (cap <= 0) {
+            return null;
+        }
+        byte[] data = in.readNBytes(cap + 1);
+        if (data.length > cap) {
+            return null;
+        }
+        charge(data.length);
+        return data;
+    }
+
+    private void charge(int count) {
+        Definition definition = state();
+        if (definition == direct || count <= 0) {
+            return;
+        }
+        definition.bytesRemaining -= count;
     }
 
     /**
@@ -469,12 +563,12 @@ public class DefaultSchemaResolver implements SchemaResolver {
             return openLocalJar(archive, resolved.entry);
         }
         if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
-            return openRemoteJar(archive, resolved.entry);
+            return openRemoteJar(opened, archive, resolved.entry);
         }
         return Opened.deny();
     }
 
-    private static Opened openLocalJar(URI archive, String entryName) {
+    private Opened openLocalJar(URI archive, String entryName) {
         Path path = fileUriPath(archive);
         if (path == null || entryName == null || entryName.isEmpty()) {
             return Opened.deny();
@@ -500,14 +594,18 @@ public class DefaultSchemaResolver implements SchemaResolver {
                 return Opened.deny();
             }
             try (InputStream in = jar.getInputStream(entry)) {
-                return Opened.body(in.readAllBytes());
+                byte[] body = readCapped(in);
+                if (body == null) {
+                    return Opened.deny();
+                }
+                return Opened.body(body);
             }
         } catch (IOException ex) {
             return Opened.deny();
         }
     }
 
-    private Opened openRemoteJar(URI archive, String entryName) {
+    private Opened openRemoteJar(URI jarLocation, URI archive, String entryName) {
         if (entryName == null || entryName.isEmpty()) {
             return Opened.deny();
         }
@@ -520,20 +618,70 @@ public class DefaultSchemaResolver implements SchemaResolver {
         if (request == null) {
             return Opened.deny();
         }
-        Opened archiveBody = openHttp(request);
-        if (archiveBody.denied || archiveBody.body == null) {
+        byte[] archiveBody = readRemoteArchive(request);
+        if (archiveBody == null) {
             return Opened.deny();
         }
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archiveBody.body))) {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archiveBody))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
-                if (entryName.equals(entry.getName()) && !entry.isDirectory()) {
-                    return Opened.body(zip.readAllBytes());
+                if (!entryName.equals(entry.getName()) || entry.isDirectory()) {
+                    // Preceding entries are still decompressed to reach the one we checked.
+                    if (readCapped(zip) == null) {
+                        return Opened.deny();
+                    }
+                    continue;
+                }
+                byte[] body = readCapped(zip);
+                if (body == null) {
+                    return Opened.deny();
+                }
+                try {
+                    String external = jarLocation.toURL().toExternalForm();
+                    return Opened.document(parseSecure(new ByteArrayInputStream(body), external));
+                } catch (SAXException ex) {
+                    // A doctype in a remote archive is not handed to a client that follows redirects.
+                    return Opened.deny();
                 }
             }
             return Opened.deny();
         } catch (IOException ex) {
             return Opened.deny();
+        }
+    }
+
+    /**
+     * Download one archive without following redirects. The bytes stay inside this
+     * method except as the input of {@link #parseSecure}.
+     */
+    private byte[] readRemoteArchive(URI archive) {
+        if (archive.getRawQuery() != null || archive.getRawFragment() != null) {
+            return null;
+        }
+        HttpURLConnection connection = null;
+        try {
+            URLConnection raw = archive.toURL().openConnection();
+            if (!(raw instanceof HttpURLConnection http)) {
+                return null;
+            }
+            connection = http;
+            http.setInstanceFollowRedirects(false);
+            http.setUseCaches(true);
+            http.setConnectTimeout(5000);
+            http.setReadTimeout(5000);
+            int status = http.getResponseCode();
+            if (status < 200 || status >= 300) {
+                return null;
+            }
+            try (InputStream in = http.getInputStream()) {
+                return readCapped(in);
+            }
+        } catch (IOException ex) {
+            return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 
@@ -766,7 +914,18 @@ public class DefaultSchemaResolver implements SchemaResolver {
      */
     private String trustedBoundary(String currentDocument) throws URISyntaxException {
         Definition definition = state();
-        if (definition.trustedBase == null && currentDocument != null && new URI(currentDocument).isAbsolute()) {
+        if (currentDocument == null) {
+            return definition.trustedBase;
+        }
+        // A delegate has no per-define wrapper. The first directory must not
+        // stay in direct and reject, or accept, the next definition's files.
+        if (definition == direct && definition.trustedBase != null) {
+            URI current = new URI(currentDocument);
+            if (current.isAbsolute() && !staysUnderBase(definition.trustedBase, current)) {
+                definition.trustedBase = null;
+            }
+        }
+        if (definition.trustedBase == null && new URI(currentDocument).isAbsolute()) {
             definition.trustedBase = currentDocument;
         }
         return definition.trustedBase != null ? definition.trustedBase : currentDocument;
@@ -1053,23 +1212,133 @@ public class DefaultSchemaResolver implements SchemaResolver {
 
     private static final class Opened {
         private final byte[] body;
+        private final Document document;
         private final boolean denied;
+        private final boolean parserUrl;
 
-        private Opened(byte[] body, boolean denied) {
+        private Opened(byte[] body, Document document, boolean denied, boolean parserUrl) {
             this.body = body;
+            this.document = document;
             this.denied = denied;
+            this.parserUrl = parserUrl;
         }
 
         private static Opened deny() {
-            return new Opened(null, true);
+            return new Opened(null, null, true, false);
         }
 
         private static Opened pass() {
-            return new Opened(null, false);
+            return new Opened(null, null, false, false);
         }
 
         private static Opened body(byte[] body) {
-            return new Opened(body, false);
+            return new Opened(body, null, false, false);
+        }
+
+        private static Opened document(Document document) {
+            return new Opened(null, document, false, false);
+        }
+
+        private static Opened parserUrl() {
+            return new Opened(null, null, false, true);
+        }
+
+        private boolean cacheable() {
+            return !denied && (body != null || document != null || parserUrl);
+        }
+    }
+
+    /** Result of opening a caller-supplied schema. Denial is not the same as leaving it alone. */
+    static final class Loaded {
+        private static final Loaded DENIED = new Loaded(null, true);
+        private static final Loaded UNHANDLED = new Loaded(null, false);
+
+        private final Source source;
+        private final boolean denied;
+
+        private Loaded(Source source, boolean denied) {
+            this.source = source;
+            this.denied = denied;
+        }
+
+        static Loaded deny() {
+            return DENIED;
+        }
+
+        static Loaded unhandled() {
+            return UNHANDLED;
+        }
+
+        static Loaded of(Source source) {
+            return new Loaded(source, false);
+        }
+
+        boolean denied() {
+            return denied;
+        }
+
+        Source source() {
+            return source;
+        }
+    }
+
+    /**
+     * Stops a schema read at the definition budget. Returning EOF would let a
+     * truncated document parse as success, so an oversized read fails instead.
+     */
+    private final class BoundedInputStream extends InputStream {
+        private final InputStream in;
+        private int remaining;
+        private final boolean track;
+        private boolean eof;
+
+        private BoundedInputStream(InputStream in, int cap, Definition definition) {
+            this.in = in;
+            this.remaining = cap;
+            this.track = definition != direct;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int count = read(one, 0, 1);
+            return count < 0 ? -1 : (one[0] & 0xff);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (length == 0) {
+                return 0;
+            }
+            if (eof) {
+                return -1;
+            }
+            if (remaining <= 0) {
+                throw new IOException("schema document exceeds the byte limit");
+            }
+            int count = in.read(buffer, offset, Math.min(length, remaining));
+            if (count < 0) {
+                eof = true;
+                return -1;
+            }
+            remaining -= count;
+            if (track) {
+                charge(count);
+            }
+            if (remaining == 0) {
+                int extra = in.read();
+                if (extra < 0) {
+                    eof = true;
+                } else {
+                    throw new IOException("schema document exceeds the byte limit");
+                }
+            }
+            return count;
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
         }
     }
 
@@ -1122,12 +1391,14 @@ public class DefaultSchemaResolver implements SchemaResolver {
     static final class Definition {
         private String trustedBase;
         private boolean callerSuppliedSchema;
-        private final Map<String, byte[]> openedBodies = new HashMap<>();
+        private int bytesRemaining = MAX_BYTES_PER_DEFINITION;
+        private final Map<String, Opened> cached = new HashMap<>();
 
         private void reset() {
             trustedBase = null;
             callerSuppliedSchema = false;
-            openedBodies.clear();
+            bytesRemaining = MAX_BYTES_PER_DEFINITION;
+            cached.clear();
         }
     }
 }

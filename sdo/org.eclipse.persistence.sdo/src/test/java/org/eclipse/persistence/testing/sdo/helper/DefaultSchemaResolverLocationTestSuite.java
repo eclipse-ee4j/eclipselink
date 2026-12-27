@@ -14,6 +14,7 @@
 //     Sebastien Tardif - schemaLocation confinement for DefaultSchemaResolver
 package org.eclipse.persistence.testing.sdo.helper;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -27,10 +28,13 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import javax.xml.transform.Source;
+import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
 
 import com.sun.net.httpserver.HttpServer;
+import org.w3c.dom.Document;
+import org.w3c.dom.Node;
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
 import org.junit.Assume;
 import org.junit.Test;
@@ -295,7 +299,7 @@ public class DefaultSchemaResolverLocationTestSuite {
             DefaultSchemaResolver resolver = resolverWithBase(base);
             Source result = resolver.resolveSchema(source(base), "urn:test", "nested/../sibling.xsd");
             assertAcceptedBody(result, externalForm(new URI(base).resolve("sibling.xsd")));
-            assertEquals("<ok/>", new String(openedStream(result).readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals("ok", documentElementName(result));
             assertEquals(0, dotted.get());
             assertEquals(1, canonical.get());
         } finally {
@@ -486,10 +490,30 @@ public class DefaultSchemaResolverLocationTestSuite {
         return null;
     }
 
-    /** A file or http(s) accept is the bytes the resolver opened, plus the system id. A jar id may have no body. */
+    /** A file or jar accept still exposes its bytes. An http(s) accept is the parsed document. */
     private static void assertAcceptedBody(Source result, String expectedId) {
         assertEquals(expectedId, systemId(result));
+        if (result instanceof DOMSource) {
+            assertNotNull(documentElementName(result));
+            return;
+        }
         assertNotNull(openedStream(result));
+    }
+
+    private static String documentElementName(Source result) {
+        if (result instanceof DOMSource dom && dom.getNode() != null) {
+            Node node = dom.getNode();
+            if (node instanceof Document document) {
+                node = document.getDocumentElement();
+            }
+            return node == null ? null : node.getNodeName();
+        }
+        try {
+            InputStream in = openedStream(result);
+            return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            return null;
+        }
     }
 
     private static void withHttpBase(HttpBase check) throws Exception {

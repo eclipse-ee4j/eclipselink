@@ -22,7 +22,9 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamSource;
+import org.xml.sax.InputSource;
 import junit.textui.TestRunner;
 import org.eclipse.persistence.sdo.SDOType;
 import org.eclipse.persistence.sdo.helper.DefaultSchemaResolver;
@@ -98,9 +100,13 @@ public class CyclicImportsDefineTestCases extends XSDHelperDefineTestCases {
 
         Source result = schemaResolver.resolveSchema(xsdSource, uri2, "Cyclic2.xsd");
         assertNotNull(result);
-        assertEquals(new URI(base).resolve("Cyclic2.xsd").toURL().toExternalForm(), result.getSystemId());
-        assertTrue(result instanceof StreamSource);
-        assertNotNull(((StreamSource) result).getInputStream());
+        String expected = new URI(base).resolve("Cyclic2.xsd").toURL().toExternalForm();
+        assertEquals(expected, result.getSystemId());
+        assertTrue(result instanceof SAXSource);
+        InputSource input = ((SAXSource) result).getInputSource();
+        assertNotNull(input);
+        assertEquals(expected, input.getSystemId());
+        assertNotNull(input.getByteStream());
     }
 
     /**
