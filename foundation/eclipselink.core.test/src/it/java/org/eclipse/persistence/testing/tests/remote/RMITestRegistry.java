@@ -24,6 +24,8 @@ import java.rmi.registry.LocateRegistry;
  */
 public final class RMITestRegistry {
 
+    private static final int MAX_ATTEMPTS = 5;
+
     private static int port;
 
     private RMITestRegistry() {
@@ -33,7 +35,8 @@ public final class RMITestRegistry {
      * Starts the registry, unless it is already running in this JVM.
      */
     public static synchronized void start() {
-        if (port == 0) {
+        // Another process can take the free port before the registry listens on it, then try the next one.
+        for (int attempt = 1; port == 0; attempt++) {
             try {
                 int freePort;
                 try (ServerSocket socket = new ServerSocket(0)) {
@@ -42,7 +45,9 @@ public final class RMITestRegistry {
                 LocateRegistry.createRegistry(freePort);
                 port = freePort;
             } catch (IOException exception) {
-                throw new TestProblemException("RMI registry not started:", exception);
+                if (attempt == MAX_ATTEMPTS) {
+                    throw new TestProblemException("RMI registry not started:", exception);
+                }
             }
         }
     }

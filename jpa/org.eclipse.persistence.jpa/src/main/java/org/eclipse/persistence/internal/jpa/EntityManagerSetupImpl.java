@@ -1280,10 +1280,16 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     /**
      * Returns the port of the RMI registry in the server name, for example 2099 for
      * {@code rmi://localhost:2099/name}, or the default port 1099 if there is none.
+     * The host can be missing, as in {@link Naming}: {@code rmi://:2099/name} is port 2099 of the local host.
      */
-    private static int getRegistryPort(String serverName) {
+    static int getRegistryPort(String serverName) {
         try {
-            int port = new URI(serverName).getPort();
+            URI uri = new URI(serverName);
+            int port = uri.getPort();
+            String authority = uri.getAuthority();
+            if (port < 0 && uri.getHost() == null && authority != null && authority.startsWith(":")) {
+                port = new URI(null, "localhost" + authority, null, null, null).getPort();
+            }
             return port > 0 ? port : Registry.REGISTRY_PORT;
         } catch (URISyntaxException exception) {
             return Registry.REGISTRY_PORT;
