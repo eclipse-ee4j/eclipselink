@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2014, 2024 IBM Corporation. All rights reserved.
  *
@@ -218,7 +219,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
     /**
      * Stores predefined reusable AttributeGroups.
      */
-    protected Map<String, AttributeGroup> attributeGroups;
+    protected volatile Map<String, AttributeGroup> attributeGroups;
 
     /** Stores predefined not yet parsed JPQL queries.*/
     protected boolean jpaQueriesProcessed = false;
@@ -3151,10 +3152,18 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * Return all predefined attribute groups
      */
     public Map<String, AttributeGroup> getAttributeGroups(){
-        if (this.attributeGroups == null){
-            this.attributeGroups = new HashMap<>(5);
+        Map<String, AttributeGroup> groups = this.attributeGroups;
+        if (groups == null) {
+            synchronized (this) {
+                groups = this.attributeGroups;
+                if (groups == null) {
+                    // Entity graphs are added while other threads look for one.
+                    groups = new ConcurrentHashMap<>(5);
+                    this.attributeGroups = groups;
+                }
+            }
         }
-        return this.attributeGroups;
+        return groups;
     }
 
     /**

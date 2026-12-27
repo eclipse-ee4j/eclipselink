@@ -19,6 +19,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import jakarta.persistence.EntityAgent;
@@ -33,6 +34,9 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.LoadGroup;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -55,6 +59,12 @@ public class TestReplacedNamedEntityGraph {
             properties = {@Property(name = "jakarta.persistence.validation.mode", value = "NONE"),
                     @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory emf;
+
+    /** Gets a lot of graphs. */
+    @Emf(name = "added-named-graphs", createTables = DDLGen.NONE,
+            classes = {ReplacedGraphRecord.class, ReplacedGraphOther.class},
+            properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
+    private EntityManagerFactory addedEmf;
 
     @Before
     public void seed() {
@@ -212,6 +222,32 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
+    /** A load group after a load graph replaces what the graph loads, but not what it excludes. */
+    @Test
+    public void namedQueriesWithALaterLoadGroupUseTheExclusionsOfTheReplacedGraph() {
+        LoadGroup loadGroup = new LoadGroup();
+        loadGroup.addAttribute("notes");
+        List<Map.Entry<String, Object>> hints = List.of(Map.entry(LOAD, "Rng.graph"), Map.entry("eclipselink.load-group", loadGroup));
+        try (EntityManager manager = emf.createEntityManager()) {
+            emf.addNamedQuery("Rng.exclusions", withHints(manager, hints));
+        }
+        for (boolean excluded : new boolean[] {true, false, true}) {
+            EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+            graph.addAttributeNodes("tags");
+            if (excluded) {
+                graph.removeAttributeNode("text");
+            }
+            emf.addNamedEntityGraph("Rng.graph", graph);
+            try (EntityManager manager = emf.createEntityManager(); EntityManager other = emf.createEntityManager()) {
+                for (ReplacedGraphRecord row : List.of(withHints(manager, hints).getSingleResult(),
+                        other.createNamedQuery("Rng.exclusions", ReplacedGraphRecord.class).getSingleResult())) {
+                    assertEquals(!excluded, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+                    assertEquals(List.of("notes"), loaded(row));
+                }
+            }
+        }
+    }
+
     @Test
     public void lookupsAgreeAfterConcurrentReplacements() throws Exception {
         List<Class<?>> types = List.of(ReplacedGraphRecord.class, ReplacedGraphOther.class);
@@ -237,6 +273,42 @@ public class TestReplacedNamedEntityGraph {
                                 names(manager.getEntityGraphs(type)).contains("Rng.concurrent"));
                     }
                 }
+            }
+        }
+    }
+
+    /** A replaced graph and one that is not declared are found while other threads add more graphs. */
+    @Test
+    public void graphIsFoundByNameWhileOthersAreAdded() throws Exception {
+        EntityGraph<ReplacedGraphRecord> notes = addedEmf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        notes.addAttributeNodes("notes");
+        List<String> names = List.of("Rng.graph", "Rng.notDeclared");
+        names.forEach(name -> addedEmf.addNamedEntityGraph(name, notes));
+        AtomicBoolean done = new AtomicBoolean();
+        try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
+            List<Future<?>> readers = new ArrayList<>();
+            for (int thread = 0; thread < 4; thread++) {
+                readers.add(threads.submit(() -> {
+                    try (EntityManager manager = addedEmf.createEntityManager()) {
+                        while (!done.get()) {
+                            for (String name : names) {
+                                ObjectLevelReadQuery query = (ObjectLevelReadQuery) manager.createQuery(JPQL, ReplacedGraphRecord.class)
+                                        .setHint(FETCH, name).unwrap(DatabaseQuery.class);
+                                assertTrue(name, query.getFetchGroup().containsAttribute("notes"));
+                            }
+                        }
+                    }
+                }));
+            }
+            try {
+                for (int index = 0; index < 100_000; index++) {
+                    addedEmf.addNamedEntityGraph("Rng.more" + index, notes);
+                }
+            } finally {
+                done.set(true);
+            }
+            for (Future<?> reader : readers) {
+                reader.get();
             }
         }
     }

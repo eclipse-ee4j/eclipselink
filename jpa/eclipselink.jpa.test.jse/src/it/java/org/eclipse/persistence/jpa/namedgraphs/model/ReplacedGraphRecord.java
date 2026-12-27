@@ -36,6 +36,7 @@ import jakarta.persistence.Table;
 public class ReplacedGraphRecord {
     @Id
     private int id;
+    private String text = "text";
     @ElementCollection
     @CollectionTable(name = "JPA_RNG_TAG")
     private List<String> tags = new ArrayList<>();

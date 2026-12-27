@@ -1283,7 +1283,11 @@ public class QueryHintsHandler {
 
         /** The query may have got another graph or group since. */
         boolean isUsedBy(ObjectLevelReadQuery query) {
-            return hint.equals(QueryHints.JPA_LOAD_GRAPH) ? query.hasEntityGraphLoadGroup() : query.hasEntityGraphFetchGroup();
+            if (hint.equals(QueryHints.JPA_FETCH_GRAPH)) {
+                return query.hasEntityGraphFetchGroup();
+            }
+            // A later load group leaves the exclusions of the load graph in the query.
+            return query.hasEntityGraphLoadGroup() || later.stream().anyMatch(next -> next.name.equals(QueryHints.LOAD_GROUP));
         }
 
         DatabaseQuery reapply(ObjectLevelReadQuery query, AbstractSession session) {

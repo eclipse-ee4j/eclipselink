@@ -1642,7 +1642,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     @Override
     public EntityGraph<?> getEntityGraph(String name) {
         verifyOpen();
-        AttributeGroup group = factory.getAbstractSession().getAttributeGroups().get(name);
+        AttributeGroup group = name == null ? null : factory.getAbstractSession().getAttributeGroups().get(name);
         if (group == null) {
             throw new IllegalArgumentException("No entity graph named " + name);
         }
