@@ -65,11 +65,6 @@ public class FieldVisitorImpl extends org.eclipse.persistence.asm.FieldVisitor {
         this.ow2FieldVisitor = new OW2FieldVisitor(api, (fieldVisitor != null) ? fieldVisitor.unwrap() : null);
     }
 
-    public FieldVisitor getInternal(final org.eclipse.persistence.asm.FieldVisitor fieldVisitor) {
-        this.customFieldVisitor = fieldVisitor;
-        return this.ow2FieldVisitor;
-    }
-
     @Override
     public void visitEnd() {
         this.ow2FieldVisitor.visitEnd();

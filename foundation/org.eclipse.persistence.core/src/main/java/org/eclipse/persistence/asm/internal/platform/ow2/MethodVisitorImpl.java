@@ -309,11 +309,6 @@ public class MethodVisitorImpl extends org.eclipse.persistence.asm.MethodVisitor
         this.ow2MethodVisitor = new OW2MethodVisitor(api, methodVisitor.unwrap());
     }
 
-    public MethodVisitor getInternal(final org.eclipse.persistence.asm.MethodVisitor methodVisitor) {
-        this.customMethodVisitor = methodVisitor;
-        return this.ow2MethodVisitor;
-    }
-
     @Override
     public void visitVarInsn(int opcode, int var) {
         this.ow2MethodVisitor.visitVarInsn(opcode, var);

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -52,12 +53,8 @@ public abstract class EclipseLinkAnnotationVisitor extends AnnotationVisitor {
     }
 
     @Override
-    @SuppressWarnings({"unchecked"})
     public <T> T unwrap() {
-        if (this.annotationVisitor instanceof org.eclipse.persistence.asm.internal.platform.ow2.AnnotationVisitorImpl) {
-            return (T)((org.eclipse.persistence.asm.internal.platform.ow2.AnnotationVisitorImpl)this.annotationVisitor).getInternal(this.customAnnotationVisitor);
-        } else {
-            return null;
-        }
+        this.annotationVisitor.setCustomAnnotationVisitor(this.customAnnotationVisitor);
+        return this.annotationVisitor.unwrap();
     }
 }

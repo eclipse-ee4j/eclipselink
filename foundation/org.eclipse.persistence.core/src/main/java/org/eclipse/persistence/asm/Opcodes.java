@@ -15,8 +15,6 @@
 //     Oracle - initial API and implementation
 package org.eclipse.persistence.asm;
 
-import org.eclipse.persistence.exceptions.ValidationException;
-
 public class Opcodes {
 
     // values defined by the class file format, or by ASM where there is none
@@ -81,12 +79,4 @@ public class Opcodes {
     // Should be changed in case of ASM upgrade
     public final static int ASM_API_SELECTED = ASM9;
     public final static int JAVA_CLASS_VERSION = V1_8;
-
-    public static Class<?> getOpcodesClass() {
-        try {
-            return Class.forName("org.objectweb.asm.Opcodes");
-        } catch (ClassNotFoundException e) {
-            throw ValidationException.notAvailableASMService();
-        }
-    }
 }

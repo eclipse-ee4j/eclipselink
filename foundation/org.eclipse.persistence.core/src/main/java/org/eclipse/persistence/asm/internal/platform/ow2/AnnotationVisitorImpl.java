@@ -93,11 +93,6 @@ public class AnnotationVisitorImpl extends org.eclipse.persistence.asm.Annotatio
         this.ow2AnnotationVisitor = annotationVisitor;
     }
 
-      public AnnotationVisitor getInternal(final org.eclipse.persistence.asm.AnnotationVisitor annotationVisitor) {
-        this.customAnnotationVisitor = annotationVisitor;
-        return this.ow2AnnotationVisitor;
-    }
-
     @Override
     public void visit(String name, Object value) {
         this.ow2AnnotationVisitor.visit(name, value);

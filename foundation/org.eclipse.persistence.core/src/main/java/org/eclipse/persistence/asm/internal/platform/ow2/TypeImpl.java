@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,6 +37,13 @@ public class TypeImpl extends org.eclipse.persistence.asm.Type {
 
     public TypeImpl(final String typeDescriptor) {
         this.type = Type.getType(typeDescriptor);
+    }
+
+    /**
+     * Class name of a type found as an annotation value, {@code null} if the value is not a type.
+     */
+    public static String toClassName(final Object value) {
+        return value instanceof Type type ? type.getClassName() : null;
     }
 
     @Override

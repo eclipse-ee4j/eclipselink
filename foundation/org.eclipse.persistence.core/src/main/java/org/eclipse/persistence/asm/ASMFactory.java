@@ -15,296 +15,149 @@
 //     Oracle - initial API and implementation
 package org.eclipse.persistence.asm;
 
-import org.eclipse.persistence.exceptions.ValidationException;
-import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
-import org.eclipse.persistence.logging.AbstractSessionLog;
-import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.asm.internal.platform.ow2.OW2Provider;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Field;
-import java.security.AccessController;
-import java.security.PrivilegedAction;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.regex.Pattern;
+import java.lang.System.Logger.Level;
 
+/**
+ * Creates the bytecode visitors, readers and writers. They use the ASM library.
+ */
 public class ASMFactory {
 
-    private final static SessionLog LOG = AbstractSessionLog.getLog();
+    private final static System.Logger LOG = System.getLogger("org.eclipse.persistence.asm");
 
     public final static String ASM_SERVICE_OW2 = "ow2";
-    private final static String ASM_OW2_CLASS_VISITOR = "org.objectweb.asm.ClassVisitor";
-    private final static ArrayList<String> JAVA_VERSIONS = new ArrayList<>(getVersionMap().keySet());
+
+    private final static ASMProvider PROVIDER;
 
     // Should be changed in case of ASM upgrade
     public final static int ASM_API_SELECTED = Opcodes.ASM_API_SELECTED;
-    public final static int JAVA_CLASS_LATEST_VERSION = ASMFactory.getLatestOPCodeVersion();
-    public final static String JAVA_LATEST_VERSION = JAVA_VERSIONS.get(JAVA_VERSIONS.size() - 1);
+    public final static int JAVA_CLASS_LATEST_VERSION;
+    public final static String JAVA_LATEST_VERSION;
+
+    static {
+        ASMProvider provider = null;
+        try {
+            provider = createProvider();
+        } catch (IllegalStateException e) {
+            // thrown again when the provider is used, because an error in a static initializer hides the reason
+        }
+        PROVIDER = provider;
+        if (provider != null) {
+            JAVA_CLASS_LATEST_VERSION = provider.getLatestClassVersion();
+            JAVA_LATEST_VERSION = provider.getLatestJavaVersion();
+            LOG.log(Level.TRACE, "OW2 ASM implementation is used.");
+        } else {
+            JAVA_CLASS_LATEST_VERSION = Runtime.version().feature() + 44;
+            JAVA_LATEST_VERSION = String.valueOf(Runtime.version().feature());
+        }
+    }
 
     public static AnnotationVisitor createAnnotationVisitor(final int api) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.AnnotationVisitorImpl(api);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createAnnotationVisitor(api);
     }
 
     public static AnnotationVisitor createAnnotationVisitor(final int api, final AnnotationVisitor annotationVisitor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.AnnotationVisitorImpl(api, annotationVisitor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createAnnotationVisitor(api, annotationVisitor);
     }
 
     public static FieldVisitor createFieldVisitor(final int api) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.FieldVisitorImpl(api);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createFieldVisitor(api);
     }
 
     public static FieldVisitor createFieldVisitor(final int api, final FieldVisitor fieldVisitor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.FieldVisitorImpl(api, fieldVisitor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createFieldVisitor(api, fieldVisitor);
     }
 
     public static MethodVisitor createMethodVisitor(final int api) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.MethodVisitorImpl(api);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createMethodVisitor(api);
     }
 
     public static MethodVisitor createMethodVisitor(final int api, final MethodVisitor methodVisitor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.MethodVisitorImpl(api, methodVisitor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createMethodVisitor(api, methodVisitor);
     }
 
     public static ClassReader createClassReader(final InputStream inputStream) throws IOException {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl(inputStream);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassReader(inputStream);
     }
 
     public static ClassReader createClassReader(final byte[] classFileBuffer) throws IOException {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl(classFileBuffer);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassReader(classFileBuffer, 0, classFileBuffer.length);
     }
 
     public static ClassReader createClassReader(final byte[] classFileBuffer, final int classFileOffset, final int classFileLength) throws IOException {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl(classFileBuffer, classFileOffset, classFileLength);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassReader(classFileBuffer, classFileOffset, classFileLength);
     }
 
     public static ClassReader createClassReader(final InputStream inputStream, final boolean checkClassVersion) throws IOException {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl(inputStream);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassReader(inputStream);
     }
 
     public static ClassWriter createClassWriter() {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassWriterImpl();
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return createClassWriter(ClassWriter.COMPUTE_FRAMES);
     }
 
     public static ClassWriter createClassWriter(final int flags) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassWriterImpl(flags);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassWriter(flags);
     }
 
     public static ClassWriter createClassWriter(final ClassReader classReader, final int flags) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassWriterImpl(classReader, flags);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassWriter(classReader, flags);
     }
 
     public static ClassVisitor createClassVisitor(final int api) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassVisitorImpl(api);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassVisitor(api);
     }
 
     public static ClassVisitor createClassVisitor(final int api, final ClassVisitor classVisitor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.ClassVisitorImpl(api, classVisitor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createClassVisitor(api, classVisitor);
     }
 
     public static Type createType(final Class<?> clazz) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.TypeImpl(clazz);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createType(clazz);
     }
 
     public static Type createType(final String typeDescriptor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.TypeImpl(typeDescriptor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createType(typeDescriptor);
     }
 
     public static Type createVoidType() {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.TypeImpl((Class<?>)null);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createVoidType();
     }
 
     public static Label createLabel() {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.LabelImpl();
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createLabel();
     }
 
     public static SerialVersionUIDAdder createSerialVersionUIDAdder(final ClassVisitor classVisitor) {
-        String asmService = ASMFactory.getAsmService();
-        if (ASM_SERVICE_OW2.equals(asmService)) {
-            return new org.eclipse.persistence.asm.internal.platform.ow2.SerialVersionUIDAdderImpl(classVisitor);
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        return provider().createSerialVersionUIDAdder(classVisitor);
     }
 
     public static String getAsmService() {
-        //Default if ASM service is not specified
-        if (isASMImplementationAvailable(ASM_OW2_CLASS_VISITOR)) {
-            LOG.finest("OW2 ASM implementation is used.");
-            return ASM_SERVICE_OW2;
-        } else {
-            throw ValidationException.notAvailableASMService();
-        }
+        provider();
+        return ASM_SERVICE_OW2;
     }
 
-    private static boolean isASMImplementationAvailable(String className) {
+    /**
+     * Class name of a type found as an annotation value, {@code null} if the value is not a type.
+     */
+    static String getTypeClassName(Object value) {
+        return provider().getTypeClassName(value);
+    }
+
+    private static ASMProvider provider() {
+        return PROVIDER != null ? PROVIDER : createProvider();
+    }
+
+    private static ASMProvider createProvider() {
         try {
-            PrivilegedAccessHelper.getClassForName(className);
-            return true;
-        } catch (ClassNotFoundException e) {
-            return false;
+            Class.forName("org.objectweb.asm.ClassVisitor");
+            return new OW2Provider();
+        } catch (ClassNotFoundException | LinkageError e) {
+            throw new IllegalStateException("No bytecode library is available."
+                    + " EclipseLink needs ASM on the class path or as a resolved module.", e);
         }
-    }
-
-    static int getLatestOPCodeVersion() {
-        final Map<String, Integer> versionMap = getVersionMap();
-        final List<String> versions = new ArrayList<String>(versionMap.keySet());
-        final String oldest = versions.get(0);
-        final String latest = versions.get(versions.size() - 1);
-
-        // let's default to oldest supported Java SE version
-        String v = oldest;
-        if (System.getSecurityManager() == null) {
-            v = System.getProperty("java.specification.version");
-        } else {
-            try {
-                v = AccessController.doPrivileged(new PrivilegedAction<>() {
-                    @Override
-                    public String run() {
-                        return System.getProperty("java.specification.version");
-                    }
-                });
-            } catch (Throwable t) {
-                // ie SecurityException
-                LOG.log(SessionLog.WARNING, "Cannot read 'java.specification.version' property.", t);
-                if (LOG.shouldLog(SessionLog.FINE)) {
-                    LOG.log(SessionLog.FINE, "Generating bytecode for Java SE ''{0}''.", v);
-                }
-            }
-        }
-        Integer version = versionMap.get(v);
-        if (version == null) {
-            // current JDK is either too new
-            if (latest.compareTo(v) < 0) {
-                LOG.log(SessionLog.WARNING, "Java SE ''{0}'' is not fully supported yet. Report this error to the EclipseLink open source project.", v);
-                if (LOG.shouldLog(SessionLog.FINE)) {
-                    LOG.log(SessionLog.FINE, "Generating bytecode for Java SE ''{0}''.", latest);
-                }
-                version = versionMap.get(latest);
-            } else {
-                // or too old
-                String key = oldest;
-                LOG.log(SessionLog.WARNING, "Java SE ''{0}'' is too old.", v);
-                if (LOG.shouldLog(SessionLog.FINE)) {
-                    LOG.log(SessionLog.FINE, "Generating bytecode for Java SE ''{0}''.", key);
-                }
-                version = versionMap.get(key);
-            }
-        }
-        return version;
-    }
-
-    static Map<String, Integer> getVersionMap() {
-        final Map<String, Integer> versionMap = new LinkedHashMap<>();
-        Pattern searchPattern = Pattern.compile("^V\\d((_\\d)?|\\d*)");
-        try {
-            Class opcodesClazz = Opcodes.getOpcodesClass();
-            for (Field f : opcodesClazz.getDeclaredFields()) {
-                if (searchPattern.matcher(f.getName()).matches()) {
-                    versionMap.put(f.getName().replace("V", "").replace('_', '.'), f.getInt(opcodesClazz));
-                }
-            }
-        } catch (IllegalAccessException ex) {
-            LOG.log(SessionLog.SEVERE, "Error Java versions map from Opcodes.class fields.", ex);
-            throw new RuntimeException(ex);
-        }
-        return versionMap;
     }
 }
