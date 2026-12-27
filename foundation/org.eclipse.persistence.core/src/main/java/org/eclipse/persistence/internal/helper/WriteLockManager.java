@@ -562,8 +562,14 @@ public class WriteLockManager {
                     cachedObject = lockedCacheKey.waitForObject();
                 }
             }
+            int completedBefore = MergeManager.completedDeferredNotes();
+            DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(lockedCacheKey.getWrappedCacheKey());
             lockedCacheKey.releaseDeferredLock();
-            mergeManager.noteFinishedDeferredPair(lockedCacheKey);
+            if (freshId != 0 && lockedCacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
+                mergeManager.noteOwnedAcquire(lockedCacheKey, freshId);
+            }
+            mergeManager.noteFinishedDeferredPair(lockedCacheKey, completedBefore);
             return lockedCacheKey;
         } else {
             if (lockedCacheKey.getObject() == null) {

@@ -74,6 +74,8 @@ public class DeferredTraversalTest {
             c.release();
             merger.get(5, TimeUnit.SECONDS);
             assertFalse(a.isAcquired());
+            assertTrue(b.isAcquired());
+            assertSame(c.reader, b.getActiveThread());
             c.resume.countDown();
             reader.get(5, TimeUnit.SECONDS);
             assertFalse(b.isAcquired());

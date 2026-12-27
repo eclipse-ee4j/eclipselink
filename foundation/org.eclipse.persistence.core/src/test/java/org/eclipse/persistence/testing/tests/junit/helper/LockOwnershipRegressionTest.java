@@ -309,16 +309,17 @@ public class LockOwnershipRegressionTest {
                 uow.releaseWriteLocks();
                 assertEquals(1, outer.getDepth());
                 assertSame(Thread.currentThread(), outer.getActiveThread());
+                // The deferred read's id is not one this merge recorded. It stays until this manager releases it.
+                assertEquals(1, key.getDepth());
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                assertNotNull(manager);
+                manager.releaseActiveLocksOnThread();
+                assertEquals(0, key.getDepth());
                 assertTrue("After cleanup another writer must be able to acquire the key", onWorker(() -> {
                     if (!key.acquireNoWait()) return false;
                     key.release();
                     return true;
                 }));
-                assertEquals(0, key.getDepth());
-                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-                assertNotNull(manager);
-                manager.releaseActiveLocksOnThread();
-                assertEquals(0, key.getDepth());
             } finally {
                 onWorker(() -> { if (deferred.isAcquired()) deferred.release(); return null; });
             }

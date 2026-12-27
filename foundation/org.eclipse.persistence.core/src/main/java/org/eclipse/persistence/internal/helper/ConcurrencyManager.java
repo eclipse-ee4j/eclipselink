@@ -530,9 +530,8 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * {@code root} is the waiter that started this check. A lock that waiter already holds is part of
-     * its own cycle. A nested wait releases only the keys it acquired, so an outer hold stays a blocker
-     * for every other builder.
+     * {@code root} is the waiter that started this check. A nested wait releases only the keys it
+     * acquired, so an outer hold stays a blocker for every other builder.
      */
     private static boolean isBuildObjectOnThreadComplete(Thread thread, Thread root, Map<Thread, Thread> recursiveSet,
             List<Thread> parentChainOfThreads, boolean deadLockDiagnostic) {
@@ -558,7 +557,8 @@ public class ConcurrencyManager implements Serializable {
             if (deferedLock == null) {
                 continue;
             }
-            if (lockManager.defersOnlyNestedDependencies() && !lockManager.isNestedDependency(deferedLock)) {
+            if (lockManager.defersOnlyNestedDependencies() && !lockManager.isNestedDependency(deferedLock)
+                    && (!deferedLock.isAcquired() || lockManager.willReleaseNestedWaitKey(deferedLock))) {
                 continue;
             }
             if (!deferredKeySatisfied(deferedLock, root, thread, recursiveSet, parentChainOfThreads, deadLockDiagnostic)) {
@@ -581,16 +581,25 @@ public class ConcurrencyManager implements Serializable {
             return true;
         }
         Thread owner = key.getActiveThread();
-        if (owner == null || owner == root || owner == scanning) {
+        if (owner == null) {
             return true;
         }
-        DeferredLockManager rootManager = getDeferredLockManager(root);
-        if (rootManager != null && rootManager.nestedWaitOwnerWasReplaced(key)) {
+        if (waitRecordedReplacement(root, key) || waitRecordedReplacement(scanning, key)
+                || waitRecordedReplacement(Thread.currentThread(), key)) {
             return true;
         }
         DeferredLockManager ownerManager = getDeferredLockManager(owner);
+        boolean willRelease = ownerManager != null && ownerManager.willReleaseNestedWaitKey(key);
+        if (owner == root || owner == scanning) {
+            // A hold this wait will drop is not a self-wait. An outer hold stays a blocker for every other builder.
+            if (willRelease || owner == Thread.currentThread()) {
+                return true;
+            }
+            explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
+            return false;
+        }
         if (recursiveSet.containsKey(owner)) {
-            if (ownerManager != null && (ownerManager.isThreadComplete() || ownerManager.willReleaseNestedWaitKey(key))) {
+            if (ownerManager != null && (ownerManager.isThreadComplete() || willRelease)) {
                 return true;
             }
             explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
@@ -603,9 +612,9 @@ public class ConcurrencyManager implements Serializable {
         if (ownerManager.isThreadComplete()) {
             return isBuildObjectOnThreadComplete(owner, root, recursiveSet, extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
         }
-        if (ownerManager.willReleaseNestedWaitKey(key)) {
+        if (willRelease) {
             recursiveSet.put(owner, owner);
-            boolean satisfied = nestedWaitSatisfied(ownerManager, root, owner, recursiveSet,
+            boolean satisfied = nestedWaitSatisfied(ownerManager, root, owner, key, recursiveSet,
                     extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
             if (!satisfied) {
                 recursiveSet.remove(owner);
@@ -616,9 +625,24 @@ public class ConcurrencyManager implements Serializable {
         return false;
     }
 
+    private static boolean waitRecordedReplacement(Thread waiter, ConcurrencyManager key) {
+        if (waiter == null) {
+            return false;
+        }
+        DeferredLockManager manager = getDeferredLockManager(waiter);
+        return manager != null && manager.nestedWaitOwnerWasReplaced(key);
+    }
+
     private static boolean nestedWaitSatisfied(DeferredLockManager ownerManager, Thread root, Thread owner,
-            Map<Thread, Thread> recursiveSet, List<Thread> parentChain, boolean diagnostic) {
+            ConcurrencyManager heldKey, Map<Thread, Thread> recursiveSet, List<Thread> parentChain, boolean diagnostic) {
         ConcurrencyManager[] dependencies = ownerManager.nestedDependencySnapshot();
+        if (dependencies.length == 0) {
+            // The partner list was cleared while this thread still holds the key that wait published.
+            if (heldKey != null && heldKey.isAcquired() && heldKey.getActiveThread() == owner) {
+                return false;
+            }
+            return true;
+        }
         for (int i = 0; i < dependencies.length; i++) {
             if (!deferredKeySatisfied(dependencies[i], root, owner, recursiveSet, parentChain, diagnostic)) {
                 return false;
@@ -1058,9 +1082,7 @@ public class ConcurrencyManager implements Serializable {
             lockManager.setIsThreadComplete(true);
         } else if (dependencies != null) {
             // Do not set isThreadComplete. That would let a waiter on an outer active lock finish.
-            // Publish the release set first so a reader that sees the partner list also sees it.
-            lockManager.setNestedWaitReleases(releasing);
-            lockManager.setNestedWaitDependencies(dependencies);
+            lockManager.publishNestedWait(dependencies, releasing);
         }
         final long whileStartTimeMillis = System.currentTimeMillis();
         boolean registered = false;

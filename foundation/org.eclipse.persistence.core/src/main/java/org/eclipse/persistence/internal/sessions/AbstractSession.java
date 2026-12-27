@@ -2905,8 +2905,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    }
                    break;
                }
+               int completedBefore = MergeManager.completedDeferredNotes();
                cacheKey.releaseDeferredLock();
-               mergeManager.noteFinishedDeferredPair(cacheKey);
+               mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
            }
        }
        return cacheKey;

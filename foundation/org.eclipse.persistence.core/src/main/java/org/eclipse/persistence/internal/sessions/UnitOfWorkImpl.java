@@ -3485,7 +3485,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 //If we are merging into the shared cache release all of the locks that we acquired.
                 // We will not check If the current thread and the active thread on the mutex do not match
                 this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
-                setMergeManager(null);
+                if (!manager.hasUnreleasedAcquisition()) {
+                    setMergeManager(null);
+                }
 
                 postMergeChanges(classesChanged);
 
@@ -3521,7 +3523,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 }catch(Exception ex){
                     //something has gone wrong twice so lets make sure the original exception is raised
                 }
-                setMergeManager(null);
+                if (!manager.hasUnreleasedAcquisition()) {
+                    setMergeManager(null);
+                }
             }
             this.parent.getIdentityMapAccessorInstance().releaseWriteLock();
             this.parent.getEventManager().postMergeUnitOfWorkChangeSet(uowChangeSet);

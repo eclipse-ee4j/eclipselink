@@ -555,9 +555,13 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                         }
                     }
                 } finally {
-                    cacheKey.releaseDeferredLock();
+                    int completedBefore = MergeManager.completedDeferredNotes();
+                    try {
+                        cacheKey.releaseDeferredLock();
+                    } finally {
+                        mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
+                    }
                 }
-                mergeManager.noteFinishedDeferredPair(cacheKey);
             }
         } else {
             domainObject = mergeManager.registerExistingObjectOfReadOnlyClassInNestedTransaction(getUnitOfWorkClone(), descriptor, session);
