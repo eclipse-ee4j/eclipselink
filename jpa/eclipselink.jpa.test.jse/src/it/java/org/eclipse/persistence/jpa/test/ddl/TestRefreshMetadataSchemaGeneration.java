@@ -77,6 +77,14 @@ public class TestRefreshMetadataSchemaGeneration {
     private static final Map<String, Object> DROP_AND_CREATE = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
             PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
 
+    private static final Map<String, Object> DROP = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
+
+    private static final Map<String, Object> CREATE_SCRIPT = Map.of(
+            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)"));
+
     /** Everything that creates the tables in the database. */
     private static final List<Map<String, Object>> CREATING_PROPERTIES = List.of(
             DROP_AND_CREATE,
@@ -85,10 +93,7 @@ public class TestRefreshMetadataSchemaGeneration {
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE),
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_OR_EXTEND),
-            Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
-                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
-                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
-                    new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)")));
+            CREATE_SCRIPT);
 
     private static final Map<String, Object> NO_SCHEMA_GENERATION = Map.of(
             PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
@@ -172,9 +177,26 @@ public class TestRefreshMetadataSchemaGeneration {
     @Test
     public void oldVersionIsUsedByASecondFactory() throws SQLException {
         for (Map<String, Object> properties : CREATING_PROPERTIES) {
-            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
-            secondFactoryKeepsCommittedRow(properties);
+            if (properties != CREATE_SCRIPT) {
+                execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+                secondFactoryKeepsCommittedRow(properties);
+            }
         }
+    }
+
+    @Test
+    public void oldVersionWithACreateScriptFileIsUsedByASecondFactory() throws Exception {
+        Path script = folder.newFile("create.sql").toPath();
+        Files.writeString(script, "CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        Map<String, Object> properties = new HashMap<>(CREATE_SCRIPT);
+        properties.put(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, script.toUri().toString());
+        secondFactoryKeepsCommittedRow(properties);
+    }
+
+    @Test
+    public void oldVersionWithThePropertiesOfTheUnitIsUsedByASecondFactory() throws SQLException {
+        unit.getProperties().putAll(DROP_AND_CREATE);
+        secondFactoryKeepsCommittedRow(Map.of());
     }
 
     private void secondFactoryKeepsCommittedRow(Map<String, Object> properties) throws SQLException {
@@ -238,11 +260,22 @@ public class TestRefreshMetadataSchemaGeneration {
 
     @Test
     public void anotherFactoryDropsTheTablesOfTheOldVersion() throws SQLException {
+        anotherFactoryDropsTheTablesOfTheOldVersion(() -> createFactory(DROP).close());
+    }
+
+    @Test
+    public void anotherFactoryFailsAfterDroppingTheTablesOfTheOldVersion() throws SQLException {
+        Map<String, Object> properties = new HashMap<>(DROP);
+        // The target is missing.
+        properties.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION);
+        anotherFactoryDropsTheTablesOfTheOldVersion(() -> assertThrows(PersistenceException.class, () -> createFactory(properties)));
+    }
+
+    private void anotherFactoryDropsTheTablesOfTheOldVersion(Runnable drop) throws SQLException {
         try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
                 EntityManagerFactoryImpl second = createLazyFactory(DROP_AND_CREATE)) {
             factory.createEntityManager().close();
-            createFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
-                    PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION)).close();
+            drop.run();
             factory.refreshMetadata(NO_SCHEMA_GENERATION);
             assertRefused(second.unwrap());
             insertRow(second);
@@ -266,16 +299,121 @@ public class TestRefreshMetadataSchemaGeneration {
     }
 
     @Test
-    public void secondFactoryOnlyWritesTheScript() {
+    public void onlyTheSecondFactoryWritesTheScript() {
         execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        StringWriter script = new StringWriter();
         try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
                 EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, script))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(null);
+            assertRefused(second.unwrap());
+            second.createEntityManager().close();
+            assertTrue(script.toString(), script.toString().contains("REFRESHED_ROW"));
+        }
+    }
+
+    @Test
+    public void secondFactoryWritesTheScriptToTheSameWriter() {
+        StringWriter script = new StringWriter();
+        Map<String, Object> properties = Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, script);
+        try (EntityManagerFactoryImpl factory = createLazyFactory(properties);
+                EntityManagerFactoryImpl second = createLazyFactory(properties)) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
+            script.getBuffer().setLength(0);
+            assertRefused(second.unwrap());
+            second.createEntityManager().close();
+            assertTrue(script.toString(), script.toString().contains("REFRESHED_ROW"));
+        }
+    }
+
+    @Test
+    public void secondFactoryWritesTheScriptToAnotherFile() throws IOException {
+        Path first = folder.getRoot().toPath().resolve("first.sql");
+        Path other = folder.getRoot().toPath().resolve("other.sql");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, first.toString()));
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, other.toString()))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
+            assertRefused(second.unwrap());
+            second.createEntityManager().close();
+            assertTrue(Files.readString(other).contains("REFRESHED_ROW"));
+        }
+    }
+
+    @Test
+    public void onlyTheSecondFactoryValidatesTheColumnTypes() {
+        execute("CREATE TABLE REFRESHED_ROW (ID VARCHAR(10) PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_VERIFY_ACTION));
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_VERIFY_ACTION,
+                        PersistenceUnitProperties.SCHEMA_VALIDATION_MODE, PersistenceUnitProperties.SCHEMA_VALIDATION_MODE_FULL))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
+            assertRefused(second.unwrap());
+            Throwable failure = assertThrows(PersistenceException.class, second::createEntityManager);
+            assertTrue(failure.toString(), failure.getCause() instanceof SchemaValidationException);
+        }
+    }
+
+    @Test
+    public void secondFactoryValidatesTheSchemaAndWritesTheScript() {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_VALIDATE_ACTION,
                         PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
                         PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, new StringWriter()))) {
             factory.createEntityManager().close();
             factory.refreshMetadata(null);
-            // It doesn't need tables from the old version.
-            second.runInTransaction(em -> em.persist(new Row(1)));
+            // The table is missing, so it must not start without a validation.
+            assertRefused(second.unwrap());
+            Throwable failure = assertThrows(PersistenceException.class, second::createEntityManager);
+            assertTrue(failure.toString(), failure.getCause() instanceof SchemaValidationException);
+        }
+    }
+
+    @Test
+    public void onlyTheSecondFactoryPopulatesTheTables() throws SQLException {
+        for (String action : List.of(PersistenceUnitProperties.SCHEMA_GENERATION_POPULATE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_VERIFY_ACTION)) {
+            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, action));
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_POPULATE_ACTION,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                            new RepeatableScript("INSERT INTO REFRESHED_ROW (ID) VALUES (2)")))) {
+                factory.createEntityManager().close();
+                factory.refreshMetadata(NO_SCHEMA_GENERATION);
+                assertRefused(second.unwrap());
+                insertRow(second);
+                assertEquals(2, countRows());
+            }
+        }
+    }
+
+    @Test
+    public void onlyTheSecondFactoryCreatesTheTablesWithAScript() throws SQLException {
+        System.setProperty(PersistenceUnitProperties.JAVASE_DB_INTERACTION, "false");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION));
+                EntityManagerFactoryImpl second = createLazyFactory(CREATE_SCRIPT)) {
+            // This creates no tables from the metadata.
+            factory.createEntityManager().close();
+            factory.refreshMetadata(NO_SCHEMA_GENERATION);
+            assertRefused(second.unwrap());
+            insertRow(second);
+            assertEquals(1, countRows());
+        } finally {
+            System.clearProperty(PersistenceUnitProperties.JAVASE_DB_INTERACTION);
         }
     }
 
@@ -323,9 +461,7 @@ public class TestRefreshMetadataSchemaGeneration {
     @Test
     public void onlyTheSecondCompositeUnitCreatesTheTablesOfItsMember() throws Exception {
         Map<String, Object> memberProperties = createCompositeUnit();
-        Map<String, Object> drop = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
-                PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION);
-        try (EntityManagerFactoryImpl factory = createLazyFactory(compositeProperties(memberProperties, drop));
+        try (EntityManagerFactoryImpl factory = createLazyFactory(compositeProperties(memberProperties, DROP));
                 EntityManagerFactoryImpl second = createLazyFactory(compositeProperties(memberProperties, DROP_AND_CREATE))) {
             factory.createEntityManager().close();
             factory.refreshMetadata(compositeProperties(memberProperties, NO_SCHEMA_GENERATION));
@@ -514,9 +650,8 @@ public class TestRefreshMetadataSchemaGeneration {
                     PersistenceUnitProperties.PERSISTENCE_CONTEXT_FLUSH_MODE, "invalid")));
             createFactory(Map.of(
                     PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
-                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
-                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
-                    new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)"))).close();
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)"))).close();
             insertRow(factory);
             assertEquals(1, countRows());
         }
