@@ -26,7 +26,7 @@ import jakarta.persistence.Table;
 public class CompositeModels {
 
     @MappedSuperclass
-    public abstract static class Named {
+    public static class Named {
         @Id
         public int id;
         public String name;

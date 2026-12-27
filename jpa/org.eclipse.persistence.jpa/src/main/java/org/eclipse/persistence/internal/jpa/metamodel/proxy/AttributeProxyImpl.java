@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2013, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -49,7 +50,8 @@ public class AttributeProxyImpl<X, T> implements Attribute<X, T>, Serializable {
         // Deployment completes other canonical proxies, so do not hold this proxy's monitor.
         for (WeakReference<EntityManagerFactoryImpl> factoryRef : factoryRefs) {
             EntityManagerFactoryImpl factory = factoryRef.get();
-            if (factory != null) {
+            // A closed factory cannot be deployed anymore, but it can still be referenced here
+            if (factory != null && factory.isOpen()) {
                 factory.getDatabaseSession();
             } else {
                 synchronized (this) {

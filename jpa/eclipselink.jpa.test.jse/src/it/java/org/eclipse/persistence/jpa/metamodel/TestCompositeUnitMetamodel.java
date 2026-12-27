@@ -52,6 +52,7 @@ import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metamodel.ManagedTypeImpl;
 import org.eclipse.persistence.internal.jpa.metamodel.MetamodelImpl;
 import org.eclipse.persistence.internal.jpa.metamodel.proxy.AttributeProxyImpl;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.metamodel.model.CompositeModels.Area;
@@ -70,6 +71,7 @@ import org.eclipse.persistence.jpa.metamodel.model.CompositeRiverMeta;
 import org.eclipse.persistence.jpa.metamodel.model.CompositeRiver_;
 import org.eclipse.persistence.jpa.metamodel.model.CompositeStreet;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -87,6 +89,9 @@ public class TestCompositeUnitMetamodel {
     private static final int FACTORIES = 16;
 
     private static final String SUFFIX = "<property name=\"eclipselink.canonicalmodel.suffix\" value=\"Meta\"/>";
+
+    private static final SessionCustomizer RIVER_CUSTOMIZER = session -> ((AbstractSession) session)
+            .addStaticMetamodelClass(CompositeRiver.class.getName(), CompositeRiverMeta.class.getName());
 
     /** The metamodel classes by their managed classes. */
     private static final Map<Class<?>, Class<?>> CLASSES = Map.of(
@@ -203,11 +208,13 @@ public class TestCompositeUnitMetamodel {
     /** As in other persistence units, the fields have proxies until the unit is deployed. */
     @Test
     public void proxiesBeforeDeployment() throws Exception {
-        for (Class<?> metamodelClass : List.of(Named_.class, Country_.class, Area_.class, City_.class, StreetFields.class)) {
+        for (Class<?> metamodelClass : List.of(Named_.class, Country_.class, Area_.class, City_.class, StreetFields.class, CompositeRiverMeta.class)) {
             for (Field field : attributeFields(metamodelClass)) {
                 assertTrue(field.toString(), field.get(null) instanceof AttributeProxyImpl);
             }
         }
+
+        assertNull(CompositeRiver_.length);
 
         Attribute<City, Integer> proxy = City_.inhabitants;
         assertEquals("inhabitants", proxy.getName());
@@ -322,6 +329,8 @@ public class TestCompositeUnitMetamodel {
         for (int i = 0; i < FACTORIES; i++) {
             try (EntityManagerFactory factory = createFactory(Map.of(),
                     member("a", SUFFIX, CompositeRiver.class), member("b", "", CompositeRiver.class))) {
+                assertTrue(CompositeRiverMeta.length instanceof AttributeProxyImpl);
+                assertTrue(CompositeRiver_.length instanceof AttributeProxyImpl);
                 Attribute<?, ?> length = factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length");
                 assertSame(length, CompositeRiverMeta.length);
                 assertSame(length, CompositeRiver_.length);
@@ -352,7 +361,7 @@ public class TestCompositeUnitMetamodel {
     public void suffixOfTheComposite() throws Exception {
         compositeProperties.put(PersistenceUnitProperties.CANONICAL_MODEL_SUFFIX, "Meta");
         try (EntityManagerFactory factory = createFactory(Map.of(), member("a", "", CompositeRiver.class))) {
-            assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiverMeta.length);
+            assertRiverMeta(factory);
         }
     }
 
@@ -412,14 +421,121 @@ public class TestCompositeUnitMetamodel {
                 </sessions>
                 """.formatted(RiverProject.class.getName(), url(first)));
         CompositeRiver_.length = null;
-        PersistenceConfiguration configuration = new PersistenceConfiguration("metamodel-sessions-" + UUID.randomUUID())
+        try (EntityManagerFactory factory = brokerConfiguration(sessions).createEntityManagerFactory()) {
+            assertTrue(JpaHelper.getDatabaseSession(factory).isSessionBroker());
+            assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiver_.length);
+        }
+
+        // The names of the metamodel classes come from the broker, because the session has none
+        CompositeRiver_.length = null;
+        CompositeRiverMeta.length = null;
+        try (EntityManagerFactory factory = brokerConfiguration(sessions)
+                .property(PersistenceUnitProperties.CANONICAL_MODEL_SUFFIX, "Meta").createEntityManagerFactory()) {
+            assertTrue(CompositeRiverMeta.length instanceof AttributeProxyImpl);
+            assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiverMeta.length);
+            assertNull(CompositeRiver_.length);
+        }
+
+        CompositeRiverMeta.length = null;
+        try (EntityManagerFactory factory = brokerConfiguration(sessions)
+                .property(PersistenceUnitProperties.SESSION_CUSTOMIZER, RIVER_CUSTOMIZER).createEntityManagerFactory()) {
+            assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiverMeta.length);
+        }
+    }
+
+    private static PersistenceConfiguration brokerConfiguration(Path sessions) {
+        return new PersistenceConfiguration("metamodel-sessions-" + UUID.randomUUID())
                 .provider(PersistenceProvider.class.getName())
                 .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
                 .property(PersistenceUnitProperties.SESSIONS_XML, sessions.toString())
                 .property(PersistenceUnitProperties.SESSION_NAME, "broker");
-        try (EntityManagerFactory factory = configuration.createEntityManagerFactory()) {
-            assertTrue(JpaHelper.getDatabaseSession(factory).isSessionBroker());
-            assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiver_.length);
+    }
+
+    /** A customizer adds a metamodel class to the session broker of the composite, not to the member. */
+    @Test
+    public void metamodelClassOfTheSessionBroker() throws Exception {
+        compositeProperties.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, RIVER_CUSTOMIZER);
+        try (EntityManagerFactory factory = createFactory(Map.of(),
+                member("a", "", CompositeRiver.class), member("b", "", Named.class, City.class))) {
+            Metamodel metamodel = factory.getMetamodel();
+            assertSame(metamodel.entity(CompositeRiver.class).getAttribute("length"), CompositeRiverMeta.length);
+            assertSame(metamodel.entity(City.class).getAttribute("inhabitants"), City_.inhabitants);
+        }
+    }
+
+    /** A factory that is closed before its deployment does not prevent the use of the metamodel classes with another one. */
+    @Test
+    public void closedFactoryBeforeDeployment() throws Exception {
+        for (int i = 0; i < FACTORIES; i++) {
+            EntityManagerFactory composite = createFactory(Map.of(), member("a", "", CompositeStreet.class, StreetFields.class));
+            composite.close();
+            EntityManagerFactory standalone = streets().createEntityManagerFactory();
+            standalone.close();
+            try (EntityManagerFactory factory = streets().createEntityManagerFactory()) {
+                assertTrue(StreetFields.city instanceof AttributeProxyImpl);
+                assertEquals("city", StreetFields.city.getName());
+                assertSame(factory.getMetamodel().entity(CompositeStreet.class).getAttribute("city"), StreetFields.city);
+            }
+            // The proxies only have weak references
+            assertFalse(composite.isOpen());
+            assertFalse(standalone.isOpen());
+        }
+    }
+
+    private static PersistenceConfiguration streets() {
+        return unit().managedClass(CompositeStreet.class).managedClass(StreetFields.class);
+    }
+
+    /** A persistence unit that is not composite. */
+    private static PersistenceConfiguration unit() {
+        PersistenceConfiguration configuration = new PersistenceConfiguration("metamodel-unit-" + UUID.randomUUID())
+                .provider(PersistenceProvider.class.getName())
+                .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
+                .property(PersistenceUnitProperties.WEAVING, "false");
+        databaseProperties("unit").forEach(configuration::property);
+        return configuration;
+    }
+
+    /** The proxies use the suffix in a persistence unit that is not composite, too. */
+    @Test
+    public void suffixOfOtherUnit() {
+        CompositeRiver_.length = null;
+        CompositeRiverMeta.length = null;
+        try (EntityManagerFactory factory = unit().managedClass(CompositeRiver.class)
+                .property(PersistenceUnitProperties.CANONICAL_MODEL_SUFFIX, "Meta").createEntityManagerFactory()) {
+            assertRiverMeta(factory);
+        }
+    }
+
+    private static void assertRiverMeta(EntityManagerFactory factory) {
+        assertTrue(CompositeRiverMeta.length instanceof AttributeProxyImpl);
+        assertEquals("length", CompositeRiverMeta.length.getName());
+        assertSame(factory.getMetamodel().entity(CompositeRiver.class).getAttribute("length"), CompositeRiverMeta.length);
+        assertNull(CompositeRiver_.length);
+    }
+
+    /** The metamodel class is for a mapped superclass, but another member maps the class as an entity. */
+    @Test
+    public void fieldForAnotherKindOfType() throws Exception {
+        String orm = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.0">
+                    <entity class="%s" metadata-complete="true">
+                        <attributes><id name="id"/><basic name="name"/></attributes>
+                    </entity>
+                </entity-mappings>
+                """.formatted(Named.class.getName());
+        for (int i = 0; i < FACTORIES; i++) {
+            try (EntityManagerFactory factory = createFactory(Map.of("META-INF/named.xml", orm),
+                    member("a", "", Named.class, City.class, CompositeRiver.class),
+                    new Member("b", "<mapping-file>META-INF/named.xml</mapping-file>", "", CompositeStreet.class, StreetFields.class))) {
+                Metamodel metamodel = factory.getMetamodel();
+                assertSame(metamodel.entity(Named.class).getAttribute("name"), Named_.name);
+                assertNull(Named_.class_);
+                assertSame(metamodel.entity(City.class), City_.class_);
+                assertSame(metamodel.entity(City.class).getAttribute("inhabitants"), City_.inhabitants);
+                assertSame(metamodel.entity(CompositeRiver.class).getAttribute("length"), CompositeRiver_.length);
+                assertSame(metamodel.entity(CompositeStreet.class), StreetFields.class_);
+            }
         }
     }
 

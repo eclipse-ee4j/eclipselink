@@ -368,8 +368,8 @@ public class MetamodelImpl implements Metamodel, Serializable {
     /**
      * INTERNAL:
      * Return the sessions that know names of canonical metamodel classes for the given managed class. In a composite
-     * persistence unit these are the members with the managed class or with a metamodel class for it. The settings of the
-     * other members do not apply to it.
+     * persistence unit these are the members with the managed class or with a metamodel class for it, and the session broker
+     * if a metamodel class was added to it. The settings of the other members do not apply to the managed class.
      */
     public Set<AbstractSession> getCanonicalNameSessions(String managedClassName) {
         Set<AbstractSession> sessions = new LinkedHashSet<>(this.classSessions.getOrDefault(managedClassName, Set.of(this.session)));
@@ -377,6 +377,9 @@ public class MetamodelImpl implements Metamodel, Serializable {
             if (descriptorSession.getStaticMetamodelClass(managedClassName) != null) {
                 sessions.add(descriptorSession);
             }
+        }
+        if (this.session.getStaticMetamodelClass(managedClassName) != null) {
+            sessions.add(this.session);
         }
         return sessions;
     }
