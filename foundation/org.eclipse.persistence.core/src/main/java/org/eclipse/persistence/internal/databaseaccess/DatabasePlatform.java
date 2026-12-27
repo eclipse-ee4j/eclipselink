@@ -2301,6 +2301,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         TEMPORAL_VALUE, TEMPORAL_RESULT, CASE_VALUE
     }
 
+    /** INTERNAL: An operator that only supplies the SQL type context of its single operand. */
+    public interface ExpressionTypeContextOperator {
+    }
+
     /**
      * INTERNAL: Supply parser context for standalone temporal values. Ordinary CASE
      * values retain their existing binding context; platforms may require a native

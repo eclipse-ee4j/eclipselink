@@ -678,6 +678,8 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
             // Execute each batch as a separate query so that nested batch relationships are not overwritten by the most
             // recent batch fetched Issue #1998
             ReadQuery batchQueryToExecute = (ReadQuery) batchQuery.clone();
+            // A failure of this query leaves the source objects partly built, see DatabasePlatform.isLockTimeoutException()
+            batchQueryToExecute.setSourceMapping(this);
             if (originalQuery.isRefreshSource() && batchQueryToExecute instanceof ObjectBuildingQuery sourceBatch) {
                 sourceBatch.setIsExecutionClone(true);
                 sourceBatch.inheritRefreshSource(originalQuery);

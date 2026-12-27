@@ -77,6 +77,7 @@ import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.expressions.ArgumentListFunctionExpression;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform.ExpressionTypeContext;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform.ExpressionTypeContextOperator;
 import org.eclipse.persistence.internal.expressions.ExpressionJavaPrinter;
 import org.eclipse.persistence.internal.expressions.ExpressionSQLPrinter;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
@@ -3021,7 +3022,7 @@ public class CriteriaBuilderImpl implements JpaCriteriaBuilder, Serializable {
     }
 
     /** Immutable SQL context survives reconstruction through the ordinary function operator. */
-    private static final class TypedValueOperator extends ExpressionOperator {
+    private static final class TypedValueOperator extends ExpressionOperator implements ExpressionTypeContextOperator {
         @Serial
         private static final long serialVersionUID = 1L;
 
