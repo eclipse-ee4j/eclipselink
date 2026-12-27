@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,7 +37,7 @@ public class _RMIServerManagerController_Tie extends ObjectImpl implements Tie {
     private RMIServerManagerController target = null;
 
     private static final String[] _type_ids = {
-        "RMI:org.eclipse.persistence.testing.tests.remote.rmi.IIOP.RMIServerManager:0000000000000000"
+        "RMI:org.eclipse.persistence.testing.tests.remotecorba.rmi.IIOP.RMIServerManager:0000000000000000"
     };
 
     @Override

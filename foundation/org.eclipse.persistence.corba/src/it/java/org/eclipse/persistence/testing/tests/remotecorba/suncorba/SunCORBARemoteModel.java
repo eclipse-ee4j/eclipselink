@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,18 +15,15 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.remotecorba.suncorba;
 
-import java.util.Properties;
-
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.corba.sun.CORBAConnection;
 import org.eclipse.persistence.testing.framework.TestErrorException;
 import org.eclipse.persistence.testing.framework.TestSuite;
 import org.eclipse.persistence.testing.tests.remote.RemoteModel;
 import org.eclipse.persistence.testing.tests.remote.TransporterGenerator;
-import org.omg.CORBA.ORB;
+import org.eclipse.persistence.testing.tests.remotecorba.CorbaTestNameServer;
 import org.omg.CosNaming.NameComponent;
 import org.omg.CosNaming.NamingContext;
-import org.omg.CosNaming.NamingContextHelper;
 
 public class SunCORBARemoteModel extends RemoteModel {
 
@@ -34,21 +32,14 @@ public class SunCORBARemoteModel extends RemoteModel {
     }
 
     public CORBAConnection createConnection() {
-        System.out.println("The following environment properties must be set to run this test.");
-        System.out.println("-Djava.naming.factory.initial=com.sun.jndi.cosnaming.CNCtxFactory -Djava.naming.provider.url=iiop://localhost:900");
-        System.out.println("The follwing corba naming server must also be started on the computer.");
-        System.out.println("<java_home>/bin/tnameserv.exe");
         CORBAServerManager manager = null;
         try {
-            // Initialize the ORB.
-            ORB orb = ORB.init(new String[0], new Properties());
-            org.omg.CORBA.Object objRef = orb.resolve_initial_references("NameService");
-            NamingContext ncRef = NamingContextHelper.narrow(objRef);
+            NamingContext ncRef = CorbaTestNameServer.getNamingContext(CorbaTestNameServer.createORB());
             NameComponent nc = new NameComponent("CORBAServer", "");
             NameComponent[] path = { nc };
             manager = CORBAServerManagerHelper.narrow(ncRef.resolve(path));
         } catch (Exception exception) {
-            throw new TestErrorException("Corba not configured correctly, see system.out.", exception);
+            throw new TestErrorException("Lookup failed:", exception);
         }
         return new CORBAConnection(manager.createRemoteSessionController());
 
@@ -57,13 +48,7 @@ public class SunCORBARemoteModel extends RemoteModel {
     @Override
     public void setup() {
         RemoteModel.originalSession = getSession();
-        new CORBAServerRunner(buildServerSession()).start();
-        // Must delay to let the stupid server start
-        try {
-            Thread.sleep(10000);
-        } catch (Exception e) {
-            System.out.println(e);
-        }
+        CORBAServerManagerController.start(buildServerSession());
         CORBAConnection connection = createConnection();
         Session remoteSession = connection.createRemoteSession();
         remoteSession.setLog(RemoteModel.originalSession.getLog());
