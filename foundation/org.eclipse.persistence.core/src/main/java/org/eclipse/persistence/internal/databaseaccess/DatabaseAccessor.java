@@ -511,6 +511,17 @@ public class DatabaseAccessor extends DatasourceAccessor {
         }
     }
 
+    @Override
+    protected void rollbackUnknownTransaction() {
+        try {
+            if (this.datasourceConnection instanceof Connection connection && !connection.getAutoCommit()) {
+                connection.rollback();
+            }
+        } catch (SQLException exception) {
+            throw DatabaseException.sqlException(exception, this, null, false);
+        }
+    }
+
     /**
      * Disconnect from the datasource.
      * Added for bug 3046465 to ensure the statement cache is cleared.

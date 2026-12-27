@@ -354,6 +354,8 @@ public class ConnectionPool {
         connection.reset();
 
         this.connectionsUsed.remove(connection);
+        // Not at the end, a waiting thread can also build a new connection if the disconnect fails.
+        notify();
 
         if (!connection.isValid()) {
             this.checkConnections = true;
@@ -372,7 +374,6 @@ public class ConnectionPool {
         if (this.owner.isInProfile()) {
             this.owner.updateProfile(MONITOR_HEADER + this.name, this.connectionsUsed.size());
         }
-        notify();
     }
 
     /**

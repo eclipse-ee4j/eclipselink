@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -87,10 +88,12 @@ public class ExclusiveIsolatedClientSession extends IsolatedClientSession {
      */
     @Override
     public void postAcquireConnection(Accessor accessor) {
-        super.postAcquireConnection(accessor);
-        if (this.parent.hasEventManager()) {
-            this.parent.getEventManager().postAcquireExclusiveConnection(this, accessor);
-        }
+        callListeners(() -> {
+            super.postAcquireConnection(accessor);
+            if (this.parent.hasEventManager()) {
+                this.parent.getEventManager().postAcquireExclusiveConnection(this, accessor);
+            }
+        });
     }
 
     /**
@@ -100,10 +103,12 @@ public class ExclusiveIsolatedClientSession extends IsolatedClientSession {
      */
     @Override
     public void preReleaseConnection(Accessor accessor) {
-        super.preReleaseConnection(accessor);
-        if (this.parent.hasEventManager()) {
-            this.parent.getEventManager().preReleaseExclusiveConnection(this, accessor);
-        }
+        callListeners(() -> {
+            super.preReleaseConnection(accessor);
+            if (this.parent.hasEventManager()) {
+                this.parent.getEventManager().preReleaseExclusiveConnection(this, accessor);
+            }
+        });
     }
 
     /**

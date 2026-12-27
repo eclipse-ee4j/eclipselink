@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -107,6 +108,7 @@ public class ExternalConnectionPool extends ConnectionPool {
             if (!connection.isValid()) {
                 if (this.checkConnections) {
                     // If 2nd dead connection, then assume dead.
+                    this.timeOfDeath = System.currentTimeMillis();
                     this.isDead = true;
                 } else {
                     this.checkConnections = true;
