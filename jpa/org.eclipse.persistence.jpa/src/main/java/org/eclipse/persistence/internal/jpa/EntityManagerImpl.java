@@ -2939,7 +2939,8 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (login.getConnector() instanceof JNDIConnector) {
                 oldJNDIConnector = (JNDIConnector) login.getConnector();
             }
-            boolean isNewJNDIConnectorRequired = oldJNDIConnector == null && isJNDIConnectorRequired;
+            // An ignored data source must not replace the connector.
+            boolean isNewJNDIConnectorRequired = oldJNDIConnector == null && (dataSource != null || dataSourceName != null);
             Boolean isNewDriverRequired = null;
             Boolean isNewConnectionStringRequired = null;
             if (isNewDefaultConnectorRequired) {

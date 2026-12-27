@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,7 @@
 package org.eclipse.persistence.jpa.entityagent;
 
 import java.sql.Connection;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.persistence.EntityAgent;
@@ -25,6 +27,8 @@ import jakarta.transaction.Status;
 import jakarta.transaction.Synchronization;
 import jakarta.transaction.Transaction;
 
+import org.eclipse.persistence.config.EntityManagerProperties;
+import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.jpa.entityagent.model.AgentJtaRecord;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.junit.After;
@@ -120,6 +124,21 @@ public class TestEntityAgentJta {
             assertEquals(LockModeType.NONE, em.getLockMode(record));
             assertEquals(Status.STATUS_NO_TRANSACTION, fixture.transactions.getStatus());
             assertEquals(0, fixture.activeEnlistments.get());
+        }
+    }
+
+    @Test
+    public void entityManagerIgnoresNonJtaDataSource() throws Exception {
+        try (EntityManager em = fixture.factory.createEntityManager(Map.of(
+                EntityManagerProperties.NON_JTA_DATASOURCE, "jdbc/unknown",
+                EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always))) {
+            fixture.transactions.begin();
+            em.joinTransaction();
+            em.persist(new AgentJtaRecord(32, "ignored"));
+            fixture.transactions.commit();
+            assertEquals("ignored", fixture.observedName(32));
+            em.clear();
+            assertEquals("ignored", em.find(AgentJtaRecord.class, 32L).name);
         }
     }
 
