@@ -3531,7 +3531,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> createEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             return null;
         }
@@ -3542,7 +3542,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> getEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("no_entity_graph_of_name", new Object[]{graphName}));
         }
@@ -3558,21 +3558,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[]{entityClass.getName()}));
         }
 
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-            result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-        }
-
-        if (descriptor.hasInheritance()){
-            while(descriptor.getInheritancePolicy().getParentDescriptor() != null){
-                descriptor = descriptor.getInheritancePolicy().getParentDescriptor();
-                for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-                    result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-                }
-            }
-        }
-
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor, getAbstractSession(), getMetamodel());
     }
 
     /**

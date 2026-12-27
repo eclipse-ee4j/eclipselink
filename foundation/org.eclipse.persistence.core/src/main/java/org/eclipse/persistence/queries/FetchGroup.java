@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -337,6 +338,11 @@ public class FetchGroup extends AttributeGroup {
         hasGraphOptions = true;
         entityFetchGroup = null;
         isValidated = false;
+    }
+
+    /** INTERNAL: Return the attributes that a graph excludes. */
+    public Set<String> getExcludedAttributes() {
+        return excludedAttributes;
     }
 
     /** INTERNAL: Whether graph options require descriptor-aware preparation. */

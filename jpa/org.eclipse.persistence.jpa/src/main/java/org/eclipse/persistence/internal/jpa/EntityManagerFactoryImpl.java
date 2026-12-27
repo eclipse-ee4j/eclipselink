@@ -50,8 +50,10 @@ import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.sql.ResultSetMapping;
 
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -1024,8 +1026,37 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     static <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph, AbstractSession session) {
         AttributeGroup group = ((EntityGraphImpl)entityGraph).getAttributeGroup().clone();
         group.setName(graphName);
-        session.getAttributeGroups().put(graphName, group);
-        session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType()).addAttributeGroup(group);
+        ClassDescriptor descriptor = session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType());
+        // The session, the descriptors and the named queries must agree on the graph, also after concurrent calls.
+        // Not the lock of the session: a changed named query is locked too, and a thread that prepares it may need the session.
+        synchronized (session.getAttributeGroups()) {
+            AttributeGroup replaced = session.getAttributeGroups().put(graphName, group);
+            descriptor.addAttributeGroup(group);
+            if (replaced != null) {
+                ClassDescriptor previous = session.getDescriptor(replaced.getType());
+                if (previous != null && previous != descriptor) {
+                    previous.getAttributeGroups().remove(graphName);
+                }
+                QueryHintsHandler.namedGraphReplaced(graphName, replaced, group, session);
+            }
+        }
+    }
+
+    /** The graphs of an entity and its parents. Graphs may be added or replaced at the same time. */
+    static <T> List<EntityGraph<? super T>> getEntityGraphs(ClassDescriptor descriptor, AbstractSession session, Metamodel metamodel) {
+        Map<ClassDescriptor, List<AttributeGroup>> groups = new LinkedHashMap<>();
+        synchronized (session.getAttributeGroups()) {
+            for (ClassDescriptor next = descriptor; next != null;
+                    next = next.hasInheritance() ? next.getInheritancePolicy().getParentDescriptor() : null) {
+                if (next.getAttributeGroups() != null) {
+                    groups.put(next, List.copyOf(next.getAttributeGroups().values()));
+                }
+            }
+        }
+        List<EntityGraph<? super T>> result = new ArrayList<>();
+        groups.forEach((owner, graphs) -> graphs.forEach(group ->
+                result.add(new EntityGraphImpl<>(group.clone(), owner, metamodel))));
+        return result;
     }
 
     // addNamedEntityGraph was implemented without calling the delegate so repeating the same pattern
