@@ -951,6 +951,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     @Override
     public void addNamedQuery(String name, Query query) {
         DatabaseQuery unwrapped = (DatabaseQuery) query.unwrap(DatabaseQuery.class).clone();
+        QueryHintsHandler.namedQueryAdded(unwrapped);
         QueryImpl originalQuery = query.unwrap(QueryImpl.class);
         if (originalQuery.lockMode != null){
             ((ObjectLevelReadQuery)unwrapped).setLockModeType(originalQuery.lockMode.name(), session);

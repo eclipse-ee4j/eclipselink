@@ -20,12 +20,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 
 import org.eclipse.persistence.jpa.namedgraphs.model.ReplacedGraphOther;
@@ -34,7 +36,9 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.junit.After;
@@ -248,6 +252,75 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
+    /** A named query keeps the settings it was added with, also when its graph is replaced. */
+    @Test
+    public void replacedGraphKeepsNamedQueriesApart() {
+        assertNamedQueriesStayApart((name, query) -> emf.addNamedQuery(name, query));
+        // Not the same method.
+        assertNamedQueriesStayApart((name, query) -> emf.addNamedQuery(name, (Query) query));
+    }
+
+    private void assertNamedQueriesStayApart(BiConsumer<String, TypedQuery<?>> addNamedQuery) {
+        String fetchGroup = "eclipselink.fetch-group";
+        String fetchAttribute = "eclipselink.fetch-group.attribute";
+        for (boolean addedBeforeHint : new boolean[] {true, false}) {
+            addGraph("Rng.graph", "tags");
+            FetchGroup group = new FetchGroup();
+            group.addAttribute("id");
+            if (addedBeforeHint) {
+                group.addAttribute("tags");
+            }
+            try (EntityManager manager = emf.createEntityManager()) {
+                TypedQuery<ReplacedGraphRecord> source = withHints(manager,
+                        List.of(Map.entry(LOAD, "Rng.graph"), Map.entry(fetchGroup, group)));
+                if (!addedBeforeHint) {
+                    // The query uses this group, so the change counts until the query is added.
+                    group.addAttribute("tags");
+                }
+                addNamedQuery.accept("Rng.summary", source);
+                addNamedQuery.accept("Rng.detail", source.setHint(fetchAttribute, "text"));
+                group.addAttribute("notes");
+            }
+            for (int round = 0; round < 3; round++) {
+                assertFetched("Rng.summary", round, false);
+                assertFetched("Rng.detail", round, true);
+                try (EntityManager manager = emf.createEntityManager()) {
+                    // Queries created from the named one do not change it either.
+                    manager.createNamedQuery("Rng.summary", ReplacedGraphRecord.class).setHint(fetchAttribute, "text");
+                    manager.createQuery(emf.getNamedQueries(ReplacedGraphRecord.class).get("Rng.summary"))
+                            .setHint(fetchAttribute, "text");
+                }
+                assertFetched("Rng.summary", round, false);
+                addGraph("Rng.graph", "tags");
+            }
+        }
+    }
+
+    /** The same for a load group, and for a group that is converted when the hint is set. */
+    @Test
+    public void replacedGraphKeepsTheGroupsOfNamedQueries() {
+        for (AttributeGroup group : List.of(new LoadGroup(), new AttributeGroup())) {
+            addGraph("Rng.graph", "tags");
+            group.addAttribute("tags");
+            try (EntityManager manager = emf.createEntityManager()) {
+                TypedQuery<ReplacedGraphRecord> source = withHints(manager,
+                        List.of(Map.entry(LOAD, "Rng.graph"), Map.entry("eclipselink.load-group", group)));
+                if (!group.isLoadGroup()) {
+                    group.addAttribute("notes");
+                }
+                emf.addNamedQuery("Rng.groups", source);
+                assertNamedQuery("Rng.groups", "tags");
+                if (group.isLoadGroup()) {
+                    group.addAttribute("notes");
+                }
+            }
+            for (int round = 0; round < 2; round++) {
+                addGraph("Rng.graph", "tags");
+                assertNamedQuery("Rng.groups", "tags");
+            }
+        }
+    }
+
     @Test
     public void lookupsAgreeAfterConcurrentReplacements() throws Exception {
         List<Class<?>> types = List.of(ReplacedGraphRecord.class, ReplacedGraphOther.class);
@@ -310,6 +383,15 @@ public class TestReplacedNamedEntityGraph {
             for (Future<?> reader : readers) {
                 reader.get();
             }
+        }
+    }
+
+    private void assertFetched(String name, int round, boolean text) {
+        try (EntityManager manager = emf.createEntityManager()) {
+            ReplacedGraphRecord row = manager.createNamedQuery(name, ReplacedGraphRecord.class).getSingleResult();
+            String message = name + " after " + round + " replacements";
+            assertEquals(message, text, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+            assertEquals(message, List.of("tags"), loaded(row));
         }
     }
 

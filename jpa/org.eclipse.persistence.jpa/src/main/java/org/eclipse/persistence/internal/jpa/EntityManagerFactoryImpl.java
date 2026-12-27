@@ -959,6 +959,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     public void addNamedQuery(String name, Query query) {
         QueryImpl queryImpl = query.unwrap(QueryImpl.class);
         DatabaseQuery unwrapped = (DatabaseQuery) queryImpl.getDatabaseQueryInternal().clone();
+        QueryHintsHandler.namedQueryAdded(unwrapped);
         if (queryImpl.lockMode != null){
             ((ObjectLevelReadQuery)unwrapped).setLockModeType(queryImpl.lockMode.name(), getServerSession());
         }

@@ -1259,6 +1259,11 @@ public class QueryHintsHandler {
     private record NamedGraph(String hint, String name, boolean nativeFetchGroup, List<GroupHint> later) implements Serializable {
 
         private record GroupHint(String name, Object value) implements Serializable {
+
+            /** Queries use and change the group of a hint itself, they must not share it. */
+            GroupHint copy() {
+                return value instanceof AttributeGroup group ? new GroupHint(name, group.clone()) : this;
+            }
         }
 
         /** Return what to keep in the query once the hint is applied to it, null if there is nothing to keep. */
@@ -1277,8 +1282,17 @@ public class QueryHintsHandler {
             }
             // Copies of the query share this object, so it is never changed.
             List<GroupHint> hints = new ArrayList<>(graph.later);
+            if (value instanceof AttributeGroup group) {
+                // The query gets the group itself or, if it has to be converted, a copy.
+                value = hint.equals(QueryHints.LOAD_GROUP) ? group.toLoadGroup() : group.toFetchGroup();
+            }
             hints.add(new GroupHint(hint, value));
             return new NamedGraph(graph.hint, graph.name, graph.nativeFetchGroup, hints);
+        }
+
+        /** The same with the groups as they are now. */
+        NamedGraph copy() {
+            return new NamedGraph(hint, name, nativeFetchGroup, later.stream().map(GroupHint::copy).toList());
         }
 
         /** The query may have got another graph or group since. */
@@ -1299,11 +1313,22 @@ public class QueryHintsHandler {
                 // A copied query shares this group with its original.
                 query.setLoadGroup(query.getLoadGroup().clone());
             }
+            Object hints = query.getProperty(QUERY_HINT_PROPERTY);
             DatabaseQuery result = QueryHintsHandler.apply(hint, name, query, session.getLoader(), session);
             for (GroupHint next : later) {
-                result = QueryHintsHandler.apply(next.name, next.value, result, session.getLoader(), session);
+                result = QueryHintsHandler.apply(next.name, next.copy().value, result, session.getLoader(), session);
             }
+            // Both got the groups that the query uses now.
+            result.setProperty(QUERY_HINT_PROPERTY, hints);
+            namedQueryAdded(result);
             return result;
+        }
+    }
+
+    /** Keep the current settings of a query that becomes a named query, its original may change. */
+    static void namedQueryAdded(DatabaseQuery query) {
+        if (query.getProperty(NAMED_GRAPH_PROPERTY) instanceof NamedGraph graph) {
+            query.setProperty(NAMED_GRAPH_PROPERTY, graph.copy());
         }
     }
 
