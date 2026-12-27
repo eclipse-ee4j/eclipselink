@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation and/or its affiliates. All rights reserved.
  *
@@ -51,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ConversionException;
@@ -693,6 +695,8 @@ public class ConversionManager extends CoreConversionManager implements Serializ
      * Build a valid BigDecimal instance from a String or another
      * Number instance.  BigDecimal is the most general type so is
      * must be returned when an object is converted to a number.
+     * BigDecimal, BigInteger and long values are kept exactly, other numbers are converted through double.
+     * The result of a number has no trailing zeros.
      * @throws ConversionException The BigDecimal(String) constructor throws a
      *     NumberFormatException if the String does not contain a parsable BigDecimal.
      */
@@ -702,8 +706,27 @@ public class ConversionManager extends CoreConversionManager implements Serializ
                 return new BigDecimal((String)sourceObject);
             }
 
+            if (sourceObject instanceof BigDecimal) {
+                // 10.00 is read as 10, so that equal numbers are equal objects, for example in primary keys
+                BigDecimal number = ((BigDecimal)sourceObject).stripTrailingZeros();
+                return number.scale() < 0 ? number.setScale(0) : number;
+            }
+
+            if (sourceObject instanceof BigInteger) {
+                return new BigDecimal((BigInteger)sourceObject);
+            }
+
+            if (sourceObject instanceof Long || sourceObject instanceof AtomicLong) {
+                return BigDecimal.valueOf(((Number)sourceObject).longValue());
+            }
+
             if (sourceObject instanceof Number) {
-                return new BigDecimal(((Number)sourceObject).doubleValue());
+                double value = ((Number)sourceObject).doubleValue();
+                if (value == Math.rint(value)) {
+                    return new BigDecimal(value);
+                }
+                // 0.1 of a DOUBLE column must equal 0.1 of a BigDecimal, so use the decimal text and not the binary value
+                return new BigDecimal(Double.toString(value)).stripTrailingZeros();
             }
 
             if (sourceObject instanceof Boolean) {

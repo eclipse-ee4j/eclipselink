@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,8 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.helper;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -28,6 +31,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
@@ -210,5 +214,65 @@ public class ConversionManagerTest {
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Instant.class));
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, LocalDateTime.class));
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Timestamp.class));
+    }
+
+    /**
+     * Values that a double can't hold must not change when they are converted to Number.
+     */
+    @Test
+    public void testConvertToNumberKeepsExactValue() {
+        BigDecimal large = new BigDecimal("9007199254740993");
+
+        Assert.assertEquals(large, cm.convertObject(9007199254740993L, Number.class));
+        Assert.assertEquals(large, cm.convertObject(new AtomicLong(9007199254740993L), Number.class));
+        Assert.assertEquals(large, cm.convertObject(new BigInteger("9007199254740993"), Number.class));
+        Assert.assertEquals(BigDecimal.valueOf(Long.MIN_VALUE), cm.convertObject(Long.MIN_VALUE, Number.class));
+
+        for (String value : new String[] {"0.1", "-0.1", "1234567890123456789.012345678", "9007199254740993"}) {
+            Assert.assertEquals(new BigDecimal(value), cm.convertObject(new BigDecimal(value), Number.class));
+        }
+        BigDecimal outsideOfDouble = new BigDecimal("1E+400");
+        Assert.assertEquals(0, outsideOfDouble.compareTo((BigDecimal) cm.convertObject(outsideOfDouble, Number.class)));
+    }
+
+    /**
+     * Equal decimal values are equal numbers, whatever the scale of the column is.
+     */
+    @Test
+    public void testConvertBigDecimalToNumberIgnoresScale() {
+        for (String[] value : new String[][] {{"10.00", "10"}, {"1E+2", "100"}, {"0.50", "0.5"}, {"0.10", "0.1"}, {"0.00", "0"}}) {
+            Assert.assertEquals(new BigDecimal(value[1]), cm.convertObject(new BigDecimal(value[0]), Number.class));
+        }
+    }
+
+    /**
+     * Number is still read as BigDecimal, whatever the type of the value is.
+     */
+    @Test
+    public void testConvertToNumberReturnsBigDecimal() {
+        BigDecimal two = new BigDecimal("2");
+
+        for (Object value : new Object[] {(byte) 2, (short) 2, 2, 2L, 2f, 2d, BigInteger.TWO, "2"}) {
+            Assert.assertEquals(value.getClass().getName(), two, cm.convertObject(value, Number.class));
+        }
+        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(Double.NaN, Number.class));
+    }
+
+    /**
+     * A floating point value is the same number as its decimal text. A large value without a fraction stays exact.
+     */
+    @Test
+    public void testConvertFloatingPointToNumber() {
+        for (Object value : new Object[] {0.1d, new BigDecimal("0.10")}) {
+            Assert.assertEquals(new BigDecimal("0.1"), cm.convertObject(value, Number.class));
+        }
+        Assert.assertEquals(new BigDecimal("0.00001"), cm.convertObject(1e-5d, Number.class));
+        // the value that a database compares a REAL column with, 0.1 would not find the row
+        Assert.assertEquals(new BigDecimal("0.10000000149011612"), cm.convertObject(0.1f, Number.class));
+
+        long large = 1L << 60;
+        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject(large, Number.class));
+        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject((double) large, Number.class));
+        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject((float) large, Number.class));
     }
 }
