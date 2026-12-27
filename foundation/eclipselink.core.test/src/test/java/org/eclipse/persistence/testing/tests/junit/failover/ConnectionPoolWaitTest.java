@@ -109,6 +109,13 @@ public class ConnectionPoolWaitTest extends FailoverBase<ServerSession> {
         pool.releaseConnection(used);
     }
 
+    @Test
+    public void negativeWaitTimeout() {
+        ConnectionPool pool = defaultPool(WAIT);
+        assertThrows(IllegalArgumentException.class, () -> pool.setWaitTimeout(-1));
+        assertEquals(WAIT, pool.getWaitTimeout());
+    }
+
     /** A shared read pool hands out connections that are in use, so it never waits. */
     @Test(timeout = 20000)
     public void sharedReadPoolDoesNotWait() {

@@ -556,8 +556,13 @@ public class ConnectionPool {
      * If the wait time is exceeded an exception will occur.
      * The default is 180000 or 3 minutes.
      * A value of 0 means wait forever.
+     *
+     * @throws IllegalArgumentException if the value is negative
      */
     public void setWaitTimeout(int waitTimeout) {
+        if (waitTimeout < 0) {
+            throw new IllegalArgumentException("wait timeout is negative: " + waitTimeout);
+        }
         this.waitTimeout = waitTimeout;
     }
 

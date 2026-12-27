@@ -13,6 +13,7 @@ package org.eclipse.persistence.jpa.connection;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.Entity;
@@ -22,12 +23,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 import jakarta.persistence.TableGenerator;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
+import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.jpa.PersistenceProvider;
@@ -135,6 +138,46 @@ public class TestConnectionPoolWait {
         assertAllReleased(pool);
     }
 
+    @Test(timeout = 20000)
+    public void flush() {
+        ConnectionPool pool = createUnit(PersistenceUnitProperties.CONNECTION_POOL).getDefaultConnectionPool();
+        try (EntityManager em = emf.createEntityManager()) {
+            Country country = em.find(Country.class, 1);
+            em.getTransaction().begin();
+            country.setName("lost");
+            Accessor used = pool.acquireConnection();
+            PersistenceException failure = assertThrows(PersistenceException.class, em::flush);
+            assertTrue("unexpected cause " + failure.getCause(), failure.getCause() instanceof ConcurrencyException);
+            assertTrue(em.getTransaction().getRollbackOnly());
+            pool.releaseConnection(used);
+            em.getTransaction().rollback();
+        }
+        assertAllReleased(pool);
+    }
+
+    /** A negative value is reported when the unit is deployed, not when the pool is exhausted. */
+    @Test(timeout = 20000)
+    public void negativeWait() {
+        assertNegativeWaitRejected(PersistenceUnitProperties.CONNECTION_POOL + PersistenceUnitProperties.CONNECTION_POOL_WAIT);
+    }
+
+    @Test(timeout = 20000)
+    @SuppressWarnings("deprecation")
+    public void negativeWaitOfOldProperty() {
+        assertNegativeWaitRejected(PersistenceUnitProperties.JDBC_CONNECTIONS_WAIT);
+    }
+
+    private void assertNegativeWaitRejected(String property) {
+        Throwable failure = assertThrows(PersistenceException.class,
+                () -> createUnit(PersistenceUnitProperties.CONNECTION_POOL, Map.of(property, "-1")));
+        while (failure.getCause() != null && !(failure instanceof ValidationException)) {
+            failure = failure.getCause();
+        }
+        assertTrue("unexpected exception " + failure, failure instanceof ValidationException);
+        assertEquals(ValidationException.INVALID_VALUE_FOR_PROPERTY, ((ValidationException) failure).getErrorCode());
+        assertTrue(failure.getMessage(), failure.getMessage().contains("-1"));
+    }
+
     private static void assertTimeout(String poolName, ThrowingRunnable operation) {
         Throwable failure = assertThrows(RuntimeException.class, operation);
         while (failure.getCause() != null && !(failure instanceof ConcurrencyException)) {
@@ -153,7 +196,11 @@ public class TestConnectionPoolWait {
 
     /** Create a unit with one connection in the pool and a wait of 300 ms. */
     private ServerSession createUnit(String poolPrefix) {
-        emf = new PersistenceConfiguration("pool-wait-" + UUID.randomUUID())
+        return createUnit(poolPrefix, Map.of());
+    }
+
+    private ServerSession createUnit(String poolPrefix, Map<String, String> properties) {
+        PersistenceConfiguration configuration = new PersistenceConfiguration("pool-wait-" + UUID.randomUUID())
                 .provider(PersistenceProvider.class.getName())
                 .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
                 .managedClass(Country.class)
@@ -168,8 +215,9 @@ public class TestConnectionPoolWait {
                 .property(PersistenceUnitProperties.JDBC_SEQUENCE_CONNECTION_POOL, "true")
                 .property(PersistenceUnitProperties.CACHE_SHARED_DEFAULT, "false")
                 .property(PersistenceUnitProperties.WEAVING, "false")
-                .property(PersistenceUnitProperties.LOGGING_LEVEL, "OFF")
-                .createEntityManagerFactory();
+                .property(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
+        properties.forEach(configuration::property);
+        emf = configuration.createEntityManagerFactory();
         return emf.unwrap(ServerSession.class);
     }
 
