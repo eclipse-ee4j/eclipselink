@@ -211,7 +211,7 @@ public class TestEntityAgentUnitProperties {
 
     /**
      * Hints of the agent itself are options of its find operations, also with a name that a unit property has too.
-     * A find operation without the hint for binding uses the prepared query of the entity, which has its own timeout.
+     * With the hint for binding, a find operation does not use the prepared query of the entity.
      */
     @Test
     public void hintsOfAgent() {

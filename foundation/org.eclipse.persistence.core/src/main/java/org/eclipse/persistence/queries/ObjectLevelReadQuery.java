@@ -35,6 +35,7 @@ package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -591,10 +592,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         ObjectLevelReadQuery customQuery;
         if (useCustomQuery != null && useCustomQuery) {
             customQuery = getReadQuery();
-            if (this.accessors != null) {
-                customQuery = (ObjectLevelReadQuery) customQuery.clone();
+            boolean replaceTimeout = this.queryTimeout != DescriptorQueryManager.DefaultTimeout
+                    && (this.queryTimeout != customQuery.queryTimeout || this.queryTimeoutUnit != customQuery.queryTimeoutUnit);
+            if (this.accessors != null || replaceTimeout) {
+                // The query of the descriptor is shared, so set the values of this execution on a copy.
+                // Other threads can prepare it at the same time, and the preparation of the copy changes its expressions.
+                synchronized (customQuery) {
+                    customQuery = replaceTimeout ? customQuery.cloneForSharedQuery() : (ObjectLevelReadQuery) customQuery.clone();
+                }
                 customQuery.setIsExecutionClone(true);
-                customQuery.setAccessors(this.accessors);
+                if (this.accessors != null) {
+                    customQuery.setAccessors(this.accessors);
+                }
+                if (replaceTimeout) {
+                    customQuery.setQueryTimeout(this.queryTimeout);
+                    customQuery.setQueryTimeoutUnit(this.queryTimeoutUnit);
+                    // The prepared call contains the timeout.
+                    customQuery.setIsPrepared(false);
+                }
             }
         } else {
             customQuery = null;
