@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -32,9 +33,14 @@
 //       - New Jakarta Persistence 3.2 Features
 package org.eclipse.persistence.jpa;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -220,7 +226,12 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                 true).completeCreation();
     }
 
-    private static URL configurationRootURL(PersistenceConfiguration configuration) {
+    private URL configurationRootURL(PersistenceConfiguration configuration) {
+        // All classes of a native image come from the executable, which is not an archive.
+        if ("runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) {
+            return imageRootURL(configuration);
+        }
+
         // Root URL from method caller
         StackWalker stackWalker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
         StackWalker.StackFrame frame = stackWalker.walk(stream -> stream
@@ -257,6 +268,31 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                                                        new String[] {configuration.name()}));
         }
         return rootURL;
+    }
+
+    // Root URL which finds its entries, such as META-INF/orm.xml, as resources of the native image. The image does
+    // not tell which archive the caller came from, so the first resource of the whole class path is used.
+    private URL imageRootURL(PersistenceConfiguration configuration) {
+        ClassLoader loader = getClassLoader(configuration.name(), configuration.properties());
+        try {
+            return URL.of(URI.create("resource:/"), new URLStreamHandler() {
+                @Override
+                protected URLConnection openConnection(URL url) throws IOException {
+                    String name = url.getPath().substring(1);
+                    // The root itself cannot be read, the content of an image is not listed.
+                    URL resource = name.isEmpty() ? null : loader.getResource(name);
+                    if (resource == null) {
+                        throw new FileNotFoundException(url.toString());
+                    }
+                    return resource.openConnection();
+                }
+            });
+        } catch (MalformedURLException ex) {
+            throw new PersistenceException(
+                    ExceptionLocalization.buildMessage("custom_pu_create_error",
+                                                       new String[] {configuration.name()}),
+                    ex);
+        }
     }
 
     /**
