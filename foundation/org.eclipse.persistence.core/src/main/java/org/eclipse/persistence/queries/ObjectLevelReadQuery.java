@@ -3402,6 +3402,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     }
 
     /**
+     * INTERNAL:
+     * Return a fetch group that can be changed for this query only, create it if the query has none.
+     * Once the query is prepared, a named or default fetch group is the one of the descriptor, which all
+     * queries use. The query gets a copy of it, a new one with each call. A group that was set in the query
+     * is returned as it is.
+     */
+    public FetchGroup getFetchGroupForUpdate() {
+        if (this.fetchGroup == null) {
+            setFetchGroup(new FetchGroup());
+        } else if (this.fetchGroupName != null || !(this.nativeFetchGroup || this.entityGraphFetchGroup)) {
+            this.fetchGroup = this.fetchGroup.clone();
+        }
+        // The prepared SQL only reads the attributes of the unchanged group.
+        setIsPrePrepared(false);
+        return this.fetchGroup;
+    }
+
+    /**
      * Set a descriptor-level pre-defined named fetch group  to the query.
      */
     public void setFetchGroupName(String groupName) {
