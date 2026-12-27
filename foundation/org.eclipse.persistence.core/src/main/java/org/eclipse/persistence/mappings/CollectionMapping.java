@@ -74,6 +74,7 @@ import org.eclipse.persistence.internal.queries.ListContainerPolicy;
 import org.eclipse.persistence.internal.queries.MapContainerPolicy;
 import org.eclipse.persistence.internal.queries.OrderedListContainerPolicy;
 import org.eclipse.persistence.internal.queries.PendingBatchList;
+import org.eclipse.persistence.internal.queries.PendingBatchQueue;
 import org.eclipse.persistence.internal.queries.PendingBatchResult;
 import org.eclipse.persistence.internal.queries.SortedCollectionContainerPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -108,12 +109,14 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1026,17 +1029,20 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
      */
     @Override
     public Object extractResultFromBatchQuery(ReadQuery batchQuery, CacheKey parentCacheKey, AbstractRecord sourceRow, AbstractSession session, ObjectLevelReadQuery originalQuery) throws QueryException {
-        if (batchQuery.isReadAllQuery()) {
-            // Issue #2885: only build the targets of a source object when it asks for them,
-            // building the whole batch at once recurses once per object if the targets eagerly batch fetch back.
-            // Eager relationships only (also when woven to use indirection), a lazy one is not fetched while
-            // building and keeps building (and caching) the whole batch at once.
-            // So does a cursor, it builds its objects while the application reads it. The rows of the batch may
-            // be outdated then.
-            boolean isCursor = originalQuery.isReadAllQuery() && ((ReadAllQuery)originalQuery).getContainerPolicy().isCursorPolicy();
-            ((ReadAllQuery)batchQuery).setShouldBuildResultsOnDemand(!isLazy() && !isCursor);
+        Object result;
+        if (batchQuery.isReadAllQuery() && !isLazy()) {
+            // Issue #2885: if the targets eagerly batch fetch back, building them fetches nested batches of this mapping.
+            // Eager relationships only (also when woven to use indirection), a lazy one is not fetched while building.
+            PendingBatchQueue queue = PendingBatchQueue.enter(this, batchQuery);
+            try {
+                result = super.extractResultFromBatchQuery(batchQuery, parentCacheKey, sourceRow, session, originalQuery);
+                queue.buildPendingResults();
+            } finally {
+                queue.exit();
+            }
+        } else {
+            result = super.extractResultFromBatchQuery(batchQuery, parentCacheKey, sourceRow, session, originalQuery);
         }
-        Object result = super.extractResultFromBatchQuery(batchQuery, parentCacheKey, sourceRow, session, originalQuery);
         // The source object might not have any target objects.
         if (result == null) {
             return this.containerPolicy.containerInstance();
@@ -1055,13 +1061,18 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     protected void executeBatchQuery(DatabaseQuery query, CacheKey parentCacheKey, Map referenceObjectsByKey, AbstractSession session, AbstractRecord translationRow) {
         // Execute query and index resulting object sets by key.
         ReadAllQuery batchQuery = (ReadAllQuery)query;
+        // Issue #2885: a nested batch only builds the targets of a source object when it asks for them,
+        // building the whole batch at once recurses once per object.
+        PendingBatchQueue queue = PendingBatchQueue.getNested(this);
+        batchQuery.setShouldBuildResultsOnDemand(queue != null);
         ComplexQueryResult complexResult = (ComplexQueryResult)session.executeQuery(batchQuery, translationRow);
         Object results = complexResult.getResult();
         // A session event listener that accessed the objects has built them already, they are used as they are then.
         if ((results instanceof PendingBatchList pendingList) && !pendingList.isInstantiated()) {
             PendingBatchResult pendingResult = pendingList.getPendingResult();
             pendingResult.setIsExecuted();
-            Map<Object, List<AbstractRecord>> rowsByKey = new HashMap<>();
+            // Keep the order of the rows, the objects are built in it.
+            Map<Object, List<AbstractRecord>> rowsByKey = new LinkedHashMap<>();
             for (AbstractRecord row : (List<AbstractRecord>)complexResult.getData()) {
                 // Duplicate rows may have been replaced with null.
                 if (row != null) {
@@ -1071,6 +1082,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             for (Map.Entry<Object, List<AbstractRecord>> entry : rowsByKey.entrySet()) {
                 referenceObjectsByKey.put(entry.getKey(), pendingResult.forRows(entry.getValue(), parentCacheKey));
             }
+            queue.add(() -> buildPendingBatchResults(referenceObjectsByKey, rowsByKey.keySet()));
             return;
         }
         Iterator<AbstractRecord> rowsIterator = ((List<AbstractRecord>)complexResult.getData()).iterator();
@@ -1120,6 +1132,17 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                     referenceObjectsByKey.put(eachReferenceKey, container);
                 }
                 this.containerPolicy.addInto(eachReferenceObject, container, session, row, batchQuery, parentCacheKey, true);
+            }
+        }
+    }
+
+    /**
+     * Build the target objects of all source objects that have not asked for them.
+     */
+    private void buildPendingBatchResults(Map<Object, Object> batchedObjects, Collection<Object> sourceKeys) {
+        for (Object sourceKey : sourceKeys) {
+            if (batchedObjects.get(sourceKey) instanceof PendingBatchResult pendingResult) {
+                buildPendingBatchResult(pendingResult, batchedObjects, sourceKey);
             }
         }
     }

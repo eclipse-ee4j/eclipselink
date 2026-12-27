@@ -21,7 +21,8 @@ import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 /**
  * Parent and child tables of the eager ({@link EagerParent}), lazy ({@link LazyParent})
- * and eagerly woven ({@link WovenEagerParent}) models.
+ * and eagerly woven ({@link WovenEagerParent}) models, and the tables of {@link EagerOwner}, {@link EagerItem}
+ * and {@link EagerPart}.
  */
 public class BatchFetchEagerTableCreator extends TableCreator {
     public BatchFetchEagerTableCreator() {
@@ -31,6 +32,9 @@ public class BatchFetchEagerTableCreator extends TableCreator {
             addTableDefinition(buildParentTable(kind));
             addTableDefinition(buildChildTable(kind));
         }
+        addTableDefinition(buildOwnerTable());
+        addTableDefinition(buildItemTable());
+        addTableDefinition(buildPartTable());
     }
 
     public TableDefinition buildParentTable(String kind) {
@@ -55,6 +59,49 @@ public class BatchFetchEagerTableCreator extends TableCreator {
         table.addField(fieldParent);
 
         return table;
+    }
+
+    public TableDefinition buildOwnerTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_EAGER_OWNER");
+        table.addField(buildIdField());
+        table.addField(buildNameField());
+        return table;
+    }
+
+    public TableDefinition buildItemTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_EAGER_ITEM");
+        table.addField(buildIdField());
+        table.addField(buildNameField());
+        table.addField(buildReferenceField("OWNER_ID", "BATCH_IN_EAGER_OWNER.ID"));
+        return table;
+    }
+
+    public TableDefinition buildPartTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_EAGER_PART");
+        table.addField(buildIdField());
+        table.addField(buildReferenceField("ITEM_ID", "BATCH_IN_EAGER_ITEM.ID"));
+        return table;
+    }
+
+    private static FieldDefinition buildReferenceField(String name, String foreignKeyFieldName) {
+        FieldDefinition field = new FieldDefinition();
+        field.setName(name);
+        field.setTypeName("NUMBER");
+        field.setSize(19);
+        field.setSubSize(0);
+        field.setForeignKeyFieldName(foreignKeyFieldName);
+        return field;
+    }
+
+    private static FieldDefinition buildNameField() {
+        FieldDefinition fieldName = new FieldDefinition();
+        fieldName.setName("NAME");
+        fieldName.setTypeName("VARCHAR2");
+        fieldName.setSize(40);
+        return fieldName;
     }
 
     private static FieldDefinition buildIdField() {

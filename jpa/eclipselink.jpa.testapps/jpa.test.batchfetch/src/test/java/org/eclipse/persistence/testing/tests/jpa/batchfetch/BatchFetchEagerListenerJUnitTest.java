@@ -24,6 +24,7 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.ComplexQueryResult;
 import org.eclipse.persistence.queries.CursoredStream;
+import org.eclipse.persistence.sessions.DataRecord;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -53,6 +54,8 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
     private static final int NUM_PARENTS = 700;
     /** The default batch size, the second batch has the remaining objects. */
     private static final int BATCH_SIZE = 500;
+    /** The ids in the rows of each batch of the last select. */
+    private final List<List<Long>> selectedChildIds = new ArrayList<>();
 
     public BatchFetchEagerListenerJUnitTest() {
         super();
@@ -111,7 +114,10 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
         });
         assertEquals("Not all parents are selected", NUM_PARENTS, parents.size());
         parents.forEach(BatchFetchEagerListenerJUnitTest::verifyParent);
-        assertEquals("Wrong batch sizes", List.of(BATCH_SIZE, NUM_PARENTS - BATCH_SIZE), sizes);
+        // The children of a batch fetch the other parents and those fetch their children, but not one level per child.
+        // The nested batch is done first.
+        int remaining = NUM_PARENTS - BATCH_SIZE;
+        assertEquals("Wrong batch sizes", List.of(BATCH_SIZE - 1, BATCH_SIZE, remaining - 1, remaining), sizes);
     }
 
     public void testSelectChildrenWithListener() {
@@ -170,16 +176,10 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
      * The objects are built in the order of the parents, the result has them in the order of the rows.
      */
     public void testSavedResultKeepsRowOrder() {
-        List<Long> readDuringEvent = new ArrayList<>();
-        select("SELECT p FROM EagerParent p WHERE p.id <= 50 ORDER BY p.id DESC", EagerParent.class,
-                result -> result.forEach(child -> readDuringEvent.add(((EagerChild)child).getId())));
         List<Collection<?>> results = new ArrayList<>();
-        List<EagerParent> parents = select("SELECT p FROM EagerParent p WHERE p.id <= 50 ORDER BY p.id DESC", EagerParent.class, results::add);
-        assertEquals("Wrong number of batches", 1, results.size());
-        assertEquals("Wrong size of the batch", parents.size(), results.get(0).size());
-        List<Long> readLater = results.get(0).stream().map(child -> ((EagerChild)child).getId()).toList();
-        // Reading during the event fetches back, only its last batch has all children in the order of the rows.
-        assertEquals("Wrong order", readDuringEvent.subList(readDuringEvent.size() - readLater.size(), readDuringEvent.size()), readLater);
+        select("SELECT p FROM EagerParent p WHERE p.id <= 50 ORDER BY p.id DESC", EagerParent.class, results::add);
+        List<List<Long>> ids = results.stream().map(result -> result.stream().map(child -> ((EagerChild)child).getId()).toList()).toList();
+        assertEquals("Wrong order", selectedChildIds, ids);
     }
 
     public void testReadingSavedResultDoesNotCacheDeletedObject() {
@@ -218,7 +218,8 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
         try {
             mappings.forEach(mapping -> mapping.setBatchFetchType(BatchFetchType.JOIN));
             em.getEntityManagerFactory().getCache().evictAll();
-            CursoredStream cursor = (CursoredStream)em.createQuery("SELECT p FROM EagerParent p WHERE p.id >= " + id + " ORDER BY p.id")
+            // No other test may use the same query, it is prepared for JOIN.
+            CursoredStream cursor = (CursoredStream)em.createQuery("SELECT p FROM EagerParent p WHERE p.id BETWEEN " + id + " AND " + (id + 1) + " ORDER BY p.id")
                     .setHint(QueryHints.CURSOR, HintValues.TRUE)
                     .setHint(QueryHints.CURSOR_INITIAL_SIZE, 1)
                     .setHint(QueryHints.CURSOR_PAGE_SIZE, 1)
@@ -248,16 +249,19 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
         try {
             List<Collection<?>> results = new ArrayList<>();
             select("SELECT p FROM EagerParent p WHERE p.id >= " + id, EagerParent.class, results::add, isParentCached ? id : null);
-            assertEquals("Wrong number of batches", 1, results.size());
-            assertEquals("Wrong size of the batch", 2, results.get(0).size());
-            deleteChild(id);
-            verifyNotCached(id);
+            // The last batch has all children, the others are fetched back by them and are done before.
+            assertEquals("Wrong size of the batch", 2, results.get(results.size() - 1).size());
+            // The child of the second parent is in the nested batches too.
+            deleteChild(id + 1);
+            verifyNotCached(id + 1);
 
-            Collection<?> children = reader.apply(results.get(0));
-            assertEquals("The result has the children at the time of the query", List.of(id, id + 1),
-                    children.stream().map(child -> ((EagerChild)child).getId()).sorted().toList());
-            children.forEach(child -> assertEquals("Wrong parent", ((EagerChild)child).getId(), ((EagerChild)child).getParent().getId()));
-            verifyNotCached(id);
+            for (int i = 0; i < results.size(); i++) {
+                Collection<?> children = reader.apply(results.get(i));
+                assertEquals("The result has the children at the time of the query", selectedChildIds.get(i),
+                        children.stream().map(child -> ((EagerChild)child).getId()).toList());
+                children.forEach(child -> assertEquals("Wrong parent", ((EagerChild)child).getId(), ((EagerChild)child).getParent().getId()));
+            }
+            verifyNotCached(id + 1);
         } finally {
             deleteParentsWithChild(id);
         }
@@ -342,10 +346,12 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
             public void postExecuteQuery(SessionEvent event) {
                 // Only batch queries include the rows. The cast is what an existing listener does.
                 if (event.getResult() instanceof ComplexQueryResult result && event.getQuery().getReferenceClass() == EagerChild.class) {
+                    selectedChildIds.add(((List<?>)result.getData()).stream().map(row -> ((Number)((DataRecord)row).get("ID")).longValue()).toList());
                     childBatchListener.accept((Vector<?>)result.getResult());
                 }
             }
         };
+        selectedChildIds.clear();
         EntityManager em = createEntityManager();
         try {
             em.getEntityManagerFactory().getCache().evictAll();
