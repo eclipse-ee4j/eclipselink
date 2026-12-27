@@ -1932,29 +1932,109 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
     }
 
-    /**
-     * Whether the persistence unit can refresh its cache after this agent has read an entity. An agent that keeps its
-     * connection can hold the last one of the pool, and an agent with its own login or pool can use another database.
-     */
-    private boolean usesUnitConnections() {
-        return clients.stream().allMatch(client -> !client.hasWriteConnection() && client.getConnectionPolicy().isPooled()
-                && client.getConnectionPolicy().getPoolName().equals(client.getParent().getDefaultConnectionPolicy().getPoolName()));
+    /** Whether the rows that this agent reads come from the database of the persistence unit, and not from an own login or pool. */
+    private static boolean usesUnitPool(ClientSession client) {
+        return client.getConnectionPolicy().isPooled()
+                && client.getConnectionPolicy().getPoolName().equals(client.getParent().getDefaultConnectionPolicy().getPoolName());
+    }
+
+    /** A connection of an external pool, for example that of a container, can already be back there after a transaction. */
+    private static boolean holdsUnitConnection(ClientSession client) {
+        return usesUnitPool(client) && client.getWriteConnections().values().stream().anyMatch(accessor ->
+                !accessor.usesExternalConnectionPooling() || accessor.getDatasourceConnection() != null);
+    }
+
+    private ClientSession client(Class<?> type) {
+        return session instanceof SessionBroker broker ? (ClientSession) broker.getSessionForClass(type) : clients.get(0);
     }
 
     private void completeCacheChanges() {
-        var shared = factory.getAbstractSession();
         Set<EntityKey> refreshes = new LinkedHashSet<>();
-        // Without a refresh, the next read of the persistence unit loads the current row.
-        (usesUnitConnections() ? refreshes : cacheInvalidations).addAll(cacheRefreshes);
+        for (EntityKey key : cacheRefreshes) {
+            // Without a refresh, the next read of the persistence unit loads the current row.
+            (usesUnitPool(client(key.type())) ? refreshes : cacheInvalidations).add(key);
+        }
         invalidateCacheChanges();
-        for (EntityKey key : refreshes) {
+        if (refreshes.isEmpty()) {
+            return;
+        }
+        if (clients.stream().anyMatch(EntityAgentImpl::holdsUnitConnection)) {
+            refreshWithOwnConnections(refreshes);
+        } else {
+            refresh(factory.getAbstractSession(), refreshes);
+        }
+    }
+
+    private static void refresh(AbstractSession reader, Set<EntityKey> keys) {
+        for (EntityKey key : keys) {
             ReadObjectQuery refresh = new ReadObjectQuery(key.type());
             refresh.setSelectionId(key.key());
             refresh.retrieveBypassCache();
             refresh.refreshIdentityMapResult();
             refresh.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
-            shared.executeQuery(refresh);
+            reader.executeQuery(refresh);
         }
+    }
+
+    /**
+     * Refreshes the cache through the connections that this agent keeps, because they can be the last ones of the pool.
+     * This needs a session that uses them for all reads, also those of eager relations. The session of the agent does
+     * not in every mode, and the lazy relations of the cached objects would refer to it.
+     */
+    private void refreshWithOwnConnections(Set<EntityKey> keys) {
+        Map<ClientSession, ClientSession> readers = new LinkedHashMap<>();
+        AbstractSession reader;
+        if (session instanceof SessionBroker broker) {
+            Map<String, ConnectionPolicy> policies = new HashMap<>();
+            Map<String, Map<String, Object>> memberProperties = new HashMap<>();
+            broker.getSessionsByName().forEach((name, member) -> {
+                policies.put(name, readerPolicy((ClientSession) member));
+                memberProperties.put(name, readerProperties((ClientSession) member));
+            });
+            SessionBroker readerBroker = broker.getParent().acquireClientSessionBroker(policies, memberProperties);
+            broker.getSessionsByName().forEach((name, member) ->
+                    readers.put((ClientSession) member, (ClientSession) readerBroker.getSessionForName(name)));
+            reader = readerBroker;
+        } else {
+            ClientSession client = clients.get(0);
+            ClientSession readerClient = client.getParent().acquireClientSession(readerPolicy(client), readerProperties(client));
+            readers.put(client, readerClient);
+            reader = readerClient;
+        }
+        // The reader of another member, for example one with its own login, uses the pool of the persistence unit.
+        readers.keySet().removeIf(client -> !holdsUnitConnection(client));
+        Throwable failure = null;
+        try {
+            readers.forEach(EntityAgentImpl::moveConnections);
+            refresh(reader, keys);
+        } catch (RuntimeException | Error original) {
+            failure = original;
+        }
+        // The reader has other connections if it had to replace invalid ones.
+        readers.forEach((client, readerClient) -> moveConnections(readerClient, client));
+        failure = cleanup(failure, reader::release);
+        if (failure != null) {
+            rethrow(failure);
+        }
+    }
+
+    private static ConnectionPolicy readerPolicy(ClientSession client) {
+        ConnectionPolicy policy = (ConnectionPolicy) client.getParent().getDefaultConnectionPolicy().clone();
+        policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+        policy.setIsLazy(true);
+        return policy;
+    }
+
+    /** The listeners of a connection can need the properties, for example those of a proxy connection. */
+    private static Map<String, Object> readerProperties(ClientSession client) {
+        Map<String, Object> properties = copyProperties(client.getProperties());
+        properties.remove(EntityAgentProperties.ENTITY_AGENT);
+        return properties;
+    }
+
+    private static void moveConnections(ClientSession from, ClientSession to) {
+        to.getWriteConnections().putAll(from.getWriteConnections());
+        from.getWriteConnections().clear();
     }
 
     private static void suppress(Throwable failure, Throwable cleanup) {

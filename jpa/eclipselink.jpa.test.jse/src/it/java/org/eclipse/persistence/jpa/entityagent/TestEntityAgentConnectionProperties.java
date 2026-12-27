@@ -87,6 +87,10 @@ public class TestEntityAgentConnectionProperties {
     }
 
     private EntityManagerFactory createFactory(String name, Class<?>... entities) {
+        return createFactory(name, Map.of(), entities);
+    }
+
+    private EntityManagerFactory createFactory(String name, Map<String, ?> properties, Class<?>... entities) {
         PersistenceConfiguration configuration = new PersistenceConfiguration(name)
                 .provider(PersistenceProvider.class.getName())
                 .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
@@ -102,6 +106,7 @@ public class TestEntityAgentConnectionProperties {
         for (Class<?> entity : entities) {
             configuration.managedClass(entity);
         }
+        properties.forEach(configuration::property);
         return configuration.createEntityManagerFactory();
     }
 
@@ -178,7 +183,10 @@ public class TestEntityAgentConnectionProperties {
     }
 
     private void assertConnectionsReleased() {
-        ServerSession server = emf.unwrap(ServerSession.class);
+        assertAllConnectionsAvailable(emf.unwrap(ServerSession.class));
+    }
+
+    private static void assertAllConnectionsAvailable(ServerSession server) {
         assertEquals(0, server.getNumberOfNonPooledConnectionsUsed());
         assertEquals(server.getDefaultConnectionPool().getTotalNumberOfConnections(),
                 server.getDefaultConnectionPool().getConnectionsAvailable().size());
@@ -313,11 +321,13 @@ public class TestEntityAgentConnectionProperties {
                 ExclusiveConnectionMode.Always))) {
             rename(unitDatabase, 1, "first");
             assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            assertEquals("first", cachedShelf(emf, 1).name);
+            rename(unitDatabase, 1, "second");
             agent.getTransaction().begin();
-            assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            assertEquals("second", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
             agent.getTransaction().commit();
+            assertEquals("second", cachedShelf(emf, 1).name);
         }
-        assertEquals("first", unitShelfName(1));
         assertConnectionsReleased();
     }
 
@@ -330,9 +340,85 @@ public class TestEntityAgentConnectionProperties {
             agent.getTransaction().begin();
             assertEquals("first", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
             agent.getTransaction().commit();
+            assertEquals("first", cachedShelf(emf, 1).name);
         }
-        assertEquals("first", unitShelfName(1));
         assertConnectionsReleased();
+    }
+
+    /** The persistence unit itself sets the properties, and the agent gets none. */
+    @Test(timeout = 20000)
+    public void refreshWithConnectionPropertiesOfUnit() throws Exception {
+        List<Map<String, String>> units = List.of(
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always),
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false"),
+                Map.of(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always,
+                        PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, "false"));
+        int number = 0;
+        for (Map<String, String> properties : units) {
+            try (EntityManagerFactory unit = createFactory(unitName + "-" + number++, properties, Cover.class, Shelf.class, Book.class)) {
+                rename(unitDatabase, 1, "shelf");
+                // An entity manager that holds the only connection cannot read outside a transaction, so fill the cache without one.
+                assertEquals("shelf", ((Cover) unit.unwrap(ServerSession.class).readObject(Cover.class)).shelf.name);
+                try (EntityAgent agent = unit.createEntityAgent()) {
+                    agent.setCacheStoreMode(CacheStoreMode.REFRESH);
+                    rename(unitDatabase, 1, "transaction");
+                    agent.getTransaction().begin();
+                    assertEquals("transaction", agent.get(Cover.class, 1).shelf.name);
+                    assertEquals("transaction", agent.get(Shelf.class, 1).name);
+                    agent.getTransaction().commit();
+                    assertTrue(unit.getCache().contains(Cover.class, 1));
+                    assertEquals("transaction", cachedShelf(unit, 1).name);
+                    if (properties.containsKey(PersistenceUnitProperties.EXCLUSIVE_CONNECTION_MODE)) {
+                        // In the other mode the persistence unit reads outside a transaction, and it has no second connection.
+                        rename(unitDatabase, 1, "no transaction");
+                        assertEquals("no transaction", agent.get(Shelf.class, 1).name);
+                        assertEquals("no transaction", cachedShelf(unit, 1).name);
+                    }
+                }
+                assertAllConnectionsAvailable(unit.unwrap(ServerSession.class));
+            }
+        }
+    }
+
+    /** Without the mode Always the persistence unit reads outside a transaction, also if the agent keeps an eager connection. */
+    @Test(timeout = 20000)
+    public void refreshWithTwoConnections() throws Exception {
+        int number = 0;
+        for (String lazy : List.of("true", "false")) {
+            Map<String, String> properties = Map.of(DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MAX, "2",
+                    PersistenceUnitProperties.EXCLUSIVE_CONNECTION_IS_LAZY, lazy);
+            try (EntityManagerFactory unit = createFactory(unitName + "-two-" + number++, properties, Shelf.class, Book.class)) {
+                rename(unitDatabase, 1, "shelf");
+                assertEquals("shelf", ((Shelf) unit.unwrap(ServerSession.class).readObject(Shelf.class)).name);
+                try (EntityAgent agent = unit.createEntityAgent()) {
+                    agent.setCacheStoreMode(CacheStoreMode.REFRESH);
+                    rename(unitDatabase, 1, "no transaction");
+                    assertEquals("no transaction", agent.get(Shelf.class, 1).name);
+                    assertEquals("no transaction", cachedShelf(unit, 1).name);
+                    rename(unitDatabase, 1, "transaction");
+                    agent.getTransaction().begin();
+                    assertEquals("transaction", agent.get(Shelf.class, 1).name);
+                    agent.getTransaction().commit();
+                    assertEquals("transaction", cachedShelf(unit, 1).name);
+                }
+                assertAllConnectionsAvailable(unit.unwrap(ServerSession.class));
+            }
+        }
+    }
+
+    /** The lazy books of the cached shelf are read by the persistence unit and not in the next transaction of the agent. */
+    @Test(timeout = 20000)
+    public void refreshedShelfDoesNotUseAgent() throws Exception {
+        Map<String, String> twoConnections = Map.of(DEFAULT_POOL + PersistenceUnitProperties.CONNECTION_POOL_MAX, "2",
+                PersistenceUnitProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always);
+        try (EntityManagerFactory unit = createFactory(unitName + "-lazy", twoConnections, Shelf.class, Book.class);
+                EntityAgent agent = unit.createEntityAgent()) {
+            assertEquals("shelf", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
+            agent.getTransaction().begin();
+            agent.createNativeStatement("insert into EA_CP_BOOK values (2, 1)").execute();
+            assertEquals(1, cachedShelf(unit, 1).books.size());
+            agent.getTransaction().rollback();
+        }
     }
 
     /** The refresh of a cover also loads the shelf, and the agent holds the only connection of the shelf's member. */
@@ -350,6 +436,8 @@ public class TestEntityAgentConnectionProperties {
                 agent.getTransaction().begin();
                 assertEquals("shelf", agent.get(Cover.class, 1, CacheStoreMode.REFRESH).shelf.name);
                 agent.getTransaction().commit();
+                assertTrue(composite.getCache().contains(Cover.class, 1));
+                assertEquals("shelf", cachedShelf(composite, 1).name);
             }
             TestEntityAgentCompositeUnit.assertConnectionsReleased(composite);
         } finally {
@@ -367,6 +455,7 @@ public class TestEntityAgentConnectionProperties {
             assertNull(agent.find(Note.class, 1));
             assertEquals("shelf", agent.get(Shelf.class, 1, CacheStoreMode.REFRESH).name);
             agent.getTransaction().commit();
+            assertEquals("shelf", cachedShelf(isolated, 1).name);
             assertEquals(0, isolated.unwrap(ServerSession.class).getDefaultConnectionPool().getConnectionsAvailable().size());
         }
     }
@@ -402,6 +491,12 @@ public class TestEntityAgentConnectionProperties {
         try (var statement = unitDatabase.createStatement()) {
             statement.execute("drop table EA_CP_BOOK");
         }
+    }
+
+    /** The shelf in the cache itself, because a find reads the row if the shelf is not there. */
+    private static Shelf cachedShelf(EntityManagerFactory factory, int id) {
+        assertTrue(factory.getCache().contains(Shelf.class, id));
+        return (Shelf) factory.unwrap(AbstractSession.class).getIdentityMapAccessor().getFromIdentityMap(id, Shelf.class);
     }
 
     private String unitShelfName(int id) {

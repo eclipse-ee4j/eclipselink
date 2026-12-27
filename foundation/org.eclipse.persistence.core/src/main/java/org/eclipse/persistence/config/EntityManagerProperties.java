@@ -241,6 +241,9 @@ public final class EntityManagerProperties {
      * and not for a member. Without it, they share one session and the connection properties of the second factory are
      * ignored.
      * <p>
+     * All of this also applies to an {@code EntityAgent} that gets the property in {@code createEntityAgent}, except that
+     * with {@link ExclusiveConnectionMode#Transactional} it uses the other database as soon as its transaction begins.
+     * <p>
      * This property alters ConnectionPolicy.
      * The property cannot be applied to existing active persistence unit context.
      * The context could be removed by calling clear method on the {@code EntityManager} when there is no active transaction.
