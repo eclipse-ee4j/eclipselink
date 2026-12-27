@@ -743,24 +743,28 @@ public class ConcurrencyManager implements Serializable {
         if (releaseArmedAcquisition()) {
             return;
         }
-        instanceLock.lock();
         try {
-            if (this.depth.get() == 0) {
-                throw ConcurrencyException.signalAttemptedBeforeWait();
-            }
-            if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
-                onWriteLockDecrement();
-                return;
-            }
-            OpenAcquisition removed = this.openAcquisitionIds.remove(0);
+            instanceLock.lock();
             try {
-                onWriteLockDecrement();
-            } catch (RuntimeException | Error failure) {
-                restoreOpenId(removed, 0);
-                throw failure;
+                if (this.depth.get() == 0) {
+                    throw ConcurrencyException.signalAttemptedBeforeWait();
+                }
+                if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
+                    onWriteLockDecrement();
+                    return;
+                }
+                OpenAcquisition removed = this.openAcquisitionIds.remove(0);
+                try {
+                    onWriteLockDecrement();
+                } catch (RuntimeException | Error failure) {
+                    restoreOpenId(removed, 0);
+                    throw failure;
+                }
+            } finally {
+                instanceLock.unlock();
             }
         } finally {
-            instanceLock.unlock();
+            runAfterWriteRelease();
         }
     }
 
@@ -846,22 +850,26 @@ public class ConcurrencyManager implements Serializable {
      * without changing the depth. Caller does not hold {@code instanceLock}.
      */
     public boolean releaseAcquisition(int acquisitionId) {
-        instanceLock.lock();
         try {
-            int removedAt = indexOfOpenId(acquisitionId);
-            if (removedAt < 0) {
-                return false;
-            }
-            OpenAcquisition removed = this.openAcquisitionIds.remove(removedAt);
+            instanceLock.lock();
             try {
-                onWriteLockDecrement();
-            } catch (RuntimeException | Error failure) {
-                restoreOpenId(removed, removedAt);
-                throw failure;
+                int removedAt = indexOfOpenId(acquisitionId);
+                if (removedAt < 0) {
+                    return false;
+                }
+                OpenAcquisition removed = this.openAcquisitionIds.remove(removedAt);
+                try {
+                    onWriteLockDecrement();
+                } catch (RuntimeException | Error failure) {
+                    restoreOpenId(removed, removedAt);
+                    throw failure;
+                }
+                return true;
+            } finally {
+                instanceLock.unlock();
             }
-            return true;
         } finally {
-            instanceLock.unlock();
+            runAfterWriteRelease();
         }
     }
 
@@ -919,14 +927,35 @@ public class ConcurrencyManager implements Serializable {
      * A thread that owns no id leaves depth and every other id unchanged.
      */
     protected final void releaseIsolatedWriteDepth() {
-        instanceLock.lock();
         try {
-            if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
-                return;
+            instanceLock.lock();
+            try {
+                if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
+                    return;
+                }
+                this.depth.decrementAndGet();
+            } finally {
+                instanceLock.unlock();
             }
-            this.depth.decrementAndGet();
         } finally {
-            instanceLock.unlock();
+            runAfterWriteRelease();
+        }
+    }
+
+    /**
+     * Runs after a write depth drops and {@code instanceLock} is released.
+     * A merge uses this to unlink an empty cache node once the contending key is gone.
+     */
+    private static volatile Runnable afterWriteRelease;
+
+    public static void setAfterWriteRelease(Runnable callback) {
+        afterWriteRelease = callback;
+    }
+
+    private static void runAfterWriteRelease() {
+        Runnable callback = afterWriteRelease;
+        if (callback != null) {
+            callback.run();
         }
     }
 

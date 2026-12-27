@@ -30,6 +30,7 @@ import org.eclipse.persistence.internal.helper.WriteLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.FullIdentityMap;
+import org.eclipse.persistence.internal.identitymaps.LinkedCacheKey;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -335,6 +336,39 @@ public class LockOwnershipRegressionTest {
             if (outer.isAcquired()) {
                 outer.releaseDeferredLock();
             }
+        }
+    }
+
+    @Test public void deadUnitOfWorkUnlinksPlaceholderWhenOuterHoldDrops() {
+        CacheIdentityMap map = new CacheIdentityMap(4, null, null, false);
+        MergeManager merge = begin();
+        CacheKey outer = map.acquireLockNoWait(2L, true);
+        outer.setObject(new Value());
+        DeferredLockManager outerManager = new DeferredLockManager();
+        outerManager.addActiveLock(outer);
+        outerManager.incrementDepth();
+        outer.putDeferredLock(Thread.currentThread(), outerManager);
+        try {
+            CacheKey empty = map.acquireLockNoWait(1L, true);
+            assertNull(empty.getObject());
+            merge.getAcquiredLocks().add(empty);
+            uow.afterExternalTransactionRollback();
+            assertSame(merge, uow.getMergeManager());
+            assertNull(map.getCacheKeys().get(1L));
+            LinkedCacheKey linked = (LinkedCacheKey) empty;
+            assertNotNull(linked.getNext());
+            uow.release();
+            assertTrue(uow.isDead());
+            assertSame(merge, uow.getMergeManager());
+            assertNotNull(linked.getNext());
+            outer.release();
+            assertNull(linked.getNext());
+            assertNull(linked.getPrevious());
+        } finally {
+            if (outer.isAcquired()) {
+                outer.release();
+            }
+            ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
         }
     }
 

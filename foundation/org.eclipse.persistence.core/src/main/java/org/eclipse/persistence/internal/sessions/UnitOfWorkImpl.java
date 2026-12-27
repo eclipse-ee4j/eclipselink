@@ -1726,6 +1726,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             if (getDatasourceLogin().shouldSynchronizeObjectLevelReadWriteDatabase() && (this.unitOfWorkChangeSet != null)) {
                 writesCompleted();//flush Batch Statements
                 MergeManager previous = this.lastUsedMergeManager;
+                if (previous != null && previous.hasUnreleasedWriteAcquire()) {
+                    verifyMutexThreadIntegrityBeforeRelease();
+                    this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(previous);
+                }
                 MergeManager created = new MergeManager(this);
                 created.adoptPendingUnlinks(previous);
                 this.lastUsedMergeManager = created;
@@ -2562,7 +2566,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             verifyMutexThreadIntegrityBeforeRelease();
             //may have unreleased cache locks because of a rollback...
             this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(getMergeManager());
-            this.setMergeManager(null);
+            if (!getMergeManager().hasUnreleasedAcquisition()) {
+                this.setMergeManager(null);
+            }
         }
     }
 

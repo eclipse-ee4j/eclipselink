@@ -253,6 +253,13 @@ public class MergeManager {
         if (!this.pendingUnlinks.isEmpty()) {
             return true;
         }
+        return hasUnreleasedWriteAcquire();
+    }
+
+    /**
+     * True when a recorded write acquire has not been retired. Pending list nodes do not count.
+     */
+    boolean hasUnreleasedWriteAcquire() {
         for (int i = 0; i < this.acquisitions.size(); i++) {
             if (!this.acquisitions.get(i).released) {
                 return true;
@@ -270,6 +277,54 @@ public class MergeManager {
         }
         this.pendingUnlinks.addAll(previous.pendingUnlinks);
         previous.pendingUnlinks.clear();
+        previous.notePendingUnlinksChanged();
+        this.notePendingUnlinksChanged();
+    }
+
+    /**
+     * Managers on this thread that still have a cache node to unlink.
+     * The unit of work may already be dead when the contending key is released.
+     */
+    private static final ThreadLocal<ArrayList<MergeManager>> PENDING_ON_THREAD = new ThreadLocal<ArrayList<MergeManager>>();
+
+    static {
+        ConcurrencyManager.setAfterWriteRelease(new Runnable() {
+            @Override
+            public void run() {
+                afterThreadReleasedWriteLock();
+            }
+        });
+    }
+
+    static void afterThreadReleasedWriteLock() {
+        ArrayList<MergeManager> managers = PENDING_ON_THREAD.get();
+        if (managers == null || managers.isEmpty()) {
+            return;
+        }
+        MergeManager[] snapshot = managers.toArray(new MergeManager[managers.size()]);
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i].unlinkPendingPlaceholders();
+        }
+    }
+
+    private void notePendingUnlinksChanged() {
+        ArrayList<MergeManager> managers = PENDING_ON_THREAD.get();
+        if (this.pendingUnlinks.isEmpty()) {
+            if (managers != null) {
+                managers.remove(this);
+                if (managers.isEmpty()) {
+                    PENDING_ON_THREAD.remove();
+                }
+            }
+            return;
+        }
+        if (managers == null) {
+            managers = new ArrayList<MergeManager>(1);
+            PENDING_ON_THREAD.set(managers);
+        }
+        if (!managers.contains(this)) {
+            managers.add(this);
+        }
     }
 
     /**
@@ -1719,6 +1774,7 @@ public class MergeManager {
             pending.map.unlinkIfPresent(pending.key);
             this.pendingUnlinks.remove(i);
         }
+        notePendingUnlinksChanged();
     }
 
     /**
@@ -2014,7 +2070,7 @@ public class MergeManager {
             return;
         }
         if (current == this.managerCreatedByThisMerge) {
-            current.removeCompletedDeferredLocksAfter(0);
+            removeRecordedPairs(current);
             return;
         }
         if (this.finishedDeferredPairs.isEmpty()) {
@@ -2023,6 +2079,10 @@ public class MergeManager {
         if (this.baselineManager != null && current != this.baselineManager) {
             return;
         }
+        removeRecordedPairs(current);
+    }
+
+    private void removeRecordedPairs(DeferredLockManager current) {
         for (int i = 0; i < this.finishedDeferredPairs.size(); i++) {
             DeferredLockManager.DeferredPairSlot pair = this.finishedDeferredPairs.get(i);
             if (pair != null) {
@@ -2097,7 +2157,7 @@ public class MergeManager {
      * Does not call releaseActiveLocksOnThread and does not touch baselineManager.
      */
     private void unwindCreatedManager(DeferredLockManager created) {
-        created.removeCompletedDeferredLocks();
+        // Recorded pairs are removed by dropFinishedDeferredPairs. A first key match can be an outer read.
         int remaining = 0;
         for (int i = 0; i < this.acquisitions.size(); i++) {
             MergeLockAcquisition record = this.acquisitions.get(i);
