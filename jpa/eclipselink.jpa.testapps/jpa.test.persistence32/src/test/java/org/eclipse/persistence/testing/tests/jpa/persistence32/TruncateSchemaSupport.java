@@ -105,44 +105,45 @@ final class TruncateSchemaSupport {
 
     /**
      * Drops a schema whether or not it exists, in the forms the databases
-     * accept — but only when the schema holds nothing but the fixture's own
-     * tables. A schema that also holds unrelated tables is left alone, so a
-     * schema-wide drop can never remove objects the test did not create.
+     * accept. The fixture's own tables are dropped first, and the schema
+     * itself is dropped only once it holds nothing at all: no {@code CASCADE}
+     * is ever issued, so a schema that also holds unrelated tables, views or
+     * sequences is left alone.
      */
     static void dropSchemaIfExists(JpaEntityManagerFactory emf, String schema, String... fixtureTables) {
-        if (!schemaHoldsOnly(emf, schema, fixtureTables)) {
+        for (String table : fixtureTables) {
+            dropTableIfExists(emf, schema + "." + table);
+        }
+        if (!schemaIsEmpty(emf, schema)) {
             return;
         }
-        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
-        statementRejected(emf, "DROP SCHEMA " + schema + " CASCADE");
         statementRejected(emf, "DROP SCHEMA " + schema + " RESTRICT");
         statementRejected(emf, "DROP SCHEMA " + schema);
     }
 
     /**
-     * Whether the schema is absent or holds only the given tables. On MySQL a
-     * schema is a catalog; elsewhere it is looked up by schema name.
+     * Whether the schema is absent or holds no tables, views or sequences.
+     * The schema name is folded the way the database stores undelimited
+     * identifiers (lowercase on PostgreSQL). On MySQL a schema is a catalog.
      */
-    private static boolean schemaHoldsOnly(JpaEntityManagerFactory emf, String schema, String... fixtureTables) {
+    private static boolean schemaIsEmpty(JpaEntityManagerFactory emf, String schema) {
         return emf.callInTransaction(em -> {
             try {
                 Connection connection = em.unwrap(Connection.class);
-                String catalog = emf.getDatabaseSession().getPlatform().isMySQL() ? schema : connection.getCatalog();
-                String schemaArg = emf.getDatabaseSession().getPlatform().isMySQL() ? null : schema;
-                java.util.Set<String> fixture = new java.util.HashSet<>();
-                for (String table : fixtureTables) {
-                    fixture.add(table.toUpperCase(java.util.Locale.ROOT));
+                DatabaseMetaData metaData = connection.getMetaData();
+                String name = schema;
+                if (metaData.storesLowerCaseIdentifiers()) {
+                    name = schema.toLowerCase(java.util.Locale.ROOT);
+                } else if (metaData.storesUpperCaseIdentifiers()) {
+                    name = schema.toUpperCase(java.util.Locale.ROOT);
                 }
-                try (ResultSet tables = connection.getMetaData().getTables(catalog, schemaArg, "%", new String[] {"TABLE"})) {
-                    while (tables.next()) {
-                        String table = tables.getString("TABLE_NAME");
-                        if (table != null && !fixture.contains(table.toUpperCase(java.util.Locale.ROOT))) {
-                            return false;
-                        }
-                    }
+                String catalog = emf.getDatabaseSession().getPlatform().isMySQL() ? name : connection.getCatalog();
+                String schemaArg = emf.getDatabaseSession().getPlatform().isMySQL() ? null : name;
+                try (ResultSet objects = metaData.getTables(catalog, schemaArg, "%",
+                        new String[] {"TABLE", "VIEW", "SEQUENCE"})) {
+                    return !objects.next();
                 }
-                return true;
             } catch (SQLException e) {
                 // Ownership cannot be established: keep the schema.
                 return false;

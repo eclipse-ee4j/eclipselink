@@ -29,7 +29,9 @@
 
     <properties>
         <argLine/>
-        <eclipselink.skip.unsupported.version.test>false</eclipselink.skip.unsupported.version.test>
+        <!-- Follows -DskipTests by default; -Declipselink.skip.unsupported.version.test=true
+             additionally skips this execution for a -Dtest filtered run. -->
+        <eclipselink.skip.unsupported.version.test>${skipTests}</eclipselink.skip.unsupported.version.test>
     </properties>
 
     <dependencies>

@@ -210,6 +210,85 @@ public class SchemaManagerTruncatePreservationTest {
         checkMixedQuoting("\"Mixed\".orders", "\"Mixed\".\"orders\"", QuotedSchema.class);
     }
 
+    @Entity
+    @Table(name = "CHILD", schema = "Z_A")
+    public static class ChildInSchema {
+        @Id
+        public Integer id;
+    }
+
+    @Entity
+    @Table(name = "\"IDS\"", schema = "SEQ_OWNER")
+    public static class DelimitedCounter {
+        @Id
+        @Column(name = "SEQ_NAME")
+        public String name;
+        @Column(name = "SEQ_COUNT")
+        public Long counter;
+    }
+
+    public static class LowerCaseSequence implements SessionCustomizer {
+        @Override
+        public void customize(Session session) {
+            session.getLogin().setDefaultSequence(new TableSequence("seqgen", 1, "seq_owner.ids"));
+        }
+    }
+
+    private void assertOutsideChildSurvives(Class<?> mappedType, String mappedTable,
+                                            String outsideTable) throws SQLException {
+        execute("CREATE TABLE P (ID INT PRIMARY KEY)", "INSERT INTO P VALUES (1)");
+        if (mappedTable != null) {
+            execute("CREATE TABLE " + mappedTable + " (ID INT PRIMARY KEY)",
+                    "INSERT INTO " + mappedTable + " VALUES (2)");
+        }
+        execute("CREATE TABLE " + outsideTable
+                        + " (ID INT PRIMARY KEY, PID INT REFERENCES PUBLIC.P(ID) ON DELETE CASCADE)",
+                "INSERT INTO " + outsideTable + " VALUES (3, 1)");
+        assertEquals(1, count(outsideTable));
+        config.managedClass(Parent.class).managedClass(mappedType);
+        try (var emf = config.createEntityManagerFactory()) {
+            emf.createEntityManager().close();
+            try {
+                emf.getSchemaManager().truncate();
+            } catch (PersistenceException rejected) {
+                // Always verify the database after a rejection. A partial truncate may have cascaded.
+                System.out.println("Rejected request for " + outsideTable + ": " + rejected);
+            }
+        }
+        assertEquals("Unmapped row lost from " + outsideTable, 1, count(outsideTable));
+    }
+
+    @Test
+    public void unquotedSchemaMustResolveToTheSameTableAsTheSql() throws SQLException {
+        execute("CREATE SCHEMA STORE", "CREATE SCHEMA \"store\"");
+        assertOutsideChildSurvives(QuotedTable.class, "store.\"Item\"", "\"store\".\"Item\"");
+    }
+
+    @Test
+    public void underscoreInSchemaIsLiteral() throws SQLException {
+        execute("CREATE SCHEMA Z_A", "CREATE SCHEMA Z0A");
+        assertOutsideChildSurvives(ChildInSchema.class, "Z_A.CHILD", "Z0A.CHILD");
+    }
+
+    @Test
+    public void missingMappedTableMustNotMatchAnOutsideTable() throws SQLException {
+        execute("CREATE SCHEMA OTHER");
+        assertOutsideChildSurvives(Child.class, null, "OTHER.CHILD");
+    }
+
+    @Test
+    public void unquotedSequenceNameAndQuotedMappingReferToSameCounter() throws SQLException {
+        execute("CREATE SCHEMA SEQ_OWNER",
+                "CREATE TABLE SEQ_OWNER.IDS (SEQ_NAME VARCHAR(50) PRIMARY KEY, SEQ_COUNT BIGINT)",
+                "INSERT INTO SEQ_OWNER.IDS VALUES ('seqgen', 100)",
+                "CREATE TABLE SEQOBJ (ID BIGINT PRIMARY KEY)",
+                "INSERT INTO SEQOBJ VALUES (1)");
+        config.property("eclipselink.session.customizer", LowerCaseSequence.class.getName());
+        truncate(Generated.class, DelimitedCounter.class);
+        assertEquals("Ordinary entity table should be empty", 0, count("SEQOBJ"));
+        assertEquals("Counter row lost", 1, count("SEQ_OWNER.IDS"));
+    }
+
     @Test
     public void preserveQualifiedDefaultSequenceCounter() throws SQLException {
         execute("CREATE SCHEMA SEQ_OWNER",

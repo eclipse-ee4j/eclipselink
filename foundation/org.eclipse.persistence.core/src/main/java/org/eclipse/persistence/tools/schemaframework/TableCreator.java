@@ -379,7 +379,7 @@ public class TableCreator {
             // The sequence table may be schema-qualified while the mapped
             // table is compared by its full name: a bare comparison would
             // miss it and clear the sequence counters.
-            if (!isSequenceTable(table, sequenceTableName)) {
+            if (!isSequenceTable(table, sequenceTableName, identifierFold(session))) {
                 tables.add(table);
             }
         }
@@ -392,10 +392,14 @@ public class TableCreator {
     /**
      * Whether the mapped table is the default sequence table, comparing the
      * qualified names identifier by identifier from the table name back: a
-     * qualifier or catalog that one side lacks matches any, an undelimited
-     * identifier matches in any case and a delimited one exactly.
+     * qualifier or catalog that one side lacks matches any. An undelimited
+     * identifier matches the other side folded the way the database stores
+     * it, so an undelimited {@code seq_owner.ids} is the delimited
+     * {@code "IDS"} in {@code SEQ_OWNER} on a database that folds to upper
+     * case; two undelimited identifiers match in any case.
      */
-    private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName) {
+    private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName,
+                                           IdentifierFold fold) {
         if (qualifiedSequenceTableName == null || table.getFullName() == null) {
             return false;
         }
@@ -404,13 +408,44 @@ public class TableCreator {
         int sequence = sequenceParts.size() - 1;
         int current = tableParts.size() - 1;
         while (sequence >= 0 && current >= 0) {
-            if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current))) {
+            if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current), fold)) {
                 return false;
             }
             sequence--;
             current--;
         }
         return true;
+    }
+
+    /** How the database folds undelimited identifiers, from its metadata. */
+    private enum IdentifierFold {
+        UPPER, LOWER, AS_WRITTEN
+    }
+
+    /**
+     * The folding rule of undelimited identifiers on the connection, read
+     * while the accessor holds a connection.
+     */
+    private static IdentifierFold identifierFold(DatabaseSession session) {
+        if (!(((AbstractSession) session).getAccessor() instanceof DatabaseAccessor)) {
+            return IdentifierFold.AS_WRITTEN;
+        }
+        DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
+        accessor.incrementCallCount((AbstractSession) session);
+        try {
+            java.sql.DatabaseMetaData metaData = accessor.getConnectionMetaData();
+            if (metaData.storesUpperCaseIdentifiers()) {
+                return IdentifierFold.UPPER;
+            }
+            if (metaData.storesLowerCaseIdentifiers()) {
+                return IdentifierFold.LOWER;
+            }
+            return IdentifierFold.AS_WRITTEN;
+        } catch (SQLException ex) {
+            return IdentifierFold.AS_WRITTEN;
+        } finally {
+            accessor.decrementCallCount();
+        }
     }
 
     /** Splits a qualified name on the dots outside of delimiters, keeping them. */
@@ -443,12 +478,29 @@ public class TableCreator {
         return parts;
     }
 
-    private static boolean identifierMatches(String first, String second) {
+    private static boolean identifierMatches(String first, String second, IdentifierFold fold) {
         boolean firstDelimited = isDelimitedIdentifier(first);
         boolean secondDelimited = isDelimitedIdentifier(second);
         String firstValue = stripIdentifierDelimiters(first);
         String secondValue = stripIdentifierDelimiters(second);
-        return firstDelimited || secondDelimited ? firstValue.equals(secondValue) : firstValue.equalsIgnoreCase(secondValue);
+        if (firstDelimited && secondDelimited) {
+            return firstValue.equals(secondValue);
+        }
+        if (!firstDelimited && !secondDelimited) {
+            return firstValue.equalsIgnoreCase(secondValue);
+        }
+        // One side is delimited (stored exactly as written), the other is
+        // undelimited (stored folded): fold the undelimited side first.
+        String undelimited = firstDelimited ? secondValue : firstValue;
+        String delimited = firstDelimited ? firstValue : secondValue;
+        switch (fold) {
+            case UPPER:
+                return undelimited.toUpperCase(java.util.Locale.ROOT).equals(delimited);
+            case LOWER:
+                return undelimited.toLowerCase(java.util.Locale.ROOT).equals(delimited);
+            default:
+                return undelimited.equalsIgnoreCase(delimited);
+        }
     }
 
     private static boolean isDelimitedIdentifier(String identifier) {

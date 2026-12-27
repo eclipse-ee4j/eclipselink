@@ -395,14 +395,21 @@ public class ForeignKeyReferences {
 
     /**
      * Resolves a mapped table to its physical row in {@link DatabaseMetaData#getTables},
-     * searching the mapped schema first, then the connection's schema, then
-     * every schema. Returns {@code null} when no unambiguous physical table
-     * matches, so the caller falls back to the mapped name.
+     * searching the mapped schema, or the connection's schema for an
+     * unqualified name. Returns {@code null} when no physical table in that
+     * schema matches, so the caller falls back to the mapped name.
      */
     private static ResolvedTable resolveTable(DatabaseMetaData metaData, String catalog, String schema,
                                               String connectionSchema, String physicalName, boolean delimited,
                                               boolean schemaDelimited, DatabasePlatform platform) throws SQLException {
+        // Only the schemas the generated SQL can address: the mapped schema,
+        // or the connection's schema for an unqualified name. Searching every
+        // schema would identify an unrelated same-named table in another
+        // schema as the mapped one, so a table that is not in its schema is
+        // left unresolved instead.
         List<String> schemasToTry = new ArrayList<>(2);
+        String expectedSchema = null;
+        boolean expectedSchemaDelimited = false;
         if (schema != null) {
             schemasToTry.add(schema);
             if (!schemaDelimited) {
@@ -411,29 +418,38 @@ public class ForeignKeyReferences {
                     schemasToTry.add(folded);
                 }
             }
-        }
-        if (schema == null && connectionSchema != null && !connectionSchema.isEmpty()) {
+            expectedSchema = schema;
+            expectedSchemaDelimited = schemaDelimited;
+        } else if (connectionSchema != null && !connectionSchema.isEmpty()) {
             schemasToTry.add(connectionSchema);
+            expectedSchema = connectionSchema;
         }
-        schemasToTry.add(null);
         // An undelimited name is stored folded by the database, and the
         // metadata pattern is matched against the stored name: search for
         // the folded form, as with the exact match in selectResolvedTable.
         String pattern = delimited ? physicalName : foldIdentifier(physicalName, metaData);
         for (String schemaToTry : schemasToTry) {
             List<ResolvedTable> candidates = new ArrayList<>();
-            try (ResultSet tablesInDatabase = metaData.getTables(catalog, schemaToTry,
+            try (ResultSet tablesInDatabase = metaData.getTables(catalog,
+                    escapePattern(schemaToTry, metaData),
                     escapePattern(pattern, metaData), new String[] {"TABLE"})) {
                 while (tablesInDatabase.next()) {
                     String name = tablesInDatabase.getString("TABLE_NAME");
                     if (name != null) {
-                        candidates.add(new ResolvedTable(
+                        ResolvedTable candidate = new ResolvedTable(
                                 tablesInDatabase.getString("TABLE_CAT"),
                                 tablesInDatabase.getString("TABLE_SCHEM"),
                                 name,
                                 platform.truncationSchemaKeyFromMetaData(
                                         tablesInDatabase.getString("TABLE_CAT"),
-                                        tablesInDatabase.getString("TABLE_SCHEM"))));
+                                        tablesInDatabase.getString("TABLE_SCHEM")));
+                        // The schema pattern is matched case-insensitively by
+                        // some drivers: keep only the table in the schema the
+                        // name addresses, an undelimited schema folded and a
+                        // delimited one exact.
+                        if (inExpectedSchema(candidate, expectedSchema, expectedSchemaDelimited, metaData, platform)) {
+                            candidates.add(candidate);
+                        }
                     }
                 }
             }
@@ -441,13 +457,24 @@ public class ForeignKeyReferences {
             if (match != null) {
                 return match;
             }
-            if (schemaToTry != null) {
-                // A more specific schema found nothing: keep searching, a
-                // same-named table in another schema must not be picked up.
-                continue;
-            }
         }
         return null;
+    }
+
+    /**
+     * Whether a metadata row is in the schema the mapped name addresses.
+     * Platforms that store schemas in the catalog (MySQL) report no schema
+     * to compare, so no filtering applies there.
+     */
+    private static boolean inExpectedSchema(ResolvedTable candidate, String expectedSchema, boolean schemaDelimited,
+                                            DatabaseMetaData metaData, DatabasePlatform platform) {
+        if (expectedSchema == null || platform.truncationNullabilitySchema(expectedSchema) == null) {
+            return true;
+        }
+        if (schemaDelimited) {
+            return expectedSchema.equals(candidate.schemaKey);
+        }
+        return foldIdentifier(expectedSchema, metaData).equals(candidate.schemaKey);
     }
 
     private static ResolvedTable selectResolvedTable(List<ResolvedTable> candidates, String physicalName,
@@ -922,9 +949,13 @@ public class ForeignKeyReferences {
             int separator = key.indexOf('\0');
             String knownSchema = separator < 0 ? "" : key.substring(0, separator);
             String knownName = separator < 0 ? key : key.substring(separator + 1);
-            if ((schema == null || schema.isEmpty() || knownSchema.isEmpty()
-                    || knownSchema.equalsIgnoreCase(stripDelimiters(schema)))
-                    && knownName.equalsIgnoreCase(tableName)) {
+            // A foreign key that names a schema is not the unqualified
+            // table: the generated SQL addresses the latter through the
+            // connection's search path, not through that schema.
+            boolean schemaMatches = (schema == null || schema.isEmpty() || knownSchema.isEmpty())
+                    ? (schema == null || schema.isEmpty()) && knownSchema.isEmpty()
+                    : knownSchema.equalsIgnoreCase(stripDelimiters(schema));
+            if (schemaMatches && knownName.equalsIgnoreCase(tableName)) {
                 if (match != null) {
                     return null;
                 }
