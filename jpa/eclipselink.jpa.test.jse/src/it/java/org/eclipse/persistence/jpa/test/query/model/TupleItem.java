@@ -133,16 +133,16 @@ public class TupleItem {
         }
 
         @Converter
-        public static class PriceConverter implements AttributeConverter<Price, Integer> {
+        public static class PriceConverter implements AttributeConverter<Price, String> {
 
             @Override
-            public Integer convertToDatabaseColumn(Price price) {
-                return price == null ? null : price.amount();
+            public String convertToDatabaseColumn(Price price) {
+                return price == null ? null : "EUR " + price.amount();
             }
 
             @Override
-            public Price convertToEntityAttribute(Integer amount) {
-                return amount == null ? null : new Price(amount);
+            public Price convertToEntityAttribute(String column) {
+                return column == null ? null : new Price(Integer.parseInt(column.substring(4)));
             }
         }
     }

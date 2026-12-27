@@ -290,8 +290,8 @@ public class TestTupleResultClass {
                     + " case when p.position = 3 then p.price else p.price end as choice from Part p group by p.price, p.position",
                     Tuple.class).getSingleResult();
             var price = new TupleItem.Part.Price(10);
-            // the functions return the column value, as for an array
-            assertArrayEquals(new Object[] {price, price, 10, 10}, row.toArray());
+            // COALESCE and CASE return the column value, as for an array
+            assertArrayEquals(new Object[] {price, price, "EUR 10", "EUR 10"}, row.toArray());
         });
     }
 
