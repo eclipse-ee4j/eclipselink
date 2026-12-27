@@ -6194,6 +6194,11 @@ append `Call` and `Query` details to database exceptions and `Query`
 details to query exceptions. See link:#sthref1026[logging.parameters]
 for control over bind values in these details.
 
+For EIS interactions, exception messages include the available function
+and query names when SQL logging is enabled. EclipseLink includes
+interaction input and entity values only when the session log displays
+bind values, as controlled by link:#sthref1026[logging.parameters].
+
 Set `eclipselink.logging.level.sql=OFF` to suppress these additions while
 keeping other categories enabled. Setting `eclipselink.logging.level=OFF`
 when creating the persistence unit disables session logging and suppresses
