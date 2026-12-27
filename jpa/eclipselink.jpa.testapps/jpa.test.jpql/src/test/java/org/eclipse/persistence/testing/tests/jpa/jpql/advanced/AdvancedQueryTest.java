@@ -58,9 +58,9 @@ import org.eclipse.persistence.testing.models.jpa.advanced.entities.EntityFloat;
 import org.eclipse.persistence.testing.tests.jpa.jpql.JUnitDomainObjectComparer;
 import org.junit.Assert;
 
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -861,12 +861,11 @@ public class AdvancedQueryTest extends JUnitTestCase {
             if (!(readQuery.getQueryResultsCachePolicy().getCacheInvalidationPolicy() instanceof DailyCacheInvalidationPolicy)) {
                 fail("Query cache invalidation not set.");
             }
-            Calendar calendar = ((DailyCacheInvalidationPolicy)readQuery.getQueryResultsCachePolicy().getCacheInvalidationPolicy()).getExpiryTime();
-            if ((calendar.get(Calendar.HOUR_OF_DAY) != 23 )
-                    && (calendar.get(Calendar.MINUTE) != 59)
-                    && (calendar.get(Calendar.SECOND) != 59)) {
-                fail("Query cache invalidation time not set.");
-            }
+            LocalTime expiryTime = ((DailyCacheInvalidationPolicy)readQuery.getQueryResultsCachePolicy().getCacheInvalidationPolicy()).getExpiryTimeOfDay();
+            assertEquals("Query cache invalidation hour", 23, expiryTime.getHour());
+            assertEquals("Query cache invalidation minute", 59, expiryTime.getMinute());
+            assertEquals("Query cache invalidation second", 59, expiryTime.getSecond());
+            assertEquals("Query cache invalidation millisecond", 0, expiryTime.getNano() / 1_000_000);
 
             // Count SQL.
             counter = new QuerySQLTracker(getPersistenceUnitServerSession());
