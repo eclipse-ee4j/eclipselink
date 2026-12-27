@@ -557,6 +557,7 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                 } finally {
                     cacheKey.releaseDeferredLock();
                 }
+                mergeManager.noteFinishedDeferredPair(cacheKey);
             }
         } else {
             domainObject = mergeManager.registerExistingObjectOfReadOnlyClassInNestedTransaction(getUnitOfWorkClone(), descriptor, session);

@@ -526,6 +526,19 @@ public class ConcurrencyManager implements Serializable {
      * @return true if object is complete
      */
     public static boolean isBuildObjectOnThreadComplete(Thread thread, Map<Thread, Thread> recursiveSet, List<Thread> parentChainOfThreads, boolean deadLockDiagnostic) {
+        return isBuildObjectOnThreadComplete(thread, thread, recursiveSet, parentChainOfThreads, deadLockDiagnostic);
+    }
+
+    /**
+     * {@code root} is the waiter that started this check. A lock that waiter already holds is part of
+     * its own cycle. A nested wait releases only the keys it acquired, so an outer hold stays a blocker
+     * for every other builder.
+     */
+    private static boolean isBuildObjectOnThreadComplete(Thread thread, Thread root, Map<Thread, Thread> recursiveSet,
+            List<Thread> parentChainOfThreads, boolean deadLockDiagnostic) {
+        if (thread == null) {
+            return true;
+        }
         if (recursiveSet.containsKey(thread)) {
             return true;
         }
@@ -537,60 +550,99 @@ public class ConcurrencyManager implements Serializable {
         }
 
         Vector<ConcurrencyManager> deferredLocks = lockManager.getDeferredLocks();
-        for (Iterator<ConcurrencyManager> iterator = deferredLocks.iterator(); iterator.hasNext();) {
-            ConcurrencyManager deferedLock = iterator.next();
+        // Copy first. removeCompletedDeferredLocksAfter can mutate the vector while another
+        // builder is in this walk, and the walk must not hold the vector monitor across a wait.
+        ConcurrencyManager[] snapshot = deferredLocks.toArray(new ConcurrencyManager[0]);
+        for (int i = 0; i < snapshot.length; i++) {
+            ConcurrencyManager deferedLock = snapshot[i];
+            if (deferedLock == null) {
+                continue;
+            }
             if (lockManager.defersOnlyNestedDependencies() && !lockManager.isNestedDependency(deferedLock)) {
                 continue;
             }
-            Thread activeThread = null;
-            if (deferedLock.isAcquired()) {
-                activeThread = deferedLock.getActiveThread();
-
-                // the active thread may be set to null at anypoint
-                // if added for CR 2330
-                if (activeThread != null) {
-                    DeferredLockManager currentLockManager = getDeferredLockManager(activeThread);
-                    if (currentLockManager == null) {
-                    // deadlock diagnostic extension
-                        if (deadLockDiagnostic && parentChainOfThreads != null) {
-                            StringBuilder justificationForReturningFalse = new StringBuilder();
-                            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChainOfThreads, deferedLock, activeThread, false, justificationForReturningFalse);
-                            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justificationForReturningFalse.toString());
-                        }
-                        return false;
-                    } else if (currentLockManager.isThreadComplete() || currentLockManager.isNestedWaitForThread(thread)) {
-                        boolean partnerWalk = currentLockManager.isNestedWaitForThread(thread) && Thread.currentThread() == thread;
-                        activeThread = deferedLock.getActiveThread();
-                        // The lock may suddenly finish and no longer have an active thread.
-                        if (activeThread != null) {
-                            // deadlock diagnostic extension
-                            List<Thread> currentChainOfThreads = null;
-                            if (deadLockDiagnostic) {
-                                currentChainOfThreads = (parentChainOfThreads == null) ? new ArrayList<>() : new ArrayList<>(parentChainOfThreads);
-                                currentChainOfThreads.add(activeThread);
-                            }
-                            if (!isBuildObjectOnThreadComplete(activeThread, recursiveSet, currentChainOfThreads, deadLockDiagnostic)) {
-                                return false;
-                            }
-                        }
-                        if (partnerWalk) {
-                            currentLockManager.markNestedWaitObserved(thread);
-                        }
-                    } else {
-                        if (deadLockDiagnostic && parentChainOfThreads != null) {
-                            StringBuilder justificationForReturningFalse = new StringBuilder();
-                            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChainOfThreads, deferedLock, activeThread, true, justificationForReturningFalse);
-                            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justificationForReturningFalse.toString());
-                        }
-                        return false;
-                    }
-                }
+            if (!deferredKeySatisfied(deferedLock, root, thread, recursiveSet, parentChainOfThreads, deadLockDiagnostic)) {
+                return false;
             }
         }
         if (parentChainOfThreads != null && parentChainOfThreads.size() == 1) {
             clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
         }
         return true;
+    }
+
+    /**
+     * True when {@code key} no longer blocks {@code root}. The owner captured when a nested wait
+     * started is the dependency. A later acquirer of that key is not.
+     */
+    private static boolean deferredKeySatisfied(ConcurrencyManager key, Thread root, Thread scanning,
+            Map<Thread, Thread> recursiveSet, List<Thread> parentChain, boolean diagnostic) {
+        if (key == null || !key.isAcquired()) {
+            return true;
+        }
+        Thread owner = key.getActiveThread();
+        if (owner == null || owner == root || owner == scanning) {
+            return true;
+        }
+        DeferredLockManager rootManager = getDeferredLockManager(root);
+        if (rootManager != null && rootManager.nestedWaitOwnerWasReplaced(key)) {
+            return true;
+        }
+        DeferredLockManager ownerManager = getDeferredLockManager(owner);
+        if (recursiveSet.containsKey(owner)) {
+            if (ownerManager != null && (ownerManager.isThreadComplete() || ownerManager.willReleaseNestedWaitKey(key))) {
+                return true;
+            }
+            explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
+            return false;
+        }
+        if (ownerManager == null) {
+            explainBuildStuck(diagnostic, parentChain, key, owner, false);
+            return false;
+        }
+        if (ownerManager.isThreadComplete()) {
+            return isBuildObjectOnThreadComplete(owner, root, recursiveSet, extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
+        }
+        if (ownerManager.willReleaseNestedWaitKey(key)) {
+            recursiveSet.put(owner, owner);
+            boolean satisfied = nestedWaitSatisfied(ownerManager, root, owner, recursiveSet,
+                    extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
+            if (!satisfied) {
+                recursiveSet.remove(owner);
+            }
+            return satisfied;
+        }
+        explainBuildStuck(diagnostic, parentChain, key, owner, true);
+        return false;
+    }
+
+    private static boolean nestedWaitSatisfied(DeferredLockManager ownerManager, Thread root, Thread owner,
+            Map<Thread, Thread> recursiveSet, List<Thread> parentChain, boolean diagnostic) {
+        ConcurrencyManager[] dependencies = ownerManager.nestedDependencySnapshot();
+        for (int i = 0; i < dependencies.length; i++) {
+            if (!deferredKeySatisfied(dependencies[i], root, owner, recursiveSet, parentChain, diagnostic)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<Thread> extendDiagnosticChain(boolean diagnostic, List<Thread> parentChain, Thread owner) {
+        if (!diagnostic) {
+            return null;
+        }
+        List<Thread> nextChain = (parentChain == null) ? new ArrayList<Thread>() : new ArrayList<Thread>(parentChain);
+        nextChain.add(owner);
+        return nextChain;
+    }
+
+    private static void explainBuildStuck(boolean diagnostic, List<Thread> parentChain, ConcurrencyManager key,
+            Thread owner, boolean hasLockManager) {
+        if (diagnostic && parentChain != null) {
+            StringBuilder justification = new StringBuilder();
+            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChain, key, owner, hasLockManager, justification);
+            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justification.toString());
+        }
     }
 
     /**
@@ -856,6 +908,11 @@ public class ConcurrencyManager implements Serializable {
             this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
         }
         int id = ++this.nextAcquisitionId;
+        // 0 means "no id" to every caller. Skip it, and skip an id that is still open,
+        // so a wrapped counter cannot alias a live hold. A normal non-zero id is unchanged.
+        while (id == 0 || indexOfOpenId(id) >= 0) {
+            id = ++this.nextAcquisitionId;
+        }
         this.openAcquisitionIds.add(0, new OpenAcquisition(id, Thread.currentThread()));
         return id;
     }
@@ -963,7 +1020,7 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
         Thread currentThread = Thread.currentThread();
-        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), lockManager.getDeferredLocks().get(0), null, true);
+        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), lockManager.getDeferredLocks().get(0), null, null, true);
     }
 
     /**
@@ -973,11 +1030,19 @@ public class ConcurrencyManager implements Serializable {
      */
     public static void waitUntilDeferredDependenciesComplete(DeferredLockManager lockManager, List<ConcurrencyManager> dependencies,
             boolean markThreadComplete) {
+        waitUntilDeferredDependenciesComplete(lockManager, dependencies, null, markThreadComplete);
+    }
+
+    /**
+     * {@code releasing} is the keys this nested wait will release. Null when the wait marks the thread complete.
+     */
+    public static void waitUntilDeferredDependenciesComplete(DeferredLockManager lockManager, List<ConcurrencyManager> dependencies,
+            List<ConcurrencyManager> releasing, boolean markThreadComplete) {
         if (lockManager == null || dependencies == null || dependencies.isEmpty()) {
             return;
         }
         Thread currentThread = Thread.currentThread();
-        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), dependencies.get(0), dependencies, markThreadComplete);
+        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), dependencies.get(0), dependencies, releasing, markThreadComplete);
     }
 
     /**
@@ -985,7 +1050,7 @@ public class ConcurrencyManager implements Serializable {
      * {@code dependencies} null checks every deferred lock on {@code lockManager}.
      */
     private static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager, ReadLockManager readLockManager,
-            ConcurrencyManager diag, List<ConcurrencyManager> dependencies, boolean markThreadComplete) {
+            ConcurrencyManager diag, List<ConcurrencyManager> dependencies, List<ConcurrencyManager> releasing, boolean markThreadComplete) {
         Thread currentThread = Thread.currentThread();
         // Other builders treat this thread as done with its own work and will walk its deferred locks.
         // Leaving the flag clear would keep both sides from ever observing completion.
@@ -993,6 +1058,8 @@ public class ConcurrencyManager implements Serializable {
             lockManager.setIsThreadComplete(true);
         } else if (dependencies != null) {
             // Do not set isThreadComplete. That would let a waiter on an outer active lock finish.
+            // Publish the release set first so a reader that sees the partner list also sees it.
+            lockManager.setNestedWaitReleases(releasing);
             lockManager.setNestedWaitDependencies(dependencies);
         }
         final long whileStartTimeMillis = System.currentTimeMillis();
@@ -1043,9 +1110,13 @@ public class ConcurrencyManager implements Serializable {
         Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
         List<Thread> chain = new ArrayList<>();
         chain.add(currentThread);
+        DeferredLockManager mine = getDeferredLockManager(currentThread);
         for (int i = 0; i < dependencies.size(); i++) {
             if (!oneDependencyComplete(dependencies.get(i), recursiveSet, chain, diagnostic)) {
                 return false;
+            }
+            if (mine != null) {
+                mine.markNestedWaitSatisfied(dependencies.get(i));
             }
         }
         return true;
@@ -1056,40 +1127,7 @@ public class ConcurrencyManager implements Serializable {
      */
     private static boolean oneDependencyComplete(ConcurrencyManager deferredLock, Map<Thread, Thread> recursiveSet,
             List<Thread> parentChain, boolean diagnostic) {
-        if (deferredLock == null || !deferredLock.isAcquired()) {
-            return true;
-        }
-        Thread activeThread = deferredLock.getActiveThread();
-        if (activeThread == null) {
-            return true;
-        }
-        DeferredLockManager owner = getDeferredLockManager(activeThread);
-        if (owner == null) {
-            if (diagnostic && parentChain != null) {
-                StringBuilder justification = new StringBuilder();
-                enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChain, deferredLock, activeThread, false, justification);
-                setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justification.toString());
-            }
-            return false;
-        }
-        if (owner.isThreadComplete()) {
-            activeThread = deferredLock.getActiveThread();
-            if (activeThread == null) {
-                return true;
-            }
-            List<Thread> nextChain = null;
-            if (diagnostic) {
-                nextChain = (parentChain == null) ? new ArrayList<>() : new ArrayList<>(parentChain);
-                nextChain.add(activeThread);
-            }
-            return isBuildObjectOnThreadComplete(activeThread, recursiveSet, nextChain, diagnostic);
-        }
-        if (diagnostic && parentChain != null) {
-            StringBuilder justification = new StringBuilder();
-            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChain, deferredLock, activeThread, true, justification);
-            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justification.toString());
-        }
-        return false;
+        return deferredKeySatisfied(deferredLock, Thread.currentThread(), Thread.currentThread(), recursiveSet, parentChain, diagnostic);
     }
 
     /**
@@ -1130,7 +1168,7 @@ public class ConcurrencyManager implements Serializable {
         boolean released = false;
         boolean buildComplete = false;
         try {
-            waitUntilDeferredBuildComplete(lockManager, readLockManager, this, null, true);
+            waitUntilDeferredBuildComplete(lockManager, readLockManager, this, null, null, true);
             buildComplete = true;
             lockManager.releaseActiveLocksOnThread();
             // The log below can throw. Do not release these locks again from the catch.

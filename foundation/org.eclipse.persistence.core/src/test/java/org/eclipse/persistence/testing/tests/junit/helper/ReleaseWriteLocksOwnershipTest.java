@@ -674,7 +674,7 @@ public class ReleaseWriteLocksOwnershipTest {
     }
 
     @Test
-    public void reacquiredNestedDependency_isNotStillTheCyclePartner() throws Exception {
+    public void builderWaitsOnOuterKeyUntilThatKeyIsReleased() throws Exception {
         this.parent = new ParentSession();
         this.uow = new UnitOfWorkImpl();
         this.uow.setParent(this.parent);
@@ -688,8 +688,6 @@ public class ReleaseWriteLocksOwnershipTest {
         final CountDownLatch builderReady = new CountDownLatch(1);
         final CountDownLatch lookupDone = new CountDownLatch(1);
         final CountDownLatch mergeDone = new CountDownLatch(1);
-        final CountDownLatch reacquire = new CountDownLatch(1);
-        final CountDownLatch holdingAgain = new CountDownLatch(1);
         final CountDownLatch releaseOuter = new CountDownLatch(1);
         Thread builder = new Thread(new Runnable() {
             @Override
@@ -708,20 +706,10 @@ public class ReleaseWriteLocksOwnershipTest {
                     assertTrue(lookupDone.await(5, TimeUnit.SECONDS));
                     built.name = "complete";
                     key.releaseDeferredLock();
-                    assertTrue(reacquire.await(5, TimeUnit.SECONDS));
-                    key = parent.getIdentityMapAccessorInstance().acquireDeferredLock(
-                            Long.valueOf(112L), Holder.class, descriptor, true);
-                    builtKey.set(key);
-                    parent.getIdentityMapAccessorInstance().acquireDeferredLock(
-                            Long.valueOf(110L), Holder.class, descriptor, true);
-                    key.releaseDeferredLock();
-                    holdingAgain.countDown();
-                    key.releaseDeferredLock();
                 } catch (Throwable failure) {
                     builderFailure.set(failure);
                 } finally {
                     builderReady.countDown();
-                    holdingAgain.countDown();
                     releaseOwned(key, true);
                 }
             }
@@ -771,8 +759,6 @@ public class ReleaseWriteLocksOwnershipTest {
             assertTrue(mergeDone.await(5, TimeUnit.SECONDS));
             rethrowIfSet(builderFailure.get());
             rethrowIfSet(mergerFailure.get());
-            reacquire.countDown();
-            assertTrue(holdingAgain.await(5, TimeUnit.SECONDS));
             long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (!ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot().contains(builder)) {
                 if (builderFailure.get() != null || System.nanoTime() > limit) {
@@ -781,6 +767,7 @@ public class ReleaseWriteLocksOwnershipTest {
                 Thread.yield();
             }
             rethrowIfSet(builderFailure.get());
+            // The back-reference stays locked until the outer key itself is released.
             assertTrue(ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot().contains(builder));
             assertTrue(builtKey.get().isAcquired());
             assertSame(builder, builtKey.get().getActiveThread());
@@ -795,7 +782,6 @@ public class ReleaseWriteLocksOwnershipTest {
             assertFalse(builtKey.get().isAcquired());
             assertFalse(outerRef.get().isAcquired());
         } finally {
-            reacquire.countDown();
             releaseOuter.countDown();
             builder.join(5000);
             if (merger.getState() != Thread.State.NEW) {

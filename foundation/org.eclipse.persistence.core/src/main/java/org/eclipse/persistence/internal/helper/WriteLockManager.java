@@ -563,6 +563,7 @@ public class WriteLockManager {
                 }
             }
             lockedCacheKey.releaseDeferredLock();
+            mergeManager.noteFinishedDeferredPair(lockedCacheKey);
             return lockedCacheKey;
         } else {
             if (lockedCacheKey.getObject() == null) {

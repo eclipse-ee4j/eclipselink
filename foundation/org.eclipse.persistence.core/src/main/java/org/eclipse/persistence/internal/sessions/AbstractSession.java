@@ -2867,13 +2867,14 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                        boolean originalIsStillNull = original == null;
                        boolean isToBeStuckIntoDeadlock = false;
                        if (!originalIsStillNull) {
-                           return cacheKey;
+                           // Pair acquireDeferredLock on every exit, including this one.
+                           break;
                        }
                        cacheKey.getInstanceLock().lock();
                        try {
                            boolean someOtherThreadCurrentlyOwningTheCacheKey = cacheKey.isAcquiredForWritingAndOwnedByDifferentThread();
                            if (!someOtherThreadCurrentlyOwningTheCacheKey) {
-                               return cacheKey;
+                               break;
                            }
                            final String cacheKeyToStringOwnedByADifferentThread = ConcurrencyUtil.SINGLETON.createToStringExplainingOwnedCacheKey(cacheKey);
                            String justification = TraceLocalization.buildMessage("concurrency_util_threads_having_difficulty_getting_cache_keys_with_object_different_than_null_during_merge_clones_to_cache_after_transaction_commit_justification",
@@ -2891,7 +2892,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                                }
                            } catch (InterruptedException e) {
                                cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
-                               return cacheKey;
+                               break;
                            } finally {
                                if (isToBeStuckIntoDeadlock) {
                                    cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
@@ -2905,6 +2906,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    break;
                }
                cacheKey.releaseDeferredLock();
+               mergeManager.noteFinishedDeferredPair(cacheKey);
            }
        }
        return cacheKey;

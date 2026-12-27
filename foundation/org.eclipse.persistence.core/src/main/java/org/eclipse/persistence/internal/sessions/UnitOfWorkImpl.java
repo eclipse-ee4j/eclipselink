@@ -1741,11 +1741,23 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // 272022: If the current thread and the active thread on the mutex do not match - switch them
             verifyMutexThreadIntegrityBeforeRelease();
             // exception occurred during the commit.
+            MergeManager manager = this.lastUsedMergeManager;
             try {
-                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(this.lastUsedMergeManager);
-            } finally {
-                // A throwing release already retired every key it could. Do not run that batch again.
+                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
                 this.lastUsedMergeManager = null;
+            } catch (RuntimeException exception) {
+                // The deferred wait can fail before any hold is retired. Keep the merge so a later
+                // release on this thread can finish those keys. A release that already retired them
+                // must not run again.
+                if (!manager.hasUnreleasedAcquisition()) {
+                    this.lastUsedMergeManager = null;
+                }
+                throw exception;
+            } catch (Error throwable) {
+                if (!manager.hasUnreleasedAcquisition()) {
+                    this.lastUsedMergeManager = null;
+                }
+                throw throwable;
             }
         }
     }
