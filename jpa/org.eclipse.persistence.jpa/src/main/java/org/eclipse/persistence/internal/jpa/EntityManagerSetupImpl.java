@@ -117,7 +117,6 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.io.Writer;
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -499,20 +498,15 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     private final Object registrationLock = new Object();
 
     /**
-     * The orders in use by session name, guarded by EntityManagerFactoryProvider.emSetupImpls.
-     * An order lives as long as one of its versions.
+     * Set if the session was deployed for the first time after a refresh had replaced it, even if that refresh failed.
+     * A newer version may have data in the tables then.
      */
-    private static final Map<String, WeakReference<SchemaGenerationOrder>> schemaGenerationOrders = IsolatedHashMap.newMap();
+    private volatile boolean isDeployedAfterRefresh = false;
 
     /**
-     * Coordinates the schema generation with the other versions of the persistence unit.
+     * Set once this version has generated its schema in the database.
      */
-    private SchemaGenerationOrder schemaGenerationOrder = new SchemaGenerationOrder();
-
-    /**
-     * The position of this version in schemaGenerationOrder, newer versions have a higher one.
-     */
-    private int schemaVersion;
+    private volatile boolean isSchemaGenerated = false;
 
     /**
      * Used to distinguish the various DDL options.
@@ -811,6 +805,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             // Rethrow the cache PersistenceException, which caused STATE_DEPLOYED_FAILED.
                             throw persistenceException;
                         }
+                        // Not only once: after a failed login another factory with other properties can try again.
+                        verifySchemaGenerationAllowed(deployProperties);
                         this.session.setProperties(deployProperties);
                         this.session.setProperty(PersistenceUnitListener.DEFINITIONS_PROPERTY, persistenceUnitListeners);
                         this.session.setProperty(PersistenceUnitListener.NAME_PROPERTY, persistenceUnitInfo.getPersistenceUnitName());
@@ -909,8 +905,17 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     // This was never tested for before, but in the 4.0 TCK
                     // ee.jakarta.tck.persistence.se.schemaGeneration.annotations.discriminatorColumn.Client now
                     // implicitly tests for this.
+                    //
+                    // An old version must not generate its schema again, a newer one may have stored data since then.
 
-                    writeDDL(deployProperties, classLoaderToUse);
+                    if (!isMetadataExpired || !generatesSchema(deployProperties, false)) {
+                        writeDDL(deployProperties, classLoaderToUse);
+                    } else if (isSchemaGenerated || !generatesSchema(deployProperties, true)) {
+                        session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
+                    } else {
+                        // Skipping could leave the factory without its tables.
+                        throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+                    }
                 }
                 // 266912: Initialize the Metamodel, a login should have already occurred.
                 try {
@@ -922,8 +927,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             // Clear the weaver's reference to meta-data information, as it is held by the class loader and will never gc.
             clearWeaver();
 
-            // The caller can store data from now on.
-            markSchemaUsed();
             return this.session;
         } catch (Throwable exception) {
             // before releasing deployLock switch to the correct state
@@ -1039,18 +1042,59 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     protected void addSessionToGlobalSessionManager() {
         // The metadata expires under the same lock, see refreshMetadata.
         synchronized (registrationLock) {
-            if (isMetadataExpired) {
-                return;
-            }
             SessionManager sm = SessionManager.getManager();
             ConcurrentMap<String,Session> sessions = sm.getSessions();
             AbstractSession oldSession = (AbstractSession) sessions.get(session.getName());
             // A failed refresh puts the session back, even if it has not been deployed yet.
-            if (oldSession != null && oldSession != session) {
+            if (isMetadataExpired || oldSession == session) {
+                isDeployedAfterRefresh = true;
+                return;
+            }
+            if(oldSession != null) {
                 throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
             }
             sm.addSession(session);
         }
+    }
+
+    /**
+     * A version that a refresh had replaced before its first use must not touch the schema, a newer version may have
+     * stored data already. Skipping the schema generation could leave it without its tables, so it can't be deployed.
+     */
+    private void verifySchemaGenerationAllowed(Map<String, ?> props) {
+        if (isDeployedAfterRefresh && generatesSchema(props, false)) {
+            throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+        }
+    }
+
+    /**
+     * Return whether schema generation is configured in the given properties. Validation alone only reads the schema.
+     *
+     * @param databaseOnly ignore schema generation that only writes scripts
+     */
+    private boolean generatesSchema(Map<String, ?> props, boolean databaseOnly) {
+        if (compositeMemberEmSetupImpls != null) {
+            Map<?, ?> memberProperties = (Map<?, ?>) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, props);
+            for (EntityManagerSetupImpl member : compositeMemberEmSetupImpls) {
+                @SuppressWarnings("unchecked")
+                Map<String, ?> properties = (Map<String, ?>) memberProperties.get(member.getPersistenceUnitInfo().getPersistenceUnitName());
+                if (member.generatesSchema(properties, databaseOnly)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (hasConfigProperty(DDL_GENERATION, props)) {
+            String mode = getConfigPropertyAsString(PersistenceUnitProperties.DDL_GENERATION_MODE, props, PersistenceUnitProperties.DEFAULT_DDL_GENERATION_MODE);
+            return !NONE.equalsIgnoreCase(getConfigPropertyAsString(DDL_GENERATION, props))
+                    && (!databaseOnly || mode.equals(PersistenceUnitProperties.DDL_DATABASE_GENERATION) || mode.equals(PersistenceUnitProperties.DDL_BOTH_GENERATION));
+        }
+        String databaseAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props, SCHEMA_GENERATION_NONE_ACTION);
+        String scriptsAction = getConfigPropertyAsString(SCHEMA_GENERATION_SCRIPTS_ACTION, props, SCHEMA_GENERATION_NONE_ACTION);
+        return !SCHEMA_GENERATION_NONE_ACTION.equalsIgnoreCase(databaseAction) && !SCHEMA_GENERATION_VALIDATE_ACTION.equalsIgnoreCase(databaseAction)
+                || !databaseOnly && !SCHEMA_GENERATION_NONE_ACTION.equalsIgnoreCase(scriptsAction)
+                // A load script does not need an action.
+                || (!hasConfigProperty(SCHEMA_GENERATION_DATABASE_ACTION, props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
     }
 
     /**
@@ -4746,47 +4790,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Become the newest version of the persistence unit with the given session name. An older version may still be
-     * deployed, even if it has been refreshed or its name has been given up by closing the factory of a newer one.
-     */
-    void joinSchemaGenerationOrder(String name) {
-        synchronized (EntityManagerFactoryProvider.emSetupImpls) {
-            schemaGenerationOrders.values().removeIf(reference -> reference.get() == null);
-            WeakReference<SchemaGenerationOrder> reference = schemaGenerationOrders.get(name);
-            SchemaGenerationOrder order = reference == null ? null : reference.get();
-            if (order == null) {
-                order = new SchemaGenerationOrder();
-                schemaGenerationOrders.put(name, new WeakReference<>(order));
-            }
-            schemaGenerationOrder = order;
-            schemaVersion = ++order.newestVersion;
-        }
-    }
-
-    /**
-     * Remember that this version has been handed out and may have data in the tables, even if it is closed later or the
-     * refresh that created it fails.
-     */
-    private void markSchemaUsed() {
-        synchronized (schemaGenerationOrder) {
-            schemaGenerationOrder.usedVersion = Math.max(schemaGenerationOrder.usedVersion, schemaVersion);
-            schemaGenerationOrder.owningVersion = Math.max(schemaGenerationOrder.owningVersion, schemaVersion);
-        }
-    }
-
-    /**
-     * Give the schema back after the refresh that created this version has failed. The schema stays with this version if
-     * it is still in use by another factory, or if it has been used and may have stored data.
-     */
-    void releaseSchemaAfterFailedRefresh() {
-        synchronized (schemaGenerationOrder) {
-            if (isUndeployed() && schemaGenerationOrder.owningVersion == schemaVersion) {
-                schemaGenerationOrder.owningVersion = schemaGenerationOrder.usedVersion;
-            }
-        }
-    }
-
-    /**
      * This method is just a wrapper on refreshMetadata so that core does not need a dependency on JPA
      * due to the EntityManagerSetupImpl return value.  This method satisfies the MetedataRefreshListener implementation
      * and is called by incoming RCM refresh commands
@@ -4803,67 +4806,17 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate the DDL per the properties specified.
      */
     private void writeDDL(Map<String, ?> props, ClassLoader classLoader) {
-        // No version can be used before it gets past this lock, even if it has no schema to generate. So an old version
-        // that is deployed late either finishes before a newer one stores data, or it does not drop the tables.
-        synchronized (schemaGenerationOrder) {
-            SchemaGenerationScope scope = SchemaGenerationScope.ALL;
-            if (schemaGenerationOrder.owningVersion > schemaVersion) {
-                scope = schemaGenerationOrder.usedVersion > schemaVersion
-                        ? SchemaGenerationScope.MISSING_TABLES : SchemaGenerationScope.NO_DROP;
-                session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_restricted_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
-            } else if (schemaGenerationOrder.owningVersion < schemaVersion
-                    && schemaGenerationOrder.generatingVersion != 0
-                    && schemaGenerationOrder.generatingVersion < schemaVersion) {
-                // Only this thread can be here while it generates the schema of an older version, for example in a
-                // listener. The older version could drop what this one is going to store.
-                throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
-            }
-            int outerVersion = schemaGenerationOrder.generatingVersion;
-            schemaGenerationOrder.generatingVersion = schemaVersion;
-            try {
-                DatabaseSessionImpl schemaSession = getDatabaseSession(props);
-                try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
-                        && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
-                    writeDDL(props, schemaSession, classLoader, scope);
-                }
-            } finally {
-                schemaGenerationOrder.generatingVersion = outerVersion;
-            }
-            schemaGenerationOrder.owningVersion = Math.max(schemaGenerationOrder.owningVersion, schemaVersion);
+        DatabaseSessionImpl schemaSession = getDatabaseSession(props);
+        try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
+                && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
+            writeDDL(props, schemaSession, classLoader);
+        }
+        if (generatesSchema(props, true)) {
+            isSchemaGenerated = true;
         }
     }
 
-    /**
-     * Shared by all versions of a persistence unit with the same session name, and the lock for their schema generation.
-     */
-    private static final class SchemaGenerationOrder {
-        /** The version that joined last, guarded by EntityManagerFactoryProvider.emSetupImpls. */
-        private int newestVersion;
-        /** The newest version that got past its schema generation, guarded by this. */
-        private int owningVersion;
-        /** The newest version that has been handed out and may have data in the tables, guarded by this. */
-        private int usedVersion;
-        /** The version that is generating the schema right now or 0, guarded by this. */
-        private int generatingVersion;
-    }
-
-    /**
-     * What a version of the persistence unit may do with the schema.
-     */
-    private enum SchemaGenerationScope {
-        /** Everything that is configured. */
-        ALL,
-        /** Everything except dropping, a newer version got past its schema generation. */
-        NO_DROP,
-        /** Only create missing tables from the metadata, a newer version may have stored data. A script could change it. */
-        MISSING_TABLES
-    }
-
     public void writeDDL(Map<String, ?> props, DatabaseSessionImpl session, ClassLoader classLoader) {
-        writeDDL(props, session, classLoader, SchemaGenerationScope.ALL);
-    }
-
-    private void writeDDL(Map<String, ?> props, DatabaseSessionImpl session, ClassLoader classLoader, SchemaGenerationScope scope) {
         if (this.compositeMemberEmSetupImpls == null) {
             // Generate the DDL if we find either EclipseLink or JPA DDL generation properties.
             // Note, we do one or the other, that is, we do not mix the properties by default
@@ -4873,15 +4826,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             if (hasConfigProperty(DDL_GENERATION, props)) {
                 // We have EclipseLink DDL generation properties.
                 String ddlGeneration = getConfigPropertyAsString(DDL_GENERATION, props).toLowerCase(Locale.ROOT);
-                if (scope != SchemaGenerationScope.ALL) {
-                    ddlGeneration = switch (ddlGeneration) {
-                        case PersistenceUnitProperties.DROP_ONLY -> NONE;
-                        case PersistenceUnitProperties.DROP_AND_CREATE -> PersistenceUnitProperties.CREATE_ONLY;
-                        case PersistenceUnitProperties.CREATE_OR_EXTEND ->
-                                scope == SchemaGenerationScope.NO_DROP ? ddlGeneration : PersistenceUnitProperties.CREATE_ONLY;
-                        default -> ddlGeneration;
-                    };
-                }
 
                 if (! ddlGeneration.equals(NONE)) {
                     writeDDL(ddlGeneration, props, session, classLoader);
@@ -4898,22 +4842,18 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             loadScript = false;
                             break;
                         case SCHEMA_GENERATION_CREATE_ACTION:
-                            createSchema(TableCreationType.CREATE, props, session, classLoader, scope);
+                            writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.CREATE, props, session, classLoader);
                             break;
                         case PersistenceUnitProperties.CREATE_OR_EXTEND:
-                            createSchema(TableCreationType.EXTEND, props, session, classLoader, scope);
+                            writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.EXTEND, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_DROP_ACTION:
                             loadScript = false;
-                            if (scope == SchemaGenerationScope.ALL) {
-                                writeDDL(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, TableCreationType.DROP, props, session, classLoader);
-                            }
+                            writeDDL(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, TableCreationType.DROP, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_DROP_AND_CREATE_ACTION:
-                            if (scope == SchemaGenerationScope.ALL) {
-                                writeDDL(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, TableCreationType.DROP, props, session, classLoader);
-                            }
-                            createSchema(TableCreationType.CREATE, props, session, classLoader, scope);
+                            writeDDL(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, TableCreationType.DROP, props, session, classLoader);
+                            writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.CREATE, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_VALIDATE_ACTION:
                             loadScript = false;
@@ -4931,7 +4871,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 }
 
                 // Schema generation for target scripts.
-                if (scope != SchemaGenerationScope.MISSING_TABLES && hasConfigProperty(SCHEMA_GENERATION_SCRIPTS_ACTION, props)) {
+                if (hasConfigProperty(SCHEMA_GENERATION_SCRIPTS_ACTION, props)) {
                     String scriptsGenerationAction = getConfigPropertyAsString(SCHEMA_GENERATION_SCRIPTS_ACTION, props).toLowerCase(Locale.ROOT);
                     switch (scriptsGenerationAction) {
                         case SCHEMA_GENERATION_NONE_ACTION:
@@ -4955,7 +4895,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 }
 
                 // Load only after eligible database actions and independent script generation.
-                if (loadScript && scope != SchemaGenerationScope.MISSING_TABLES) {
+                if (loadScript) {
                     writeSourceScriptToDatabase(getConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props), session, classLoader);
                 }
             }
@@ -4967,26 +4907,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // the properties guaranteed to be non-null after updateCompositeMemberProperties call
                 @SuppressWarnings("unchecked")
                 Map<String, ?> compositeMemberProperties = (Map<String, ?>)compositeMemberMapOfProperties.get(compositeMemberEmSetupImpl.getPersistenceUnitInfo().getPersistenceUnitName());
-                compositeMemberEmSetupImpl.writeDDL(compositeMemberProperties, session, classLoader, scope);
+                compositeMemberEmSetupImpl.writeDDL(compositeMemberProperties, session, classLoader);
             }
-        }
-    }
-
-    /**
-     * Create the schema from the configured source, or only the missing tables if the scope allows nothing else.
-     */
-    private void createSchema(TableCreationType type, Map<String, ?> props, DatabaseSessionImpl session, ClassLoader classLoader, SchemaGenerationScope scope) {
-        if (scope != SchemaGenerationScope.MISSING_TABLES) {
-            writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, type, props, session, classLoader);
-            return;
-        }
-        String source = getConfigPropertyAsString(SCHEMA_GENERATION_CREATE_SOURCE, props);
-        boolean scriptOnly = source == null
-                ? getConfigProperty(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props) != null
-                : source.equals(SCHEMA_GENERATION_SCRIPT_SOURCE);
-        if (!scriptOnly) {
-            // This does not touch existing tables.
-            writeMetadataDDLToDatabase(TableCreationType.CREATE, props, session, classLoader);
         }
     }
 

@@ -14,33 +14,41 @@ package org.eclipse.persistence.jpa.test.ddl;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
-import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
+import jakarta.persistence.SchemaValidationException;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryDelegate;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
+import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.exceptions.EntityManagerSetupException;
 import org.eclipse.persistence.sessions.Session;
@@ -48,300 +56,455 @@ import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.tools.tuning.StandardTuner;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * An old version of a persistence unit must not drop the tables after a newer version has committed data, see
- * issue 3311. Several tests stop the old version in the middle of its schema generation.
+ * A version of a persistence unit that a refresh replaced before its first use must not touch the schema any more. The
+ * newer version may have stored data already, see issue 3311.
  */
 public class TestRefreshMetadataSchemaGeneration {
 
+    private static final Map<String, Object> DROP_AND_CREATE = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
+
+    @Rule
+    public final TemporaryFolder folder = new TemporaryFolder();
+
     private final String name = "refresh-metadata-" + UUID.randomUUID();
     private final String url = "jdbc:h2:mem:" + name;
+    private final SEPersistenceUnitInfo unit = new SEPersistenceUnitInfo();
+    private Connection connection;
 
-    @Test
-    public void metadataExpiresBeforeTheSchemaGeneration() throws Exception {
-        committedRowSurvives(true);
+    @Before
+    public void createUnit() throws SQLException {
+        connection = DriverManager.getConnection(url, "sa", "");
+        unit.setPersistenceUnitName(name);
+        unit.setPersistenceProviderClassName(PersistenceProvider.class.getName());
+        unit.setTransactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL);
+        unit.setClassLoader(Row.class.getClassLoader());
+        unit.setNewTempClassLoader(Row.class.getClassLoader());
+        unit.setPersistenceUnitRootUrl(Row.class.getProtectionDomain().getCodeSource().getLocation());
+        unit.setManagedClassNames(List.of(Row.class.getName()));
+        unit.setExcludeUnlistedClasses(true);
+        Properties properties = new Properties();
+        properties.putAll(Map.of(
+                PersistenceUnitProperties.SESSION_NAME, name,
+                PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver",
+                PersistenceUnitProperties.JDBC_URL, url,
+                PersistenceUnitProperties.JDBC_USER, "sa",
+                PersistenceUnitProperties.JDBC_PASSWORD, "",
+                PersistenceUnitProperties.WEAVING, "false"));
+        unit.setProperties(properties);
+    }
+
+    @After
+    public void closeConnection() throws SQLException {
+        TestTuner.reset();
+        connection.close();
     }
 
     @Test
-    public void metadataExpiresDuringTheSchemaGeneration() throws Exception {
-        committedRowSurvives(false);
-    }
-
-    private void committedRowSurvives(boolean refreshFirst) throws Exception {
-        PausedDrop pausedDrop = new PausedDrop();
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(pausedDrop)) {
+    public void oldVersionIsUsedAfterTheNewOne() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE)) {
             EntityManagerFactoryDelegate old = factory.unwrap();
-            if (refreshFirst) {
-                factory.refreshMetadata(null);
-            }
-            insertWhilePaused(pausedDrop, old, () -> {
-                if (!refreshFirst) {
-                    factory.refreshMetadata(null);
-                }
-                return factory;
-            });
-            old.close();
-            assertEquals(1, countRows(connection));
+            factory.refreshMetadata(null);
+            insertRow(factory);
+            assertRefused(old);
+            assertFalse(old.getSetupImpl().getSession().isConnected());
+            assertEquals(1, countRows());
         }
     }
 
     @Test
-    public void unitIsReopenedDuringTheSchemaGeneration() throws Exception {
-        PausedDrop pausedDrop = new PausedDrop();
-        List<EntityManagerFactoryImpl> reopened = new ArrayList<>();
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl sibling = createFactory(pausedDrop)) {
-            try (EntityManagerFactoryImpl refreshed = createFactory(pausedDrop)) {
-                assertSame(sibling.unwrap().getSetupImpl(), refreshed.unwrap().getSetupImpl());
-                refreshed.refreshMetadata(null);
-            }
-            try {
-                insertWhilePaused(pausedDrop, sibling.unwrap(), () -> {
-                    reopened.add(createFactory(pausedDrop));
-                    return reopened.get(0);
-                });
-                assertEquals(1, countRows(connection));
-            } finally {
-                reopened.forEach(EntityManagerFactoryImpl::close);
+    public void oldVersionIsUsedBeforeTheNewOne() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE)) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            factory.refreshMetadata(null);
+            assertRefused(old);
+            assertFalse(old.getSetupImpl().getSession().isConnected());
+            insertRow(factory);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void oldVersionWithoutSchemaGenerationWorks() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION))) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            factory.refreshMetadata(null);
+            insertRow(old);
+            try (EntityManager em = factory.createEntityManager()) {
+                assertEquals(1, em.find(Row.class, 1).id);
             }
         }
     }
 
     @Test
-    public void refreshOfASiblingFails() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl refreshed = createFactory(null);
-                EntityManagerFactoryImpl sibling = createFactory(null)) {
-            EntityManagerFactoryDelegate old = refreshed.unwrap();
-            assertSame(old.getSetupImpl(), sibling.unwrap().getSetupImpl());
-            refreshed.refreshMetadata(null);
-            refreshed.runInTransaction(em -> em.persist(new Row(1)));
+    public void oldVersionIsUsedByASecondFactory() throws SQLException {
+        secondFactoryKeepsCommittedRow(DROP_AND_CREATE);
+    }
 
-            assertThrows(PersistenceException.class,
-                    () -> sibling.refreshMetadata(Map.of(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "true")));
-            sibling.createEntityManager().close();
+    @Test
+    public void oldVersionIsUsedByASecondFactoryWithDdlGeneration() throws SQLException {
+        secondFactoryKeepsCommittedRow(Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE));
+    }
+
+    private void secondFactoryKeepsCommittedRow(Map<String, Object> properties) throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(properties);
+                EntityManagerFactoryImpl second = createLazyFactory(properties)) {
+            factory.createEntityManager().close();
+            assertSame(factory.unwrap().getSetupImpl(), second.unwrap().getSetupImpl());
+            factory.refreshMetadata(null);
+            insertRow(factory);
+            // This is the first use of the second factory, and it does not switch to the new version.
+            second.runInTransaction(em -> em.persist(new Row(2)));
+            assertEquals(2, countRows());
+        }
+    }
+
+    @Test
+    public void onlyTheSecondFactoryGeneratesTheSchema() throws SQLException {
+        onlyTheSecondFactoryGeneratesTheSchema(Map.of());
+    }
+
+    @Test
+    public void onlyTheSecondFactoryGeneratesTheSchemaInTheDatabase() throws SQLException {
+        // These write the script or nothing at all, but create no tables.
+        onlyTheSecondFactoryGeneratesTheSchema(Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, new StringWriter()));
+        execute("DROP TABLE REFRESHED_ROW");
+        onlyTheSecondFactoryGeneratesTheSchema(Map.of(
+                PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY,
+                PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.NONE));
+    }
+
+    private void onlyTheSecondFactoryGeneratesTheSchema(Map<String, Object> firstProperties) throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                EntityManagerFactoryImpl second = createLazyFactory(DROP_AND_CREATE)) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(null);
+            // The old version never had the tables, so the second factory must not start without them.
+            assertRefused(second.unwrap());
+            // This switches to the new version.
+            insertRow(second);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void secondFactoryOnlyWritesTheScript() {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, new StringWriter()))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(null);
+            // It doesn't need tables from the old version.
+            second.runInTransaction(em -> em.persist(new Row(1)));
+        }
+    }
+
+    @Test
+    public void secondFactoryValidatesTheSchemaOfTheOldVersion() {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_VALIDATE_ACTION))) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(null);
+            // The table is missing.
+            Throwable failure = assertThrows(PersistenceException.class, second::getMetamodel);
+            assertTrue(failure.toString(), failure.getCause() instanceof SchemaValidationException);
+        }
+    }
+
+    @Test
+    public void secondFactoryConnectsTheOldVersionAfterAFailedLogin() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.JDBC_PASSWORD, "wrong"));
+                EntityManagerFactoryImpl second = createLazyFactory(DROP_AND_CREATE)) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            assertSame(old.getSetupImpl(), second.unwrap().getSetupImpl());
+            factory.refreshMetadata(Map.of(PersistenceUnitProperties.JDBC_PASSWORD, ""));
+            insertRow(factory);
+            assertThrows(PersistenceException.class, old::getDatabaseSession);
+            assertRefused(second.unwrap());
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void oldCompositeUnitDoesNotGenerateTheSchemaOfItsMember() throws Exception {
+        Path members = folder.newFile("members.jar").toPath();
+        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(members))) {
+            jar.putNextEntry(new JarEntry("META-INF/persistence.xml"));
+            jar.write("""
+                    <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+                            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                            xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_4_0.xsd"
+                            version="4.0">
+                        <persistence-unit name="%s-member" transaction-type="RESOURCE_LOCAL">
+                            <provider>%s</provider>
+                            <class>%s</class>
+                            <exclude-unlisted-classes>true</exclude-unlisted-classes>
+                            <validation-mode>NONE</validation-mode>
+                            <properties>
+                                <property name="eclipselink.composite-unit.member" value="true"/>
+                            </properties>
+                        </persistence-unit>
+                    </persistence>
+                    """.formatted(name, PersistenceProvider.class.getName(), Row.class.getName()).getBytes(StandardCharsets.UTF_8));
+        }
+        unit.setManagedClassNames(List.of());
+        unit.setJarFileUrls(List.of(members.toUri().toURL()));
+        unit.getProperties().put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
+        Map<String, Object> memberProperties = new HashMap<>(DROP_AND_CREATE);
+        for (String property : List.of(PersistenceUnitProperties.JDBC_DRIVER, PersistenceUnitProperties.JDBC_URL,
+                PersistenceUnitProperties.JDBC_USER, PersistenceUnitProperties.JDBC_PASSWORD)) {
+            memberProperties.put(property, unit.getProperties().remove(property));
+        }
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of(name + "-member", memberProperties)))) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            factory.refreshMetadata(null);
+            insertRow(factory);
+            assertRefused(old);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void oldVersionCanValidateTheSchema() {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_VALIDATE_ACTION))) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            factory.refreshMetadata(null);
             old.createEntityManager().close();
             old.close();
-
-            assertEquals(1, countRows(connection));
         }
     }
 
     @Test
-    public void oldVersionIsDeployedDuringAFailingRefresh() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(null)) {
+    public void oldVersionDoesNotRunALoadScriptWhileTheNewOneIsDeployed() throws SQLException {
+        // A load script runs without a database action, too.
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new RepeatableScript("DELETE FROM REFRESHED_ROW")))) {
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
             EntityManagerFactoryDelegate old = factory.unwrap();
-            SessionCustomizer customizer = session -> {
-                // The session of the new version is registered already.
-                old.getDatabaseSession();
-                throw new IllegalStateException("expected");
+            TestTuner.afterSchemaGeneration = () -> {
+                execute("INSERT INTO REFRESHED_ROW VALUES (1)");
+                assertRefused(old);
             };
-            assertThrows(PersistenceException.class, () -> factory.refreshMetadata(Map.of(
-                    PersistenceUnitProperties.DEPLOY_ON_STARTUP, "true",
-                    PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer)));
-            assertSame(old, factory.unwrap());
-
-            factory.runInTransaction(em -> em.persist(new Row(1)));
-            assertEquals(1, countRows(connection));
+            refresh(factory, Map.of());
+            assertEquals(1, countRows());
         }
     }
 
     @Test
-    public void refreshFailsAfterTheSchemaGeneration() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(null)) {
-            failRefresh(factory, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION, () -> { });
-
-            // The new version is gone, so the restored one has to create the tables.
-            factory.runInTransaction(em -> em.persist(new Row(1)));
-            assertEquals(1, countRows(connection));
-        }
-    }
-
-    @Test
-    public void siblingCommitsBeforeTheRefreshFails() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(null);
-                EntityManagerFactoryImpl sibling = createFactory(null)) {
-            EntityManagerFactoryDelegate old = factory.unwrap();
-            assertSame(old.getSetupImpl(), sibling.unwrap().getSetupImpl());
-            failRefresh(factory, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION,
-                    () -> {
-                        // Unlike runInTransaction, this switches an open factory to the new version.
-                        try (EntityManager em = sibling.createEntityManager()) {
-                            em.getTransaction().begin();
-                            em.persist(new Row(1));
-                            em.getTransaction().commit();
-                        }
-                        assertNotSame(factory.unwrap().getSetupImpl(), old.getSetupImpl());
-                        assertSame(factory.unwrap().getSetupImpl(), sibling.unwrap().getSetupImpl());
-                    });
-
-            factory.createEntityManager().close();
-            assertEquals(1, countRows(connection));
-        }
-    }
-
-    @Test
-    public void siblingIsOpenedAndClosedBeforeTheRefreshFails() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(null)) {
-            failRefresh(factory, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION, () -> {
-                try (EntityManagerFactoryImpl sibling = createFactory(null)) {
-                    sibling.runInTransaction(em -> em.persist(new Row(1)));
-                }
-            });
-
-            factory.createEntityManager().close();
-            assertEquals(1, countRows(connection));
-        }
-    }
-
-    @Test
-    public void siblingIsOpenedBeforeTheRefreshFailsAndStaysOpen() throws Exception {
-        List<EntityManagerFactoryImpl> siblings = new ArrayList<>();
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(null)) {
-            try {
-                failRefresh(factory, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION, () -> {
-                    siblings.add(createFactory(null));
-                    siblings.get(0).runInTransaction(em -> em.persist(new Row(1)));
-                });
-
-                factory.createEntityManager().close();
-                assertEquals(1, countRows(connection));
-            } finally {
-                siblings.forEach(EntityManagerFactoryImpl::close);
-            }
-        }
-    }
-
-    @Test
-    public void loadScriptOfAnOldVersionKeepsCommittedData() throws Exception {
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = (EntityManagerFactoryImpl) configuration()
-                        .property(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
-                                new RepeatableScript("DELETE FROM REFRESHED_ROW"))
-                        .createEntityManagerFactory()) {
+    public void oldVersionDoesNotWriteScripts() throws IOException {
+        Path create = folder.getRoot().toPath().resolve("create.sql");
+        Path drop = folder.getRoot().toPath().resolve("drop.sql");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE,
+                PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.DDL_SQL_SCRIPT_GENERATION,
+                PersistenceUnitProperties.APP_LOCATION, folder.getRoot().getPath(),
+                PersistenceUnitProperties.CREATE_JDBC_DDL_FILE, "create.sql",
+                PersistenceUnitProperties.DROP_JDBC_DDL_FILE, "drop.sql"))) {
             EntityManagerFactoryDelegate old = factory.unwrap();
             factory.refreshMetadata(null);
-            factory.runInTransaction(em -> em.persist(new Row(1)));
-            old.createEntityManager().close();
+            factory.getDatabaseSession();
+            Files.delete(create);
+            Files.delete(drop);
+            assertRefused(old);
+            assertFalse(Files.exists(create));
+            assertFalse(Files.exists(drop));
+        }
+    }
+
+    @Test
+    public void metadataExpiresWhileTheOldVersionIsDeployed() throws Exception {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of(
+                PersistenceUnitProperties.TUNING, TestTuner.class.getName(),
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION))) {
+            EntityManagerFactoryDelegate old = factory.unwrap();
+            TestTuner.afterSchemaGeneration = () -> {
+                TestTuner.reset();
+                factory.refreshMetadata(null);
+                CompletableFuture<?> firstUse = CompletableFuture.runAsync(() -> insertRow(factory));
+                // The old version must not hold a lock that the new one needs.
+                factory.getMetamodel();
+                firstUse.orTimeout(30, TimeUnit.SECONDS).join();
+            };
+            CompletableFuture.runAsync(old::getDatabaseSession).get(60, TimeUnit.SECONDS);
+            assertEquals(1, countRows());
             old.close();
-            assertEquals(1, countRows(connection));
         }
     }
 
-    @Test
-    public void oldVersionCreatesMissingTablesDuringAFailingRefresh() throws Exception {
-        CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch resume = new CountDownLatch(1);
-        AtomicBoolean paused = new AtomicBoolean();
-        SessionCustomizer customizer = session -> {
-            if (paused.compareAndSet(false, true)) {
-                reached.countDown();
-                assertTrue(resume.await(60, TimeUnit.SECONDS));
-            }
-        };
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = (EntityManagerFactoryImpl) configuration()
-                        .property(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
-                                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION)
-                        .property(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer)
-                        .createEntityManagerFactory()) {
-            CompletableFuture<?> oldDeployment = CompletableFuture.runAsync(factory.unwrap()::getDatabaseSession);
-            assertTrue(reached.await(30, TimeUnit.SECONDS));
-            failRefresh(factory, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION, () -> {
-                resume.countDown();
-                oldDeployment.join();
-            });
-
-            factory.runInTransaction(em -> em.persist(new Row(1)));
-            assertEquals(1, countRows(connection));
-        }
-    }
-
-    @Test
-    public void newerVersionIsUsedByAListenerOfTheSchemaGeneration() throws Exception {
-        List<EntityManagerFactoryImpl> refreshed = new ArrayList<>();
-        FirstDrop useNewerVersion = new FirstDrop() {
+    // The timeout also covers the close of the factory, which could wait for the same locks.
+    @Test(timeout = 60_000)
+    public void newVersionIsUsedWhileTheOldOneGeneratesTheSchema() throws Exception {
+        AtomicReference<Runnable> duringDrop = new AtomicReference<>();
+        SessionCustomizer customizer = session -> session.getEventManager().addListener(new SessionEventAdapter() {
             @Override
-            void beforeDrop() {
-                // Waiting for the schema generation is not possible, it runs in the same thread.
-                PersistenceException exception = assertThrows(PersistenceException.class,
-                        () -> refreshed.get(0).runInTransaction(em -> em.persist(new Row(1))));
-                EntityManagerSetupException cause = (EntityManagerSetupException) exception.getCause();
-                assertEquals(EntityManagerSetupException.ATTEMPTED_REDEPLOY_WITHOUT_CLOSE, cause.getErrorCode());
+            public void preExecuteCall(SessionEvent event) {
+                if (event.getCall().toString().contains("DROP TABLE REFRESHED_ROW")) {
+                    Runnable action = duringDrop.getAndSet(null);
+                    if (action != null) {
+                        action.run();
+                    }
+                }
             }
-        };
-        try (Connection connection = connect();
-                EntityManagerFactoryImpl factory = createFactory(useNewerVersion)) {
+        });
+        Map<String, Object> properties = new HashMap<>(DROP_AND_CREATE);
+        properties.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer);
+        try (EntityManagerFactoryImpl factory = createLazyFactory(properties)) {
             EntityManagerFactoryDelegate old = factory.unwrap();
-            factory.refreshMetadata(null);
-            refreshed.add(factory);
-            old.getDatabaseSession();
-            assertTrue(useNewerVersion.reached());
-            assertEquals(0, countRows(connection));
-
-            factory.runInTransaction(em -> em.persist(new Row(1)));
+            AtomicReference<FutureTask<?>> firstUse = new AtomicReference<>();
+            duringDrop.set(() -> {
+                factory.refreshMetadata(Map.of(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "false",
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION));
+                firstUse.set(new FutureTask<>(factory::getMetamodel));
+                Thread thread = new Thread(firstUse.get());
+                thread.setDaemon(true);
+                thread.start();
+                // Wait until the other thread is done or needs a lock of this one.
+                while (thread.isAlive() && thread.getState() != Thread.State.BLOCKED) {
+                    Thread.onSpinWait();
+                }
+                factory.getMetamodel();
+            });
+            CompletableFuture.runAsync(old::getDatabaseSession).get(30, TimeUnit.SECONDS);
+            firstUse.get().get(30, TimeUnit.SECONDS);
             old.close();
-            assertEquals(1, countRows(connection));
         }
     }
 
-    /** Refreshes the factory, but fails after the schema generation and the given action, which runs in another thread. */
-    private static void failRefresh(EntityManagerFactoryImpl factory, String databaseAction, Runnable beforeFailure) {
-        EntityManagerFactoryDelegate old = factory.unwrap();
-        AtomicBoolean completed = new AtomicBoolean();
-        FailingTuner.beforeFailure = () -> {
-            CompletableFuture.runAsync(beforeFailure).orTimeout(30, TimeUnit.SECONDS).join();
-            completed.set(true);
-        };
-        try {
-            assertThrows(PersistenceException.class, () -> factory.refreshMetadata(Map.of(
-                    PersistenceUnitProperties.DEPLOY_ON_STARTUP, "true",
-                    PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, databaseAction,
-                    PersistenceUnitProperties.TUNING, FailingTuner.class.getName())));
-        } finally {
-            FailingTuner.beforeFailure = () -> { };
+    @Test
+    public void existingSiblingCommitsBeforeTheRefreshFails() throws SQLException {
+        try (EntityManagerFactoryImpl sibling = createLazyFactory(DROP_AND_CREATE)) {
+            committedRowSurvivesFailedRefresh(() -> insertRow(sibling));
         }
-        assertTrue(completed.get());
+    }
+
+    @Test
+    public void newSiblingCommitsAndClosesBeforeTheRefreshFails() throws SQLException {
+        committedRowSurvivesFailedRefresh(() -> {
+            try (EntityManagerFactoryImpl sibling = createLazyFactory(DROP_AND_CREATE)) {
+                insertRow(sibling);
+            }
+        });
+    }
+
+    private void committedRowSurvivesFailedRefresh(Runnable insert) throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE)) {
+            failRefresh(factory, insert);
+            assertRefused(factory.unwrap());
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void schemaIsCreatedAfterAFailedRefresh() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            // The new version is deployed, but its factory can't be used.
+            assertThrows(IllegalArgumentException.class, () -> factory.refreshMetadata(Map.of(
+                    PersistenceUnitProperties.DEPLOY_ON_STARTUP, "true",
+                    PersistenceUnitProperties.PERSISTENCE_CONTEXT_FLUSH_MODE, "invalid")));
+            createFactory(Map.of(
+                    PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
+                    new RepeatableScript("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)"))).close();
+            insertRow(factory);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void unusedFactoryAllowsSchemaGenerationAfterAFailedRefresh() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of())) {
+            failRefresh(factory, () -> { });
+            factory.createEntityManager().close();
+            createFactory(DROP_AND_CREATE).close();
+            insertRow(factory);
+            assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void schemaIsDroppedAfterAFailedRefresh() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            AtomicReference<EntityManagerFactoryImpl> sibling = new AtomicReference<>();
+            failRefresh(factory, () -> sibling.set(createLazyFactory(Map.of())));
+            sibling.get().close();
+            createFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION)).close();
+            assertThrows(SQLException.class, this::countRows);
+        }
+    }
+
+    private static void assertRefused(EntityManagerFactoryDelegate old) {
+        Throwable failure = assertThrows(PersistenceException.class, old::getDatabaseSession);
+        while (failure.getCause() != null) {
+            failure = failure.getCause();
+        }
+        assertTrue(failure.toString(), failure instanceof EntityManagerSetupException);
+        assertEquals(EntityManagerSetupException.ATTEMPTED_REDEPLOY_WITHOUT_CLOSE, ((EntityManagerSetupException) failure).getErrorCode());
+    }
+
+    /** Fails the refresh after the given action, which runs in another thread while the new version is deployed. */
+    private static void failRefresh(EntityManagerFactoryImpl factory, Runnable beforeFailure) {
+        EntityManagerFactoryDelegate old = factory.unwrap();
+        TestTuner.afterSchemaGeneration = () -> {
+            // The tuner belongs to the refreshed factory only.
+            TestTuner.reset();
+            CompletableFuture.runAsync(beforeFailure).orTimeout(30, TimeUnit.SECONDS).join();
+            throw new IllegalStateException("expected");
+        };
+        Throwable failure = assertThrows(PersistenceException.class, () -> refresh(factory, Map.of()));
+        while (failure.getCause() != null) {
+            failure = failure.getCause();
+        }
+        assertEquals("expected", failure.getMessage());
         assertSame(old, factory.unwrap());
     }
 
-    /** Deploys the old version until it is about to drop the table, inserts a row with the newer one and lets the old one go on. */
-    private static void insertWhilePaused(PausedDrop pausedDrop, EntityManagerFactoryDelegate old,
-            Supplier<EntityManagerFactoryImpl> newer) throws Exception {
-        CompletableFuture<?> oldDeployment = CompletableFuture.runAsync(old::getDatabaseSession);
-        CompletableFuture<?> insert;
-        try {
-            assertTrue(pausedDrop.reached.await(30, TimeUnit.SECONDS));
-            EntityManagerFactoryImpl factory = newer.get();
-            insert = CompletableFuture.runAsync(() -> factory.runInTransaction(em -> em.persist(new Row(1))));
-            try {
-                // Enough for the insert if it does not wait for the old version.
-                insert.get(1, TimeUnit.SECONDS);
-            } catch (TimeoutException expected) {
-                // It waits until the old version is done with the tables.
-            }
-        } finally {
-            pausedDrop.resume.countDown();
-        }
-        oldDeployment.get(30, TimeUnit.SECONDS);
-        insert.get(30, TimeUnit.SECONDS);
+    private static void refresh(EntityManagerFactoryImpl factory, Map<String, Object> properties) {
+        Map<String, Object> refreshProperties = new HashMap<>(properties);
+        refreshProperties.put(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "true");
+        refreshProperties.put(PersistenceUnitProperties.TUNING, TestTuner.class.getName());
+        factory.refreshMetadata(refreshProperties);
     }
 
-    private static int countRows(Connection connection) throws SQLException {
+    private static void insertRow(EntityManagerFactory factory) {
+        // Unlike runInTransaction, this switches an open factory to the new version.
+        try (EntityManager em = factory.createEntityManager()) {
+            em.getTransaction().begin();
+            em.persist(new Row(1));
+            em.getTransaction().commit();
+        }
+    }
+
+    private int countRows() throws SQLException {
         try (Statement statement = connection.createStatement();
                 ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM REFRESHED_ROW")) {
             assertTrue(rows.next());
@@ -349,88 +512,38 @@ public class TestRefreshMetadataSchemaGeneration {
         }
     }
 
-    private Connection connect() throws SQLException {
-        return DriverManager.getConnection(url, "sa", "");
-    }
-
-    private EntityManagerFactoryImpl createFactory(FirstDrop firstDrop) {
-        PersistenceConfiguration configuration = configuration();
-        if (firstDrop != null) {
-            configuration.property(PersistenceUnitProperties.SESSION_CUSTOMIZER, firstDrop)
-                    .property(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SOURCE,
-                            PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE)
-                    .property(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, firstDrop.script);
+    private void execute(String sql) {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
         }
-        return (EntityManagerFactoryImpl) configuration.createEntityManagerFactory();
     }
 
-    private PersistenceConfiguration configuration() {
-        return new PersistenceConfiguration(name)
-                .provider(PersistenceProvider.class.getName())
-                .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
-                .managedClass(Row.class)
-                .property(PersistenceUnitProperties.JDBC_URL, url)
-                .property(PersistenceUnitProperties.JDBC_USER, "sa")
-                .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
-                .property(PersistenceUnitProperties.WEAVING, "false")
-                // Schema generation deploys a factory at once, unless this is set.
-                .property(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "false")
-                .property(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
-                        PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
-                .property(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE,
-                        PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_SOURCE);
+    /** Schema generation deploys a factory at once, unless this is set. */
+    private EntityManagerFactoryImpl createLazyFactory(Map<String, Object> properties) {
+        Map<String, Object> lazyProperties = new HashMap<>(properties);
+        lazyProperties.put(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "false");
+        return createFactory(lazyProperties);
     }
 
-    /** Fails after the schema generation. */
-    public static class FailingTuner extends StandardTuner {
-        private static volatile Runnable beforeFailure = () -> { };
+    private EntityManagerFactoryImpl createFactory(Map<String, Object> properties) {
+        Map<String, Object> factoryProperties = new HashMap<>(properties);
+        factoryProperties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unit);
+        return (EntityManagerFactoryImpl) Persistence.createEntityManagerFactory(name, factoryProperties);
+    }
+
+    /** Gets called after the schema generation, before the version can be used. */
+    public static class TestTuner extends StandardTuner {
+        private static volatile Runnable afterSchemaGeneration = () -> { };
+
+        private static void reset() {
+            afterSchemaGeneration = () -> { };
+        }
 
         @Override
         public void tunePostDeploy(Session session) {
-            beforeFailure.run();
-            throw new IllegalStateException("expected");
-        }
-    }
-
-    /** Drops the table with a script and gets called before the first DROP statement. */
-    private abstract static class FirstDrop extends SessionEventAdapter implements SessionCustomizer {
-        private static final String DROP_TABLE = "DROP TABLE IF EXISTS REFRESHED_ROW";
-
-        private final AtomicBoolean reached = new AtomicBoolean();
-        private final RepeatableScript script = new RepeatableScript(DROP_TABLE);
-
-        abstract void beforeDrop();
-
-        boolean reached() {
-            return reached.get();
-        }
-
-        @Override
-        public void customize(Session session) {
-            session.getEventManager().addListener(this);
-        }
-
-        @Override
-        public void preExecuteQuery(SessionEvent event) {
-            if (DROP_TABLE.equals(event.getQuery().getSQLString()) && reached.compareAndSet(false, true)) {
-                beforeDrop();
-            }
-        }
-    }
-
-    /** Stops the first DROP statement until it is told to go on. */
-    private static final class PausedDrop extends FirstDrop {
-        private final CountDownLatch reached = new CountDownLatch(1);
-        private final CountDownLatch resume = new CountDownLatch(1);
-
-        @Override
-        void beforeDrop() {
-            reached.countDown();
-            try {
-                assertTrue(resume.await(60, TimeUnit.SECONDS));
-            } catch (InterruptedException interrupted) {
-                throw new IllegalStateException(interrupted);
-            }
+            afterSchemaGeneration.run();
         }
     }
 

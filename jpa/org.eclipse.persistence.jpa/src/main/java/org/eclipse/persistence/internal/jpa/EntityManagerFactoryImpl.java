@@ -481,7 +481,6 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
             } else {
                 newSetupImpl.undeploy();
             }
-            newSetupImpl.releaseSchemaAfterFailedRefresh();
             synchronized(EntityManagerFactoryProvider.emSetupImpls){
                 // bring back the old emSetupImpl and session
                 EntityManagerFactoryProvider.emSetupImpls.put(sessionName, setupImpl);

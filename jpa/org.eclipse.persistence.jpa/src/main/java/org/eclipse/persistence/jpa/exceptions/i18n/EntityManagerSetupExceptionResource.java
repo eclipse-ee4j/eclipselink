@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -35,7 +36,7 @@ public final class EntityManagerSetupExceptionResource extends ListResourceBundl
                                            { "28006", "ClassNotFound: [{0}] specified in [{1}] property." },
                                            { "28007", "Failed to instantiate ServerPlatform of type [{0}] specified in [{1}] property." },
                                            { "28008", "Class: {0} was not found while processing annotations." },
-                                           { "28009", "Attempted to redeploy a session named {0} without closing it." },
+                                           { "28009", "Attempted to redeploy a session named {0} without closing it. An EntityManagerFactory with schema generation can also cause this if its metadata was refreshed before its first use." },
                                            { "28010", "PersistenceUnitInfo {0} has transactionType JTA, but does not have a jtaDataSource defined." },
                                            { "28011", "The session, [{0}], built for a persistence unit was not available at the time it was deployed.  This means that somehow the session was removed from the container in the middle of the deployment process." },
                                            { "28012", "Value [{0}] is of incorrect type for property [{2}], value type should be [{1}]." },
