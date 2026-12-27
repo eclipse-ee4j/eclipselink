@@ -1923,6 +1923,17 @@ public class DatabaseAccessor extends DatasourceAccessor {
     }
 
     /**
+     * Batched statements belong to the transaction that is rolled back, a later one must not execute them.
+     */
+    @Override
+    protected void rollbackReplacedConnection(AbstractSession session) {
+        if (!usesExternalTransactionController() && this.activeBatchWritingMechanism != null) {
+            this.activeBatchWritingMechanism.clear();
+        }
+        super.rollbackReplacedConnection(session);
+    }
+
+    /**
      * Release the statement through closing it or putting it back in the statement cache.
      */
     public void releaseStatement(Statement statement, String sqlString, DatabaseCall call, AbstractSession session) throws SQLException {
