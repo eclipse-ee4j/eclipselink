@@ -20,6 +20,7 @@
     <entity class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Parent" name="CustomAccessorParent"/>
     <entity class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Child" name="CustomAccessorChild"/>
     <entity class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Converted" name="CustomAccessorConverted"/>
+    <entity class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Tenant" name="CustomAccessorTenant"/>
     <entity class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Virtual" name="CustomAccessorVirtual"/>
     <embeddable class="org.eclipse.persistence.jpa.metamodel.TestCustomAccessorMetamodel$Part"/>
 </entity-mappings>

@@ -11,6 +11,8 @@
  */
 package org.eclipse.persistence.jpa.metamodel;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -26,7 +28,9 @@ import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Converter;
 import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -35,6 +39,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
+import jakarta.persistence.SchemaManagementAction;
 import jakarta.persistence.Transient;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -52,6 +57,8 @@ import jakarta.persistence.metamodel.StaticMetamodel;
 import jakarta.persistence.metamodel.TextAttribute;
 
 import org.eclipse.persistence.annotations.Customizer;
+import org.eclipse.persistence.annotations.Multitenant;
+import org.eclipse.persistence.annotations.TenantDiscriminatorColumn;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
@@ -60,13 +67,13 @@ import org.eclipse.persistence.internal.descriptors.PersistenceObject;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.mappings.AttributeAccessor;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.sessions.DatabaseSession;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -259,6 +266,32 @@ public class TestCustomAccessorMetamodel {
     }
 
     public record Text(String text) {
+    }
+
+    /** The mapping of the tenant discriminator has neither a field nor a method. */
+    @Access(AccessType.FIELD)
+    @Multitenant
+    @TenantDiscriminatorColumn(name = "TENANT", contextProperty = "custom-accessor.tenant", primaryKey = true)
+    public static class Tenant {
+        @Id
+        long id;
+    }
+
+    /** Woven by the build, unlike the other classes of this test. */
+    @Entity(name = "CustomAccessorWoven")
+    @Access(AccessType.FIELD)
+    public static class Woven {
+        @Id
+        long id;
+        @Embedded
+        WovenPart part;
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @Customizer(AllAttributes.class)
+    public static class WovenPart {
+        String partText;
     }
 
     /** Has an attribute without a field or a method. */
@@ -480,11 +513,83 @@ public class TestCustomAccessorMetamodel {
         ManagedType<Converted> type = factory.getMetamodel().managedType(Converted.class);
         assertType(TextAttribute.class, String.class, type, "locale");
         assertEquals(Converted.class.getDeclaredField("locale"), type.getAttribute("locale").getJavaMember());
-        try (EntityManager em = factory.createEntityManager()) {
-            CriteriaBuilder builder = em.getCriteriaBuilder();
-            CriteriaQuery<Text> query = builder.createQuery(Text.class);
-            query.select(builder.construct(Text.class, query.from(Converted.class).get("locale")));
-            assertNotNull(em.createQuery(query));
+    }
+
+    @Test
+    public void testQueryWithTypeOfAccessor() {
+        try (EntityManagerFactory converted = configuration("custom-accessor-query")
+                .mappingFile("META-INF/custom-accessor-query-orm.xml")
+                .schemaManagementDatabaseAction(SchemaManagementAction.DROP_AND_CREATE)
+                .createEntityManagerFactory()) {
+            converted.runInTransaction(em -> {
+                Converted entity = new Converted();
+                entity.id = 1;
+                entity.locale = Locale.GERMANY;
+                em.persist(entity);
+            });
+            try (EntityManager em = converted.createEntityManager()) {
+                CriteriaBuilder builder = em.getCriteriaBuilder();
+                CriteriaQuery<Text> query = builder.createQuery(Text.class);
+                query.select(builder.construct(Text.class, query.from(Converted.class).get("locale")));
+                assertEquals(new Text("de-DE"), em.createQuery(query).getSingleResult());
+            } finally {
+                converted.getSchemaManager().drop(false);
+            }
+        }
+    }
+
+    @Test
+    public void testTenantDiscriminator() throws Exception {
+        ManagedType<Tenant> type = factory.getMetamodel().managedType(Tenant.class);
+        assertEquals(Tenant.class.getDeclaredField("id"), type.getAttribute("id").getJavaMember());
+        assertNull(type.getAttribute("custom-accessor.tenant").getJavaMember());
+    }
+
+    /** Weaving doesn't replace the accessors of an embeddable. */
+    @Test
+    public void testWovenEmbeddable() throws Exception {
+        assertTrue("not woven", PersistenceObject.class.isAssignableFrom(Woven.class));
+        try (EntityManagerFactory woven = configuration("custom-accessor-woven")
+                .managedClass(Woven.class)
+                .managedClass(WovenPart.class)
+                .createEntityManagerFactory()) {
+            ManagedType<WovenPart> type = woven.getMetamodel().managedType(WovenPart.class);
+            assertEquals(WovenPart.class.getDeclaredField("partText"), type.getAttribute("partText").getJavaMember());
+            assertType(TextAttribute.class, String.class, type, "partText");
+        }
+    }
+
+    /** Customizers replace the accessors after the project was read from the cache. */
+    @Test
+    public void testProjectCache() throws Exception {
+        Path file = Files.createTempFile("custom-accessor", ".cache");
+        Files.delete(file);
+        try {
+            for (boolean cached : new boolean[] {false, true}) {
+                assertEquals(cached, Files.exists(file));
+                try (EntityManagerFactory emf = configuration("custom-accessor-cache")
+                        .mappingFile("META-INF/custom-accessor-metamodel-orm.xml")
+                        .managedClass(CodeConverter.class)
+                        .property(PersistenceUnitProperties.PROJECT_CACHE, "java-serialization")
+                        .property(PersistenceUnitProperties.PROJECT_CACHE_FILE, file.toString())
+                        .createEntityManagerFactory()) {
+                    ManagedType<Properties> type = emf.getMetamodel().managedType(Properties.class);
+                    assertEquals(Properties.class.getDeclaredMethod("getText"), type.getAttribute("text").getJavaMember());
+                    assertEquals(Properties.class.getDeclaredMethod("getCollection"), type.getAttribute("collection").getJavaMember());
+                    assertType(CollectionAttribute.class, Collection.class, type, "collection");
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** The name of the get method is internal, the properties of a mapping belong to the application. */
+    @Test
+    public void testMappingProperties() {
+        ClassDescriptor descriptor = factory.unwrap(DatabaseSession.class).getDescriptor(Properties.class);
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            assertTrue(mapping.getAttributeName(), mapping.getProperties().isEmpty());
         }
     }
 

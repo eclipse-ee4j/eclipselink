@@ -111,9 +111,6 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
  */
 public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedType<X> {
 
-    /** The mapping property with the name of the get method of an attribute with property access. **/
-    public static final String GET_METHOD_NAME_PROPERTY = "eclipselink.internal.get-method-name";
-
     /** Native RelationalDescriptor that contains all the mappings of this type **/
     protected ClassDescriptor descriptor;
 
@@ -1365,7 +1362,7 @@ public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedT
         if (javaClass == null) {
             return null;
         }
-        String getMethodName = (String) mapping.getProperty(GET_METHOD_NAME_PROPERTY);
+        String getMethodName = mapping.getDeclaredGetMethodName();
         try {
             return PrivilegedAccessHelper.<Member>callDoPrivilegedWithException(() -> getMethodName == null
                     ? PrivilegedAccessHelper.getField(javaClass, mapping.getAttributeName(), false)
