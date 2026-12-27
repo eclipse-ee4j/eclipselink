@@ -208,6 +208,22 @@ public class TestFailedConnectionAcquisition {
         assertNothingInUse();
     }
 
+    @Test(timeout = 10000)
+    public void lazyRelationAfterFailedClose() {
+        EntityManager em = emf.createEntityManager(exclusive(true));
+        Country country = em.find(Country.class, 1);
+        withListener(new SessionEventAdapter() {
+            @Override
+            public void preReleaseExclusiveConnection(SessionEvent event) {
+                throw new IllegalStateException("test callback");
+            }
+        }, () -> assertThrows(IllegalStateException.class, em::close));
+        assertFalse(em.isOpen());
+        assertNothingInUse();
+        assertEquals(1, country.cities.size());
+        assertNothingInUse();
+    }
+
     /** The transaction of the new connection is started before the callback, it must not stay open in the pool. */
     @Test(timeout = 10000)
     public void failedCallbackAfterRetriedBegin() throws Exception {

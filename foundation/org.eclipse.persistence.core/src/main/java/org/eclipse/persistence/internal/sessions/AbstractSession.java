@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2014, 2024 IBM Corporation. All rights reserved.
  *
@@ -860,7 +861,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             return;
         }
         try {
-            for (Accessor accessor : accessors) {
+            // A listener may acquire further connections.
+            for (Accessor accessor : new ArrayList<>(accessors)) {
                 accessor.commitTransaction(this);
             }
         } catch (RuntimeException exception) {
@@ -880,7 +882,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             return;
         }
         RuntimeException exception = null;
-        for (Accessor accessor : accessors) {
+        // A listener may acquire further connections.
+        for (Accessor accessor : new ArrayList<>(accessors)) {
         try {
                 accessor.rollbackTransaction(this);
             } catch (RuntimeException failure) {

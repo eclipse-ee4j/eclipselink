@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -98,9 +99,15 @@ public abstract class PartitioningPolicy implements java.io.Serializable {
             } else {
                 accessor = client.getWriteConnections().get(poolName);
                 if (accessor == null) {
+                    // Another pool may have failed over to this one, don't acquire a second connection from it.
+                    for (Accessor other : client.getWriteConnections().values()) {
+                        if (other.getPool() != null && poolName.equals(other.getPool().getName())) {
+                            return other;
+                        }
+                    }
                     accessor = acquireAccessor(poolName, client.getParent(), query, returnNullIfDead);
                     // Assign a write connection for the duration of the transaction.
-                    if (client.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
+                    if (accessor != null && (client.isExclusiveIsolatedClientSession() || session.isInTransaction())) {
                         accessor = client.addWriteConnection(poolName, accessor);
                     }
                 }

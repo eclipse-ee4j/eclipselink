@@ -29,14 +29,19 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.eclipse.persistence.descriptors.partitioning.PartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.ReplicationPartitioningPolicy;
+import org.eclipse.persistence.descriptors.partitioning.UnionPartitioningPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.ConnectionCustomizer;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.queries.DataModifyQuery;
+import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.Connector;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
@@ -70,6 +75,8 @@ public class TestConnectionStateAfterFailure {
     private ServerSession server;
     private Consumer<SessionEvent> onAcquire = event -> { };
     private Consumer<SessionEvent> onRelease = event -> { };
+    private Consumer<SessionEvent> onConnect = event -> { };
+    private Consumer<SessionEvent> onReleaseClient = event -> { };
     private boolean failClose;
     private boolean failClear;
     private boolean failCustomize;
@@ -93,6 +100,16 @@ public class TestConnectionStateAfterFailure {
         server.dontLogMessages();
         server.addConnectionPool("second", login, 1, 1);
         server.getEventManager().addListener(new SessionEventAdapter() {
+            @Override
+            public void postConnect(SessionEvent event) {
+                onConnect.accept(event);
+            }
+
+            @Override
+            public void preReleaseClientSession(SessionEvent event) {
+                onReleaseClient.accept(event);
+            }
+
             @Override
             public void postAcquireConnection(SessionEvent event) {
                 if (event.getSession().isClientSession()) {
@@ -443,12 +460,292 @@ public class TestConnectionStateAfterFailure {
         }
     }
 
-    private void addExternalPool(String name) {
+    /** The connection doesn't belong to the client session yet, or it is a new one of a pool. */
+    @Test(timeout = 10000)
+    public void transactionOfFailedConnectListener() {
+        ConnectionPolicy eager = new ConnectionPolicy((DatabaseLogin) server.getLogin().clone());
+        eager.setIsLazy(false);
+        ConnectionPolicy lazy = new ConnectionPolicy((DatabaseLogin) server.getLogin().clone());
+        lazy.setIsLazy(true);
+        ConnectionPool empty = new ConnectionPool("empty", server.getLogin(), 0, 1, server);
+        empty.startUp();
+        server.getConnectionPools().put("empty", empty);
+        for (ConnectionPolicy policy : List.of(eager, lazy, new ConnectionPolicy("empty"))) {
+            onConnect = event -> {
+                openTransaction(event);
+                throw failure;
+            };
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> {
+                ClientSession client = server.acquireClientSession(policy);
+                client.beginTransaction();
+                client.executeNonSelectingSQL("delete from STATE_ROW");
+            }));
+            onConnect = event -> { };
+            assertEquals(0, failure.getSuppressed().length);
+            assertEquals(0, server.getNumberOfNonPooledConnectionsUsed());
+            assertTrue(connections.get(connections.size() - 1).closed);
+            assertNextClientIsClean();
+        }
+    }
+
+    /** Only the transaction manager may end its transaction, also with an EclipseLink pool. */
+    @Test(timeout = 10000)
+    public void externalTransactionIsNotRolledBack() {
+        for (boolean externalPooling : new boolean[] {false, true}) {
+            DatabaseLogin login = (DatabaseLogin) server.getLogin().clone();
+            login.useExternalTransactionController();
+            ConnectionPool pool;
+            if (externalPooling) {
+                login.useExternalConnectionPooling();
+                pool = new ExternalConnectionPool("managed", login, server);
+            } else {
+                pool = new ConnectionPool("managed", login, 1, 1, server);
+            }
+            pool.startUp();
+            server.getConnectionPools().put("managed", pool);
+            onAcquire = event -> {
+                try {
+                    connection(event).setAutoCommit(false);
+                } catch (SQLException e) {
+                    throw new AssertionError(e);
+                }
+                throw failure;
+            };
+            ClientSession client = server.acquireClientSession("managed");
+            client.beginTransaction();
+            assertThrows(IllegalStateException.class, () -> client.executeNonSelectingSQL("delete from STATE_ROW"));
+            client.rollbackTransaction();
+            client.release();
+            assertFalse(events.contains("rollback"));
+            assertTrue(connections.get(connections.size() - 1).closed);
+            assertEquals(0, pool.getTotalNumberOfConnections());
+        }
+    }
+
+    /** A listener can use all connections of the client session, so none of them may be used again if it fails. */
+    @Test(timeout = 10000)
+    public void failedListenerChangesOtherConnection() {
+        addExternalPool("external");
+        for (String failing : List.of("default", "second", "external")) {
+            for (RuntimeException exception : List.of(failure, DatabaseException.sqlException(new SQLException("test")))) {
+                ClientSession client = server.acquireClientSession(eager());
+                client.beginTransaction();
+                for (String poolName : List.of("default", "second", "external")) {
+                    executeIn(client, poolName, "delete from STATE_ROW");
+                }
+                onRelease = event -> {
+                    if (accessor(event).getPool().getName().equals(failing)) {
+                        client.getWriteConnections().forEach((name, accessor) -> {
+                            if (!name.equals("external")) {
+                                execute((Connection) accessor.getDatasourceConnection(), "set schema TENANT_A");
+                            }
+                        });
+                        throw exception;
+                    }
+                };
+                try {
+                    client.commitTransaction();
+                    client.release();
+                } catch (RuntimeException e) {
+                    if (client.isInTransaction()) {
+                        client.rollbackTransaction();
+                    }
+                    client.release();
+                }
+                assertNextClientIsClean();
+            }
+        }
+    }
+
+    /** The slot is freed when the listener's query removes the dead connection, and must not be freed again. */
+    @Test(timeout = 10000)
+    public void deadSeparateConnectionWithFailedClose() {
+        ConnectionPolicy policy = new ConnectionPolicy((DatabaseLogin) server.getLogin().clone());
+        policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+        ClientSession client = server.acquireClientSession(policy);
+        client.executeNonSelectingSQL("delete from STATE_ROW");
+        assertEquals(1, server.getNumberOfNonPooledConnectionsUsed());
+        connections.get(connections.size() - 1).dead = true;
+        failClose = true;
+        onRelease = event -> ((AbstractSession) event.getSession()).executeSQL("select ID from STATE_ROW");
+        assertThrows(DatabaseException.class, client::release);
+        failClose = false;
+        assertEquals(0, server.getNumberOfNonPooledConnectionsUsed());
+        assertNextClientIsClean();
+    }
+
+    /** The first write marks the pool as dead and fails over to one that gets the write anyway. The next ones skip it. */
+    @Test(timeout = 10000)
+    public void replicatedWriteWithDeadPool() throws SQLException {
+        for (List<String> pools : List.of(List.of("primary", "second"), List.of("second", "primary"))) {
+            ConnectionPool primary = addExternalPool("primary");
+            primary.addFailoverConnectionPool(pools.get(0).equals("primary") ? "second" : "external");
+            addExternalPool("external");
+            ((TestConnector) ((DatabaseLogin) primary.getLogin()).getConnector()).dead = true;
+            ReplicationPartitioningPolicy replication = new ReplicationPartitioningPolicy(pools);
+            for (int i = 1; i <= 2; i++) {
+                ClientSession client = server.acquireClientSession("second");
+                client.beginTransaction();
+                DataModifyQuery query = new DataModifyQuery(INSERT);
+                query.setPartitioningPolicy(replication);
+                client.executeQuery(query);
+                client.commitTransaction();
+                client.release();
+                assertTrue(primary.isDead());
+                try (var statement = database.createStatement()) {
+                    // The failover pool "external" isn't one of the policy, so it gets the write of the dead pool.
+                    assertEquals(i == 1 && pools.get(0).equals("second") ? 2 : 1, statement.executeUpdate("delete from STATE_ROW"));
+                }
+            }
+            Accessor direct = primary.acquireConnection();
+            assertEquals(pools.get(0).equals("primary") ? "second" : "external", direct.getPool().getName());
+            direct.getPool().releaseConnection(direct);
+            assertNextClientIsClean();
+        }
+    }
+
+    /** Both pools fail over to a third one that doesn't belong to the policy. */
+    @Test(timeout = 10000)
+    public void replicatedWritesWithAllPoolsDead() throws SQLException {
+        addExternalPool("third");
+        for (String poolName : List.of("first", "other")) {
+            ConnectionPool pool = addExternalPool(poolName);
+            pool.addFailoverConnectionPool("third");
+            ((TestConnector) ((DatabaseLogin) pool.getLogin()).getConnector()).dead = true;
+        }
+        for (boolean dead : new boolean[] {false, true}) {
+            assertEquals(dead, server.getConnectionPool("first").isDead());
+            ClientSession client = server.acquireClientSession();
+            client.beginTransaction();
+            for (int i = 0; i < 2; i++) {
+                DataModifyQuery query = new DataModifyQuery(INSERT);
+                query.setPartitioningPolicy(new ReplicationPartitioningPolicy("first", "other"));
+                client.executeQuery(query);
+                assertFalse("written to the default pool", client.getWriteConnections().containsKey("default"));
+            }
+            client.commitTransaction();
+            client.release();
+            try (var statement = database.createStatement()) {
+                assertEquals(2, statement.executeUpdate("delete from STATE_ROW"));
+            }
+            assertNextClientIsClean();
+        }
+        server.getConnectionPool("first").getFailoverConnectionPools().clear();
+        ClientSession client = server.acquireClientSession();
+        client.beginTransaction();
+        DataModifyQuery query = new DataModifyQuery(INSERT);
+        query.setPartitioningPolicy(new ReplicationPartitioningPolicy("first", "other"));
+        assertThrows(QueryException.class, () -> client.executeQuery(query));
+        client.rollbackTransaction();
+        client.release();
+        assertNextClientIsClean();
+    }
+
+    /** An exclusive session uses its first connection for all pools, it must execute the query only once. */
+    @Test(timeout = 10000)
+    public void unionPolicyWithExclusiveSession() {
+        execute(((Connection) server.getDefaultConnectionPool().getConnectionsAvailable().get(0).getDatasourceConnection()), INSERT);
+        for (ConnectionPolicy policy : List.of(new ConnectionPolicy("default"), exclusive())) {
+            ClientSession client = server.acquireClientSession(policy);
+            for (int i = 0; i < 2; i++) {
+                DataReadQuery query = new DataReadQuery(new SQLCall("select ID from STATE_ROW"));
+                query.setPartitioningPolicy(new UnionPartitioningPolicy("default", "second"));
+                assertEquals(client.isExclusiveIsolatedClientSession() ? 1 : 2, ((List<?>) client.executeQuery(query)).size());
+            }
+            client.release();
+        }
+        execute(((Connection) server.getDefaultConnectionPool().getConnectionsAvailable().get(0).getDatasourceConnection()), "delete from STATE_ROW");
+        assertNextClientIsClean();
+    }
+
+    /** A lazy relation can be loaded after the release, its connection must not be kept. */
+    @Test(timeout = 10000)
+    public void queryAfterFailedRelease() {
+        for (boolean beforeConnection : new boolean[] {false, true}) {
+            ClientSession client = server.acquireClientSession(exclusive());
+            client.executeNonSelectingSQL("delete from STATE_ROW");
+            if (beforeConnection) {
+                onReleaseClient = event -> {
+                    throw failure;
+                };
+            } else {
+                onRelease = event -> {
+                    throw failure;
+                };
+            }
+            assertThrows(IllegalStateException.class, client::release);
+            onReleaseClient = event -> { };
+            onRelease = event -> { };
+            assertFalse(client.isActive());
+            client.executeNonSelectingSQL("delete from STATE_ROW");
+            assertNextClientIsClean();
+        }
+    }
+
+    /** The listener of one connection acquires another one, whose listener may even acquire the first one again. */
+    @Test(timeout = 10000)
+    public void releaseListenerAcquiresExternalConnection() {
+        addExternalPool("external");
+        addExternalPool("external2");
+        for (boolean both : new boolean[] {false, true}) {
+            ClientSession client = server.acquireClientSession("external");
+            client.beginTransaction();
+            executeIn(client, "second", "delete from STATE_ROW");
+            onRelease = event -> {
+                switch (accessor(event).getPool().getName()) {
+                case "second" -> client.executeNonSelectingSQL("delete from STATE_ROW");
+                case "external" -> executeIn(client, "external2", "delete from STATE_ROW");
+                case "external2" -> {
+                    if (both) {
+                        client.executeNonSelectingSQL("delete from STATE_ROW");
+                    }
+                }
+                }
+            };
+            client.commitTransaction();
+            client.release();
+            assertFalse(client.hasWriteConnection());
+            assertEquals("open connections", 0, openConnections());
+            assertNextClientIsClean();
+        }
+    }
+
+    /** The end of the listener's query must not close the connection again and call the listener again. */
+    @Test(timeout = 10000)
+    public void releaseListenerUsesExternalConnection() {
+        addExternalPool("external");
+        AtomicInteger released = new AtomicInteger();
+        ClientSession client = server.acquireClientSession("external");
+        client.beginTransaction();
+        client.executeNonSelectingSQL("delete from STATE_ROW");
+        onRelease = event -> {
+            released.incrementAndGet();
+            ((AbstractSession) event.getSession()).executeSQL("select ID from STATE_ROW");
+            ((AbstractSession) event.getSession()).executeSQL("select ID from STATE_ROW");
+        };
+        client.commitTransaction();
+        client.release();
+        assertEquals(1, released.get());
+        assertEquals("open connections", 0, openConnections());
+        assertNextClientIsClean();
+    }
+
+    private long openConnections() {
+        return connections.stream().filter(connection -> !connection.closed && !connection.initial
+                && server.getConnectionPools().values().stream().flatMap(pool -> pool.getConnectionsAvailable().stream())
+                        .noneMatch(accessor -> accessor.getDatasourceConnection() == connection.proxy)).count();
+    }
+
+    private ConnectionPool addExternalPool(String name) {
         DatabaseLogin login = (DatabaseLogin) server.getLogin().clone();
+        login.setConnector(new TestConnector());
         login.useExternalConnectionPooling();
         ConnectionPool external = new ExternalConnectionPool(name, login, server);
         external.startUp();
+        // An external pool never uses its first connection.
+        connections.get(connections.size() - 1).initial = true;
         server.getConnectionPools().put(name, external);
+        return external;
     }
 
     private void assertNextClientIsClean() {
@@ -583,6 +880,7 @@ public class TestConnectionStateAfterFailure {
                 getClass().getClassLoader(), new Class<?>[] {Connection.class}, this);
         private boolean dead;
         private boolean closed;
+        private boolean initial;
 
         TestConnection() throws SQLException {
         }
@@ -595,6 +893,9 @@ public class TestConnectionStateAfterFailure {
             }
             if (dead && !method.getName().equals("isClosed")) {
                 throw new SQLException("dead connection", "08006");
+            }
+            if (method.getName().equals("rollback")) {
+                events.add("rollback");
             }
             try {
                 return method.invoke(connection, arguments);
@@ -619,6 +920,8 @@ public class TestConnectionStateAfterFailure {
     }
 
     private class TestConnector implements Connector {
+        private boolean dead;
+
         @Override
         public Object clone() {
             return this;
@@ -628,7 +931,7 @@ public class TestConnectionStateAfterFailure {
         public Connection connect(Properties properties, Session session) {
             try {
                 TestConnection connection = new TestConnection();
-                connection.dead = newConnectionsAreDead;
+                connection.dead = dead || newConnectionsAreDead;
                 connections.add(connection);
                 return connection.proxy;
             } catch (SQLException e) {

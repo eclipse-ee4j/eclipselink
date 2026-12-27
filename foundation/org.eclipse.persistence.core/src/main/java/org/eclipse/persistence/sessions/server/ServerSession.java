@@ -29,6 +29,7 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceAccessor;
 import org.eclipse.persistence.internal.sequencing.SequencingServer;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -43,8 +44,6 @@ import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.Project;
 
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -288,23 +287,14 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
                     this.numberOfNonPooledConnectionsUsed++;
                 }
             }
-            Accessor accessor = null;
+            Accessor accessor;
             try {
                 accessor = clientSession.getLogin().buildAccessor();
                 clientSession.connect(accessor);
             } catch (RuntimeException | Error failure) {
-                // The client session doesn't have the connection yet, so close it if it was opened, and undo the
-                // numberOfNonPooledConnectionsUsed counter increment, otherwise the counter will be out of synch
-                // with the actual number of connections.
-                try {
-                    if (accessor != null) {
-                        accessor.closeConnection();
-                    }
-                } catch (RuntimeException | Error closeFailure) {
-                    addFailure(failure, closeFailure);
-                } finally {
-                    releaseNonPooledConnectionSlot();
-                }
+                // Undo the numberOfNonPooledConnectionsUsed counter increment, otherwise the counter will be out of
+                // synch with the actual number of connections. The accessor has closed its connection.
+                releaseNonPooledConnectionSlot();
                 throw failure;
             }
             clientSession.addWriteConnection(ServerSession.NOT_POOLED, accessor);
@@ -324,17 +314,10 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
             // Already released by a retry.
             return failure;
         }
-        if (accessor.isValid()) {
-            try {
-                // Before the listeners are called. A listener or a retry may have started a transaction.
-                rollbackUncommittedWork(clientSession, accessor);
-            } catch (RuntimeException | Error rollbackFailure) {
-                accessor.setIsValid(false);
-                failure = addFailure(failure, rollbackFailure);
-            }
-        }
+        // Before the listeners are called. A listener or a retry may have started a transaction.
+        failure = rollbackUncommittedWork(clientSession, accessor, failure);
         // Nobody knows what the listeners changed before the failure, so don't reuse the connection.
-        return releaseWriteConnections(clientSession, List.of(poolName), false, failure);
+        return releaseWriteConnections(clientSession, poolName, failure);
     }
 
     private void releaseNonPooledConnectionSlot() {
@@ -887,26 +870,16 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
      * Release any invalid connection in the client session.
      */
     public void releaseInvalidClientSession(ClientSession clientSession) throws DatabaseException {
-        for (Iterator<Accessor> accessors = clientSession.getWriteConnections().values().iterator(); accessors.hasNext(); ) {
-            Accessor accessor = accessors.next();
+        for (Map.Entry<String, Accessor> entry : List.copyOf(clientSession.getWriteConnections().entrySet())) {
+            Accessor accessor = entry.getValue();
             if (!accessor.isValid()) {
-                // With partitioning a client session with an own connection may have pooled connections, too.
-                if (accessor.getPool() != null) {
-                    try {
-                        accessor.getPool().releaseConnection(accessor);
-                    } catch (Exception ignore) {}
-                } else {
-                    try {
-                    if (!accessor.usesExternalConnectionPooling()) {
-                        clientSession.disconnect(accessor);
-                    } else {
-                        accessor.closeConnection();
+                try {
+                    closeWriteConnection(clientSession, entry.getKey(), accessor);
+                } catch (RuntimeException ex) {
+                    if (accessor.getPool() == null) {
+                        throw ex;
                     }
-                    } finally {
-                    releaseNonPooledConnectionSlot();
                 }
-                }
-                accessors.remove();
             }
         }
     }
@@ -916,33 +889,29 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
      * Release the clients connection resource.
      */
     public void releaseClientSession(ClientSession clientSession) throws DatabaseException {
-        Throwable failure = releaseWriteConnections(clientSession, null, true, null);
+        Throwable failure = releaseWriteConnections(clientSession, null, null);
         clientSession.setWriteConnections(null);
-        if (failure instanceof Error error) {
-            throw error;
-        } else if (failure != null) {
-            throw (RuntimeException)failure;
-        }
+        throwFailure(failure);
     }
 
     /**
      * Release connections of the client session, also if event listeners fail. The listeners may execute queries, so
-     * no connection is released before all listeners are finished.
+     * they are all called before the first internal connection is released. Internal connections are only used again if
+     * no listener or customizer has failed.
      *
-     * @param poolNames the connections to release, null for all
-     * @param reuse whether a pool may use the connections again
+     * @param failedPoolName the connection to release after a failure, it is not used again, or null for all connections
      * @param failure an earlier failure, or null
      * @return the first failure, with later ones as suppressed exceptions, or null
      */
-    private Throwable releaseWriteConnections(ClientSession clientSession, List<String> poolNames, boolean reuse, Throwable failure) {
+    private Throwable releaseWriteConnections(ClientSession clientSession, String failedPoolName, Throwable failure) {
         Set<Accessor> reusable = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (String poolName : poolNamesToRelease(clientSession, poolNames)) {
-            Accessor accessor = clientSession.getWriteConnections().get(poolName);
+        for (Map.Entry<String, Accessor> entry : connectionsToRelease(clientSession, failedPoolName)) {
+            Accessor accessor = entry.getValue();
             // An external connection calls the listeners itself when it is closed.
-            if (accessor != null && !accessor.usesExternalConnectionPooling()) {
+            if (!accessor.usesExternalConnectionPooling()) {
                 try {
                     clientSession.preReleaseConnection(accessor);
-                    if (reuse) {
+                    if (failedPoolName == null) {
                         reusable.add(accessor);
                     }
                 } catch (RuntimeException | Error ex) {
@@ -950,29 +919,46 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
                 }
             }
         }
-        // External connections first, because their listeners may use the other connections.
-        for (boolean external : new boolean[] {true, false}) {
-            for (String poolName : poolNamesToRelease(clientSession, poolNames)) {
-                Accessor accessor = clientSession.getWriteConnections().get(poolName);
-                if (accessor != null && accessor.usesExternalConnectionPooling() == external) {
-                    try {
-                        if (!external) {
-                            prepareForRelease(clientSession, accessor, reusable.contains(accessor));
+        try {
+            // The listeners of external connections may acquire further ones, even the listeners of those. That could
+            // continue forever, so the third round closes the rest without calling the listeners.
+            for (int round = 1; round <= 3; round++) {
+                clientSession.setIgnoresReleaseEvents(round == 3);
+                for (Map.Entry<String, Accessor> entry : connectionsToRelease(clientSession, failedPoolName)) {
+                    if (entry.getValue().usesExternalConnectionPooling()) {
+                        if (!isClean(clientSession, entry.getValue())) {
+                            failure = rollbackUncommittedWork(clientSession, entry.getValue(), failure);
                         }
-                    } catch (RuntimeException | Error ex) {
-                        accessor.setIsValid(false);
-                        failure = addFailure(failure, ex);
-                    }
-                    try {
-                        closeWriteConnection(clientSession, accessor);
-                    } catch (RuntimeException | Error ex) {
-                        failure = addFailure(failure, ex);
+                        failure = closeWriteConnection(clientSession, entry, failure);
                     }
                 }
             }
+        } finally {
+            clientSession.setIgnoresReleaseEvents(false);
         }
-        for (String poolName : poolNamesToRelease(clientSession, poolNames)) {
-            clientSession.getWriteConnections().remove(poolName);
+        List<Map.Entry<String, Accessor>> internal = connectionsToRelease(clientSession, failedPoolName);
+        // Undo the customizations while the connections still belong to the client session.
+        for (Map.Entry<String, Accessor> entry : internal) {
+            Accessor accessor = entry.getValue();
+            if (accessor.isValid() && reusable.contains(accessor) && isClean(clientSession, accessor)) {
+                try {
+                    accessor.releaseCustomizer(clientSession);
+                } catch (RuntimeException | Error ex) {
+                    reusable.clear();
+                    failure = addFailure(failure, ex);
+                }
+            }
+        }
+        for (Map.Entry<String, Accessor> entry : internal) {
+            Accessor accessor = entry.getValue();
+            if (!reusable.contains(accessor) || !isClean(clientSession, accessor)) {
+                failure = rollbackUncommittedWork(clientSession, accessor, failure);
+                // The pool closes the connection.
+                accessor.setIsValid(false);
+            }
+        }
+        for (Map.Entry<String, Accessor> entry : internal) {
+            failure = closeWriteConnection(clientSession, entry, failure);
         }
         return failure;
     }
@@ -980,45 +966,37 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
     /**
      * A listener may have replaced, released or acquired connections, so always ask the client session.
      */
-    private static List<String> poolNamesToRelease(ClientSession clientSession, List<String> poolNames) {
-        return poolNames == null ? new ArrayList<>(clientSession.getWriteConnections().keySet()) : poolNames;
-    }
-
-    /**
-     * Undo the customization while the connection still belongs to the client session. If the connection must not be
-     * used again, make sure that its pool closes it.
-     */
-    private void prepareForRelease(ClientSession clientSession, Accessor accessor, boolean reuse) {
-        if (!reuse) {
-            boolean isValid = accessor.isValid();
-            accessor.setIsValid(false);
-            if (isValid) {
-                rollbackUncommittedWork(clientSession, accessor);
+    private static List<Map.Entry<String, Accessor>> connectionsToRelease(ClientSession clientSession, String poolName) {
+        List<Map.Entry<String, Accessor>> entries = new ArrayList<>();
+        clientSession.getWriteConnections().forEach((name, accessor) -> {
+            if (poolName == null || poolName.equals(name)) {
+                entries.add(Map.entry(name, accessor));
             }
-        } else if (accessor.isValid()) {
-            accessor.releaseCustomizer(clientSession);
-        }
+        });
+        return entries;
     }
 
     /**
-     * Some databases, for example Oracle, commit when a connection is closed.
+     * Return false if a failed listener may have changed the connection, or if its transaction hasn't ended.
      */
-    private void rollbackUncommittedWork(ClientSession clientSession, Accessor accessor) {
-        if (accessor.isInTransaction()) {
-            accessor.rollbackTransaction(clientSession);
-        } else if (!accessor.usesExternalConnectionPooling() && accessor.getDatasourceConnection() instanceof Connection connection) {
-            // A listener may have started a transaction that the accessor doesn't know.
+    private static boolean isClean(ClientSession clientSession, Accessor accessor) {
+        return !clientSession.isUncertain(accessor)
+                && (!accessor.isInTransaction() || accessor.usesExternalTransactionController());
+    }
+
+    private static Throwable rollbackUncommittedWork(ClientSession clientSession, Accessor accessor, Throwable failure) {
+        if (accessor.isValid() && accessor instanceof DatasourceAccessor datasourceAccessor) {
             try {
-                if (!connection.getAutoCommit()) {
-                    connection.rollback();
-                }
-            } catch (SQLException ex) {
-                throw DatabaseException.sqlException(ex, accessor, clientSession, false);
+                datasourceAccessor.rollbackUncommittedWork(clientSession);
+            } catch (RuntimeException | Error ex) {
+                accessor.setIsValid(false);
+                return addFailure(failure, ex);
             }
         }
+        return failure;
     }
 
-    private static Throwable addFailure(Throwable first, Throwable next) {
+    static Throwable addFailure(Throwable first, Throwable next) {
         if (first == null) {
             return next;
         }
@@ -1029,23 +1007,54 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
         return first;
     }
 
-    private void closeWriteConnection(ClientSession clientSession, Accessor accessor) {
-        // With partitioning a client session with an own connection may have pooled connections, too.
-        if (accessor.getPool() != null) {
-            accessor.getPool().releaseConnection(accessor);
+    static void throwFailure(Throwable failure) {
+        if (failure instanceof Error error) {
+            throw error;
+        } else if (failure != null) {
+            throw (RuntimeException)failure;
+        }
+    }
+
+    private Throwable closeWriteConnection(ClientSession clientSession, Map.Entry<String, Accessor> entry, Throwable failure) {
+        try {
+            closeWriteConnection(clientSession, entry.getKey(), entry.getValue());
+        } catch (RuntimeException | Error ex) {
+            // Ignore a DatabaseException of a connection without a pool, it is thrown away.
+            if (!(ex instanceof DatabaseException) || entry.getValue().getPool() != null) {
+                failure = addFailure(failure, ex);
+            }
+        }
+        return failure;
+    }
+
+    /**
+     * Return the connection to its pool or close it. The client session doesn't have it any longer, even if that fails,
+     * so it can't be released twice.
+     */
+    private void closeWriteConnection(ClientSession clientSession, String poolName, Accessor accessor) {
+        if (clientSession.getWriteConnections().get(poolName) != accessor) {
+            // Already released by a listener of another connection.
             return;
         }
         try {
-            if (!accessor.usesExternalConnectionPooling()) {
-                clientSession.disconnect(accessor);
-            } else {
-                // should be already closed - but just in case it's still connected (and the event will risen before connection is closed).
-                accessor.closeConnection();
+            // With partitioning a client session with an own connection may have pooled connections, too.
+            if (accessor.getPool() != null) {
+                accessor.getPool().releaseConnection(accessor);
+                return;
             }
-        } catch (DatabaseException ex) {
-            // ignore - connection is thrown away.
+            try {
+                if (!accessor.usesExternalConnectionPooling()) {
+                    clientSession.disconnect(accessor);
+                } else {
+                    // should be already closed - but just in case it's still connected (and the event will risen before connection is closed).
+                    accessor.closeConnection();
+                }
+            } finally {
+                releaseNonPooledConnectionSlot();
+            }
         } finally {
-            releaseNonPooledConnectionSlot();
+            clientSession.getWriteConnections().remove(poolName, accessor);
+            clientSession.forgetUncertain(accessor);
         }
     }
 

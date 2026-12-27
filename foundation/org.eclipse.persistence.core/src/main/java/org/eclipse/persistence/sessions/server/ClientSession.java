@@ -47,9 +47,12 @@ import org.eclipse.persistence.sessions.coordination.CommandManager;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Vector;
 
 /**
@@ -76,6 +79,9 @@ public class ClientSession extends AbstractSession {
     protected ConnectionPolicy connectionPolicy;
     protected Map<String, Accessor> writeConnections;
     protected boolean isActive;
+    /** Connections that a failed event listener may have changed, no pool may use them again. */
+    private transient Set<Accessor> uncertainConnections;
+    private transient boolean ignoresReleaseEvents;
     protected Sequencing sequencing;
 
     /**
@@ -182,10 +188,20 @@ public class ClientSession extends AbstractSession {
     @Override
     public void releaseJTSConnection() {
         if (hasWriteConnection()) {
-            for (Accessor accessor : getWriteConnections().values()) {
-                accessor.closeJTSConnection();
+            Throwable failure = null;
+            for (Accessor accessor : new ArrayList<>(getWriteConnections().values())) {
+                try {
+                    accessor.closeJTSConnection();
+                } catch (RuntimeException | Error ex) {
+                    failure = ServerSession.addFailure(failure, ex);
+                }
             }
-            releaseWriteConnection();
+            try {
+                releaseWriteConnection();
+            } catch (RuntimeException | Error ex) {
+                failure = ServerSession.addFailure(failure, ex);
+            }
+            ServerSession.throwFailure(failure);
         }
     }
 
@@ -303,7 +319,7 @@ public class ClientSession extends AbstractSession {
             if (!hasWriteConnection()  || !isExclusiveIsolatedClientSession()) {
                 Collection<Accessor> accessors = getAccessors(call, translationRow, query);
                 if (accessors != null && !accessors.isEmpty()) {
-                    query.setAccessors(accessors);
+                    query.setAccessors(oncePerPool(accessors));
                     // the session has been already released and this query is likely instantiates a ValueHolder -
                     // release exclusive connection immediately after the query is executed, otherwise it may never be released.
                     shouldReleaseConnection = !this.isActive;
@@ -707,19 +723,24 @@ public class ClientSession extends AbstractSession {
         if (!this.isActive) {
             return;
         }
-        if (this.eventManager != null) {
-            this.eventManager.preReleaseClientSession();
+        try {
+            if (this.eventManager != null) {
+                this.eventManager.preReleaseClientSession();
+            }
+        } finally {
+            try {
+                //removed is Lazy check as we should always release the connection once
+                //the client session has been released.  It is also required for the
+                //behavior of a subclass ExclusiveIsolatedClientSession
+                if (hasWriteConnection()) {
+                    this.parent.releaseClientSession(this);
+                }
+            } finally {
+                // we are not inactive until the connection is  released
+                // Also if that fails, otherwise a later query keeps its connection.
+                this.isActive = false;
+            }
         }
-
-        //removed is Lazy check as we should always release the connection once
-        //the client session has been released.  It is also required for the
-        //behavior of a subclass ExclusiveIsolatedClientSession
-        if (hasWriteConnection()) {
-            this.parent.releaseClientSession(this);
-        }
-
-        // we are not inactive until the connection is  released
-        this.isActive = false;
         log(SessionLog.FINER, SessionLog.CONNECTION, "client_released");
         if (this.eventManager != null) {
             this.eventManager.postReleaseClientSession();
@@ -772,6 +793,67 @@ public class ClientSession extends AbstractSession {
      */
     protected void setParent(ServerSession parent) {
         this.parent = parent;
+    }
+
+    @Override
+    public void postAcquireConnection(Accessor accessor) {
+        callListeners(() -> super.postAcquireConnection(accessor));
+    }
+
+    @Override
+    public void preReleaseConnection(Accessor accessor) {
+        callListeners(() -> super.preReleaseConnection(accessor));
+    }
+
+    /**
+     * INTERNAL:
+     * Call the event listeners of a connection. They can use all connections of this session, so if one fails, nobody
+     * knows the state of any of them.
+     */
+    protected void callListeners(Runnable listeners) {
+        if (this.ignoresReleaseEvents) {
+            return;
+        }
+        try {
+            listeners.run();
+        } catch (RuntimeException | Error failure) {
+            if (this.uncertainConnections == null) {
+                this.uncertainConnections = Collections.newSetFromMap(new IdentityHashMap<>());
+            }
+            this.uncertainConnections.addAll(getWriteConnections().values());
+            throw failure;
+        }
+    }
+
+    /**
+     * A dead pool may have failed over to another one of the policy, which must not execute the query twice.
+     */
+    private static Collection<Accessor> oncePerPool(Collection<Accessor> accessors) {
+        if (accessors.size() == 1) {
+            return accessors;
+        }
+        List<Accessor> result = new ArrayList<>(accessors.size());
+        for (Accessor accessor : accessors) {
+            if (result.stream().noneMatch(other -> other == accessor
+                    || (other.getPool() != null && other.getPool() == accessor.getPool()))) {
+                result.add(accessor);
+            }
+        }
+        return result;
+    }
+
+    void forgetUncertain(Accessor accessor) {
+        if (this.uncertainConnections != null) {
+            this.uncertainConnections.remove(accessor);
+        }
+    }
+
+    boolean isUncertain(Accessor accessor) {
+        return this.uncertainConnections != null && this.uncertainConnections.contains(accessor);
+    }
+
+    void setIgnoresReleaseEvents(boolean ignoresReleaseEvents) {
+        this.ignoresReleaseEvents = ignoresReleaseEvents;
     }
 
     /**
@@ -881,6 +963,7 @@ public class ClientSession extends AbstractSession {
             }
         }
         this.writeConnections = writeConnections;
+        this.uncertainConnections = null;
     }
 
     /**
