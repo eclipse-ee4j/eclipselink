@@ -12,7 +12,9 @@
 
 package org.eclipse.persistence.jpa.test.temporal;
 
+import java.util.Calendar;
 import java.util.Date;
+import java.util.TimeZone;
 
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Column;
@@ -28,6 +30,7 @@ import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 import jakarta.persistence.Version;
 
+import org.eclipse.persistence.annotations.Cache;
 import org.eclipse.persistence.annotations.ChangeTracking;
 import org.eclipse.persistence.annotations.ChangeTrackingType;
 import org.eclipse.persistence.annotations.CopyPolicy;
@@ -56,7 +59,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * A later edit of a detached date must not follow the managed instance into the
  * shared cache or the row. An expanded fetch group and a custom record copy
- * policy keep the same value the working copy already has.
+ * policy keep the same value the working copy already has. An embedded date
+ * and an always-refresh direct date do too.
  */
 @RunWith(EmfRunner.class)
 public class TestTemporalCopyRegressions {
@@ -67,7 +71,8 @@ public class TestTemporalCopyRegressions {
     private static boolean stored;
 
     @Emf(name = "temporal-copy-regressions", createTables = DDLGen.DROP_CREATE,
-            classes = { Tracked.class, Deferred.class, PolicyOwner.class, Detail.class, TitleConverter.class },
+            classes = { Tracked.class, Deferred.class, PolicyOwner.class, Detail.class, TitleConverter.class,
+                    EmbeddedClass.class, WhenClass.class, EmbeddedRecord.class, WhenRecord.class, AlwaysRefresh.class },
             properties = @Property(name = PersistenceUnitProperties.TEMPORAL_MUTABLE, value = "false"))
     private EntityManagerFactory emf;
 
@@ -90,6 +95,26 @@ public class TestTemporalCopyRegressions {
                 owner.id = 1;
                 owner.detail = new Detail(new Title("First"));
                 em.persist(owner);
+                Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+                calendar.setTimeInMillis(START);
+                EmbeddedClass embeddedClass = new EmbeddedClass();
+                embeddedClass.id = 1;
+                embeddedClass.label = "class";
+                embeddedClass.stamp = new WhenClass();
+                embeddedClass.stamp.stamp = new Date(START);
+                embeddedClass.stamp.calendar = (Calendar) calendar.clone();
+                em.persist(embeddedClass);
+                EmbeddedRecord embeddedRecord = new EmbeddedRecord();
+                embeddedRecord.id = 1;
+                embeddedRecord.label = "record";
+                embeddedRecord.stamp = new WhenRecord(new Date(START), (Calendar) calendar.clone());
+                em.persist(embeddedRecord);
+                AlwaysRefresh always = new AlwaysRefresh();
+                always.id = 1;
+                always.label = "always";
+                always.stamp = new Date(START);
+                always.calendar = (Calendar) calendar.clone();
+                em.persist(always);
             });
             stored = true;
         }
@@ -139,6 +164,21 @@ public class TestTemporalCopyRegressions {
     @Test
     public void refreshFetchGroupLeavesVersionAtOne() {
         expand(2, true);
+    }
+
+    @Test
+    public void expandEmbeddedClassLeavesVersionAtOne() {
+        expandUnfetched(EmbeddedClass.class, "TemporalEmbeddedClass", false);
+    }
+
+    @Test
+    public void expandEmbeddedRecordLeavesVersionAtOne() {
+        expandUnfetched(EmbeddedRecord.class, "TemporalEmbeddedRecord", false);
+    }
+
+    @Test
+    public void expandAlwaysRefreshLeavesVersionAtOne() {
+        expandUnfetched(AlwaysRefresh.class, "TemporalAlways", true);
     }
 
     @Test
@@ -223,6 +263,94 @@ public class TestTemporalCopyRegressions {
         }
     }
 
+    private <T> void expandUnfetched(Class<T> type, String entityName, boolean directCalendar) {
+        try (EntityManager em = emf.createEntityManager()) {
+            FetchGroup labelOnly = new FetchGroup();
+            labelOnly.addAttribute("label");
+            T partial = em.createQuery("select e from " + entityName + " e where e.id = :id", type)
+                    .setParameter("id", 1)
+                    .setHint(QueryHints.FETCH_GROUP, labelOnly)
+                    .getSingleResult();
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(partial, "stamp"));
+            if (directCalendar) {
+                assertFalse(emf.getPersistenceUnitUtil().isLoaded(partial, "calendar"));
+            }
+            FetchGroup expanded = new FetchGroup();
+            expanded.addAttribute("label");
+            expanded.addAttribute("stamp");
+            if (directCalendar) {
+                expanded.addAttribute("calendar");
+            }
+            var query = em.createQuery("select e from " + entityName + " e where e.id = :id", type)
+                    .setParameter("id", 1)
+                    .setHint(QueryHints.FETCH_GROUP, expanded);
+            assertSame(partial, query.getSingleResult());
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(partial, "stamp"));
+            if (directCalendar) {
+                assertTrue(emf.getPersistenceUnitUtil().isLoaded(partial, "calendar"));
+            }
+            assertEquals(START, dateOf(partial).getTime());
+            assertEquals(START, calendarOf(partial).getTimeInMillis());
+            em.getTransaction().begin();
+            try {
+                dateOf(partial).setTime(LATER);
+                calendarOf(partial).setTimeInMillis(LATER);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+            assertEquals("Managed version", 1, versionOf(partial));
+            Object cached = emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                    .getIdentityMapAccessor().getFromIdentityMap(1, type);
+            assertNotNull(cached);
+            assertStored(cached, "Shared cache");
+            em.refresh(partial);
+            assertStored(partial, "Managed value");
+        }
+        clearCache();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertStored(em.find(type, 1), "Database");
+        }
+    }
+
+    private static void assertStored(Object entity, String where) {
+        assertEquals(where + " timestamp", START, dateOf(entity).getTime());
+        assertEquals(where + " calendar", START, calendarOf(entity).getTimeInMillis());
+        assertEquals(where + " version", 1, versionOf(entity));
+    }
+
+    private static Date dateOf(Object entity) {
+        if (entity instanceof EmbeddedClass row) {
+            return row.stamp.stamp;
+        }
+        if (entity instanceof EmbeddedRecord row) {
+            return row.stamp.stamp();
+        }
+        return ((AlwaysRefresh) entity).stamp;
+    }
+
+    private static Calendar calendarOf(Object entity) {
+        if (entity instanceof EmbeddedClass row) {
+            return row.stamp.calendar;
+        }
+        if (entity instanceof EmbeddedRecord row) {
+            return row.stamp.calendar();
+        }
+        return ((AlwaysRefresh) entity).calendar;
+    }
+
+    private static int versionOf(Object entity) {
+        if (entity instanceof EmbeddedClass row) {
+            return row.version;
+        }
+        if (entity instanceof EmbeddedRecord row) {
+            return row.version;
+        }
+        return ((AlwaysRefresh) entity).version;
+    }
+
     private void clearCache() {
         emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
                 .getIdentityMapAccessor().initializeAllIdentityMaps();
@@ -290,5 +418,58 @@ public class TestTemporalCopyRegressions {
         public int id;
         @Embedded
         public Detail detail;
+    }
+
+    @Embeddable
+    public static class WhenClass {
+        @Temporal(TemporalType.TIMESTAMP)
+        public Date stamp;
+        @Temporal(TemporalType.TIMESTAMP)
+        public Calendar calendar;
+    }
+
+    @Entity(name = "TemporalEmbeddedClass")
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class EmbeddedClass {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @Embedded
+        public WhenClass stamp;
+    }
+
+    @Embeddable
+    public record WhenRecord(
+            @Temporal(TemporalType.TIMESTAMP) Date stamp,
+            @Temporal(TemporalType.TIMESTAMP) Calendar calendar) {
+    }
+
+    @Entity(name = "TemporalEmbeddedRecord")
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class EmbeddedRecord {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @Embedded
+        public WhenRecord stamp;
+    }
+
+    @Entity(name = "TemporalAlways")
+    @Cache(alwaysRefresh = true)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class AlwaysRefresh {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @Temporal(TemporalType.TIMESTAMP)
+        public Date stamp;
+        @Temporal(TemporalType.TIMESTAMP)
+        public Calendar calendar;
     }
 }
