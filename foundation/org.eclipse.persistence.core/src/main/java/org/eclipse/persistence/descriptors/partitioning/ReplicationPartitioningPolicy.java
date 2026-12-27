@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -95,15 +96,8 @@ public class ReplicationPartitioningPolicy extends PartitioningPolicy {
         if (!query.isModifyQuery()) {
             return null;
         }
-        List<Accessor> accessors = new ArrayList<>(this.connectionPools.size());
-        for (String poolName : this.connectionPools) {
-            Accessor accessor = getAccessor(poolName, session, query, true);
-            // Do not replicate to dead connection pools.
-            if (accessor != null) {
-                accessors.add(accessor);
-            }
-        }
-        return accessors;
+        // Do not replicate to dead connection pools.
+        return getAccessors(this.connectionPools, session, query, true);
     }
 
 }

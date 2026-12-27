@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Vector;
+import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
@@ -128,12 +130,15 @@ public class ConnectionPool {
     /**
      * INTERNAL:
      * Wait until a connection is available and allocate the connection for the client.
+     *
+     * @throws ConcurrencyException if no connection becomes available within the wait timeout
      */
     public synchronized Accessor acquireConnection() throws ConcurrencyException {
         // Check for dead database and fail-over.
         if (this.isDead) {
             return failover();
         }
+        Long waitEnd = null;
         // PERF: Using direct variable access to minimize concurrency bottleneck.
         while (this.connectionsAvailable.isEmpty()) {
             if ((this.connectionsUsed.size() + this.connectionsAvailable.size()) < this.maxNumberOfConnections) {
@@ -162,7 +167,20 @@ public class ConnectionPool {
                 return connection;
             }
             try {
-                wait(this.waitTimeout);// Notify is called when connections are released.
+                // Notify is called when connections are released.
+                if (this.waitTimeout == 0) {
+                    wait();
+                } else {
+                    // Another thread may take the released connection first, then only wait for the rest of the time.
+                    long now = System.nanoTime();
+                    if (waitEnd == null) {
+                        waitEnd = now + TimeUnit.MILLISECONDS.toNanos(this.waitTimeout);
+                    }
+                    if (waitEnd - now <= 0) {
+                        throw ConcurrencyException.waitTimeoutOnConnectionPool(this.name, this.waitTimeout, this.maxNumberOfConnections);
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(this, waitEnd - now);
+                }
             } catch (InterruptedException exception) {
                 throw ConcurrencyException.waitFailureOnClientSession(exception);
             }
@@ -524,7 +542,7 @@ public class ConnectionPool {
     /**
      * PUBLIC:
      * Return the time in milliseconds to wait for a available connection.
-     * If the wait time is exceeded and exception will occur.
+     * If the wait time is exceeded an exception will occur.
      * The default is 180000 or 3 minutes.
      * A value of 0 means wait forever.
      */
@@ -538,8 +556,13 @@ public class ConnectionPool {
      * If the wait time is exceeded an exception will occur.
      * The default is 180000 or 3 minutes.
      * A value of 0 means wait forever.
+     *
+     * @throws IllegalArgumentException if the value is negative
      */
     public void setWaitTimeout(int waitTimeout) {
+        if (waitTimeout < 0) {
+            throw new IllegalArgumentException("wait timeout is negative: " + waitTimeout);
+        }
         this.waitTimeout = waitTimeout;
     }
 

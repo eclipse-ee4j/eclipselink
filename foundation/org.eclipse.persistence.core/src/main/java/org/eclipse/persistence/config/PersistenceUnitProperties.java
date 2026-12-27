@@ -1085,7 +1085,8 @@ public final class PersistenceUnitProperties {
      * With {@code false} an {@code EntityManager} or {@code EntityAgent} can hold its write connection outside of
      * transactions, too, until it is closed. Reads that don't use the write connection, see
      * {@link #EXCLUSIVE_CONNECTION_MODE}, then need a second connection at the same time. If no connection of the pool
-     * is left, these reads wait until one is released. This does not apply to JTA data sources in the mode
+     * is left, these reads wait until one is released or fail after the timeout of the pool, see
+     * {@link #CONNECTION_POOL_WAIT}. This does not apply to JTA data sources in the mode
      * {@link ExclusiveConnectionMode#Transactional}. To avoid the wait, do one of the following:
      * <ul>
      * <li>allow at least one connection more than the number of {@code EntityManager}s and {@code EntityAgent}s that

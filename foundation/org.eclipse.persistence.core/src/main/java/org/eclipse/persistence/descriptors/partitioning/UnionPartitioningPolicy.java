@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,7 +20,6 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DatabaseQuery;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -80,11 +80,7 @@ public class UnionPartitioningPolicy extends ReplicationPartitioningPolicy {
         if (!this.replicateWrites && query.isModifyQuery()) {
             return null;
         }
-        List<Accessor> accessors = new ArrayList<>(this.connectionPools.size());
-        for (String poolName : this.connectionPools) {
-            accessors.add(getAccessor(poolName, session, query, false));
-        }
-        return accessors;
+        return getAccessors(this.connectionPools, session, query, false);
     }
 
 }

@@ -2925,7 +2925,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     serverSession.getSequencingControl().setInitialPoolSize(Integer.parseInt(value));
                 }
             }
-        } catch (NumberFormatException exception) {
+        } catch (IllegalArgumentException exception) {
             serverSession.handleException(ValidationException.invalidValueForProperty(value, property, exception));
         }
     }
