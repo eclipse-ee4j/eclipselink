@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -42,6 +43,7 @@ import jakarta.persistence.metamodel.ManagedType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
+import org.eclipse.persistence.internal.dynamic.ValuesAccessor;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedGetDeclaredField;
 import org.eclipse.persistence.internal.security.PrivilegedGetDeclaredMethod;
@@ -107,11 +109,21 @@ public abstract class AttributeImpl<X, T> implements Attribute<X, T>, Serializab
      * Return the java.lang.reflect.Member for the represented attribute.
      * In the case of property access the get method will be returned
      *
-     * @return corresponding java.lang.reflect.Member
+     * @return corresponding java.lang.reflect.Member, or null if the attribute has neither a field nor a get method,
+     *         which is only possible for dynamic entities, attributes added by the application and the tenant
+     *         discriminator which is part of the primary key
      */
     @Override
     public Member getJavaMember() {
         AttributeAccessor accessor = getMapping().getAttributeAccessor();
+        if (accessor instanceof ValuesAccessor || ManagedTypeImpl.isCustomAccessor(accessor)) {
+            // The attributes of a dynamic entity have no member.
+            Member member = accessor instanceof ValuesAccessor ? null : getManagedTypeImpl().getMemberOfCustomAccessor(getMapping());
+            if (null == member) {
+                AbstractSessionLog.getLog().log(SessionLog.FINEST, AbstractSessionLog.METAMODEL, "metamodel_attribute_getmember_is_null", this, this.getManagedTypeImpl(), this.getDescriptor());
+            }
+            return member;
+        }
         if (accessor.isMethodAttributeAccessor()) {
             // Method level access here
             Method aMethod = ((MethodAttributeAccessor) accessor).getGetMethod();
@@ -149,10 +161,10 @@ public abstract class AttributeImpl<X, T> implements Attribute<X, T>, Serializab
                 AttributeImpl inheritingTypeMember = ((MappedSuperclassTypeImpl)this.getManagedTypeImpl())
                     .getMemberFromInheritingType(mapping.getAttributeName());
                 // 322166: If attribute is defined on this current ManagedType (and not on a superclass) - do not attempt a reflective call on a superclass
-                if(null != inheritingTypeMember) {
-                    // Verify we have an attributeAccessor
-                    aMember = ((InstanceVariableAttributeAccessor)inheritingTypeMember.getMapping()
-                            .getAttributeAccessor()).getAttributeField();
+                // An accessor set by the application doesn't know the field.
+                if(null != inheritingTypeMember
+                        && inheritingTypeMember.getMapping().getAttributeAccessor() instanceof InstanceVariableAttributeAccessor inheritingAccessor) {
+                    aMember = inheritingAccessor.getAttributeField();
                 }
             }
 

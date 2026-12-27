@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -121,6 +122,12 @@ public abstract class DatabaseMapping extends CoreMapping<AttributeAccessor, Abs
 
     /** Wrapper to store the reference objects. */
     protected AttributeAccessor attributeAccessor;
+
+    /**
+     * The get method of an attribute with property access, still known after an application has replaced the accessor.
+     * Not transient: customizers replace the accessor after the project was read from the project cache.
+     */
+    private String declaredGetMethodName;
 
     /** Makes this mapping read only. No write are performed on it. Default is false */
     protected boolean isReadOnly;
@@ -800,6 +807,14 @@ public abstract class DatabaseMapping extends CoreMapping<AttributeAccessor, Abs
             return null;
         }
         return ((MethodAttributeAccessor)getAttributeAccessor()).getGetMethodName();
+    }
+
+    /**
+     * INTERNAL:
+     * Return the name set by setGetMethodName, also if the attribute accessor was replaced afterwards.
+     */
+    public String getDeclaredGetMethodName() {
+        return declaredGetMethodName;
     }
 
     /**
@@ -1752,6 +1767,7 @@ public abstract class DatabaseMapping extends CoreMapping<AttributeAccessor, Abs
         }
 
         ((MethodAttributeAccessor)getAttributeAccessor()).setGetMethodName(methodName);
+        declaredGetMethodName = methodName;
     }
 
     /**
