@@ -36,6 +36,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -80,6 +81,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** The metamodel of a composite persistence unit and the canonical metamodel classes of its members. */
@@ -480,6 +482,20 @@ public class TestCompositeUnitMetamodel {
             assertFalse(composite.isOpen());
             assertFalse(standalone.isOpen());
         }
+    }
+
+    /** Without an open factory, the exception says that the closed one can't be deployed, also when asked again. */
+    @Test
+    public void onlyClosedFactory() {
+        StreetFields.city = null;
+        EntityManagerFactory closed = streets().createEntityManagerFactory();
+        closed.close();
+        for (int i = 0; i < 2; i++) {
+            PersistenceException exception = assertThrows(PersistenceException.class, () -> StreetFields.city.getName());
+            assertTrue(exception.getMessage(), exception.getMessage().contains("EclipseLink-28013"));
+        }
+        // The proxies only have weak references
+        assertFalse(closed.isOpen());
     }
 
     private static PersistenceConfiguration streets() {

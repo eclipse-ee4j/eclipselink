@@ -47,17 +47,25 @@ public class AttributeProxyImpl<X, T> implements Attribute<X, T>, Serializable {
             }
             factoryRefs = new HashSet<>(factories);
         }
+        EntityManagerFactoryImpl closedFactory = null;
+        boolean hasOpenFactory = false;
         // Deployment completes other canonical proxies, so do not hold this proxy's monitor.
         for (WeakReference<EntityManagerFactoryImpl> factoryRef : factoryRefs) {
             EntityManagerFactoryImpl factory = factoryRef.get();
-            // A closed factory cannot be deployed anymore, but it can still be referenced here
-            if (factory != null && factory.isOpen()) {
-                factory.getDatabaseSession();
-            } else {
+            if (factory == null) {
                 synchronized (this) {
                     factories.remove(factoryRef);
                 }
+            } else if (factory.isOpen()) {
+                hasOpenFactory = true;
+                factory.getDatabaseSession();
+            } else {
+                closedFactory = factory;
             }
+        }
+        if (!hasOpenFactory && closedFactory != null) {
+            // A closed factory cannot be deployed anymore, the exception says so
+            closedFactory.getDatabaseSession();
         }
         return getAttributeInternal();
     }
