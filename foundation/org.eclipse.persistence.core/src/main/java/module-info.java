@@ -10,6 +10,11 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
+// Contributors:
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
 module org.eclipse.persistence.core {
 
     requires transitive java.desktop;
@@ -198,20 +203,17 @@ module org.eclipse.persistence.core {
             org.eclipse.persistence.jpars.server,
             org.eclipse.persistence.moxy,
             org.eclipse.persistence.oracle,
-            org.eclipse.persistence.sdo,
             org.eclipse.persistence.pgsql;
     exports org.eclipse.persistence.internal.mappings.converters to org.eclipse.persistence.jpa;
     exports org.eclipse.persistence.internal.weaving;
     exports org.eclipse.persistence.internal.oxm.schema to
             org.eclipse.persistence.dbws,
             org.eclipse.persistence.dbws.builder,
-            org.eclipse.persistence.moxy,
-            org.eclipse.persistence.sdo;
+            org.eclipse.persistence.moxy;
     exports org.eclipse.persistence.internal.oxm.schema.model to
             org.eclipse.persistence.dbws,
             org.eclipse.persistence.dbws.builder,
-            org.eclipse.persistence.moxy,
-            org.eclipse.persistence.sdo;
+            org.eclipse.persistence.moxy;
     exports org.eclipse.persistence.internal.oxm.conversion to org.eclipse.persistence.dbws;
     exports org.eclipse.persistence.internal.sessions.coordination.rmi to org.eclipse.persistence.corba;
     exports org.eclipse.persistence.internal.platform.database to org.eclipse.persistence.oracle;
