@@ -18,6 +18,8 @@ import jakarta.persistence.NamedNativeQuery;
 import jakarta.persistence.QueryHint;
 import jakarta.persistence.Table;
 
+import java.time.LocalDateTime;
+
 @Entity
 @Table(name = "NATIVE_OBJECT_ITEM")
 @NamedNativeQuery(name = "NativeObjectItem.column",
@@ -51,6 +53,15 @@ import jakarta.persistence.Table;
         query = "SELECT CAST(1.75 AS DECIMAL(5, 2)) FROM NATIVE_OBJECT_ITEM WHERE ID = 1", resultClass = Integer.class)
 @NamedNativeQuery(name = "NativeObjectItem.decimalAsInt",
         query = "SELECT CAST(1.75 AS DECIMAL(5, 2)) FROM NATIVE_OBJECT_ITEM WHERE ID = 1", resultClass = int.class)
+@NamedNativeQuery(name = "NativeObjectItem.offset",
+        query = "SELECT CAST('2024-06-03 12:15:30+02:00' AS TIMESTAMP WITH TIME ZONE) FROM NATIVE_OBJECT_ITEM WHERE ID = 1",
+        resultClass = LocalDateTime.class)
+@NamedNativeQuery(name = "NativeObjectItem.cached",
+        query = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID",
+        hints = @QueryHint(name = "eclipselink.query-results-cache", value = "true"))
+@NamedNativeQuery(name = "NativeObjectItem.cachedEntity",
+        query = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID", resultClass = NativeObjectItem.class,
+        hints = @QueryHint(name = "eclipselink.query-results-cache", value = "true"))
 @NamedNativeQuery(name = "NativeObjectItem.mapping",
         query = "SELECT ID, NAME FROM NATIVE_OBJECT_ITEM ORDER BY ID",
         columns = @ColumnResult(name = "NAME", type = String.class))

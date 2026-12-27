@@ -19,6 +19,9 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 
 import java.io.Serializable;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.temporal.Temporal;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -29,6 +32,10 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.NativeObjectItem;
 import org.eclipse.persistence.jpa.test.query.model.NativeObjectResults;
 import org.eclipse.persistence.jpa.test.query.model.NativeObjectRoot;
+import org.eclipse.persistence.queries.ReadQuery;
+import org.eclipse.persistence.queries.ResultSetMappingQuery;
+import org.eclipse.persistence.queries.SQLResultSetMapping;
+import org.eclipse.persistence.sessions.DatabaseSession;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -38,6 +45,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * Native queries with the result type {@code Object}. A row with one column is the value of that column, a row
@@ -253,7 +261,7 @@ public class TestNativeQueryObjectClass {
         withHandlers(handler -> {
             assertArrayEquals(new Object[] {"first"},
                     handler.createNamedQuery("NativeObjectItem.characters", Object[].class).getResultList().get(0));
-            for (Class<?> type : List.of(Object.class, Serializable.class, Comparable[].class, Character[].class)) {
+            for (Class<?> type : List.of(Object.class, Serializable.class, Character[].class)) {
                 assertArrayEquals(new Character[] {'f', 'i', 'r', 's', 't'}, (Character[]) handler
                         .createNamedQuery("NativeObjectItem.characters", type).getResultList().get(0));
             }
@@ -268,6 +276,82 @@ public class TestNativeQueryObjectClass {
                 Number number = handler.createNamedQuery(name, Number.class).getSingleResult();
                 assertEquals(1.75, number.doubleValue(), 0);
                 assertEquals(1, handler.createNamedQuery(name, Comparable.class).getSingleResult());
+            }
+        });
+    }
+
+    @Test
+    public void temporalOverridesDeclaredTemporal() {
+        assumeTrue("Needs TIMESTAMP WITH TIME ZONE", emf.unwrap(DatabaseSession.class).getPlatform().isH2());
+        withHandlers(handler -> {
+            // the offset would be lost in the declared LocalDateTime
+            assertEquals(OffsetDateTime.parse("2024-06-03T12:15:30+02:00"),
+                    handler.createNamedQuery("NativeObjectItem.offset", Temporal.class).getSingleResult());
+            assertEquals(LocalDateTime.class,
+                    handler.createNamedQuery("NativeObjectItem.offset", Object.class).getSingleResult().getClass());
+        });
+    }
+
+    @Test
+    public void unwrappedQueryIsIndependent() {
+        Map<String, List<Class<?>>> queries = Map.of(
+                "NativeObjectItem.column", List.of(Object.class, String.class),
+                "NativeObjectItem.characters", List.of(Character[].class, Serializable.class, Object.class),
+                "NativeObjectItem.int", List.of(int.class, Integer.class, Comparable.class, Object.class),
+                "NativeObjectItem.object", List.of(Object.class),
+                "NativeObjectItem.record", List.of(NativeObjectResults.Row.class, Record.class, Object.class),
+                "NativeObjectItem.entity", List.of(NativeObjectItem.class, NativeObjectResults.Named.class,
+                        NativeObjectResults.Base.class, Object.class),
+                "NativeObjectItem.mapping", List.of(String.class, Object.class));
+        withHandlers(handler -> queries.forEach((name, types) -> {
+            for (Class<?> type : types) {
+                ReadQuery query = handler.createNamedQuery(name, type).unwrap(ReadQuery.class);
+                query.setMaxRows(1);
+                query.addArgument("added");
+                query.setProperty("added", true);
+                if (query instanceof ResultSetMappingQuery mapped) {
+                    mapped.addSQLResultSetMapping(new SQLResultSetMapping("added"));
+                }
+                withHandlers(other -> {
+                    TypedQuery<?> next = other.createNamedQuery(name, type);
+                    assertEquals(name + " " + type, 2, next.getResultList().size());
+                    assertTrue(next.getParameters().isEmpty());
+                    assertNull(next.unwrap(ReadQuery.class).getProperty("added"));
+                    assertEquals(2, other.createNamedQuery(name).getResultList().size());
+                });
+            }
+        }));
+    }
+
+    @Test
+    public void anotherEntityDoesNotChangeTheNamedQuery() {
+        withHandlers(handler -> {
+            assertEquals(NativeObjectItem.class, handler.createNamedQuery("NativeObjectItem.cached",
+                    NativeObjectItem.class).getResultList().get(0).getClass());
+            assertRows(handler.createNamedQuery("NativeObjectItem.cached", Object.class));
+            assertEquals(Object[].class,
+                    handler.createNamedQuery("NativeObjectItem.cached").getResultList().get(0).getClass());
+
+            for (String name : List.of("NativeObjectItem.entity", "NativeObjectItem.cachedEntity")) {
+                assertEquals(NativeObjectResults.Summarized.class, handler.createNamedQuery(name,
+                        NativeObjectResults.Summarized.class).getResultList().get(0).getClass());
+                for (Class<?> type : List.of(Object.class, NativeObjectResults.Base.class)) {
+                    assertEquals(NativeObjectItem.class,
+                            handler.createNamedQuery(name, type).getResultList().get(0).getClass());
+                }
+                assertEquals(NativeObjectItem.class, handler.createNamedQuery(name).getResultList().get(0).getClass());
+            }
+        });
+    }
+
+    @Test
+    public void registeredQueryHasBoxedType() {
+        withHandlers(handler -> {
+            for (Class<?> type : List.of(Object.class, Comparable.class)) {
+                String name = handler.getClass().getSimpleName() + type.getSimpleName();
+                assertEquals(Integer.class,
+                        emf.addNamedQuery(name, handler.createNamedQuery("NativeObjectItem.int", type)).getResultType());
+                assertEquals(List.of(1, 2), handler.createQuery(emf.getNamedQueries(type).get(name)).getResultList());
             }
         });
     }

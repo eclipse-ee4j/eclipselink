@@ -65,6 +65,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.descriptors.PersistenceObject;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
@@ -257,13 +258,21 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                     // Explicit mappings determine row construction, including aliases,
                     // argument order and entity locks. A compatible factory type does not replace them.
                     databaseQuery = (DatabaseQuery) named.clone();
+                    copyArguments(named, databaseQuery);
                     ((ResultSetMappingQuery) databaseQuery).setResultClass(actualType);
                 } else if (!acceptsDeclaredResult(named, resultClass, session)) {
                     databaseQuery = buildSQLDatabaseQuery(resultClass, named.getSQLString(), session.getLoader(), session);
                     copyNativeQuerySettings(named, databaseQuery);
-                } else if (resultClass == Object.class && named.isDataReadQuery()) {
+                } else {
+                    // unwrap gives access to the query, so it can't be the named query itself
                     databaseQuery = (DatabaseQuery) named.clone();
-                    databaseQuery.setProperty(OBJECT_RESULT, Boolean.TRUE);
+                    copyArguments(named, databaseQuery);
+                    if (databaseQuery instanceof ResultSetMappingQuery declared && declared.getResultClass() != null) {
+                        // the values of a primitive type are boxed
+                        declared.setResultClass(ConversionManager.getObjectClass(declared.getResultClass()));
+                    } else if (resultClass == Object.class && named.isDataReadQuery()) {
+                        databaseQuery.setProperty(OBJECT_RESULT, Boolean.TRUE);
+                    }
                 }
             } else {
                 databaseQuery = JPQLResultClass.adapt(named, resultClass, executionContext.getSession());
@@ -275,23 +284,18 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
 
     /**
      * Whether a native query is used as it was declared, because the given type only is a supertype of its
-     * results. A type which can be the result class of a native query itself, such as another entity,
-     * {@code Object[]}, {@code Number} or a class constructed from the columns, overrides the declared result class.
+     * results. A type which can be the result class of a native query itself, such as another entity, a type which
+     * is read from a single column or a class constructed from the columns, overrides the declared result class.
      */
     private static boolean acceptsDeclaredResult(DatabaseQuery named, Class<?> resultClass, AbstractSession session) {
         if (resultClass == Object.class) {
             return true;
         }
-        // the values of a primitive type are boxed
         Class<?> declared = ConversionManager.getObjectClass(queryResultType(named));
         if (declared == null || !resultClass.isAssignableFrom(declared)) {
             return false;
         }
-        // abstract, but a result class itself: the row or the number as the driver returned it
-        if (resultClass == Object[].class || resultClass == Number.class) {
-            return false;
-        }
-        if (hasDescriptor(resultClass, session)) {
+        if (ResultSetMappingQuery.isScalarResultClass(resultClass) || hasDescriptor(resultClass, session)) {
             return false;
         }
         return !canTakeColumns(resultClass) || extendsEntity(resultClass, session)
@@ -335,6 +339,10 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         Class<?> referenceClass = target.getReferenceClass();
         boolean targetMaintainsCache = target.shouldMaintainCache();
         target.copyFromQuery(source);
+        if (source.getDatasourceCall() instanceof DatasourceCall call) {
+            // preparing the target sets the fields of its result class in the call
+            target.setDatasourceCall(call.clone());
+        }
         if (source.isDataReadQuery() && !source.shouldMaintainCache()
                 && (QueryHintsHandler.get(source) == null || !QueryHintsHandler.get(source).containsKey(MAINTAIN_CACHE))) {
             // Native result rebuilding retains the target's baseline for an unhinted scalar source.
@@ -347,17 +355,26 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         }
         target.removeProperty(ResultSetMappingTranslator.NAMED_MAPPING_PREPARED_PROPERTY);
         target.removeProperty(ResultSetMappingTranslator.MAPPING_LOCK_PROPERTY);
+        copyArguments(source, target);
+        target.setName(source.getName());
+        if (source instanceof ReadQuery readSource && target instanceof ReadQuery readTarget) {
+            readTarget.setInternalMax(readSource.getInternalMax());
+            if (target.getReferenceClass() != source.getReferenceClass()) {
+                // cached results are found by the name of the query, so other entities must not be stored there
+                readTarget.setQueryResultsCachePolicy(null);
+            }
+        }
+        target.setIsPrepared(false);
+    }
+
+    /** The lists of the arguments are shared after copying or cloning a query. */
+    private static void copyArguments(DatabaseQuery source, DatabaseQuery target) {
         target.setArguments(new ArrayList<>(source.getArguments()));
         target.setArgumentTypes(new ArrayList<>(source.getArgumentTypes()));
         target.setArgumentTypeNames(new ArrayList<>(source.getArgumentTypeNames()));
         target.setArgumentValues(new ArrayList<>(source.getArgumentValues()));
         target.setNullableArguments(source.getNullableArguments().stream()
                 .map(field -> field.clone()).collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
-        target.setName(source.getName());
-        if (source instanceof ReadQuery readSource && target instanceof ReadQuery readTarget) {
-            readTarget.setInternalMax(readSource.getInternalMax());
-        }
-        target.setIsPrepared(false);
     }
 
     @Override

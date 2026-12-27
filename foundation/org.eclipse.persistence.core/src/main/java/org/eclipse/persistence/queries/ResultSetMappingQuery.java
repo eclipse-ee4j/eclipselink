@@ -285,6 +285,17 @@ public class ResultSetMappingQuery extends ObjectBuildingQuery {
     }
 
     /**
+     * INTERNAL: Clone the query, a mapping which is added to the clone is not added to this query.
+     */
+    @Override
+    public Object clone() {
+        ResultSetMappingQuery clone = (ResultSetMappingQuery) super.clone();
+        clone.resultSetMappings = this.resultSetMappings == null ? null : new ArrayList<>(this.resultSetMappings);
+        clone.resultSetMappingNames = new ArrayList<>(this.resultSetMappingNames);
+        return clone;
+    }
+
+    /**
      * INTERNAL: Executes the prepared query on the datastore.
      */
     @Override
@@ -349,10 +360,10 @@ public class ResultSetMappingQuery extends ObjectBuildingQuery {
      */
     protected SQLResultSetMapping buildResultSetMappingForResultClass(DatabaseRecord row) {
         // Object[] is a request for the row as it stands, which is what a query with no mapping at
-        // all already returns, so there is nothing to build. The same goes for Object if there is
-        // more than one column, as in a native query without a result class
+        // all already returns, so there is nothing to build. The same goes for Object unless
+        // there is exactly one column, as in a native query without a result class
         if (this.resultClass == ClassConstants.AOBJECT
-                || this.resultClass == ClassConstants.OBJECT && row.getFields().size() > 1) {
+                || this.resultClass == ClassConstants.OBJECT && row.getFields().size() != 1) {
             return null;
         }
 
@@ -437,7 +448,7 @@ public class ResultSetMappingQuery extends ObjectBuildingQuery {
      * {@code Long} would be constructed from whatever single-argument constructor it happens to
      * declare. The types listed here are those the specification treats as basic.
      */
-    private static boolean isScalarResultClass(Class<?> resultClass) {
+    public static boolean isScalarResultClass(Class<?> resultClass) {
         return resultClass.isPrimitive()
                 || resultClass.isEnum()
                 // byte[], Byte[], char[] and Character[] are basic types in their own right
