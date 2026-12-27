@@ -104,6 +104,9 @@ import java.util.Vector;
  */
 public abstract class ForeignReferenceMapping extends DatabaseMapping {
 
+    /** The value the class had before #2885, kept so that serialized projects still load. */
+    private static final long serialVersionUID = 2423010528289718180L;
+
     /** Query parameter name used for IN batch ids. */
     public static final String QUERY_BATCH_PARAMETER = "query-batch-parameter";
 
