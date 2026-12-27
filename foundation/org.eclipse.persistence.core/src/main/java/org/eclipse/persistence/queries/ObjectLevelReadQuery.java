@@ -2368,6 +2368,59 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
+     * Take over the settings of the source query that can change without a new prepare.
+     * A prepared concrete subclass query is shared by all executions of its source, see
+     * {@link org.eclipse.persistence.descriptors.InterfacePolicy}. Its execution clone must use the settings of
+     * the current execution and not the ones of the execution that prepared it.
+     */
+    public void inheritExecutionState(ObjectLevelReadQuery source) {
+        if (source.hasProperties()) {
+            getProperties().putAll(source.properties);
+        }
+        this.accessors = source.accessors;
+        this.cascadePolicy = source.cascadePolicy;
+        this.redirector = source.redirector;
+        this.doNotRedirect = source.doNotRedirect;
+        this.flushOnExecute = source.flushOnExecute;
+        this.shouldMaintainCache = source.shouldMaintainCache;
+        this.shouldRetrieveBypassCache = source.shouldRetrieveBypassCache;
+        this.shouldStoreBypassCache = source.shouldStoreBypassCache;
+        this.shouldUseWrapperPolicy = source.shouldUseWrapperPolicy;
+        this.sourceMapping = source.sourceMapping;
+        this.queryId = source.queryId;
+        this.executionTime = source.executionTime;
+        this.isCacheCheckComplete = source.isCacheCheckComplete;
+        this.shouldRefreshIdentityMapResult = source.shouldRefreshIdentityMapResult;
+        this.shouldRefreshRemoteIdentityMapResult = source.shouldRefreshRemoteIdentityMapResult;
+        this.shouldRegisterResultsInUnitOfWork = source.shouldRegisterResultsInUnitOfWork;
+        this.shouldIncludeData = source.shouldIncludeData;
+        this.shouldUseExclusiveConnection = source.shouldUseExclusiveConnection;
+        this.cacheUsage = source.cacheUsage;
+        this.inMemoryQueryIndirectionPolicy = source.inMemoryQueryIndirectionPolicy;
+        this.isReadOnly = source.isReadOnly;
+        this.loadGroup = source.loadGroup;
+        this.entityGraphLoadGroup = source.entityGraphLoadGroup;
+        this.shouldUseDefaultFetchGroup = source.shouldUseDefaultFetchGroup;
+        this.shouldRetainUnfetchedRelationships = source.shouldRetainUnfetchedRelationships;
+        this.shouldExtendPessimisticLockScope = source.shouldExtendPessimisticLockScope;
+        this.shouldLockFetchedRelationships = source.shouldLockFetchedRelationships;
+    }
+
+    /**
+     * INTERNAL:
+     * Remove what a prepared concrete subclass query has from the execution of the source query that prepared it.
+     * Properties that the prepare itself added stay.
+     */
+    public void releaseExecutionState(ObjectLevelReadQuery source) {
+        if (hasProperties() && source.hasProperties()) {
+            this.properties.entrySet().removeIf(entry -> source.properties.get(entry.getKey()) == entry.getValue());
+        }
+        this.accessors = null;
+        this.loadGroup = null;
+    }
+
+    /**
+     * INTERNAL:
      * Prepare the query from the prepared query.
      * This allows a dynamic query to prepare itself directly from a prepared query instance.
      * This is used in the EJBQL parse cache to allow preparsed queries to be used to prepare
