@@ -3929,6 +3929,8 @@ public final class PersistenceUnitProperties {
      * This allows JPA to be access over RMI or other protocol from a remote Java client.
      * <p>
      * The name is the name the server will be registered under in the RMI registry.
+     * It can be a URL with the port of the registry, such as {@code rmi://localhost:2099/name}.
+     * The default port is 1099.
      *
      * @see #REMOTE_PROTOCOL
      */

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -40,7 +41,7 @@ public class RMIRemoteModel extends RemoteModel {
 
         // Get the remote factory object from the Registry
         try {
-            serverManager = (RMIServerManager)Naming.lookup("SERVER-MANAGER");
+            serverManager = (RMIServerManager)Naming.lookup(RMITestRegistry.getUrl("SERVER-MANAGER"));
         } catch (Exception exception) {
             throw new TestProblemException("RMI Lookup failed:", exception);
         }
