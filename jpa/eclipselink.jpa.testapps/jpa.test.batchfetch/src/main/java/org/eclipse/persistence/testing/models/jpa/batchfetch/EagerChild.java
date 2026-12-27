@@ -23,9 +23,13 @@ import jakarta.persistence.Table;
 import org.eclipse.persistence.annotations.BatchFetch;
 import org.eclipse.persistence.annotations.BatchFetchType;
 
+import java.io.Serializable;
+
 @Entity
 @Table(name = "BATCH_IN_EAGER_CHILD")
-public class EagerChild {
+public class EagerChild implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     @Id
     private long id;
 

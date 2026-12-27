@@ -18,7 +18,12 @@ package org.eclipse.persistence.testing.tests.jpa.batchfetch;
 import jakarta.persistence.EntityManager;
 import junit.framework.Test;
 import junit.framework.TestSuite;
+import org.eclipse.persistence.annotations.BatchFetchType;
+import org.eclipse.persistence.config.HintValues;
+import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.ComplexQueryResult;
+import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -29,6 +34,7 @@ import org.eclipse.persistence.testing.models.jpa.batchfetch.EagerParent;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
@@ -36,6 +42,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Vector;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * The objects of an eager batch fetch are built on demand. A session event listener must not notice that:
@@ -64,6 +71,11 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testListenerReadsObjects"));
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testResultReadAfterEvent"));
         suite.addTest(new BatchFetchEagerListenerJUnitTest("testResultIsSerializable"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testSavedResultKeepsRowOrder"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testReadingSavedResultDoesNotCacheDeletedObject"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testSerializingSavedResultDoesNotCacheDeletedObject"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testReadingSavedResultOfCachedParentDoesNotCacheDeletedObject"));
+        suite.addTest(new BatchFetchEagerListenerJUnitTest("testCursorDoesNotCacheDeletedObject"));
         return suite;
     }
 
@@ -140,43 +152,190 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
     }
 
     /**
-     * The list only holds objects for serialization, as the Vector it replaces.
+     * The result is written as a Vector of the objects, without the rows, the query and the session.
      */
     public void testResultIsSerializable() throws Exception {
         List<Collection<?>> results = new ArrayList<>();
-        select("SELECT p FROM EagerParent p WHERE p.id < 0", EagerParent.class, results::add);
-        assertTrue("Nothing to batch fetch without parents", results.isEmpty());
+        select("SELECT p FROM EagerParent p WHERE p.id <= 3", EagerParent.class, results::add);
+        List<Object> objects = new ArrayList<>();
+        for (Collection<?> result : results) {
+            Object restored = serialize(result);
+            assertSame("Wrong type of the deserialized result", Vector.class, restored.getClass());
+            objects.addAll((Vector<?>)restored);
+        }
+        verifyChildren(objects);
+    }
 
-        // The entities are not serializable, the empty batch of a parent without children is.
+    /**
+     * The objects are built in the order of the parents, the result has them in the order of the rows.
+     */
+    public void testSavedResultKeepsRowOrder() {
+        List<Long> readDuringEvent = new ArrayList<>();
+        select("SELECT p FROM EagerParent p WHERE p.id <= 50 ORDER BY p.id DESC", EagerParent.class,
+                result -> result.forEach(child -> readDuringEvent.add(((EagerChild)child).getId())));
+        List<Collection<?>> results = new ArrayList<>();
+        List<EagerParent> parents = select("SELECT p FROM EagerParent p WHERE p.id <= 50 ORDER BY p.id DESC", EagerParent.class, results::add);
+        assertEquals("Wrong number of batches", 1, results.size());
+        assertEquals("Wrong size of the batch", parents.size(), results.get(0).size());
+        List<Long> readLater = results.get(0).stream().map(child -> ((EagerChild)child).getId()).toList();
+        // Reading during the event fetches back, only its last batch has all children in the order of the rows.
+        assertEquals("Wrong order", readDuringEvent.subList(readDuringEvent.size() - readLater.size(), readDuringEvent.size()), readLater);
+    }
+
+    public void testReadingSavedResultDoesNotCacheDeletedObject() {
+        verifyDeletedChildIsNotCached(result -> new ArrayList<>(result), false);
+    }
+
+    public void testSerializingSavedResultDoesNotCacheDeletedObject() {
+        verifyDeletedChildIsNotCached(result -> {
+            try {
+                return (Collection<?>)serialize(result);
+            } catch (Exception ex) {
+                throw new AssertionError("The result must be serializable", ex);
+            }
+        }, false);
+    }
+
+    /**
+     * The children of a parent that is cached already are part of the batch, but are not built for the parent.
+     */
+    public void testReadingSavedResultOfCachedParentDoesNotCacheDeletedObject() {
+        verifyDeletedChildIsNotCached(result -> new ArrayList<>(result), true);
+    }
+
+    /**
+     * A cursor builds its parents while the application reads it, the children it selected with the first parent
+     * may be deleted until then.
+     */
+    public void testCursorDoesNotCacheDeletedObject() {
+        long id = createParentsWithChild();
+        // The mappings use IN, which only selects the children of the parents the cursor has read.
+        ServerSession session = JUnitTestCase.getServerSession(getPersistenceUnitName());
+        List<ForeignReferenceMapping> mappings = List.of(
+                (ForeignReferenceMapping)session.getDescriptor(EagerParent.class).getMappingForAttributeName("children"),
+                (ForeignReferenceMapping)session.getDescriptor(EagerChild.class).getMappingForAttributeName("parent"));
         EntityManager em = createEntityManager();
         try {
-            beginTransaction(em);
-            em.persist(new EagerParent(NUM_PARENTS + 1));
-            em.flush();
-            commitTransaction(em);
-            select("SELECT p FROM EagerParent p WHERE p.id > " + NUM_PARENTS, EagerParent.class, results::add);
+            mappings.forEach(mapping -> mapping.setBatchFetchType(BatchFetchType.JOIN));
+            em.getEntityManagerFactory().getCache().evictAll();
+            CursoredStream cursor = (CursoredStream)em.createQuery("SELECT p FROM EagerParent p WHERE p.id >= " + id + " ORDER BY p.id")
+                    .setHint(QueryHints.CURSOR, HintValues.TRUE)
+                    .setHint(QueryHints.CURSOR_INITIAL_SIZE, 1)
+                    .setHint(QueryHints.CURSOR_PAGE_SIZE, 1)
+                    .getSingleResult();
+            try {
+                assertEquals("Wrong first parent", id, ((EagerParent)cursor.next()).getId());
+                deleteChild(id + 1);
+                // Deleting the child has cached the second parent, the cursor must build it.
+                em.getEntityManagerFactory().getCache().evict(EagerParent.class);
+                assertEquals("Wrong second parent", id + 1, ((EagerParent)cursor.next()).getId());
+            } finally {
+                cursor.close();
+            }
+            verifyNotCached(id + 1);
         } finally {
-            beginTransaction(em);
-            em.remove(em.find(EagerParent.class, (long)(NUM_PARENTS + 1)));
-            commitTransaction(em);
+            mappings.forEach(mapping -> mapping.setBatchFetchType(BatchFetchType.IN));
             closeEntityManager(em);
-        }
-        assertEquals("Wrong number of batches", 1, results.size());
-        assertTrue("The parent has no children", results.get(0).isEmpty());
-
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
-            output.writeObject(results.get(0));
-        }
-        try (ObjectInputStream input = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-            assertEquals("Wrong deserialized result", new Vector<>(), input.readObject());
+            deleteParentsWithChild(id);
         }
     }
 
     /**
-     * Execute the query while a listener is registered that gets the results of the batch queries selecting children.
+     * Delete a child after its batch was selected, but before the listener's result is read.
      */
+    private void verifyDeletedChildIsNotCached(Function<Collection<?>, Collection<?>> reader, boolean isParentCached) {
+        long id = createParentsWithChild();
+        try {
+            List<Collection<?>> results = new ArrayList<>();
+            select("SELECT p FROM EagerParent p WHERE p.id >= " + id, EagerParent.class, results::add, isParentCached ? id : null);
+            assertEquals("Wrong number of batches", 1, results.size());
+            assertEquals("Wrong size of the batch", 2, results.get(0).size());
+            deleteChild(id);
+            verifyNotCached(id);
+
+            Collection<?> children = reader.apply(results.get(0));
+            assertEquals("The result has the children at the time of the query", List.of(id, id + 1),
+                    children.stream().map(child -> ((EagerChild)child).getId()).sorted().toList());
+            children.forEach(child -> assertEquals("Wrong parent", ((EagerChild)child).getId(), ((EagerChild)child).getParent().getId()));
+            verifyNotCached(id);
+        } finally {
+            deleteParentsWithChild(id);
+        }
+    }
+
+    private void verifyNotCached(long childId) {
+        EntityManager em = createEntityManager();
+        try {
+            assertFalse("The deleted child is cached", em.getEntityManagerFactory().getCache().contains(EagerChild.class, childId));
+            assertNull("The deleted child is found", em.find(EagerChild.class, childId));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * Create two parents with one child each and return the first id.
+     */
+    private long createParentsWithChild() {
+        long id = NUM_PARENTS + 1;
+        inTransaction(em -> {
+            for (long i = id; i <= id + 1; i++) {
+                EagerParent parent = new EagerParent(i);
+                em.persist(parent);
+                em.persist(new EagerChild(i, parent));
+            }
+        });
+        return id;
+    }
+
+    private void deleteChild(long id) {
+        inTransaction(em -> {
+            EagerChild child = em.find(EagerChild.class, id);
+            child.getParent().getChildren().remove(child);
+            em.remove(child);
+        });
+    }
+
+    private void deleteParentsWithChild(long id) {
+        inTransaction(em -> {
+            em.createQuery("DELETE FROM EagerChild c WHERE c.id >= " + id).executeUpdate();
+            em.createQuery("DELETE FROM EagerParent p WHERE p.id >= " + id).executeUpdate();
+        });
+    }
+
+    private void inTransaction(Consumer<EntityManager> work) {
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            work.accept(em);
+            commitTransaction(em);
+        } finally {
+            if (isTransactionActive(em)) {
+                rollbackTransaction(em);
+            }
+            closeEntityManager(em);
+        }
+    }
+
+    private static Object serialize(Object object) throws IOException, ClassNotFoundException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+            output.writeObject(object);
+        }
+        try (ObjectInputStream input = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            return input.readObject();
+        }
+    }
+
     private <T> List<T> select(String jpql, Class<T> type, Consumer<Collection<?>> childBatchListener) {
+        return select(jpql, type, childBatchListener, null);
+    }
+
+    /**
+     * Execute the query while a listener is registered that gets the results of the batch queries selecting children.
+     * Only the given parent is cached before.
+     */
+    private <T> List<T> select(String jpql, Class<T> type, Consumer<Collection<?>> childBatchListener, Long cachedParentId) {
         ServerSession session = JUnitTestCase.getServerSession(getPersistenceUnitName());
         SessionEventAdapter listener = new SessionEventAdapter() {
             @Override
@@ -188,9 +347,14 @@ public class BatchFetchEagerListenerJUnitTest extends JUnitTestCase {
             }
         };
         EntityManager em = createEntityManager();
-        session.getEventManager().addListener(listener);
         try {
             em.getEntityManagerFactory().getCache().evictAll();
+            if (cachedParentId != null) {
+                assertNotNull("The parent does not exist", em.find(EagerParent.class, cachedParentId));
+                em.getEntityManagerFactory().getCache().evict(EagerChild.class);
+                em.clear();
+            }
+            session.getEventManager().addListener(listener);
             return em.createQuery(jpql, type).getResultList();
         } finally {
             session.getEventManager().removeListener(listener);

@@ -29,7 +29,8 @@ import org.eclipse.persistence.indirection.ValueHolder;
  * <p>
  * The result of a query is passed to {@link org.eclipse.persistence.sessions.SessionEventListener#postExecuteQuery},
  * which expects a collection of objects. This list knows its size, but only builds the objects when a listener
- * accesses them. If none does, the mapping builds them when a source object asks for its targets.
+ * accesses them. If none does, the mapping builds them when a source object asks for its targets. A listener
+ * that reads the list later gets the objects built until then, see {@link PendingBatchResult#getObjects()}.
  * <p>
  * A listener that reads the objects of every batch makes the whole batch being built at once again, including
  * its recursion if the targets eagerly batch fetch back.
@@ -74,7 +75,7 @@ public class PendingBatchList extends IndirectList<Object> {
     }
 
     /**
-     * Builds all objects of the pending result when its value is requested.
+     * Gets the objects of the pending result when its value is requested.
      */
     private static class PendingValueHolder extends ValueHolder<List<Object>> {
         private static final long serialVersionUID = 1L;
@@ -93,7 +94,7 @@ public class PendingBatchList extends IndirectList<Object> {
         @Override
         public synchronized List<Object> getValue() {
             if (this.pendingResult != null) {
-                Collection<Object> objects = this.pendingResult.buildAllObjects();
+                Collection<Object> objects = this.pendingResult.getObjects();
                 this.value = (objects instanceof Vector) ? (Vector<Object>)objects : new Vector<>(objects);
                 this.pendingResult = null;
             }

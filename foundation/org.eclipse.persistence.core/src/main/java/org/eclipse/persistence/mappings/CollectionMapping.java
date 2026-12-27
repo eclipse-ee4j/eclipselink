@@ -1026,6 +1026,16 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
      */
     @Override
     public Object extractResultFromBatchQuery(ReadQuery batchQuery, CacheKey parentCacheKey, AbstractRecord sourceRow, AbstractSession session, ObjectLevelReadQuery originalQuery) throws QueryException {
+        if (batchQuery.isReadAllQuery()) {
+            // Issue #2885: only build the targets of a source object when it asks for them,
+            // building the whole batch at once recurses once per object if the targets eagerly batch fetch back.
+            // Eager relationships only (also when woven to use indirection), a lazy one is not fetched while
+            // building and keeps building (and caching) the whole batch at once.
+            // So does a cursor, it builds its objects while the application reads it. The rows of the batch may
+            // be outdated then.
+            boolean isCursor = originalQuery.isReadAllQuery() && ((ReadAllQuery)originalQuery).getContainerPolicy().isCursorPolicy();
+            ((ReadAllQuery)batchQuery).setShouldBuildResultsOnDemand(!isLazy() && !isCursor);
+        }
         Object result = super.extractResultFromBatchQuery(batchQuery, parentCacheKey, sourceRow, session, originalQuery);
         // The source object might not have any target objects.
         if (result == null) {
@@ -1045,16 +1055,12 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     protected void executeBatchQuery(DatabaseQuery query, CacheKey parentCacheKey, Map referenceObjectsByKey, AbstractSession session, AbstractRecord translationRow) {
         // Execute query and index resulting object sets by key.
         ReadAllQuery batchQuery = (ReadAllQuery)query;
-        // Issue #2885: only build the targets of a source object when it asks for them,
-        // building the whole batch at once recurses once per object if the targets eagerly batch fetch back.
-        // Eager relationships only (also when woven to use indirection), a lazy one is not fetched while
-        // building and keeps building (and caching) the whole batch at once.
-        batchQuery.setShouldBuildResultsOnDemand(!isLazy());
         ComplexQueryResult complexResult = (ComplexQueryResult)session.executeQuery(batchQuery, translationRow);
         Object results = complexResult.getResult();
         // A session event listener that accessed the objects has built them already, they are used as they are then.
         if ((results instanceof PendingBatchList pendingList) && !pendingList.isInstantiated()) {
             PendingBatchResult pendingResult = pendingList.getPendingResult();
+            pendingResult.setIsExecuted();
             Map<Object, List<AbstractRecord>> rowsByKey = new HashMap<>();
             for (AbstractRecord row : (List<AbstractRecord>)complexResult.getData()) {
                 // Duplicate rows may have been replaced with null.
@@ -1134,16 +1140,15 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         AbstractSession previousSession = batchQuery.getSession();
         batchQuery.setSession(session);
         try {
-            ObjectBuilder builder = batchQuery.getDescriptor().getObjectBuilder();
             if (this.containerPolicy.shouldAddAll()) {
                 List objects = new ArrayList(rows.size());
                 for (AbstractRecord row : rows) {
-                    objects.add(builder.buildObject(batchQuery, row));
+                    objects.add(pendingResult.buildObject(row));
                 }
                 this.containerPolicy.addAll(objects, container, session, rows, batchQuery, pendingResult.getParentCacheKey(), true);
             } else {
                 for (AbstractRecord row : rows) {
-                    this.containerPolicy.addInto(builder.buildObject(batchQuery, row), container, session, row, batchQuery, pendingResult.getParentCacheKey(), true);
+                    this.containerPolicy.addInto(pendingResult.buildObject(row), container, session, row, batchQuery, pendingResult.getParentCacheKey(), true);
                 }
             }
         } finally {
