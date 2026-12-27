@@ -161,6 +161,7 @@ import org.eclipse.persistence.internal.jpa.metadata.converters.XMLMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.graphs.FetchMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.mappings.MapKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
+import org.eclipse.persistence.internal.jpa.metamodel.ManagedTypeImpl;
 import org.eclipse.persistence.internal.mappings.converters.AttributeNamePrefix;
 import org.eclipse.persistence.internal.mappings.converters.AttributeNameTokenizer;
 import org.eclipse.persistence.internal.queries.CollectionContainerPolicy;
@@ -2175,6 +2176,11 @@ public abstract class MappingAccessor extends MetadataAccessor {
 
             mapping.setGetMethodName(getGetMethodName());
             mapping.setSetMethodName(getSetMethodName());
+
+            if (! usesVirtualAccess()) {
+                // A customizer can replace the attribute accessor, the metamodel still needs the method.
+                mapping.setProperty(ManagedTypeImpl.GET_METHOD_NAME_PROPERTY, getGetMethodName());
+            }
         }
     }
 
