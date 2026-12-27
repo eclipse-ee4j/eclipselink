@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2000, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2000, 2024 -2011 INRIA, France Telecom
  *
@@ -53,7 +54,7 @@ class ComputeClassWriter extends ClassWriter {
     private ClassLoader l = null;//getClass().getClassLoader();
 
     public ComputeClassWriter(ClassLoader loader, final int flags) {
-        super(flags);
+        super(flags, loader);
         setCustomClassWriter(this);
         l = loader;
     }

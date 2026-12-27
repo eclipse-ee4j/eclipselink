@@ -35,6 +35,11 @@ import java.io.InputStream;
 public final class OW2Provider implements ASMProvider {
 
     @Override
+    public int getApiVersion() {
+        return API_VERSION;
+    }
+
+    @Override
     public int getLatestClassVersion() {
         return JavaVersions.getLatestClassVersion();
     }
@@ -100,7 +105,7 @@ public final class OW2Provider implements ASMProvider {
     }
 
     @Override
-    public ClassWriter createClassWriter(int flags) {
+    public ClassWriter createClassWriter(int flags, ClassLoader loader) {
         return new ClassWriterImpl(flags);
     }
 

@@ -16,9 +16,23 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * <b>INTERNAL:</b> Implementation of the classes in {@link org.eclipse.persistence.asm} on top of one bytecode library.
+ * Implementation of the classes in {@link org.eclipse.persistence.asm} on top of one bytecode library.
+ * <p>
+ * <b>INTERNAL:</b> It is public because the provider which uses the ClassFile API is in a library of its own.
  */
 public interface ASMProvider {
+
+    /**
+     * Version of this interface and of the classes in this package which a provider extends. It has to be increased with
+     * every change of them, because the library with the ClassFile API is released separately.
+     */
+    int API_VERSION = 1;
+
+    /**
+     * The {@link #API_VERSION} the provider was compiled with. Implementations return the constant, which the compiler
+     * copies into them.
+     */
+    int getApiVersion();
 
     /** Latest class file version which can be used on the running JVM. */
     int getLatestClassVersion();
@@ -53,7 +67,12 @@ public interface ASMProvider {
 
     ClassReader createClassReader(byte[] classFileBuffer, int classFileOffset, int classFileLength) throws IOException;
 
-    ClassWriter createClassWriter(int flags);
+    /**
+     * @param loader loader which finds the class files of the classes referenced by the written class,
+     *               may be {@code null}. Providers leaving that to
+     *               {@link ClassWriter#getCommonSuperClass(String, String)} do not use it.
+     */
+    ClassWriter createClassWriter(int flags, ClassLoader loader);
 
     ClassWriter createClassWriter(ClassReader classReader, int flags);
 

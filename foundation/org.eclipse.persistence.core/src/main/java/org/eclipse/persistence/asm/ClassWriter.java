@@ -33,6 +33,11 @@ public abstract class ClassWriter extends ClassVisitor {
         cw = ASMFactory.createClassWriter(flags);
     }
 
+    public ClassWriter(final int flags, final ClassLoader loader) {
+        super(Opcodes.ASM_API_SELECTED);
+        cw = ASMFactory.createClassWriter(flags, loader);
+    }
+
     public void setCustomClassWriter(ClassWriter classWriter) {
         this.customClassWriter = classWriter;
     }
