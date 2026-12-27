@@ -95,6 +95,11 @@
 <!--            <scope>test</scope>-->
 <!--        </dependency>-->
         <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
             <scope>test</scope>
@@ -214,6 +219,7 @@
                             </environmentVariables>
                             <includes>
                                 <include>org.eclipse.persistence.testing.jaxb.installer.InstallerTestSuite</include>
+                                <include>org.eclipse.persistence.testing.archunit.EclipseLinkArchTest</include>
                             </includes>
                         </configuration>
                     </execution>
