@@ -120,6 +120,7 @@ import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
@@ -430,6 +431,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Persistence and emitted by EclipseLink's own canonical model generator.
      */
     private static final String CANONICAL_MODEL_TYPE_FIELD = "class_";
+
+    /** The settings for the names of the canonical metamodel classes. */
+    private static final List<String> CANONICAL_MODEL_PROPERTIES = List.of(PersistenceUnitProperties.CANONICAL_MODEL_PREFIX,
+            PersistenceUnitProperties.CANONICAL_MODEL_SUFFIX, PersistenceUnitProperties.CANONICAL_MODEL_SUB_PACKAGE);
 
     /*
      * Properties used to generate sessionName if none is provided.
@@ -4271,8 +4276,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
         for (ManagedType manType : model.getManagedTypes()) {
-            Class<?> clazz = getCanonicalMetamodelClass(manType.getJavaType().getName());
-            if (clazz != null) {
+            for (Class<?> clazz : getCanonicalMetamodelClasses(manType.getJavaType().getName(), model, Map.of())) {
                 String fieldName = "";
 
                 // The canonical metamodel holds the managed type itself in "class_", alongside one
@@ -4281,7 +4285,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // declare it. Missing fields are tolerated the same way the attribute loop below
                 // tolerates them, for hand-written or older canonical classes that lack it.
                 try {
-                    PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, true).set(clazz, manType);
+                    Field field = PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, true);
+                    if (canHold(field, manType)) {
+                        field.set(clazz, manType);
+                    }
                 } catch (NoSuchFieldException nsfe) {
                     // Canonical class without a class_ field; nothing to populate.
                 } catch (Exception e) {
@@ -4295,6 +4302,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                         fieldName = ((Attribute) attribute).getName();
                         // The metamodel class of a non-public class is not public either.
                         Field field = PrivilegedAccessHelper.getDeclaredField(clazz, fieldName, true);
+                        if (!canHold(field, attribute)) {
+                            continue;
+                        }
                         Object previous = field.get(null);
                         field.set(clazz, attribute);
                         if (previous instanceof AttributeProxyImpl proxy) {
@@ -4314,23 +4324,84 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Return the canonical metamodel class for the given model class, or null if there is none.
+     * Return whether the field of a canonical metamodel class can hold the type or attribute. It cannot if, for example, one
+     * member of a composite persistence unit maps the class as an entity and another one as a mapped superclass. The other
+     * fields and classes are still initialized.
      */
-    private Class<?> getCanonicalMetamodelClass(String modelClassName) {
-        Class<?> clazz = MetadataHelper.getCanonicalMetamodelClass(modelClassName, getSession(), className -> {
-            try {
-                return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
-            } catch (ConversionException exception) {
-                return null;
-            }
-        });
-        if (clazz != null) {
-            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", clazz.getName());
-        } else {
-            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found",
-                    MetadataHelper.getQualifiedCanonicalName(modelClassName, getSession()));
+    private boolean canHold(Field field, Object value) {
+        if (Modifier.isStatic(field.getModifiers()) && field.getType().isInstance(value)) {
+            return true;
         }
-        return clazz;
+        getSession().logThrowable(SessionLog.FINER, SessionLog.METAMODEL,
+                ValidationException.invalidFieldForClass(field.getName(), field.getDeclaringClass()));
+        return false;
+    }
+
+    /**
+     * Return the properties of each session that is not deployed yet. Deployment sets them in the sessions, but the names of
+     * the canonical metamodel classes are needed before.
+     */
+    private Map<AbstractSession, Map<String, Object>> getPropertiesBeforeDeployment(Map factoryProperties) {
+        if (this.state != STATE_PREDEPLOYED) {
+            return Map.of();
+        }
+        Map<AbstractSession, Map<String, Object>> sessionProperties = new HashMap<>();
+        Map properties = mergeMaps(factoryProperties, this.persistenceUnitInfo.getProperties());
+        sessionProperties.put(getSession(), properties);
+        if (isComposite()) {
+            Map memberProperties = (Map) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, properties);
+            for (EntityManagerSetupImpl member : this.compositeMemberEmSetupImpls) {
+                PersistenceUnitInfo memberInfo = member.getPersistenceUnitInfo();
+                Map configured = memberProperties == null ? null : (Map) memberProperties.get(memberInfo.getPersistenceUnitName());
+                sessionProperties.put(member.getSession(), mergeMaps(configured, memberInfo.getProperties()));
+            }
+        }
+        return sessionProperties;
+    }
+
+    /**
+     * Return the prefix, suffix and package for the canonical metamodel classes of the session. The default for the member of
+     * a session broker is the setting of the broker.
+     *
+     * @param sessionProperties the properties to use instead of those in the sessions
+     */
+    private Map<String, Object> getCanonicalModelProperties(AbstractSession nameSession, Map<AbstractSession, Map<String, Object>> sessionProperties) {
+        Map<String, Object> defaults = sessionProperties.getOrDefault(getSession(), getSession().getProperties());
+        Map<String, Object> properties = sessionProperties.getOrDefault(nameSession, nameSession.getProperties());
+        Map<String, Object> result = new HashMap<>();
+        for (String name : CANONICAL_MODEL_PROPERTIES) {
+            Object value = properties.get(name);
+            result.put(name, value != null ? value : defaults.get(name));
+        }
+        return result;
+    }
+
+    /**
+     * Return the canonical metamodel classes for the given model class. There can be more than one if the class belongs to
+     * several members of a composite persistence unit, because each member has its own names for them.
+     *
+     * @param sessionProperties the properties to use instead of those in the sessions
+     */
+    private Set<Class<?>> getCanonicalMetamodelClasses(String modelClassName, Metamodel model, Map<AbstractSession, Map<String, Object>> sessionProperties) {
+        Set<AbstractSession> sessions = model instanceof MetamodelImpl metamodel ? metamodel.getCanonicalNameSessions(modelClassName) : Set.of(getSession());
+        Set<Class<?>> classes = new LinkedHashSet<>();
+        for (AbstractSession nameSession : sessions) {
+            Class<?> clazz = MetadataHelper.getCanonicalMetamodelClass(modelClassName, nameSession, getCanonicalModelProperties(nameSession, sessionProperties), className -> {
+                try {
+                    return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
+                } catch (ConversionException exception) {
+                    return null;
+                }
+            });
+            if (clazz != null && classes.add(clazz)) {
+                getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", clazz.getName());
+            }
+        }
+        if (classes.isEmpty()) {
+            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found",
+                    MetadataHelper.getQualifiedCanonicalName(modelClassName, getCanonicalModelProperties(sessions.iterator().next(), sessionProperties)));
+        }
+        return classes;
     }
 
     /**
@@ -4350,6 +4421,19 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     public boolean isCompositeMember() {
         return this.compositeEmSetupImpl != null;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the sessions of the members of this composite persistence unit, in the order in which they are registered in
+     * its session broker.
+     */
+    public List<AbstractSession> getMemberSessions() {
+        List<AbstractSession> sessions = new ArrayList<>(this.compositeMemberEmSetupImpls.size());
+        for (EntityManagerSetupImpl member : this.compositeMemberEmSetupImpls) {
+            sessions.add(member.getSession());
+        }
+        return sessions;
     }
 
     public boolean isComposite() {
@@ -4453,6 +4537,13 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             Map compositeMemberProperties = (Map)compositeMemberMapOfProperties.get(compositeMemberEmSetupImpl.getPersistenceUnitInfo().getPersistenceUnitName());
             compositeMemberEmSetupImpl.deploy(realClassLoader, compositeMemberProperties);
             AbstractSession containedSession = compositeMemberEmSetupImpl.getSession();
+            // The names of the canonical metamodel classes can be configured for each member.
+            for (String name : CANONICAL_MODEL_PROPERTIES) {
+                Object value = compositeMemberProperties.get(name);
+                if (value != null) {
+                    containedSession.setProperty(name, value);
+                }
+            }
             ((SessionBroker)session).registerSession(containedSession.getName(), containedSession);
         }
     }
@@ -4493,47 +4584,46 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         if(null == metaModel.getManagedTypes() || metaModel.getManagedTypes().isEmpty()) {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
+        Map<AbstractSession, Map<String, Object>> sessionProperties = getPropertiesBeforeDeployment(factory.getProperties());
         for (ManagedType manType : metaModel.getManagedTypes()) {
-            Class<?> clazz = getCanonicalMetamodelClass(((ManagedTypeImpl)manType).getJavaTypeName());
-            if (clazz == null) {
-                continue;
-            }
-            try {
-                Field[] fields = null;
+            for (Class<?> clazz : getCanonicalMetamodelClasses(((ManagedTypeImpl)manType).getJavaTypeName(), metaModel, sessionProperties)) {
+                try {
+                    Field[] fields = null;
 
-                fields = PrivilegedAccessHelper.getDeclaredFields(clazz);
+                    fields = PrivilegedAccessHelper.getDeclaredFields(clazz);
 
-                for(Field attribute : fields) {
-                    if (Attribute.class.isAssignableFrom(attribute.getType())){
-                        attribute.setAccessible(true);
-                        Object assignedAttribute = PrivilegedAccessHelper.getValueFromField(attribute, null);
+                    for(Field attribute : fields) {
+                        if (Attribute.class.isAssignableFrom(attribute.getType())){
+                            attribute.setAccessible(true);
+                            Object assignedAttribute = PrivilegedAccessHelper.getValueFromField(attribute, null);
 
-                        AttributeProxyImpl proxy = null;
-                        if (assignedAttribute == null){
-                            if (SingularAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = SingularAttributeProxyImpl.create(attribute.getType());
-                            } else if (MapAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new MapAttributeProxyImpl();
-                            } else if (SetAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new SetAttributeProxyImpl();
-                            } else if (ListAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new ListAttributeProxyImpl();
-                            } else if (CollectionAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new CollectionAttributeProxyImpl();
+                            AttributeProxyImpl proxy = null;
+                            if (assignedAttribute == null){
+                                if (SingularAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = SingularAttributeProxyImpl.create(attribute.getType());
+                                } else if (MapAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new MapAttributeProxyImpl();
+                                } else if (SetAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new SetAttributeProxyImpl();
+                                } else if (ListAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new ListAttributeProxyImpl();
+                                } else if (CollectionAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new CollectionAttributeProxyImpl();
+                                }
+                                if (proxy != null){
+                                    attribute.set(null, proxy);
+                                }
+                            } else if (assignedAttribute instanceof AttributeProxyImpl){
+                                proxy = (AttributeProxyImpl)assignedAttribute;
                             }
                             if (proxy != null){
-                                attribute.set(null, proxy);
+                                proxy.addFactory(factory);
                             }
-                        } else if (assignedAttribute instanceof AttributeProxyImpl){
-                            proxy = (AttributeProxyImpl)assignedAttribute;
-                        }
-                        if (proxy != null){
-                            proxy.addFactory(factory);
                         }
                     }
+                } catch (IllegalAccessException pae){
+                    getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
                 }
-            } catch (IllegalAccessException pae){
-                getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
             }
         }
     }

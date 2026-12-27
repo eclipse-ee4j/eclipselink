@@ -198,14 +198,25 @@ public class MetadataHelper {
      * @param loader returns the class with the given name, or null
      */
     public static Class<?> getCanonicalMetamodelClass(String modelClassName, AbstractSession session, Function<String, Class<?>> loader) {
-        if (session.getStaticMetamodelClass(modelClassName) == null) {
-            int start = modelClassName.lastIndexOf('.') + 1;
-            Class<?> nested = getNestedMetamodelClass(modelClassName.substring(0, start), modelClassName.substring(start), session, loader);
-            if (nested != null) {
-                return nested;
-            }
+        return getCanonicalMetamodelClass(modelClassName, session, session.getProperties(), loader);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the canonical metamodel class for the given model class, or null if there is none.
+     *
+     * @param session knows the metamodel classes which are listed in the persistence unit
+     * @param properties the prefix, suffix and package for the names of the other ones
+     * @param loader returns the class with the given name, or null
+     */
+    public static Class<?> getCanonicalMetamodelClass(String modelClassName, AbstractSession session, Map<String, Object> properties, Function<String, Class<?>> loader) {
+        String listed = session.getStaticMetamodelClass(modelClassName);
+        if (listed != null) {
+            return loader.apply(listed);
         }
-        return loader.apply(getQualifiedCanonicalName(modelClassName, session));
+        int start = modelClassName.lastIndexOf('.') + 1;
+        Class<?> nested = getNestedMetamodelClass(modelClassName.substring(0, start), modelClassName.substring(start), properties, loader);
+        return nested != null ? nested : loader.apply(getQualifiedCanonicalName(modelClassName, properties));
     }
 
     /**
@@ -213,14 +224,14 @@ public class MetadataHelper {
      *
      * @param prefix the package of the model class, or the metamodel class which contains the one to find
      */
-    private static Class<?> getNestedMetamodelClass(String prefix, String name, AbstractSession session, Function<String, Class<?>> loader) {
+    private static Class<?> getNestedMetamodelClass(String prefix, String name, Map<String, Object> properties, Function<String, Class<?>> loader) {
         for (int i = name.indexOf('$', 1); i > 0 && i < name.length() - 1; i = name.indexOf('$', i + 1)) {
-            String outerName = getNestedCanonicalName(prefix, name.substring(0, i), session);
+            String outerName = getNestedCanonicalName(prefix, name.substring(0, i), properties);
             if (loader.apply(outerName) != null) {
                 String nestedName = name.substring(i + 1);
-                Class<?> nested = getNestedMetamodelClass(outerName + "$", nestedName, session, loader);
+                Class<?> nested = getNestedMetamodelClass(outerName + "$", nestedName, properties, loader);
                 if (nested == null) {
-                    nested = loader.apply(getNestedCanonicalName(outerName + "$", nestedName, session));
+                    nested = loader.apply(getNestedCanonicalName(outerName + "$", nestedName, properties));
                 }
                 if (nested != null) {
                     return nested;
@@ -230,9 +241,9 @@ public class MetadataHelper {
         return null;
     }
 
-    private static String getNestedCanonicalName(String prefix, String name, AbstractSession session) {
-        return prefix.endsWith("$") ? prefix + getCanonicalName(name, session.getProperties())
-                : getQualifiedCanonicalName(prefix + name, session.getProperties());
+    private static String getNestedCanonicalName(String prefix, String name, Map<String, Object> properties) {
+        return prefix.endsWith("$") ? prefix + getCanonicalName(name, properties)
+                : getQualifiedCanonicalName(prefix + name, properties);
     }
 
     /**
