@@ -53,6 +53,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
@@ -90,7 +91,8 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * @since EclipseLink 1.2
  */
 public class CanonicalModelProcessor extends AbstractProcessor {
-    protected enum AttributeType {CollectionAttribute, ListAttribute, MapAttribute, SetAttribute, SingularAttribute }
+    protected enum AttributeType {CollectionAttribute, ListAttribute, MapAttribute, SetAttribute, SingularAttribute,
+            BooleanAttribute, ComparableAttribute, NumericAttribute, TemporalAttribute, TextAttribute }
     protected MetadataMirrorFactory nonStaticFactory;
     protected static MetadataMirrorFactory staticFactory;
     private SessionLog log;
@@ -290,8 +292,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
         boolean isNewJava = SourceVersion.RELEASE_8.compareTo(processingEnv.getSourceVersion()) < 0;
 
-        // All the classes of the file share the imports.
-        Map<String, String> imports = new HashMap<>();
+        // All the classes of the file share the imports. The simple names of these classes are always used.
+        Map<String, String> imports = new HashMap<>(Map.of("Object", "java.lang.Object", "String", "java.lang.String",
+                "SuppressWarnings", "java.lang.SuppressWarnings"));
         if (generateGenerated) {
             if (isNewJava) {
                 imports.put("Generated", "javax.annotation.processing.Generated");
@@ -336,9 +339,15 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         .append(System.lineSeparator());
             }
 
-            // Write out the sorted imports, without the same package and the ones every class has.
+            // Write out the sorted imports, without the same package and the ones every class has. Those are only
+            // needed if the package, or a package imported as a whole, may have a class with the same name.
+            boolean isPackageImported = imports.values().stream().anyMatch(name -> name.endsWith(".*"));
             for (String typeImport : new TreeSet<>(imports.values())) {
-                if (!Set.of(canonicalpackage, "java.lang").contains(getPackage(typeImport))) {
+                String typePackage = getPackage(typeImport);
+                boolean isImplicit = typePackage.equals(canonicalpackage) || typePackage.equals("java.lang") && !isPackageImported
+                        && processingEnv.getElementUtils().getTypeElement(
+                                canonicalpackage.isEmpty() ? getName(typeImport) : canonicalpackage + "." + getName(typeImport)) == null;
+                if (!isImplicit) {
                     writer.append("import ").append(typeImport).append(";").append(System.lineSeparator());
                 }
             }
@@ -656,7 +665,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         // Remove any leading and trailing white spaces.
         type = type.trim();
 
-        if (type.contains("void")) {
+        if (type.equals("void")) {
             // This case hits when the user defines something like:
             // @BasicCollection public Collection responsibilities;
             return TypeVisitor.GENERIC_TYPE;
@@ -685,7 +694,14 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             if (typeElement != null && !isAccessible(typeElement, canonicalpackage)) {
                 return TypeVisitor.GENERIC_TYPE;
             }
-            return type.indexOf('.') > -1 ? importType(type, imports) : type;
+            if (type.indexOf('.') > -1) {
+                return importType(type, imports);
+            } else if (typeElement == null) {
+                return type;
+            }
+            // A class of the unnamed package has no other name to use if the simple one has another meaning.
+            String other = imports.putIfAbsent(type, type);
+            return other == null || other.equals(type) ? type : TypeVisitor.GENERIC_TYPE;
         }
     }
 
@@ -770,6 +786,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         Set<String> attributes = new TreeSet<>();
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
+        BasicAttributes basicAttributes = new BasicAttributes(processingEnv, typeElement -> isAccessible(typeElement, canonicalpackage),
+                name -> getUnqualifiedType(name, imports, canonicalpackage, element));
 
         for (MappingAccessor mappingAccessor : accessor.getDescriptor().getMappingAccessors()) {
             if (!mappingAccessor.isTransient()) {
@@ -784,8 +802,13 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 String types = className;
 
                 if (mappingAccessor.isBasic()) {
-                    types = types + ", " + getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element);
-                    attributeType = AttributeType.SingularAttribute.name();
+                    TypeMirror type = basicAttributes.getType(element, mappingAccessor);
+                    AttributeType basicType = basicAttributes.getAttributeType(mappingAccessor, type);
+                    attributeType = basicType.name();
+                    if (basicType != AttributeType.BooleanAttribute && basicType != AttributeType.TextAttribute) {
+                        types = types + ", " + (type != null && BasicAttributes.isResolved(type) ? basicAttributes.toSource(type)
+                                : getUnqualifiedType(getBoxedType(annotatedElement, rawClass), imports, canonicalpackage, element));
+                    }
                 } else {
                     if (rawClass.isList()) {
                         attributeType = AttributeType.ListAttribute.name();

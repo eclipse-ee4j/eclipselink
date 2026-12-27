@@ -201,11 +201,11 @@ public class TestProcessor32 extends ProcessorTestBase {
                         }
                         """)), PXML32, OXML32);
         Assert.assertTrue("Compilation failed", result.success);
-        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "SingularAttribute<Key, Integer> number", "SingularAttribute<Key, String> code"),
+        Assert.assertEquals(List.of("EmbeddableType<Key> class_", "NumericAttribute<Key, Integer> number", "TextAttribute<Key> code"),
                 getFields(result, "Key"));
-        Assert.assertEquals(List.of("EmbeddableType<Value> class_", "ListAttribute<Value, String> tags", "SingularAttribute<Value, Integer> x",
-                "SingularAttribute<Value, Long> byField", "SingularAttribute<Value, Long> byProperty", "SingularAttribute<Value, Owner> parent",
-                "SingularAttribute<Value, String> getName"), getFields(result, "Value"));
+        Assert.assertEquals(List.of("EmbeddableType<Value> class_", "ListAttribute<Value, String> tags", "NumericAttribute<Value, Integer> x",
+                "NumericAttribute<Value, Long> byField", "NumericAttribute<Value, Long> byProperty", "SingularAttribute<Value, Owner> parent",
+                "TextAttribute<Value> getName"), getFields(result, "Value"));
     }
 
     private static List<String> getFields(Result result, String entity) throws IOException {
