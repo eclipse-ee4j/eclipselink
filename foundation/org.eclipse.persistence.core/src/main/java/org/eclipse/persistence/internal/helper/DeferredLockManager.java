@@ -31,6 +31,8 @@ import java.util.*;
  */
 public class DeferredLockManager {
     protected Vector<ConcurrencyManager> deferredLocks;
+    /** One token per {@link #deferredLocks} entry, same index. Identity of the slot that call appended. */
+    private final ArrayList<Object> deferredSlots = new ArrayList<Object>(1);
     protected Vector<ConcurrencyManager> activeLocks;
     protected int threadDepth;
     /** Volatile so observing completion also observes the builder's earlier writes. */
@@ -39,6 +41,10 @@ public class DeferredLockManager {
     private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
     /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
     private final ArrayList<ConcurrencyManager> completedDeferredLocks = new ArrayList<ConcurrencyManager>(2);
+    /** One token per {@link #completedDeferredLocks} entry, same index. */
+    private final ArrayList<Object> completedSlots = new ArrayList<Object>(2);
+    /** Pair the latest nested release added. Cleared when the merge records it or discards it. */
+    private DeferredPairSlot pendingFinishedPair;
     /**
      * Dependencies of a nested merge wait, published with the keys that wait will release.
      * One assignment so a reader cannot see one list from this wait and the other from the next.
@@ -105,8 +111,11 @@ public class DeferredLockManager {
     /**
      * add a concurrency manager as deferred locks to the DLM
      */
-    public void addDeferredLock(Object manager) {
+    public Object addDeferredLock(Object manager) {
         getDeferredLocks().addElement((ConcurrencyManager) manager);
+        Object slot = new Object();
+        this.deferredSlots.add(slot);
+        return slot;
     }
 
     /**
@@ -207,6 +216,12 @@ public class DeferredLockManager {
      */
     public void setDeferredLocks(Vector<ConcurrencyManager> deferredLocks) {
         this.deferredLocks = deferredLocks;
+        this.deferredSlots.clear();
+        if (deferredLocks != null) {
+            for (int i = 0; i < deferredLocks.size(); i++) {
+                this.deferredSlots.add(new Object());
+            }
+        }
     }
 
     /**
@@ -335,7 +350,17 @@ public class DeferredLockManager {
      * True when this nested wait will drop {@code key}. An outer hold is not in the list.
      */
     public boolean willReleaseNestedWaitKey(ConcurrencyManager key) {
-        NestedWaitScope scope = this.nestedWaitScope;
+        return willReleaseNestedWaitKey(this.nestedWaitScope, key);
+    }
+
+    /**
+     * The wait currently published. One read, so the release list and the partners cannot come from two publishes.
+     */
+    NestedWaitScope publishedNestedWait() {
+        return this.nestedWaitScope;
+    }
+
+    boolean willReleaseNestedWaitKey(NestedWaitScope scope, ConcurrencyManager key) {
         if (scope == null || scope.releases == null || key == null) {
             return false;
         }
@@ -386,38 +411,52 @@ public class DeferredLockManager {
      * Keys this nested wait is blocked on. A snapshot, so the caller can walk without the list monitor.
      */
     public ConcurrencyManager[] nestedDependencySnapshot() {
-        ArrayList<NestedWaitPartner> waiting = partners();
-        if (waiting == null || waiting.isEmpty()) {
+        return nestedDependencySnapshot(this.nestedWaitScope);
+    }
+
+    ConcurrencyManager[] nestedDependencySnapshot(NestedWaitScope scope) {
+        if (scope == null || scope.partners == null || scope.partners.isEmpty()) {
             return new ConcurrencyManager[0];
         }
-        ConcurrencyManager[] snapshot = new ConcurrencyManager[waiting.size()];
-        for (int i = 0; i < waiting.size(); i++) {
-            snapshot[i] = waiting.get(i).key;
+        ConcurrencyManager[] snapshot = new ConcurrencyManager[scope.partners.size()];
+        for (int i = 0; i < scope.partners.size(); i++) {
+            snapshot[i] = scope.partners.get(i).key;
         }
         return snapshot;
     }
 
     /**
-     * Drop the newest deferred entry and completed note for {@code key}.
-     * An earlier entry for the same key belongs to an outer read.
+     * Drop the deferred entry and the completed note this merge added.
+     * A later or earlier entry for the same key belongs to another scope.
      */
-    public void removeDeferredPair(ConcurrencyManager key) {
-        if (key == null) {
+    public void removeRecordedPair(Object deferredEntry, Object completedNote) {
+        removeSlot(getDeferredLocks(), this.deferredSlots, deferredEntry);
+        removeSlot(this.completedDeferredLocks, this.completedSlots, completedNote);
+    }
+
+    public boolean holdsDeferredEntry(Object deferredEntry) {
+        return indexOfIdentity(this.deferredSlots, deferredEntry) >= 0;
+    }
+
+    private static void removeSlot(List<ConcurrencyManager> keys, ArrayList<Object> slots, Object slot) {
+        int index = indexOfIdentity(slots, slot);
+        if (index < 0 || index >= keys.size()) {
             return;
         }
-        Vector<ConcurrencyManager> deferred = getDeferredLocks();
-        for (int i = deferred.size() - 1; i >= 0; i--) {
-            if (deferred.get(i) == key) {
-                deferred.remove(i);
-                break;
+        keys.remove(index);
+        slots.remove(index);
+    }
+
+    private static int indexOfIdentity(List<Object> slots, Object slot) {
+        if (slot == null) {
+            return -1;
+        }
+        for (int i = 0; i < slots.size(); i++) {
+            if (slots.get(i) == slot) {
+                return i;
             }
         }
-        for (int i = this.completedDeferredLocks.size() - 1; i >= 0; i--) {
-            if (this.completedDeferredLocks.get(i) == key) {
-                this.completedDeferredLocks.remove(i);
-                break;
-            }
-        }
+        return -1;
     }
 
     public void clearNestedWaitDependencies() {
@@ -444,7 +483,7 @@ public class DeferredLockManager {
         return paired.ownerAcquisitionId;
     }
 
-    private static final class NestedWaitScope {
+    static final class NestedWaitScope {
         final ArrayList<NestedWaitPartner> partners;
         final ArrayList<ConcurrencyManager> releases;
 
@@ -470,8 +509,24 @@ public class DeferredLockManager {
      * {@code ownerAcquisitionId} is 0 on the deferred branch.
      * {@code stackedOnExistingOwner} is true only when this thread already held the write lock.
      */
-    public void pushPairedAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner) {
-        this.pairedAcquires.addFirst(new PairedDeferredAcquire(key, ownerAcquisitionId, stackedOnExistingOwner));
+    public void pushPairedAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner, Object deferredEntry) {
+        this.pairedAcquires.addFirst(new PairedDeferredAcquire(key, ownerAcquisitionId, stackedOnExistingOwner, deferredEntry));
+    }
+
+    /**
+     * The nested release appended this deferred entry and this completed note.
+     */
+    public void rememberFinishedPair(ConcurrencyManager key, Object deferredEntry, Object completedNote) {
+        this.pendingFinishedPair = new DeferredPairSlot(key, deferredEntry, completedNote);
+    }
+
+    /**
+     * The pair {@link #rememberFinishedPair} stored, or null. Clears it either way.
+     */
+    public DeferredPairSlot takeFinishedPair() {
+        DeferredPairSlot slot = this.pendingFinishedPair;
+        this.pendingFinishedPair = null;
+        return slot;
     }
 
     /**
@@ -487,10 +542,14 @@ public class DeferredLockManager {
     /**
      * The deferred branch left this key in {@link #deferredLocks} because thread depth was above 1.
      */
-    public void noteCompletedDeferredLock(ConcurrencyManager key) {
-        if (key != null) {
-            this.completedDeferredLocks.add(key);
+    public Object noteCompletedDeferredLock(ConcurrencyManager key) {
+        if (key == null) {
+            return null;
         }
+        this.completedDeferredLocks.add(key);
+        Object slot = new Object();
+        this.completedSlots.add(slot);
+        return slot;
     }
 
     /**
@@ -550,18 +609,26 @@ public class DeferredLockManager {
         }
         for (int i = alreadyNoted; i < size; i++) {
             ConcurrencyManager key = this.completedDeferredLocks.get(i);
-            Iterator<ConcurrencyManager> iterator = getDeferredLocks().iterator();
-            while (iterator.hasNext()) {
-                if (iterator.next() == key) {
-                    iterator.remove();
+            Vector<ConcurrencyManager> deferred = getDeferredLocks();
+            for (int d = 0; d < deferred.size(); d++) {
+                if (deferred.get(d) == key) {
+                    deferred.remove(d);
+                    if (d < this.deferredSlots.size()) {
+                        this.deferredSlots.remove(d);
+                    }
                     break;
                 }
             }
         }
         if (alreadyNoted == 0) {
             this.completedDeferredLocks.clear();
+            this.completedSlots.clear();
         } else {
             this.completedDeferredLocks.subList(alreadyNoted, size).clear();
+            if (alreadyNoted < this.completedSlots.size()) {
+                int end = Math.min(size, this.completedSlots.size());
+                this.completedSlots.subList(alreadyNoted, end).clear();
+            }
         }
     }
 
@@ -654,11 +721,29 @@ public class DeferredLockManager {
         final ConcurrencyManager key;
         final int ownerAcquisitionId;
         final boolean stackedOnExistingOwner;
+        /** Token from {@link #addDeferredLock}, or null when this pair took a write acquire. */
+        final Object deferredEntry;
 
-        PairedDeferredAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner) {
+        PairedDeferredAcquire(ConcurrencyManager key, int ownerAcquisitionId, boolean stackedOnExistingOwner, Object deferredEntry) {
             this.key = key;
             this.ownerAcquisitionId = ownerAcquisitionId;
             this.stackedOnExistingOwner = stackedOnExistingOwner;
+            this.deferredEntry = deferredEntry;
+        }
+    }
+
+    /**
+     * The deferred-vector slot and the completed note one nested release appended.
+     */
+    public static final class DeferredPairSlot {
+        public final ConcurrencyManager key;
+        public final Object deferredEntry;
+        public final Object completedNote;
+
+        DeferredPairSlot(ConcurrencyManager key, Object deferredEntry, Object completedNote) {
+            this.key = key;
+            this.deferredEntry = deferredEntry;
+            this.completedNote = completedNote;
         }
     }
 }

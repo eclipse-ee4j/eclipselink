@@ -2906,7 +2906,12 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    break;
                }
                int completedBefore = MergeManager.completedDeferredNotes();
+               DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+               int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(cacheKey.getWrappedCacheKey());
                cacheKey.releaseDeferredLock();
+               if (freshId != 0 && cacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
+                   mergeManager.noteOwnedAcquire(cacheKey, freshId);
+               }
                mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
            }
        }

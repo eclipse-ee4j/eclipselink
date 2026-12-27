@@ -83,8 +83,8 @@ public class MergeManager {
     /** Ids already recorded for each listed key. Avoids scanning every prior acquire on add. */
     private final IdentityHashMap<CacheKey, KeyIds> acquisitionsByKey = new IdentityHashMap<CacheKey, KeyIds>();
 
-    /** Deferred pairs this merge finished. An outer read's pair is not on this list. */
-    private final ArrayList<CacheKey> finishedDeferredPairs = new ArrayList<CacheKey>();
+    /** Deferred entry and completed note this merge added. An outer read's pair is not on this list. */
+    private final ArrayList<DeferredLockManager.DeferredPairSlot> finishedDeferredPairs = new ArrayList<DeferredLockManager.DeferredPairSlot>();
 
     /** Empty placeholders removed from the map. The map is the one captured before that removal. */
     private final ArrayList<PendingUnlink> pendingUnlinks = new ArrayList<PendingUnlink>();
@@ -218,14 +218,15 @@ public class MergeManager {
      * Record {@code key} only when {@code releaseDeferredLock} appended a completed note after {@code completedBefore}.
      */
     public void noteFinishedDeferredPair(CacheKey key, int completedBefore) {
-        if (key == null) {
-            return;
-        }
         DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-        if (current == null || current.completedDeferredLockCount() <= completedBefore) {
+        DeferredLockManager.DeferredPairSlot slot = current == null ? null : current.takeFinishedPair();
+        if (key == null || current == null || slot == null) {
             return;
         }
-        this.finishedDeferredPairs.add(key);
+        if (current.completedDeferredLockCount() <= completedBefore) {
+            return;
+        }
+        this.finishedDeferredPairs.add(slot);
     }
 
     /**
@@ -244,16 +245,31 @@ public class MergeManager {
     }
 
     /**
-     * True when a recorded acquire has not been retired. A failed deferred wait leaves these in place
-     * so the same merge can release them on a later call.
+     * True when a recorded acquire has not been retired, or an empty placeholder is still linked.
+     * A failed deferred wait leaves the acquire in place so the same merge can release it later.
+     * A placeholder left on the list keeps this manager until a later release can unlink it.
      */
     public boolean hasUnreleasedAcquisition() {
+        if (!this.pendingUnlinks.isEmpty()) {
+            return true;
+        }
         for (int i = 0; i < this.acquisitions.size(); i++) {
             if (!this.acquisitions.get(i).released) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Move placeholders the previous manager could not unlink yet.
+     */
+    void adoptPendingUnlinks(MergeManager previous) {
+        if (previous == null || previous.pendingUnlinks.isEmpty()) {
+            return;
+        }
+        this.pendingUnlinks.addAll(previous.pendingUnlinks);
+        previous.pendingUnlinks.clear();
     }
 
     /**
@@ -1647,27 +1663,20 @@ public class MergeManager {
             current.collectOutstandingCompletedDeferredLocks(0, dependencies);
             return;
         }
-        Vector<ConcurrencyManager> deferred = current.getDeferredLocks();
         for (int i = 0; i < this.finishedDeferredPairs.size(); i++) {
-            CacheKey key = this.finishedDeferredPairs.get(i);
-            if (key == null) {
+            DeferredLockManager.DeferredPairSlot pair = this.finishedDeferredPairs.get(i);
+            if (pair == null || pair.key == null || !current.holdsDeferredEntry(pair.deferredEntry)) {
                 continue;
             }
             boolean already = false;
             for (int existing = 0; existing < dependencies.size(); existing++) {
-                if (dependencies.get(existing) == key) {
+                if (dependencies.get(existing) == pair.key) {
                     already = true;
                     break;
                 }
             }
-            if (already) {
-                continue;
-            }
-            for (int d = 0; d < deferred.size(); d++) {
-                if (deferred.get(d) == key) {
-                    dependencies.add(key);
-                    break;
-                }
+            if (!already) {
+                dependencies.add(pair.key);
             }
         }
     }
@@ -1703,7 +1712,7 @@ public class MergeManager {
         Thread current = Thread.currentThread();
         for (int i = 0; i < this.pendingUnlinks.size();) {
             PendingUnlink pending = this.pendingUnlinks.get(i);
-            if (stillHoldsContendingKey(pending.map, pending.key, current)) {
+            if (thisThreadHolds(pending.key, current) || stillHoldsContendingKey(pending.map, pending.key, current)) {
                 i++;
                 continue;
             }
@@ -1712,7 +1721,20 @@ public class MergeManager {
         }
     }
 
+    /**
+     * Owning map is null after removeExactInstance. Depth and the active thread still say who holds the key.
+     */
+    private static boolean thisThreadHolds(CacheKey key, Thread current) {
+        return key != null && key.getDepth() > 0 && key.getActiveThread() == current;
+    }
+
     private boolean stillHoldsContendingKey(CacheIdentityMap map, CacheKey placeholder, Thread current) {
+        for (int i = 0; i < this.pendingUnlinks.size(); i++) {
+            PendingUnlink other = this.pendingUnlinks.get(i);
+            if (other.map == map && other.key != placeholder && thisThreadHolds(other.key, current)) {
+                return true;
+            }
+        }
         for (int i = 0; i < this.acquisitions.size(); i++) {
             CacheKey key = this.acquisitions.get(i).cacheKey;
             if (key == null) {
@@ -2002,7 +2024,10 @@ public class MergeManager {
             return;
         }
         for (int i = 0; i < this.finishedDeferredPairs.size(); i++) {
-            current.removeDeferredPair(this.finishedDeferredPairs.get(i));
+            DeferredLockManager.DeferredPairSlot pair = this.finishedDeferredPairs.get(i);
+            if (pair != null) {
+                current.removeRecordedPair(pair.deferredEntry, pair.completedNote);
+            }
         }
     }
 

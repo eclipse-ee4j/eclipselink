@@ -1725,7 +1725,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // if we should be acquiring locks before commit let's do that here
             if (getDatasourceLogin().shouldSynchronizeObjectLevelReadWriteDatabase() && (this.unitOfWorkChangeSet != null)) {
                 writesCompleted();//flush Batch Statements
-                this.lastUsedMergeManager = new MergeManager(this);
+                MergeManager previous = this.lastUsedMergeManager;
+                MergeManager created = new MergeManager(this);
+                created.adoptPendingUnlinks(previous);
+                this.lastUsedMergeManager = created;
                 //If we are merging into the shared cache acquire all required locks before merging.
                 this.parent.getIdentityMapAccessorInstance().getWriteLockManager().acquireRequiredLocks(this.lastUsedMergeManager, this.unitOfWorkChangeSet);
             }
@@ -1744,7 +1747,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             MergeManager manager = this.lastUsedMergeManager;
             try {
                 this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
-                this.lastUsedMergeManager = null;
+                // A placeholder still on the list is released on a later call, after the contending hold is gone.
+                if (!manager.hasUnreleasedAcquisition()) {
+                    this.lastUsedMergeManager = null;
+                }
             } catch (RuntimeException exception) {
                 // The deferred wait can fail before any hold is retired. Keep the merge so a later
                 // release on this thread can finish those keys. A release that already retired them

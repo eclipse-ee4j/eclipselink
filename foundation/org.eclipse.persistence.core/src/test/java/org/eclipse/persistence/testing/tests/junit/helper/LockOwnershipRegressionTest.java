@@ -300,8 +300,14 @@ public class LockOwnershipRegressionTest {
             key.setObject(value);
             key.releaseDeferredLock();
             assertEquals(1, key.getDepth());
+            int deferredReadId = key.newestOpenAcquisitionId();
+            assertTrue(deferredReadId != 0);
             assertSame(key, locks.appendLock(2L, value, d, merge, parent));
             assertEquals(2, key.getDepth());
+            int appendId = key.newestOpenAcquisitionId();
+            assertTrue(appendId != 0 && appendId != deferredReadId);
+            assertTrue(key.holdsOpenAcquisition(deferredReadId));
+            assertTrue(key.holdsOpenAcquisition(appendId));
             CacheKey deferred = new CacheKey(3L);
             onWorker(() -> { deferred.acquire(); return null; });
             deferred.acquireDeferredLock();
@@ -309,8 +315,10 @@ public class LockOwnershipRegressionTest {
                 uow.releaseWriteLocks();
                 assertEquals(1, outer.getDepth());
                 assertSame(Thread.currentThread(), outer.getActiveThread());
-                // The deferred read's id is not one this merge recorded. It stays until this manager releases it.
                 assertEquals(1, key.getDepth());
+                assertSame(Thread.currentThread(), key.getActiveThread());
+                assertTrue(key.holdsOpenAcquisition(deferredReadId));
+                assertFalse(key.holdsOpenAcquisition(appendId));
                 DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
                 assertNotNull(manager);
                 manager.releaseActiveLocksOnThread();

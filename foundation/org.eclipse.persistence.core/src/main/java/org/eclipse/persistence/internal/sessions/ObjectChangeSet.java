@@ -30,6 +30,8 @@ import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.helper.ClassConstants;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -556,9 +558,14 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                     }
                 } finally {
                     int completedBefore = MergeManager.completedDeferredNotes();
+                    DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                    int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(cacheKey.getWrappedCacheKey());
                     try {
                         cacheKey.releaseDeferredLock();
                     } finally {
+                        if (freshId != 0 && cacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
+                            mergeManager.noteOwnedAcquire(cacheKey, freshId);
+                        }
                         mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
                     }
                 }
