@@ -73,6 +73,7 @@ import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ListContainerPolicy;
 import org.eclipse.persistence.internal.queries.MapContainerPolicy;
 import org.eclipse.persistence.internal.queries.OrderedListContainerPolicy;
+import org.eclipse.persistence.internal.queries.PendingBatchList;
 import org.eclipse.persistence.internal.queries.PendingBatchResult;
 import org.eclipse.persistence.internal.queries.SortedCollectionContainerPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -1051,8 +1052,9 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         batchQuery.setShouldBuildResultsOnDemand(!isLazy());
         ComplexQueryResult complexResult = (ComplexQueryResult)session.executeQuery(batchQuery, translationRow);
         Object results = complexResult.getResult();
-        if (results instanceof PendingBatchResult) {
-            PendingBatchResult pendingResult = (PendingBatchResult)results;
+        // A session event listener that accessed the objects has built them already, they are used as they are then.
+        if ((results instanceof PendingBatchList pendingList) && !pendingList.isInstantiated()) {
+            PendingBatchResult pendingResult = pendingList.getPendingResult();
             Map<Object, List<AbstractRecord>> rowsByKey = new HashMap<>();
             for (AbstractRecord row : (List<AbstractRecord>)complexResult.getData()) {
                 // Duplicate rows may have been replaced with null.

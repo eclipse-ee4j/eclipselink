@@ -15,6 +15,7 @@
 //       - 2885: build batch fetched objects on demand to avoid a StackOverflowError
 package org.eclipse.persistence.internal.queries;
 
+import java.util.Collection;
 import java.util.List;
 
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -53,6 +54,22 @@ public class PendingBatchResult {
      */
     public PendingBatchResult forRows(List<AbstractRecord> rows, CacheKey parentCacheKey) {
         return new PendingBatchResult(this.query, this.session, rows, parentCacheKey);
+    }
+
+    /**
+     * Build the objects of all rows, the same way as executing the query without deferring them does.
+     */
+    @SuppressWarnings("unchecked")
+    public Collection<Object> buildAllObjects() {
+        // The query doesn't have its session any more if the objects are requested after its execution.
+        AbstractSession previousSession = this.query.getSession();
+        this.query.setSession(this.session);
+        try {
+            Object container = this.query.getContainerPolicy().containerInstance(this.rows.size());
+            return (Collection<Object>)this.query.getDescriptor().getObjectBuilder().buildObjectsInto(this.query, this.rows, container);
+        } finally {
+            this.query.setSession(previousSession);
+        }
     }
 
     public ReadAllQuery getQuery() {

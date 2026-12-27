@@ -39,6 +39,7 @@ import org.eclipse.persistence.internal.helper.InvalidObject;
 import org.eclipse.persistence.internal.helper.ThreadCursoredList;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.DatasourceCallQueryMechanism;
+import org.eclipse.persistence.internal.queries.PendingBatchList;
 import org.eclipse.persistence.internal.queries.PendingBatchResult;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -91,7 +92,7 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
     protected List<Expression> orderSiblingsByExpressions;
     protected Direction direction;
 
-    /** Used by batch fetching to defer building the objects, see PendingBatchResult. */
+    /** Used by batch fetching to defer building the objects, see PendingBatchList. */
     protected boolean shouldBuildResultsOnDemand;
 
     /**
@@ -624,7 +625,7 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
                     result = registerResultInUnitOfWork(rows, (UnitOfWorkImpl)this.session, this.translationRow, true);//
                 } else if ((sopObject == null) && canBuildResultsOnDemand(rows)) {
                     // Issue #2885: the batch fetching caller builds the objects when they are requested
-                    result = new PendingBatchResult(this, this.session, rows, null);
+                    result = new PendingBatchList(new PendingBatchResult(this, this.session, rows, null));
                 } else {
                     if (rows instanceof ThreadCursoredList) {
                         result = this.containerPolicy.containerInstance();
@@ -792,7 +793,7 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
     /**
      * INTERNAL:
-     * Return if the query may return its rows as a {@link PendingBatchResult} instead of building the objects.
+     * Return if the query may return its rows as a {@link PendingBatchList} instead of building the objects.
      * This is used by batch fetching.
      */
     public boolean shouldBuildResultsOnDemand() {
@@ -801,7 +802,7 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
     /**
      * INTERNAL:
-     * Set if the query may return its rows as a {@link PendingBatchResult} instead of building the objects.
+     * Set if the query may return its rows as a {@link PendingBatchList} instead of building the objects.
      * The objects are then built by the caller as required. This is used by batch fetching.
      */
     public void setShouldBuildResultsOnDemand(boolean shouldBuildResultsOnDemand) {
@@ -815,6 +816,7 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
      */
     protected boolean canBuildResultsOnDemand(List<AbstractRecord> rows) {
         if (!this.shouldBuildResultsOnDemand || !this.shouldIncludeData || (rows instanceof ThreadCursoredList)
+                || !this.containerPolicy.isCollectionPolicy()
                 || hasJoining() || shouldCacheQueryResults() || shouldRefreshIdentityMapResult()
                 || (getLoadGroup() != null) || this.descriptor.hasTablePerClassPolicy()) {
             return false;
