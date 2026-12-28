@@ -18,6 +18,8 @@ package org.eclipse.persistence.internal.descriptors;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.mappings.transformers.FieldTransformer;
 
+import java.io.Serial;
+
 /**
  * INTERNAL:
  * This class is used to store the field transformations on the TransformationMapping.
@@ -27,6 +29,10 @@ import org.eclipse.persistence.mappings.transformers.FieldTransformer;
  * @since OracleAS TopLink 10<i>g</i> (10.0.3)
  */
 public abstract class FieldTransformation implements Cloneable, java.io.Serializable {
+    /** The value computed for this class before it declared one, so that already serialized projects can still be read. */
+    @Serial
+    private static final long serialVersionUID = 2024344626807398501L;
+
     public DatabaseField field;
 
     @Override

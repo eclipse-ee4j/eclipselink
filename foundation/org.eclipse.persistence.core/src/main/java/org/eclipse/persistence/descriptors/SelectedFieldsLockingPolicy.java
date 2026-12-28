@@ -24,6 +24,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -44,6 +45,10 @@ import java.util.Map;
  * @since TopLink 2.5
  */
 public class SelectedFieldsLockingPolicy extends FieldsLockingPolicy {
+    /** The value computed for this class before it declared one, so that already serialized projects can still be read. */
+    @Serial
+    private static final long serialVersionUID = 767297566225596410L;
+
     protected Map<DatabaseTable, List<DatabaseField>> lockFieldsByTable;
     protected List<DatabaseField> lockFields;
 
