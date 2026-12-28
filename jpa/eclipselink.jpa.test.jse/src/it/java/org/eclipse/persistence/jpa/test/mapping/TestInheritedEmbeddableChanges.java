@@ -114,6 +114,10 @@ public class TestInheritedEmbeddableChanges {
             outer.change(value);
         }
 
+        void replaceOuter(Outer value) {
+            outer = value;
+        }
+
         void replaceInner(String value) {
             outer.replaceInner(value);
         }
@@ -317,6 +321,38 @@ public class TestInheritedEmbeddableChanges {
         entity.id = 100;
         entity.outer.change("a");
         checkCallback(entity, 100, found -> ((Comparing) found).outer);
+    }
+
+    /** The changes are calculated again after the callback of one entity. The other one still needs its own changes. */
+    @Test
+    public void testCallbackWithSharedEmbeddable() {
+        CallbackChild first = new CallbackChild();
+        ((Parent) first).id = 110;
+        ((Parent) first).outer.text = "x";
+        ((Parent) first).outer.inner.change("a");
+        MutableChild second = new MutableChild();
+        ((Parent) second).id = 111;
+        ((Parent) second).outer.text = "a";
+        ((Parent) second).outer.inner.change("x");
+        CallbackChild third = new CallbackChild();
+        ((Parent) third).id = 112;
+        ((Parent) third).outer.text = "a";
+        ((Parent) third).outer.inner.change("x");
+        emf.runInTransaction(em -> {
+            em.persist(first);
+            em.persist(second);
+            em.persist(third);
+        });
+        emf.runInTransaction(em -> {
+            Outer shared = new Outer();
+            shared.change("x");
+            em.find(CallbackChild.class, 110L).replaceOuter(shared);
+            em.find(MutableChild.class, 111L).replaceOuter(shared);
+            em.find(CallbackChild.class, 112L).replaceOuter(shared);
+        });
+        checkStored(CallbackChild.class, 110, "x/x v2");
+        checkStored(MutableChild.class, 111, "x/x v2");
+        checkStored(CallbackChild.class, 112, "x/x v2");
     }
 
     /** The callback runs after the changes are calculated. Only what is left after it may be written. */
