@@ -262,6 +262,9 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void checkReadLock() {
         if (this.isIsolated) {
+            if (readGateHidesObject()) {
+                awaitReadGateClear();
+            }
             return;
         }
         super.checkReadLock();
@@ -275,6 +278,9 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void checkDeferredLock() {
         if (this.isIsolated) {
+            if (readGateHidesObject()) {
+                awaitReadGateClear();
+            }
             return;
         }
         super.checkDeferredLock();
@@ -286,6 +292,9 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquireReadLock() {
         if (this.isIsolated) {
+            if (readGateHidesObject()) {
+                awaitReadGateClear();
+            }
             return;
         }
         super.acquireReadLock();
@@ -297,7 +306,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireReadLockNoWait() {
         if (this.isIsolated) {
-            return true;
+            return !readGateHidesObject();
         }
         return super.acquireReadLockNoWait();
     }
@@ -478,18 +487,18 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     }
 
     /**
-     * Isolated and armed releases stay on this key. {@code gateIfEmptied} is stored when the
-     * write depth hits zero and the build is still hidden.
+     * Isolated and armed releases stay on this key. {@code gateIfEmptied} is stored before any
+     * signal when that release clears the last depth and the cache object is still present.
      */
     @Override
     public void release(DeferredLockManager gateIfEmptied) {
         // An interceptor calls this from its own release(). Retire the armed id, once, so the callback
         // still runs and a newer acquire on this key is left alone.
-        if (releaseArmedAcquisition()) {
+        if (releaseArmedAcquisition(gateIfEmptied)) {
             return;
         }
         if (this.isIsolated) {
-            releaseIsolatedWriteDepth();
+            releaseIsolatedWriteDepth(gateIfEmptied);
             return;
         }
         super.release(gateIfEmptied);

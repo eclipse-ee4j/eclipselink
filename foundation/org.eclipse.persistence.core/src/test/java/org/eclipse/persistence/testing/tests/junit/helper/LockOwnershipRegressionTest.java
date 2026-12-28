@@ -1192,6 +1192,62 @@ public class LockOwnershipRegressionTest {
         }
     }
 
+    @Test public void isolatedReleaseStoresTheReadGateWhileTheObjectRemains() {
+        CacheKey key = new CacheKey(131L, new Value(), null, 0L, true);
+        key.acquire();
+        DeferredLockManager manager = new DeferredLockManager();
+        key.release(manager);
+        assertEquals(0, key.getDepth());
+        assertNotNull(key.getObject());
+        assertFalse(manager.isBuildVisibleToReaders());
+        assertFalse(onWorker(() -> key.acquireReadLockNoWait()));
+        manager.setIsThreadComplete(true);
+        assertTrue(onWorker(() -> key.acquireReadLockNoWait()));
+    }
+
+    @Test public void armedReleaseStoresTheGateBeforeReadersPass() throws Exception {
+        CacheKey key = new CacheKey(132L);
+        key.setObject(new Value());
+        key.acquire();
+        int id = key.newestOpenAcquisitionId();
+        DeferredLockManager manager = new DeferredLockManager();
+        ConcurrencyManager.armReleaseAcquisition(key, id);
+        long previousAcquire = ConcurrencyUtil.SINGLETON.getAcquireWaitTime();
+        ExecutorService readers = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "armed-gate-reader");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(2000L);
+            Future<Boolean> read = readers.submit(() -> {
+                key.checkReadLock();
+                return true;
+            });
+            Thread.sleep(100L);
+            assertFalse(read.isDone());
+            key.release(manager);
+            Thread.sleep(200L);
+            assertFalse("armed release let the reader see the object", read.isDone());
+            assertEquals(0, key.getDepth());
+            assertFalse(key.holdsOpenAcquisition(id));
+            long startedAt = System.nanoTime();
+            manager.setIsThreadComplete(true);
+            assertTrue(read.get(400, TimeUnit.MILLISECONDS));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertTrue("completing the build did not wake the reader inside one acquire wait", elapsedMs < 2000L);
+        } finally {
+            ConcurrencyManager.disarmReleaseAcquisition(key);
+            manager.setIsThreadComplete(true);
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(previousAcquire);
+            readers.shutdownNow();
+            readers.awaitTermination(2, TimeUnit.SECONDS);
+            if (key.isAcquired() && key.getActiveThread() == Thread.currentThread()) {
+                key.release();
+            }
+        }
+    }
+
     @Test public void movedOpenAcquisitionIsNamedOnlyForTheNewOwner() throws Exception {
         CacheKey moved = new CacheKey(101L);
         CacheKey ownedByRecorder = new CacheKey(102L);

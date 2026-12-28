@@ -433,10 +433,25 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
+     * True when a reader must not see the cache object yet. A null gate does not take {@code instanceLock}.
+     */
+    protected boolean readGateHidesObject() {
+        if (this.readGate == null) {
+            return false;
+        }
+        instanceLock.lock();
+        try {
+            return readBlocked(Thread.currentThread());
+        } finally {
+            instanceLock.unlock();
+        }
+    }
+
+    /**
      * Wait until {@link #readBlocked(Thread)} is false. Does not take the write lock.
      * Caller does not hold {@code instanceLock}. A gate with no other writer is not a deadlock.
      */
-    private void awaitReadGateClear() throws ConcurrencyException {
+    protected void awaitReadGateClear() throws ConcurrencyException {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
@@ -973,7 +988,7 @@ public class ConcurrencyManager implements Serializable {
      * is stored before waiters are signaled. A null gate is the plain release.
      */
     public void release(DeferredLockManager gateIfEmptied) throws ConcurrencyException {
-        if (releaseArmedAcquisition()) {
+        if (releaseArmedAcquisition(gateIfEmptied)) {
             return;
         }
         try {
@@ -1055,6 +1070,15 @@ public class ConcurrencyManager implements Serializable {
      * Retire the armed id, if this release was aimed at this manager. Does not pop a different id.
      */
     protected final boolean releaseArmedAcquisition() {
+        return releaseArmedAcquisition(null);
+    }
+
+    /**
+     * Same as {@link #releaseArmedAcquisition()}. {@code gateIfRelease} is stored when this
+     * decrement clears the depth and the arm did not already name a gate. The caller's gate
+     * wins when both are set, so a failed wait is not dropped on the floor.
+     */
+    protected final boolean releaseArmedAcquisition(DeferredLockManager gateIfRelease) {
         ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
         if (stack == null || stack.isEmpty()) {
             return false;
@@ -1067,7 +1091,8 @@ public class ConcurrencyManager implements Serializable {
         if (stack.isEmpty()) {
             ARMED_RELEASE.remove();
         }
-        releaseAcquisition(armed.id, armed.gateIfEmptied);
+        DeferredLockManager gate = gateIfRelease != null ? gateIfRelease : armed.gateIfEmptied;
+        releaseAcquisition(armed.id, gate);
         return true;
     }
 
@@ -1217,14 +1242,35 @@ public class ConcurrencyManager implements Serializable {
      * A thread that owns no id leaves depth and every other id unchanged.
      */
     protected final void releaseIsolatedWriteDepth() {
+        releaseIsolatedWriteDepth(null);
+    }
+
+    /**
+     * Isolated release does not take the write semaphore. When the last depth drops and the
+     * cache object is still present, {@code gateIfEmptied} is stored before any signal.
+     * A hidden object is not signaled until that gate is stored.
+     */
+    protected final void releaseIsolatedWriteDepth(DeferredLockManager gateIfEmptied) {
         try {
             instanceLock.lock();
             try {
                 if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
                     return;
                 }
-                if (this.depth.decrementAndGet() == 0) {
-                    noteWriteReleased(Thread.currentThread(), this);
+                if (this.depth.decrementAndGet() != 0) {
+                    return;
+                }
+                boolean objectRemains = holdsCacheObject();
+                boolean hide = gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders() && objectRemains;
+                if (hide) {
+                    this.readGate = gateIfEmptied;
+                    gateIfEmptied.watchGatedKey(this);
+                }
+                noteWriteReleased(Thread.currentThread(), this);
+                boolean stored = gateIfEmptied != null && this.readGate == gateIfEmptied;
+                boolean gateMissing = hide && !stored;
+                if (gateIfEmptied != null && !gateMissing) {
+                    instanceLockCondition.signalAll();
                 }
             } finally {
                 instanceLock.unlock();
