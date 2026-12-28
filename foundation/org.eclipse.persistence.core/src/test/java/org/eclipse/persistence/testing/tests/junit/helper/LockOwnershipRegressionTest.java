@@ -1205,6 +1205,60 @@ public class LockOwnershipRegressionTest {
         assertTrue(onWorker(() -> key.acquireReadLockNoWait()));
     }
 
+    @Test public void isolatedLaterWriterClearsTheFailedReadGateOnLastRelease() throws Exception {
+        CacheKey key = new CacheKey(133L, new Value(), null, 0L, true);
+        key.acquire();
+        DeferredLockManager manager = new DeferredLockManager();
+        key.release(manager);
+        manager.finishFailedBuild();
+        assertFalse(manager.isBuildVisibleToReaders());
+        assertFalse(onWorker(() -> key.acquireReadLockNoWait()));
+        key.acquire();
+        assertEquals(1, key.getDepth());
+        assertFalse(onWorker(() -> key.acquireReadLockNoWait()));
+        long previousAcquire = ConcurrencyUtil.SINGLETON.getAcquireWaitTime();
+        ExecutorService readers = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "isolated-later-reader");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(2000L);
+            Future<Boolean> read = readers.submit(() -> {
+                key.checkReadLock();
+                return true;
+            });
+            Thread.sleep(80L);
+            assertFalse(read.isDone());
+            key.acquire();
+            key.release();
+            assertEquals(1, key.getDepth());
+            Thread.sleep(150L);
+            assertFalse("isolated release cleared the gate before the last depth", read.isDone());
+            long startedAt = System.nanoTime();
+            key.release();
+            assertEquals(0, key.getDepth());
+            assertTrue(read.get(400, TimeUnit.MILLISECONDS));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertTrue("the last isolated release did not wake the reader inside one acquire wait", elapsedMs < 2000L);
+            assertFalse(manager.isBuildVisibleToReaders());
+        } finally {
+            manager.setIsThreadComplete(true);
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(previousAcquire);
+            readers.shutdownNow();
+            readers.awaitTermination(2, TimeUnit.SECONDS);
+            int guard = 0;
+            while (key.getDepth() > 0 && guard < 4) {
+                int before = key.getDepth();
+                key.release();
+                if (key.getDepth() == before) {
+                    break;
+                }
+                guard++;
+            }
+        }
+    }
+
     @Test public void armedReleaseStoresTheGateBeforeReadersPass() throws Exception {
         CacheKey key = new CacheKey(132L);
         key.setObject(new Value());

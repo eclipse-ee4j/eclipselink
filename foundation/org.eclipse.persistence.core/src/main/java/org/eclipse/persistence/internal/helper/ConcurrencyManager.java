@@ -1215,6 +1215,7 @@ public class ConcurrencyManager implements Serializable {
         try {
             this.depth.incrementAndGet();
             insertNewestIdHoldingLock();
+            rememberFailedReadGatePass(Thread.currentThread());
         } finally {
             instanceLock.unlock();
         }
@@ -1231,6 +1232,7 @@ public class ConcurrencyManager implements Serializable {
             }
             this.depth.incrementAndGet();
             insertNewestIdHoldingLock();
+            rememberFailedReadGatePass(Thread.currentThread());
             return true;
         } finally {
             instanceLock.unlock();
@@ -1257,19 +1259,25 @@ public class ConcurrencyManager implements Serializable {
                 if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
                     return;
                 }
+                boolean lastHold = this.depth.get() == 1;
+                // A later writer that passed a failed gate publishes only on its last depth.
+                boolean clearFailedGate = lastHold && this.clearFailedReadGateOnRelease && gateIfEmptied == null;
                 if (this.depth.decrementAndGet() != 0) {
                     return;
                 }
                 boolean objectRemains = holdsCacheObject();
                 boolean hide = gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders() && objectRemains;
-                if (hide) {
+                if (clearFailedGate) {
+                    this.readGate = null;
+                } else if (hide) {
                     this.readGate = gateIfEmptied;
                     gateIfEmptied.watchGatedKey(this);
                 }
+                this.clearFailedReadGateOnRelease = false;
                 noteWriteReleased(Thread.currentThread(), this);
                 boolean stored = gateIfEmptied != null && this.readGate == gateIfEmptied;
-                boolean gateMissing = hide && !stored;
-                if (gateIfEmptied != null && !gateMissing) {
+                boolean gateMissing = hide && !stored && !clearFailedGate;
+                if (clearFailedGate || (gateIfEmptied != null && !gateMissing)) {
                     instanceLockCondition.signalAll();
                 }
             } finally {
