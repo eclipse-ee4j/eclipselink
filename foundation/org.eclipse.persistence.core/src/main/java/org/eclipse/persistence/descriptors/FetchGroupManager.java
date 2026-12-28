@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -372,10 +373,11 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
      * <p>
      * Lookup the FetchGroup to use given a name taking into
      * consideration descriptor inheritance to ensure parent descriptors are
-     * searched for named FetchGroups.
+     * searched for named FetchGroups. A FetchGroup of a parent is returned as a copy.
      */
     public FetchGroup getFetchGroup(String groupName) {
-        FetchGroup fg =  this.fetchGroups.get(groupName);
+        // The map is created with the first group, a parent descriptor may still have the group.
+        FetchGroup fg = this.fetchGroups == null ? null : this.fetchGroups.get(groupName);
         if (fg == null){
             AttributeGroup ag = this.descriptor.getAttributeGroup(groupName);
             if (ag != null){
@@ -389,6 +391,10 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
                 ClassDescriptor parent = current.getInheritancePolicy().getParentDescriptor();
                 if (parent.hasFetchGroupManager()) {
                     fg = parent.getFetchGroupManager().getFetchGroup(groupName);
+                    if (fg != null) {
+                        // The query adds the primary key and version of the child, do not change the group of the parent.
+                        fg = fg.clone();
+                    }
                 }
                 if (fg == null){
                     AttributeGroup ag = parent.getAttributeGroup(groupName);

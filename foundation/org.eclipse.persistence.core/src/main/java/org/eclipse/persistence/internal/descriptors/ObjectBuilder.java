@@ -4255,8 +4255,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (!mapping.isWriteOnly()) {
                 getMappingsByAttribute().put(mapping.getAttributeName(), mapping);
             }
-            // Cache mappings that require cloning.
-            if (mapping.isCloningRequired()) {
+            // Cache mappings that require cloning. An inherited mapping checks the copy policy of the parent,
+            // which can differ from this one. A new instance needs the values of all mappings.
+            if (mapping.isCloningRequired() || (this.descriptor.getCopyPolicy().buildsNewInstance() && !mapping.isWriteOnly())) {
                 getCloningMappings().add(mapping);
             }
             // Cache eager mappings.

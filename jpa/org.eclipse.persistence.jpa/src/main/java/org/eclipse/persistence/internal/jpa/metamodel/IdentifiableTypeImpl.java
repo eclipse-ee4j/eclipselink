@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -163,7 +164,7 @@ public abstract class IdentifiableTypeImpl<X> extends ManagedTypeImpl<X> impleme
     @Override
     public Set<SingularAttribute<? super X, ?>> getIdClassAttributes() {
         // Get the list of IdClass attributes previously stored on the core project during metadata processing
-        List<String> idClassNamesList = getMetamodel().getProject().getMetamodelIdClassMap()
+        List<String> idClassNamesList = getMetamodel().getSession(getJavaTypeName()).getProject().getMetamodelIdClassMap()
             .get(getJavaType().getCanonicalName());
         // Check for IdClass existence
         if(null != idClassNamesList) {
@@ -356,7 +357,7 @@ public abstract class IdentifiableTypeImpl<X> extends ManagedTypeImpl<X> impleme
             }
 
             // 288792: Search the values of the list of IdClass attribute names stored on the project
-            for (List<String> idClassNamesList : getMetamodel().getProject().getMetamodelIdClassMap().values()) {
+            for (List<String> idClassNamesList : getMetamodel().getSession(getJavaTypeName()).getProject().getMetamodelIdClassMap().values()) {
                 for(String idClassName : idClassNamesList) {
                     if(idClassName.equals(pkClass.getCanonicalName())) {
                         return false;

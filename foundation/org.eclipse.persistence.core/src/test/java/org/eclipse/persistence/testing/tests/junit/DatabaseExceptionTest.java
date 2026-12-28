@@ -20,7 +20,11 @@ import java.io.ObjectOutputStream;
 import java.sql.SQLException;
 import java.util.List;
 
+import jakarta.resource.ResourceException;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.eis.EISAccessor;
+import org.eclipse.persistence.eis.EISException;
+import org.eclipse.persistence.eis.interactions.MappedInteraction;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
@@ -32,10 +36,12 @@ import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.logging.DefaultSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.InsertObjectQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -138,6 +144,60 @@ public class DatabaseExceptionTest {
         String hiddenParameters = exception.getMessage();
         assertMessageContainsSql(hiddenParameters);
         assertFalse(hiddenParameters.contains(BIND_VALUE));
+    }
+
+    private static List<Arguments> interactionSettings() {
+        return List.of(Arguments.of(SessionLog.INFO, SessionLog.INFO, null, false),
+                Arguments.of(SessionLog.INFO, SessionLog.INFO, true, true),
+                Arguments.of(SessionLog.INFO, SessionLog.OFF, true, false),
+                Arguments.of(SessionLog.FINE, SessionLog.FINE, false, false),
+                Arguments.of(SessionLog.FINE, SessionLog.FINE, true, true),
+                Arguments.of(SessionLog.INFO, SessionLog.FINE, null, false),
+                Arguments.of(SessionLog.FINE, SessionLog.INFO, null, true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("interactionSettings")
+    public void testEISInteractionRespectsLoggingSettings(int level, int sqlLevel, Boolean displayData, boolean valueVisible) {
+        DatabaseSessionImpl session = createSession(sqlLevel);
+        session.getSessionLog().setLevel(level);
+        session.getSessionLog().setShouldDisplayData(displayData);
+        boolean sqlEnabled = sqlLevel != SessionLog.OFF;
+        DatabaseRecord row = new DatabaseRecord();
+        row.put("NAME", BIND_VALUE);
+        MappedInteraction call = new MappedInteraction();
+        call.setFunctionName("employeeFunction");
+        call.translate(null, row, session);
+        DataReadQuery read = new DataReadQuery();
+        read.setName("findEmployees");
+        class Employee {
+            @Override
+            public String toString() {
+                assertTrue(valueVisible, "The entity must not be formatted when data is hidden");
+                return "synthetic_entity_value";
+            }
+        }
+        InsertObjectQuery insert = new InsertObjectQuery(new Employee());
+        for (DatabaseQuery query : List.of(read, insert)) {
+            call.setQuery(query);
+            ResourceException cause = new ResourceException("Interaction failed");
+            EISException failure = EISException.resourceException(cause, call, new EISAccessor(), session);
+            failure.setQuery(query);
+
+            assertSame(cause, failure.getCause());
+            for (String message : List.of(failure.getMessage(), new RuntimeException(failure).getMessage())) {
+                assertTrue(message.contains(cause.getMessage()));
+                assertEquals(sqlEnabled, message.contains(ExceptionMessageGenerator.getHeader("CallHeader")));
+                assertEquals(sqlEnabled, message.contains("MappedInteraction"));
+                assertEquals(sqlEnabled, message.contains("employeeFunction"));
+                assertEquals(sqlEnabled, message.contains(ExceptionMessageGenerator.getHeader("QueryHeader")));
+                assertEquals(sqlEnabled, message.contains(query.getClass().getSimpleName()));
+                assertEquals(sqlEnabled && query == read, message.contains("findEmployees"));
+                assertEquals(sqlEnabled && query == insert && !valueVisible, message.contains("InsertObjectQuery(Employee)"));
+                assertEquals(valueVisible, message.contains(BIND_VALUE));
+                assertEquals(valueVisible && query == insert, message.contains("synthetic_entity_value"));
+            }
+        }
     }
 
     private static List<Arguments> writeQuerySettings() {

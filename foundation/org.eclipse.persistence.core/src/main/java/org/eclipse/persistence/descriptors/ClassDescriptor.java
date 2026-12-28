@@ -136,6 +136,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -937,7 +938,11 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
                 table = getDefaultTable();
             }
             builtField.setTable(table);
-            getObjectBuilder().getFieldsMap().put(builtField, builtField);
+            // The field can have been built with the table of the tenant.
+            DatabaseField tenantField = getObjectBuilder().getFieldsMap().putIfAbsent(builtField, builtField);
+            if (tenantField != null) {
+                builtField = tenantField;
+            }
         }
         return builtField;
     }
@@ -1351,8 +1356,24 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             }
             clonedDescriptor.setPrimaryKeyFields(primaryKeyList);
 
+            // The primary key fields of the additional tables
+            if (this.additionalTablePrimaryKeyFields != null) {
+                Map<DatabaseTable, Map<DatabaseField, DatabaseField>> additionalFields = new HashMap<>();
+                this.additionalTablePrimaryKeyFields.forEach((table, keyFields) -> {
+                    Map<DatabaseField, DatabaseField> clonedKeyFields = new HashMap<>();
+                    keyFields.forEach((source, target) -> clonedKeyFields.put(source.clone(), target.clone()));
+                    additionalFields.put(table, clonedKeyFields);
+                });
+                clonedDescriptor.additionalTablePrimaryKeyFields = additionalFields;
+            }
+
             // fields.
             clonedDescriptor.setFields(new ArrayList<>());
+
+            // The fields of map keys, added during the initialization
+            if (this.additionalWritableMapKeyFields != null) {
+                clonedDescriptor.additionalWritableMapKeyFields = new ArrayList<>(this.additionalWritableMapKeyFields);
+            }
 
             // Referencing classes
             clonedDescriptor.referencingClasses = new HashSet<>(referencingClasses);
@@ -6774,7 +6795,8 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
 
     @Override
     public Map<String, AttributeGroup> getAttributeGroups() {
-        return super.getAttributeGroups();
+        Map<String, AttributeGroup> groups = super.getAttributeGroups();
+        return groups == null ? Collections.emptyMap() : groups;
     }
 
     /**

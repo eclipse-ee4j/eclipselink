@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -147,7 +148,7 @@ public class MetadataProcessor {
      */
     public void addCompositeMemberProcessor(MetadataProcessor compositeMemberProcessor) {
         if (m_compositeMemberProcessors == null) {
-            m_compositeMemberProcessors = new HashSet<>();
+            m_compositeMemberProcessors = new LinkedHashSet<>();
         }
         m_compositeMemberProcessors.add(compositeMemberProcessor);
     }
@@ -453,6 +454,16 @@ public class MetadataProcessor {
      */
     public MetadataSource getMetadataSource(){
         return m_metadataSource;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the projects of all composite members in the order in which the session broker registers them.
+     * For a class in several members the broker uses the last one.
+     */
+    public List<MetadataProject> getCompositeMemberProjects() {
+        return m_compositeMemberProcessors == null ? List.of()
+                : m_compositeMemberProcessors.stream().map(MetadataProcessor::getProject).toList();
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -133,6 +134,7 @@ public abstract class DatasourceAccessor implements Accessor {
      *  Note that the attribute is nullified only in one place - by closeConnection method.
      */
     protected transient AbstractSession currentSession;
+    private transient boolean isClosing;
 
     /**
      * PERF: Cache connection pooling flag.
@@ -331,8 +333,15 @@ public abstract class DatasourceAccessor implements Accessor {
             } else {
                 // If ExternalConnectionPooling is used, the connection can be re-established.
                 if (this.usesExternalConnectionPooling) {
-                    reconnect(session);
-                    session.postAcquireConnection(this);
+                    try {
+                        reconnect(session);
+                        session.postAcquireConnection(this);
+                    } catch (RuntimeException | Error failure) {
+                        undoFailedConnect(failure);
+                        // The next call must connect again.
+                        this.callCount = 0;
+                        throw failure;
+                    }
                     currentSession = session;
                 } else {
                     throw DatabaseException.databaseAccessorNotConnected();
@@ -463,6 +472,9 @@ public abstract class DatasourceAccessor implements Accessor {
             } finally {
                 decrementCallCount();
             }
+        } catch (RuntimeException | Error failure) {
+            undoFailedConnect(failure);
+            throw failure;
         } finally {
             session.endOperationProfile(SessionProfiler.ConnectionManagement);
         }
@@ -512,8 +524,13 @@ public abstract class DatasourceAccessor implements Accessor {
         session.incrementProfile(SessionProfiler.Disconnects);
         session.startOperationProfile(SessionProfiler.ConnectionManagement);
         try {
-            releaseCustomizer();
-            closeDatasourceConnection();
+            Throwable failure = clearCustomizerAndClose(null);
+            customizer = null;
+            if (failure instanceof Error error) {
+                throw error;
+            } else if (failure != null) {
+                throw (RuntimeException)failure;
+            }
             this.datasourceConnection = null;
             this.isInTransaction = true;
         } finally {
@@ -528,25 +545,115 @@ public abstract class DatasourceAccessor implements Accessor {
      */
     @Override
     public void closeConnection() {
+        if (this.isClosing) {
+            // A listener executes a query on the connection that is being closed.
+            return;
+        }
+        this.isClosing = true;
+        Throwable failure = null;
         try {
-            if (this.datasourceConnection != null) {
-                if (isDatasourceConnected()) {
+            if (this.datasourceConnection != null && isDatasourceConnected()) {
+                try {
                     if(currentSession != null) {
                         currentSession.preReleaseConnection(this);
                     }
-                    if(customizer != null && customizer.isActive()) {
-                        customizer.clear();
-                    }
-                    closeDatasourceConnection();
+                } catch (RuntimeException | Error ex) {
+                    failure = rollbackAfterFailure(ex);
                 }
-                this.datasourceConnection = null;
+                failure = clearCustomizerAndClose(failure);
             }
-        } catch (DatabaseException exception) {
-            // Ignore
-            this.datasourceConnection = null;
         } finally {
+            // Also if a listener fails, otherwise the closed connection would be used again.
+            this.datasourceConnection = null;
             currentSession = null;
+            this.isClosing = false;
         }
+        // Ignore a DatabaseException
+        if (failure instanceof Error error) {
+            throw error;
+        } else if (failure != null && !(failure instanceof DatabaseException)) {
+            throw (RuntimeException)failure;
+        }
+    }
+
+    /**
+     * Close a connection that was opened, but that couldn't be prepared for its use.
+     */
+    private void undoFailedConnect(Throwable failure) {
+        if (this.datasourceConnection == null) {
+            return;
+        }
+        rollbackAfterFailure(failure);
+        Throwable closeFailure = clearCustomizerAndClose(null);
+        this.datasourceConnection = null;
+        if (closeFailure != null && closeFailure != failure) {
+            failure.addSuppressed(closeFailure);
+        }
+    }
+
+    /**
+     * Clear the customization while the connection is open, and close the connection in any case.
+     *
+     * @return the failure to report: the first one that is not a DatabaseException, with the others as suppressed
+     */
+    private Throwable clearCustomizerAndClose(Throwable failure) {
+        try {
+            if(customizer != null && customizer.isActive()) {
+                customizer.clear();
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = addFailure(failure, rollbackAfterFailure(ex));
+        }
+        try {
+            closeDatasourceConnection();
+        } catch (RuntimeException | Error ex) {
+            failure = addFailure(failure, ex);
+        }
+        return failure;
+    }
+
+    /**
+     * INTERNAL:
+     * Undo the uncommitted work of a connection that will be closed after a failure. Some databases, for example Oracle,
+     * commit when a connection is closed. A transaction of an external controller is not touched.
+     */
+    public void rollbackUncommittedWork(AbstractSession session) {
+        if (this.isInTransaction) {
+            rollbackTransaction(session);
+        } else if (this.datasourceConnection != null && !usesExternalTransactionController()) {
+            rollbackUnknownTransaction();
+        }
+    }
+
+    /**
+     * Roll back a transaction that this accessor doesn't know, for example because a listener started it.
+     */
+    protected void rollbackUnknownTransaction() {
+    }
+
+    private static Throwable addFailure(Throwable first, Throwable next) {
+        if (first == null || first == next) {
+            return next;
+        }
+        if (first instanceof DatabaseException && !(next instanceof DatabaseException)) {
+            next.addSuppressed(first);
+            return next;
+        }
+        first.addSuppressed(next);
+        return first;
+    }
+
+    private Throwable rollbackAfterFailure(Throwable failure) {
+        try {
+            if (!usesExternalTransactionController()) {
+                rollbackUnknownTransaction();
+            }
+        } catch (RuntimeException | Error ex) {
+            if (ex != failure) {
+                failure.addSuppressed(ex);
+            }
+        }
+        return failure;
     }
 
     /**

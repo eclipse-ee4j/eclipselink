@@ -298,7 +298,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         abstract void process(String name, Object value, EntityManagerImpl em);
     }
     /** Properties used to create connection policies. */
-    private static final Set<String> CONNECTION_PROPERTIES = Set.of(
+    static final Set<String> CONNECTION_PROPERTIES = Set.of(
             EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE,
             EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY,
             EntityManagerProperties.JTA_DATASOURCE,
@@ -2952,10 +2952,6 @@ public class EntityManagerImpl implements JpaEntityManager {
                     isNewConnectionStringRequired = isPropertyValueToBeUpdated(oldDefaultConnector.getConnectionString(), connectionString);
                 }
             }
-            // The same user may have a different password at another JDBC URL.
-            if (Boolean.TRUE.equals(isNewConnectionStringRequired) && isNewUserRequired == null && password != null) {
-                isNewPasswordRequired = !password.isEmpty();
-            }
             Boolean isNewDataSourceRequired = null;
             if (isNewJNDIConnectorRequired) {
                 isNewDataSourceRequired = Boolean.TRUE;
@@ -2971,6 +2967,12 @@ public class EntityManagerImpl implements JpaEntityManager {
                         }
                     }
                 }
+            }
+
+            // The same user may have a different password at another JDBC URL or data source.
+            if ((Boolean.TRUE.equals(isNewConnectionStringRequired) || Boolean.TRUE.equals(isNewDataSourceRequired))
+                    && isNewUserRequired == null && password != null) {
+                isNewPasswordRequired = !password.isEmpty();
             }
 
             if (isNewUserRequired != null || isNewPasswordRequired != null || isNewDriverRequired != null || isNewConnectionStringRequired != null || isNewDataSourceRequired != null) {
@@ -3054,7 +3056,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
     }
 
-    private static void copyLegacyConnectionProperties(Map<String, Object> properties) {
+    static void copyLegacyConnectionProperties(Map<String, Object> properties) {
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.user", EntityManagerProperties.JDBC_USER);
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.password", EntityManagerProperties.JDBC_PASSWORD);
         copyLegacyConnectionProperty(properties, "eclipselink.jdbc.driver", EntityManagerProperties.JDBC_DRIVER);
@@ -3531,7 +3533,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> createEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             return null;
         }
@@ -3542,7 +3544,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> getEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("no_entity_graph_of_name", new Object[]{graphName}));
         }
@@ -3558,21 +3560,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[]{entityClass.getName()}));
         }
 
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-            result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-        }
-
-        if (descriptor.hasInheritance()){
-            while(descriptor.getInheritancePolicy().getParentDescriptor() != null){
-                descriptor = descriptor.getInheritancePolicy().getParentDescriptor();
-                for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-                    result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-                }
-            }
-        }
-
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor, getAbstractSession(), getMetamodel());
     }
 
     /**

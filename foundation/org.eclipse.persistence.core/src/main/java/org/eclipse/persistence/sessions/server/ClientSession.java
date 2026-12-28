@@ -47,9 +47,12 @@ import org.eclipse.persistence.sessions.coordination.CommandManager;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Vector;
 
 /**
@@ -76,6 +79,9 @@ public class ClientSession extends AbstractSession {
     protected ConnectionPolicy connectionPolicy;
     protected Map<String, Accessor> writeConnections;
     protected boolean isActive;
+    /** Connections that a failed event listener may have changed, no pool may use them again. */
+    private transient Set<Accessor> uncertainConnections;
+    private transient boolean ignoresReleaseEvents;
     protected Sequencing sequencing;
 
     /**
@@ -182,10 +188,20 @@ public class ClientSession extends AbstractSession {
     @Override
     public void releaseJTSConnection() {
         if (hasWriteConnection()) {
-            for (Accessor accessor : getWriteConnections().values()) {
-                accessor.closeJTSConnection();
+            Throwable failure = null;
+            for (Accessor accessor : new ArrayList<>(getWriteConnections().values())) {
+                try {
+                    accessor.closeJTSConnection();
+                } catch (RuntimeException | Error ex) {
+                    failure = ServerSession.addFailure(failure, ex);
+                }
             }
-            releaseWriteConnection();
+            try {
+                releaseWriteConnection();
+            } catch (RuntimeException | Error ex) {
+                failure = ServerSession.addFailure(failure, ex);
+            }
+            ServerSession.throwFailure(failure);
         }
     }
 
@@ -303,7 +319,7 @@ public class ClientSession extends AbstractSession {
             if (!hasWriteConnection()  || !isExclusiveIsolatedClientSession()) {
                 Collection<Accessor> accessors = getAccessors(call, translationRow, query);
                 if (accessors != null && !accessors.isEmpty()) {
-                    query.setAccessors(accessors);
+                    query.setAccessors(oncePerPool(accessors));
                     // the session has been already released and this query is likely instantiates a ValueHolder -
                     // release exclusive connection immediately after the query is executed, otherwise it may never be released.
                     shouldReleaseConnection = !this.isActive;
@@ -325,6 +341,7 @@ public class ClientSession extends AbstractSession {
                     if (defaultWriteConnection == null) {
                         // No default connection yet, must acquire it.
                         this.parent.acquireClientConnection(this);
+                        defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
                     }
                     if (this.writeConnections.size() == 1) {
                         // Connection is the default, just use it.
@@ -706,19 +723,29 @@ public class ClientSession extends AbstractSession {
         if (!this.isActive) {
             return;
         }
+        Throwable failure = null;
         if (this.eventManager != null) {
-            this.eventManager.preReleaseClientSession();
+            try {
+                callListeners(this.eventManager::preReleaseClientSession);
+            } catch (RuntimeException | Error ex) {
+                failure = ex;
+            }
         }
-
-        //removed is Lazy check as we should always release the connection once
-        //the client session has been released.  It is also required for the
-        //behavior of a subclass ExclusiveIsolatedClientSession
-        if (hasWriteConnection()) {
-            this.parent.releaseClientSession(this);
+        try {
+            //removed is Lazy check as we should always release the connection once
+            //the client session has been released.  It is also required for the
+            //behavior of a subclass ExclusiveIsolatedClientSession
+            if (hasWriteConnection()) {
+                this.parent.releaseClientSession(this);
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = ServerSession.addFailure(failure, ex);
+        } finally {
+            // we are not inactive until the connection is  released
+            // Also if that fails, otherwise a later query keeps its connection.
+            this.isActive = false;
         }
-
-        // we are not inactive until the connection is  released
-        this.isActive = false;
+        ServerSession.throwFailure(failure);
         log(SessionLog.FINER, SessionLog.CONNECTION, "client_released");
         if (this.eventManager != null) {
             this.eventManager.postReleaseClientSession();
@@ -773,6 +800,67 @@ public class ClientSession extends AbstractSession {
         this.parent = parent;
     }
 
+    @Override
+    public void postAcquireConnection(Accessor accessor) {
+        callListeners(() -> super.postAcquireConnection(accessor));
+    }
+
+    @Override
+    public void preReleaseConnection(Accessor accessor) {
+        callListeners(() -> super.preReleaseConnection(accessor));
+    }
+
+    /**
+     * INTERNAL:
+     * Call the event listeners of a connection. They can use all connections of this session, so if one fails, nobody
+     * knows the state of any of them.
+     */
+    protected void callListeners(Runnable listeners) {
+        if (this.ignoresReleaseEvents) {
+            return;
+        }
+        try {
+            listeners.run();
+        } catch (RuntimeException | Error failure) {
+            if (this.uncertainConnections == null) {
+                this.uncertainConnections = Collections.newSetFromMap(new IdentityHashMap<>());
+            }
+            this.uncertainConnections.addAll(getWriteConnections().values());
+            throw failure;
+        }
+    }
+
+    /**
+     * A dead pool may have failed over to another one of the policy, which must not execute the query twice.
+     */
+    private static Collection<Accessor> oncePerPool(Collection<Accessor> accessors) {
+        if (accessors.size() == 1) {
+            return accessors;
+        }
+        List<Accessor> result = new ArrayList<>(accessors.size());
+        for (Accessor accessor : accessors) {
+            if (result.stream().noneMatch(other -> other == accessor
+                    || (other.getPool() != null && other.getPool() == accessor.getPool()))) {
+                result.add(accessor);
+            }
+        }
+        return result;
+    }
+
+    void forgetUncertain(Accessor accessor) {
+        if (this.uncertainConnections != null) {
+            this.uncertainConnections.remove(accessor);
+        }
+    }
+
+    boolean isUncertain(Accessor accessor) {
+        return this.uncertainConnections != null && this.uncertainConnections.contains(accessor);
+    }
+
+    void setIgnoresReleaseEvents(boolean ignoresReleaseEvents) {
+        this.ignoresReleaseEvents = ignoresReleaseEvents;
+    }
+
     /**
      * INTERNAL:
      * Add the connection to the client session.
@@ -781,16 +869,26 @@ public class ClientSession extends AbstractSession {
      */
     public Accessor addWriteConnection(String poolName, Accessor writeConnection) {
         getWriteConnections().put(poolName, writeConnection);
-        writeConnection.createCustomizer(this);
-        //if connection is using external connection pooling then the event will be risen right after it connects.
-        if (!writeConnection.usesExternalConnectionPooling()) {
-            postAcquireConnection(writeConnection);
+        try {
+            writeConnection.createCustomizer(this);
+            //if connection is using external connection pooling then the event will be risen right after it connects.
+            if (!writeConnection.usesExternalConnectionPooling()) {
+                postAcquireConnection(writeConnection);
+            }
+            // Transactions are lazily started on connections.
+            if (isInTransaction()) {
+                basicBeginTransaction(writeConnection);
+            }
+        } catch (RuntimeException | Error failure) {
+            this.parent.releaseFailedConnection(this, poolName, failure);
+            throw failure;
         }
-        // Transactions are lazily started on connections.
-        if (isInTransaction()) {
-            basicBeginTransaction(writeConnection);
+        Accessor accessor = getWriteConnections().get(poolName);
+        if (accessor == null) {
+            // The retry failed too, and the exception handler ignored the failure.
+            throw DatabaseException.databaseAccessorNotConnected();
         }
-        return getWriteConnections().get(poolName);
+        return accessor;
     }
 
     /**
@@ -803,46 +901,63 @@ public class ClientSession extends AbstractSession {
         if (writeConnection.getPool() == null) {
             return super.retryTransaction(writeConnection, databaseException, retryCount, executionSession);
         }
+        // After a failover the connection belongs to another pool than the one it was requested from.
         String poolName = writeConnection.getPool().getName();
-        DatabaseLogin login = getLogin();
-        int count = login.getQueryRetryAttemptCount();
-        DatabaseException exceptionToThrow = databaseException;
-        while (retryCount < count) {
-            getWriteConnections().remove(poolName);
-            //if connection is using external connection pooling then the event will be risen right after it connects.
-            if (!writeConnection.usesExternalConnectionPooling()) {
-                preReleaseConnection(writeConnection);
-            }
-            writeConnection.getPool().releaseConnection(writeConnection);
-            try {
-                // attempt to reconnect for a certain number of times.
-                // servers may take some time to recover.
-                ++retryCount;
-                writeConnection = writeConnection.getPool().acquireConnection();
-                writeConnection.beginTransaction(this);
-                //passing the retry count will prevent a runaway retry where
-                // we can acquire connections but are unable to execute any queries
-                if (retryCount > 1) {
-                    // We are retrying more than once lets wait to give connection time to restart.
-                    //Give the failover time to recover.
-                    Thread.sleep(login.getDelayBetweenConnectionAttempts());
-                }
-                getWriteConnections().put(poolName, writeConnection);
-                writeConnection.createCustomizer(this);
-                //if connection is using external connection pooling then the event will be risen right after it connects.
-                if (!writeConnection.usesExternalConnectionPooling()) {
-                    postAcquireConnection(writeConnection);
-                }
-                return null;
-            } catch (DatabaseException ex){
-                //replace original exception with last exception thrown
-                //this exception could be a data based exception as opposed
-                //to a connection exception that needs to go back to the customer.
-                exceptionToThrow = ex;
-            } catch (InterruptedException ex) {
-                //Ignore interrupted exception.
+        for (Map.Entry<String, Accessor> entry : getWriteConnections().entrySet()) {
+            if (entry.getValue() == writeConnection) {
+                poolName = entry.getKey();
             }
         }
+        DatabaseLogin login = getLogin();
+        int count = login.getQueryRetryAttemptCount();
+        if (retryCount >= count) {
+            return databaseException;
+        }
+        DatabaseException exceptionToThrow = databaseException;
+        try {
+            while (retryCount < count) {
+                // Release the dead connection, or the one of the last attempt.
+                Throwable failure = this.parent.releaseFailedConnection(this, poolName, null);
+                if (failure instanceof Error error) {
+                    throw error;
+                } else if (failure != null && !(failure instanceof DatabaseException)) {
+                    // A DatabaseException is expected if a listener uses the dead connection.
+                    throw (RuntimeException)failure;
+                }
+                try {
+                    // attempt to reconnect for a certain number of times.
+                    // servers may take some time to recover.
+                    ++retryCount;
+                    writeConnection = writeConnection.getPool().acquireConnection();
+                    getWriteConnections().put(poolName, writeConnection);
+                    writeConnection.beginTransaction(this);
+                    //passing the retry count will prevent a runaway retry where
+                    // we can acquire connections but are unable to execute any queries
+                    if (retryCount > 1) {
+                        // We are retrying more than once lets wait to give connection time to restart.
+                        //Give the failover time to recover.
+                        Thread.sleep(login.getDelayBetweenConnectionAttempts());
+                    }
+                    writeConnection.createCustomizer(this);
+                    //if connection is using external connection pooling then the event will be risen right after it connects.
+                    if (!writeConnection.usesExternalConnectionPooling()) {
+                        postAcquireConnection(writeConnection);
+                    }
+                    return null;
+                } catch (DatabaseException ex){
+                    //replace original exception with last exception thrown
+                    //this exception could be a data based exception as opposed
+                    //to a connection exception that needs to go back to the customer.
+                    exceptionToThrow = ex;
+                } catch (InterruptedException ex) {
+                    //Ignore interrupted exception.
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            this.parent.releaseFailedConnection(this, poolName, failure);
+            throw failure;
+        }
+        this.parent.releaseFailedConnection(this, poolName, exceptionToThrow);
         return exceptionToThrow;
     }
 
@@ -858,6 +973,7 @@ public class ClientSession extends AbstractSession {
             }
         }
         this.writeConnections = writeConnections;
+        this.uncertainConnections = null;
     }
 
     /**

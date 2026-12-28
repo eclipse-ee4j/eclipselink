@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2016, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -580,7 +581,7 @@ public class TreatAsExpression extends QueryKeyExpression {
 
         // Normalize the ON clause if present.  Need to use rebuild, not twist as parameters are real parameters.
         if (this.onClause != null) {//not sure this is needed/valid
-            this.onClause = this.onClause.normalize(normalizer);
+            this.onClause = normalizer.normalizeOnClause(this.onClause, this.typeExpressionBase.getBaseExpression(), this.typeExpressionBase.shouldUseOuterJoin());
         }
 
         ClassDescriptor parentDescriptor = this.typeExpressionBase.getDescriptor();

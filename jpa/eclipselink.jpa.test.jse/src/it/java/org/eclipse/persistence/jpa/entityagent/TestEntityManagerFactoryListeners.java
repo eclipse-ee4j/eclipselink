@@ -112,6 +112,7 @@ import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
@@ -1729,8 +1730,7 @@ public class TestEntityManagerFactoryListeners {
                     });
                 }
                 for (int execution = 0; execution < 2; execution++) {
-                    // Reuse the concrete query with another cached identity: a template retains its
-                    // original query id, which can suppress a repeat source refresh of the same identity.
+                    // Reuse the concrete query with another cached identity.
                     int selected = execution + (warmQuery ? 1 : 0);
                     PolymorphicFirst managedChild = managedChildren.get(selected);
                     PolymorphicFirst cachedChild = cachedChildren.get(selected);
@@ -1765,7 +1765,7 @@ public class TestEntityManagerFactoryListeners {
                         assertNotSame("Each refresh uses a private concrete execution query", preparedExecution, executed);
                         assertSame("Concrete executions reuse the prepared selection criteria",
                                 preparedExecution.getSelectionCriteria(), executed.getSelectionCriteria());
-                        assertEquals(preparedExecution.getQueryId(), executed.getQueryId());
+                        assertNotEquals("Each refresh has its own query id", preparedExecution.getQueryId(), executed.getQueryId());
                     }
                     assertSame(managedChild, target.related);
                     assertSame(cachedChild, cachedParent.related);

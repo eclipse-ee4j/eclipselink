@@ -1,5 +1,6 @@
 <!--
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2018, 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -46,7 +47,7 @@
         <exclude-unlisted-classes>false</exclude-unlisted-classes>
         <properties>
             <property name="eclipselink.remote.protocol" value="rmi"/>
-            <property name="eclipselink.remote.client.url" value="jpa-remote"/>
+            <!-- RemoteEntityManagerTest sets eclipselink.remote.client.url -->
             <!--This property is added to test 'querytimeout' property and test is
                 implemented in 'EntityManagerJUnitTestSuite.testQueryTimeOut()'-->
             <property name="jakarta.persistence.query.timeout" value="100000"/>
@@ -93,7 +94,7 @@
         <exclude-unlisted-classes>false</exclude-unlisted-classes>
         <properties>
             <property name="eclipselink.remote.protocol" value="rmi"/>
-            <property name="eclipselink.remote.server.name" value="jpa-remote"/>
+            <!-- RemoteEntityManagerTest sets eclipselink.remote.server.name -->
             <!--This property is added to test 'querytimeout' property and test is
                 implemented in 'EntityManagerJUnitTestSuite.testQueryTimeOut()'-->
             <property name="jakarta.persistence.query.timeout" value="100000"/>

@@ -630,6 +630,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             cloneQuery.fetchGroup = fetchGroup.clone();
             // don't clone immutable entityFetchGroup
         }
+        if (this.loadGroup != null) {
+            cloneQuery.loadGroup = this.loadGroup.clone();
+        }
         return cloneQuery;
     }
 
@@ -2368,6 +2371,59 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
     /**
      * INTERNAL:
+     * Take over the settings of the source query that can change without a new prepare.
+     * A prepared concrete subclass query is shared by all executions of its source, see
+     * {@link org.eclipse.persistence.descriptors.InterfacePolicy}. Its execution clone must use the settings of
+     * the current execution and not the ones of the execution that prepared it.
+     */
+    public void inheritExecutionState(ObjectLevelReadQuery source) {
+        if (source.hasProperties()) {
+            getProperties().putAll(source.properties);
+        }
+        this.accessors = source.accessors;
+        this.cascadePolicy = source.cascadePolicy;
+        this.redirector = source.redirector;
+        this.doNotRedirect = source.doNotRedirect;
+        this.flushOnExecute = source.flushOnExecute;
+        this.shouldMaintainCache = source.shouldMaintainCache;
+        this.shouldRetrieveBypassCache = source.shouldRetrieveBypassCache;
+        this.shouldStoreBypassCache = source.shouldStoreBypassCache;
+        this.shouldUseWrapperPolicy = source.shouldUseWrapperPolicy;
+        this.sourceMapping = source.sourceMapping;
+        this.queryId = source.queryId;
+        this.executionTime = source.executionTime;
+        this.isCacheCheckComplete = source.isCacheCheckComplete;
+        this.shouldRefreshIdentityMapResult = source.shouldRefreshIdentityMapResult;
+        this.shouldRefreshRemoteIdentityMapResult = source.shouldRefreshRemoteIdentityMapResult;
+        this.shouldRegisterResultsInUnitOfWork = source.shouldRegisterResultsInUnitOfWork;
+        this.shouldIncludeData = source.shouldIncludeData;
+        this.shouldUseExclusiveConnection = source.shouldUseExclusiveConnection;
+        this.cacheUsage = source.cacheUsage;
+        this.inMemoryQueryIndirectionPolicy = source.inMemoryQueryIndirectionPolicy;
+        this.isReadOnly = source.isReadOnly;
+        this.loadGroup = source.loadGroup;
+        this.entityGraphLoadGroup = source.entityGraphLoadGroup;
+        this.shouldUseDefaultFetchGroup = source.shouldUseDefaultFetchGroup;
+        this.shouldRetainUnfetchedRelationships = source.shouldRetainUnfetchedRelationships;
+        this.shouldExtendPessimisticLockScope = source.shouldExtendPessimisticLockScope;
+        this.shouldLockFetchedRelationships = source.shouldLockFetchedRelationships;
+    }
+
+    /**
+     * INTERNAL:
+     * Remove what a prepared concrete subclass query has from the execution of the source query that prepared it.
+     * Properties that the prepare itself added stay.
+     */
+    public void releaseExecutionState(ObjectLevelReadQuery source) {
+        if (hasProperties() && source.hasProperties()) {
+            this.properties.entrySet().removeIf(entry -> source.properties.get(entry.getKey()) == entry.getValue());
+        }
+        this.accessors = null;
+        this.loadGroup = null;
+    }
+
+    /**
+     * INTERNAL:
      * Prepare the query from the prepared query.
      * This allows a dynamic query to prepare itself directly from a prepared query instance.
      * This is used in the EJBQL parse cache to allow preparsed queries to be used to prepare
@@ -3402,6 +3458,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     }
 
     /**
+     * INTERNAL:
+     * Return a fetch group that can be changed for this query only, create it if the query has none.
+     * Once the query is prepared, a named or default fetch group is the one of the descriptor, which all
+     * queries use. The query gets a copy of it, a new one with each call. A group that was set in the query
+     * is returned as it is.
+     */
+    public FetchGroup getFetchGroupForUpdate() {
+        if (this.fetchGroup == null) {
+            setFetchGroup(new FetchGroup());
+        } else if (this.fetchGroupName != null || !(this.nativeFetchGroup || this.entityGraphFetchGroup)) {
+            this.fetchGroup = this.fetchGroup.clone();
+        }
+        // The prepared SQL only reads the attributes of the unchanged group.
+        setIsPrePrepared(false);
+        return this.fetchGroup;
+    }
+
+    /**
      * Set a descriptor-level pre-defined named fetch group  to the query.
      */
     public void setFetchGroupName(String groupName) {
@@ -3419,6 +3493,21 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     public void setLoadGroup(LoadGroup loadGroup) {
         this.loadGroup = loadGroup;
         this.entityGraphLoadGroup = false;
+    }
+
+    /** INTERNAL: Return true if the fetch group comes from a JPA fetch graph. */
+    public boolean hasEntityGraphFetchGroup() {
+        return entityGraphFetchGroup && this.fetchGroup != null && !this.fetchGroup.shouldIncludeDefaultAttributes();
+    }
+
+    /** INTERNAL: Return true if the fetch group was set explicitly and does not come from a JPA graph. */
+    public boolean hasNativeFetchGroup() {
+        return nativeFetchGroup;
+    }
+
+    /** INTERNAL: Return true if the load group comes from a JPA load graph. */
+    public boolean hasEntityGraphLoadGroup() {
+        return entityGraphLoadGroup;
     }
 
     /** INTERNAL: Replace a JPA graph without clearing independent native loading hints. */

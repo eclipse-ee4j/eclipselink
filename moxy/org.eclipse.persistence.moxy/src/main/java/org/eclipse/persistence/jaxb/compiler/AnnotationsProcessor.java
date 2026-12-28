@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -4688,11 +4689,7 @@ public final class AnnotationsProcessor {
         if(componentType.isPrimitive()) {
             mv.visitFieldInsn(Opcodes.GETSTATIC, getObjectType(componentType).getQualifiedName().replace(DOT_CHR, SLASH_CHR), "TYPE", "Ljava/lang/Class;");
         } else {
-            if(containerClassNameSeperatedBySlash.contains(";")) {
-                mv.visitLdcInsn(Type.getType(containerClassNameSeperatedBySlash).unwrap());
-            } else {
-                mv.visitLdcInsn(Type.getType("L" + containerClassNameSeperatedBySlash + ";").unwrap());
-            }
+            mv.visitLdcInsn(getTypeForInternalName(containerClassNameSeperatedBySlash).unwrap());
         }
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitMaxs(1, 1);
@@ -4714,10 +4711,17 @@ public final class AnnotationsProcessor {
         String componentClassNameSeparatedBySlash = componentType.getQualifiedName().replace(DOT_CHR, SLASH_CHR);
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PROTECTED, "componentClass", "()Ljava/lang/Class;", "()Ljava/lang/Class<L" + componentClassNameSeparatedBySlash + ";>;", null);
         mv.visitCode();
-        mv.visitLdcInsn(Type.getType("L" + componentClassNameSeparatedBySlash + ";").unwrap());
+        mv.visitLdcInsn(getTypeForInternalName(componentClassNameSeparatedBySlash).unwrap());
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitMaxs(1, 1);
         mv.visitEnd();
+    }
+
+    /**
+     * The internal name of an array, for example <code>[I</code>, already is its descriptor.
+     */
+    private static Type getTypeForInternalName(String internalName) {
+        return Type.getType(internalName.startsWith("[") ? internalName : L + internalName + SEMI_COLON);
     }
 
     private Class<?> generateClassFromBytes(String className, byte[] classBytes) {

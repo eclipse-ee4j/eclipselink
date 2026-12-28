@@ -80,7 +80,7 @@
         <el-api.version>6.1.0-M3</el-api.version>
         <weld-se.version>7.0.0.Final</weld-se.version>
         <expressly.version>6.0.0</expressly.version>
-        <jersey.version> 5.0.0-M1</jersey.version>
+        <jersey.version>5.0.0-M2</jersey.version>
         <glassfish.version>9.0.0-M4</glassfish.version>
         <!--GlassFish remote EJB client needs the gmbal implementation, gf-client-module brings only gmbal-api-only-->
         <gmbal.version>4.1.2</gmbal.version>
@@ -105,7 +105,7 @@
             central-publishing and cyclonedx plugins are in boms/parent, because boms/parent and boms/bom don't inherit from this pom.
             A plugin that only one profile uses has its version in that profile-->
         <version.plugin.antrun>3.2.0</version.plugin.antrun>
-        <version.plugin.asciidoctor>3.2.0</version.plugin.asciidoctor>
+        <version.plugin.asciidoctor>3.3.0</version.plugin.asciidoctor>
         <version.plugin.aspectj>1.17.1</version.plugin.aspectj>
         <version.plugin.assembly>3.8.0</version.plugin.assembly>
         <version.plugin.build-helper>3.9.0</version.plugin.build-helper>
@@ -120,7 +120,7 @@
         <version.plugin.docker>0.49.0</version.plugin.docker>
         <version.plugin.download>1.13.0</version.plugin.download>
         <version.plugin.eclipselink-testbuild>1.1.2</version.plugin.eclipselink-testbuild>
-        <version.plugin.enforcer>3.7.0</version.plugin.enforcer>
+        <version.plugin.enforcer>3.8.0</version.plugin.enforcer>
         <version.plugin.exec>3.8.0</version.plugin.exec>
         <version.plugin.git-commit-id>10.1.1</version.plugin.git-commit-id>
         <version.plugin.gmavenplus>5.1.0</version.plugin.gmavenplus>

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,8 +21,12 @@ import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.SystemProperties;
+import org.eclipse.persistence.testing.framework.junit.JUnitTestCaseHelper;
 import org.eclipse.persistence.testing.tests.jpa.fieldaccess.advanced.EntityManagerJUnitTest;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -205,9 +210,25 @@ public class RemoteEntityManagerTest extends EntityManagerJUnitTest {
     @Override
     public void testSetup() {
         if (!isOnServer()) {
-            createEntityManager("remote-server").close();
+            String url = "rmi://localhost:" + findFreePort() + "/jpa-remote";
+            // Read by the client, the persistence unit "remote"
+            System.setProperty(PersistenceUnitProperties.REMOTE_URL, url);
+            Map<String, Object> properties = new HashMap<>(JUnitTestCaseHelper.getDatabaseProperties("remote-server"));
+            properties.put(PersistenceUnitProperties.REMOTE_SERVER_NAME, url);
+            getEntityManagerFactory("remote-server", properties).createEntityManager().close();
         }
         super.testSetup();
+    }
+
+    /**
+     * EclipseLink starts the RMI registry on this port, so that several test runs can share one machine.
+     */
+    private static int findFreePort() {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
     }
 
 }

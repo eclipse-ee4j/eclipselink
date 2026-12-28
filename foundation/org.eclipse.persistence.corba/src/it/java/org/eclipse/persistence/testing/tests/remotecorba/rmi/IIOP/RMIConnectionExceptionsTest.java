@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,12 +15,13 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.remotecorba.rmi.IIOP;
 
-import javax.naming.InitialContext;
+import javax.naming.Context;
 import java.lang.reflect.Method;
 import org.eclipse.persistence.sessions.*;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.sessions.remote.rmi.iiop.RMIConnection;
 import org.eclipse.persistence.testing.tests.remote.*;
+import org.eclipse.persistence.testing.tests.remotecorba.CorbaTestNameServer;
 
 public class RMIConnectionExceptionsTest extends RemoteConnectionExceptionsTest {
 
@@ -48,8 +50,8 @@ protected void setKnownBugs() {
 public void setup() throws Exception {
     Session session = new DatabaseSessionImpl();
     session.setProperty("TransporterGenerator", generator);
-    RMIServerManagerController.start(session, getNameToBind(), "org.eclipse.persistence.testing.tests.remote.rmi.IIOP.RMIRemoteSessionControllerDispatcherForTestingExceptions");
-    InitialContext initialNamingContext = new InitialContext();
+    RMIServerManagerController.start(session, getNameToBind(), "org.eclipse.persistence.testing.tests.remotecorba.rmi.IIOP.RMIRemoteSessionControllerDispatcherForTestingExceptions");
+    Context initialNamingContext = CorbaTestNameServer.createInitialContext();
     RMIServerManager serverManager = (RMIServerManager) initialNamingContext.lookup(getNameToBind());
     RMIConnection rmiConnection = new RMIConnection(serverManager.createRemoteSessionController());
     setRemoteConnection(rmiConnection);
@@ -57,7 +59,7 @@ public void setup() throws Exception {
 
 @Override
 public void reset() throws Exception {
-    InitialContext initialNamingContext = new InitialContext();
+    Context initialNamingContext = CorbaTestNameServer.createInitialContext();
     initialNamingContext.unbind(getNameToBind());
 }
 

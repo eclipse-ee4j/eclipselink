@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -60,6 +61,8 @@ public final class AgentJtaFixture implements AutoCloseable {
     public final AtomicInteger synchronizationCompletions = new AtomicInteger();
     public final AtomicInteger illegalLocalTransactionCalls = new AtomicInteger();
     public final EntityManagerFactory factory;
+    /** Enlists its connections in the current transaction. */
+    final DataSource jtaDataSource = new EnlistingDataSource();
 
     private final DataSource plainDataSource;
     private final XADataSource xaDataSource;
@@ -92,7 +95,7 @@ public final class AgentJtaFixture implements AutoCloseable {
             info.setPersistenceUnitRootUrl(AgentJtaRecord.class.getProtectionDomain().getCodeSource().getLocation());
             info.setManagedClassNames(List.of(AgentJtaRecord.class.getName()));
             info.setExcludeUnlistedClasses(true);
-            info.setJtaDataSource(new EnlistingDataSource());
+            info.setJtaDataSource(jtaDataSource);
             info.setNonJtaDataSource(plainDataSource);
             Properties properties = new Properties();
             properties.setProperty("jakarta.persistence.jdbc.user", "sa");

@@ -2037,6 +2037,9 @@ to a particular entity. As an alternative, you can append the `default`
 suffix to the `cache.shared` property prefix to form a property name
 that sets the default for all entities.
 
+If an `EntityManager` connects to another database, see
+link:#emotherdatabase[Connecting an EntityManager to Another Database].
+
 [[sthref839]]
 
 *Examples*
@@ -2841,6 +2844,9 @@ the persistence unit's name as the key.
 Pass this property to `createEntityManager` method of a composite
 persistence unit to pass properties to its member persistence units.
 
+NOTE: To connect a member to another database for one `EntityManager`, see
+link:#emotherdatabase[Connecting an EntityManager to Another Database].
+
 [[sthref866]]
 
 *Examples*
@@ -3576,7 +3582,8 @@ link:#BABGHEBJ[Table 5-28] describes this persistence property's values.
 |`max` |Maximum number of connections.
 
 |`wait` |Amount of time (in milliseconds) to wait for a connection from
-the pool.
+the pool before an exception is thrown. The default is 180000 (3
+minutes). A value of 0 means wait forever.
 
 |`url` |URL of the JDBC for the connection.
 
@@ -3665,7 +3672,9 @@ link:#CHDBEFFF[Table 5-29] describes this persistence property's values.
 
 |`max` |Maximum number of connections.
 
-|`wait` |Amount of time it takes to get connections from the pool.
+|`wait` |Amount of time (in milliseconds) to wait for a connection from
+the pool before an exception is thrown. The default is 180000 (3
+minutes). A value of 0 means wait forever.
 
 |`url` |URL of the JDBC connection.
 
@@ -5185,9 +5194,9 @@ its write connection outside of transactions, too, until it is closed.
 Reads that do not use the write connection (see
 link:#jdbcexclusiveconnectionmode["jdbc.exclusive-connection.mode"]) then
 need a second connection at the same time. If no connection of the pool
-is left, these reads wait until one is released. This does not apply to
-JTA data sources in the mode `Transactional`. To avoid the wait, do one
-of the following:
+is left, these reads wait until one is released or fail after the `wait`
+timeout of the pool. This does not apply to JTA data sources in the mode
+`Transactional`. To avoid the wait, do one of the following:
 
 * Allow at least one connection more than the number of `EntityManager`
 and `EntityAgent` instances that are open at the same time, and one more
@@ -5310,6 +5319,51 @@ You can set this property while creating either an
 `createEntityManagerFactory` method, or in the `persistence.xml` file),
 or an `EntityManager` (in the map passed to the `createEntityManager`
 method). Note that the latter overrides the former.
+
+[[emotherdatabase]]
+
+*Connecting an EntityManager to Another Database*
+
+The connection properties passed to `createEntityManager`, such as
+`jakarta.persistence.jdbc.url` or a data source, can lead to another
+database than the one of the persistence unit. The shared cache belongs to
+the persistence unit and does not know which database an entity was read
+from. If both databases contain an entity with the same ID, a query can
+return the state from the wrong database, also in other `EntityManager`
+instances.
+
+To use such an `EntityManager`:
+
+* Set `jakarta.persistence.sharedCache.mode` to `NONE` for the persistence
+unit, and do not set `eclipselink.cache.shared.<entity>` to `true` for any
+entity. In a composite persistence unit, set the mode for the member; it has
+no effect on the members if it is set for the composite persistence unit.
+Setting `eclipselink.cache.shared.default` to `false` is not sufficient,
+because the `isolation` attribute of `@Cache` overrides it.
+* Set `eclipselink.jdbc.exclusive-connection.mode` to `Always` for the
+`EntityManager`. With `Transactional`, reads use the database of the
+persistence unit until EclipseLink starts its transaction, usually at the
+first write. In a composite persistence unit, set the mode in the map of the
+member in `eclipselink.composite-unit.properties`, next to its connection
+properties; it has no effect on the members if it is set outside of that map.
+* Use the allocation size 1 for generated IDs. Preallocated sequence numbers
+belong to the persistence unit too, so numbers from one database can be used
+in the other and lead to duplicate keys. Do not use a sequence connection
+pool (`eclipselink.jdbc.sequence-connection-pool`), because it always reads the
+numbers from the database of the persistence unit.
+
+The cache retrieve and store modes are not sufficient, because they do not
+apply to relationships. A separate `EntityManagerFactory` for each database
+avoids all of these limits. If `eclipselink.session-name` is set, it has to be
+different for each of them. Factories of the same composite persistence unit
+always need a different `eclipselink.session-name`, set for the composite
+persistence unit and not for a member. Without it, they share one session and
+the connection properties of the second factory are ignored, because the
+default session name does not include the connection properties of the members.
+
+All of this also applies to an `EntityAgent` whose connection properties are
+passed to `createEntityAgent`, except that with the mode `Transactional` it
+uses the other database as soon as its transaction begins.
 
 [[sthref971]]
 
@@ -6216,6 +6270,11 @@ level. When the SQL category allows `SEVERE` messages, EclipseLink can
 append `Call` and `Query` details to database exceptions and `Query`
 details to query exceptions. See link:#sthref1026[logging.parameters]
 for control over bind values in these details.
+
+For EIS interactions, exception messages include the available function
+and query names when SQL logging is enabled. EclipseLink includes
+interaction input and entity values only when the session log displays
+bind values, as controlled by link:#sthref1026[logging.parameters].
 
 Set `eclipselink.logging.level.sql=OFF` to suppress these additions while
 keeping other categories enabled. Setting `eclipselink.logging.level=OFF`

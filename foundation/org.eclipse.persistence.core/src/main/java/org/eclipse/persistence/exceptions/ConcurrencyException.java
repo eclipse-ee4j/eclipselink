@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -30,6 +31,7 @@ public class ConcurrencyException extends EclipseLinkException {
     public final static int MAX_TRIES_EXCEDED_FOR_LOCK_ON_MERGE = 2008;
     public final static int MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT = 2009;
     public final static int ACTIVE_LOCK_ALREADY_TRANSITIONED = 2010;
+    public final static int WAIT_TIMEOUT_CONNECTION_POOL = 2011;
 
     /**
      * INTERNAL:
@@ -101,6 +103,17 @@ public class ConcurrencyException extends EclipseLinkException {
 
         ConcurrencyException concurrencyException = new ConcurrencyException(ExceptionMessageGenerator.buildMessage(ConcurrencyException.class, WAIT_FAILURE_SERVER, args), exception);
         concurrencyException.setErrorCode(WAIT_FAILURE_SERVER);
+        return concurrencyException;
+    }
+
+    /**
+     * The thread did not get a connection within the wait timeout of the pool.
+     */
+    public static ConcurrencyException waitTimeoutOnConnectionPool(String poolName, int waitTimeout, int maxNumberOfConnections) {
+        Object[] args = { String.valueOf(waitTimeout), poolName, String.valueOf(maxNumberOfConnections) };
+
+        ConcurrencyException concurrencyException = new ConcurrencyException(ExceptionMessageGenerator.buildMessage(ConcurrencyException.class, WAIT_TIMEOUT_CONNECTION_POOL, args));
+        concurrencyException.setErrorCode(WAIT_TIMEOUT_CONNECTION_POOL);
         return concurrencyException;
     }
 

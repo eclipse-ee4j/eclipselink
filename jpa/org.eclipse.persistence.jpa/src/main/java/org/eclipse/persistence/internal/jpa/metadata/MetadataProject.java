@@ -1705,12 +1705,19 @@ public class MetadataProject {
      */
     protected void processEntityGraphs() {
         Map<String, List<NamedEntityGraphMetadata>> declarations = new HashMap<>();
-        m_entityGraphs.forEach((name, graphs) -> declarations.put(name, new ArrayList<>(graphs)));
-        if (getCompositeProcessor() != null) {
-            for (MetadataProject peer : getCompositeProcessor().getPearProjects(this)) {
-                peer.m_entityGraphs.forEach((name, graphs) ->
-                        declarations.computeIfAbsent(name, key -> new ArrayList<>()).addAll(graphs));
+        if (getCompositeProcessor() == null) {
+            declarations.putAll(m_entityGraphs);
+        } else {
+            // An entity in several members declares its graphs in each of them, that is no conflict.
+            // Take the last one: the session broker uses the last member that has the entity. If that member doesn't declare
+            // the graph, references to it use the last declaration there is.
+            Map<String, Map<String, NamedEntityGraphMetadata>> byEntity = new HashMap<>();
+            for (MetadataProject member : getCompositeProcessor().getCompositeMemberProjects()) {
+                member.m_entityGraphs.forEach((name, graphs) -> graphs.forEach(graph ->
+                        byEntity.computeIfAbsent(name, key -> new LinkedHashMap<>())
+                                .put(graph.getEntityAccessor().getJavaClassName(), graph)));
             }
+            byEntity.forEach((name, graphs) -> declarations.put(name, new ArrayList<>(graphs.values())));
         }
         // No public graph is installed until every declaration has been validated.
         Map<NamedEntityGraphMetadata, AttributeGroup> graphs = NamedEntityGraphMetadata.resolve(declarations);

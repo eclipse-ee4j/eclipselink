@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -31,7 +32,10 @@ import org.eclipse.persistence.queries.SQLCall;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -168,13 +172,57 @@ public class SubSelectExpression extends BaseExpression {
         validateNode();
         // A generated count may follow a relationship (e.g. friend.tags).
         // Join the collection owner in the outer statement before it assigns aliases.
-        if (criteriaBase != null && baseExpression.isQueryKeyExpression()) {
+        // That join is not visible in the ON clause of a join in the FROM clause, so there the sub-select joins the owner.
+        if (criteriaBase != null && baseExpression.isQueryKeyExpression()
+                && !(normalizer.isWithinOnClause() && separateOwnerFromOuterStatement(normalizer))) {
             setBaseExpression(baseExpression.normalize(normalizer));
         }
         // Defer normalization of this expression until later.
         normalizer.addSubSelectExpression(this);
         normalizer.getStatement().setRequiresAliases(true);
         return this;
+    }
+
+    /**
+     * Give this generated count its own copy of the to-one relationships that lead to the collection owner.
+     * The outer statement may use the same relationships and join them outside the ON clause.
+     *
+     * @return {@code true} if the owner is reached through a to-one relationship
+     */
+    private boolean separateOwnerFromOuterStatement(ExpressionNormalizer normalizer) {
+        Deque<QueryKeyExpression> path = new ArrayDeque<>();
+        boolean hasToOne = false;
+        Expression root = baseExpression;
+        while (root.getClass() == QueryKeyExpression.class) {
+            QueryKeyExpression step = (QueryKeyExpression) root;
+            DatabaseMapping mapping = step.getMapping();
+            // Stop at the left side of the join and at an explicit join, they are visible in the ON clause.
+            if (mapping == null || normalizer.isOnClauseSource(step) || step.shouldUseOuterJoin() || step.shouldQueryToManyRelationship() || step.getOnClause() != null
+                    || !(mapping.isOneToOneMapping() || mapping.isAggregateObjectMapping())) {
+                break;
+            }
+            hasToOne |= mapping.isOneToOneMapping();
+            path.push(step);
+            root = step.getBaseExpression();
+        }
+        if (!hasToOne) {
+            return false;
+        }
+
+        ReportQuery query = getSubQuery();
+        Map<Expression, Expression> copies = new IdentityHashMap<>();
+        copies.put(query.getExpressionBuilder(), query.getExpressionBuilder());
+        copies.put(root, root);
+        Expression base = root;
+        for (QueryKeyExpression step : path) {
+            QueryKeyExpression copy = new QueryKeyExpression(step.getName(), base);
+            copy.setCastClass(step.getCastClass());
+            copies.put(step, copy);
+            base = copy;
+        }
+        // Replaces the relationships in the base expression and in the sub-query.
+        postCopyIn(copies);
+        return true;
     }
 
     /**

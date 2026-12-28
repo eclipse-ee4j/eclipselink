@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +20,7 @@ import org.eclipse.persistence.sessions.remote.rmi.RMIConnection;
 import org.eclipse.persistence.testing.framework.TestProblemException;
 import org.eclipse.persistence.testing.models.transparentindirection.AbstractOrder;
 import org.eclipse.persistence.testing.tests.remote.RMIServerManager;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 
 import java.rmi.Naming;
 import java.rmi.RemoteException;
@@ -37,7 +39,7 @@ public class IndirectContainerTestDatabaseRemote extends IndirectContainerTestDa
         //    System.setSecurityManager(new RMISecurityManager());
         // Get the remote factory object from the Registry
         try {
-            serverManager = (RMIServerManager)Naming.lookup("SERVER-MANAGER");
+            serverManager = (RMIServerManager)Naming.lookup(RMITestRegistry.getUrl("SERVER-MANAGER"));
         } catch (Exception exception) {
             throw new TestProblemException(exception.toString());
         }

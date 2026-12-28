@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -91,6 +92,14 @@ public class SecurityWhileConvertingToMethodTest extends ExceptionTestSaveSecuri
             super.verify();
         } else {
             LOGGER.info("JDK is 21 and higher. Test was not executed!");
+        }
+    }
+
+    @Override
+    public void reset() {
+        //Nothing to restore at JDK 21 and higher, and JDK 24 and higher have no security manager
+        if (Runtime.version().feature() < 21) {
+            super.reset();
         }
     }
 

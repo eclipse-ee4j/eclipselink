@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,14 +13,14 @@
 
 package org.eclipse.persistence.testing.tests.corba;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.List;
 
 import junit.framework.Test;
 import org.eclipse.persistence.testing.framework.TestModel;
 import org.eclipse.persistence.testing.framework.TestSuite;
+import org.eclipse.persistence.testing.tests.remotecorba.rmi.IIOP.RMIIIOPRemoteModel;
+import org.eclipse.persistence.testing.tests.remotecorba.suncorba.SunCORBARemoteModel;
 import org.eclipse.persistence.testing.tests.securitycorba.SecurityWhileConvertingToMethodTest;
 import org.eclipse.persistence.testing.tests.securitycorba.SecurityWhileConvertingToMethodTest.ConvertMethodAbstractSession;
 import org.eclipse.persistence.testing.tests.securitycorba.SecurityWhileConvertingToMethodTest.ConvertMethodNoArg;
@@ -35,23 +36,8 @@ public class CorbaTestModel extends TestModel {
         }
         addTest(getValidationSecurityTestSuite());
         addTest(new SessionsXMLSchemaSunCORBATransportConfigTest());
-        List<String> tests = new ArrayList<>();
-        if (!"com.sun.enterprise.naming.SerialInitContextFactory".equals(System.getProperty("java.naming.factory.initial"))) {
-            // Running this model on GlassFish/with GlassFish-Corba implementation is not supported
-            // as it uses jndi lookup
-            // see https://www.eclipse.org/eclipselink/documentation/2.7/solutions/scaling002.htm#TLADG1228
-            tests.add("org.eclipse.persistence.testing.tests.remote.rmi.IIOP.RMIIIOPRemoteModel");
-        }
-        tests.add("org.eclipse.persistence.testing.tests.remote.suncorba.SunCORBARemoteModel");
-
-        for (int index = 0; index < tests.size(); ++index) {
-            try {
-                addTest((TestModel) Class.forName(tests.get(index)).getConstructor().newInstance());
-            } catch (Throwable exception) {
-                System.out.println("Failed to set up " + tests.get(index) + " \n" + exception);
-                // exception.printStackTrace();
-            }
-        }
+        addTest(new RMIIIOPRemoteModel());
+        addTest(new SunCORBARemoteModel());
 
         // Sort the tests alphabetically.
         Collections.sort(this.getTests(), new Comparator<Test>() {

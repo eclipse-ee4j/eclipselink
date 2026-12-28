@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -181,6 +182,7 @@ public final class EntityManagerProperties {
      * persistence.xml or createEntityManagerFactory had property {@code jakarta.persistence.transactionType} with RESOURCE_LOCAL value.
      * To avoid a conflict resulting in exception don't specify this property together with either JDBC_DRIVER or JDBC_URL;
      * however this property may override JDBC_DRIVER or JDBC_URL specified in persistence.xml or in createEntityManagerFactory method.
+     * A data source of another database needs the same settings as another URL, see {@link #JDBC_URL}.
      * This property alters ConnectionPolicy.
      * The property cannot be applied to existing active persistence unit context.
      * The context could be removed by calling clear method on the {@code EntityManager} when there is no active transaction.
@@ -194,6 +196,7 @@ public final class EntityManagerProperties {
      * persistence.xml or createEntityManagerFactory had property {@code jakarta.persistence.transactionType} with JTA value.
      * To avoid a conflict resulting in exception don't specify this property together with either JDBC_DRIVER or JDBC_URL;
      * however this property may override JDBC_DRIVER or JDBC_URL specified in persistence.xml or in createEntityManagerFactory method.
+     * A data source of another database needs the same settings as another URL, see {@link #JDBC_URL}.
      * This property alters ConnectionPolicy.
      * The property cannot be applied to existing active persistence unit context.
      * The context could be removed by calling clear method on the {@code EntityManager} when there is no active transaction.
@@ -212,6 +215,35 @@ public final class EntityManagerProperties {
     /** JDBC Connection String.
      * To avoid a conflict resulting in exception don't specify this property together with either JTA_DATASOURCE or JTA_DATASOURCE;
      * however this property may override JTA_DATASOURCE or JTA_DATASOURCE specified in persistence.xml or in createEntityManagerFactory method.
+     * <p>
+     * The shared cache belongs to the persistence unit and does not know which database an entity was read from.
+     * If the URL leads to another database, an entity with the same id in both databases can therefore be returned
+     * with the state of the wrong one. For such entity managers:
+     * <ul>
+     * <li>disable the shared cache of the persistence unit, or of the member of a composite persistence unit,
+     * with {@code jakarta.persistence.sharedCache.mode=NONE}, and do not set {@code eclipselink.cache.shared.<entity>}
+     * to {@code true} for any entity;
+     * <li>set {@link #EXCLUSIVE_CONNECTION_MODE} to {@link ExclusiveConnectionMode#Always}. With
+     * {@link ExclusiveConnectionMode#Transactional}, reads use the database of the persistence unit until EclipseLink
+     * starts its transaction, usually at the first write. For a member of a composite persistence unit, set the mode in
+     * the map of the member in {@link #COMPOSITE_UNIT_PROPERTIES}; it has no effect on the members outside of that map.
+     * </ul>
+     * The cache retrieve and store modes are not sufficient, because they do not apply to relationships.
+     * <p>
+     * Preallocated sequence numbers belong to the persistence unit too, so numbers from one database can be used in the
+     * other and lead to duplicate keys. Use the allocation size 1 for generated ids.
+     * Do not use a sequence connection pool ({@link PersistenceUnitProperties#JDBC_SEQUENCE_CONNECTION_POOL}), because it
+     * always reads the numbers from the database of the persistence unit.
+     * <p>
+     * A separate {@code EntityManagerFactory} for each database avoids all of these limits. If
+     * {@code eclipselink.session-name} is set, it has to be different for each of them. Factories of the same composite
+     * persistence unit always need a different {@code eclipselink.session-name}, set for the composite persistence unit
+     * and not for a member. Without it, they share one session and the connection properties of the second factory are
+     * ignored.
+     * <p>
+     * All of this also applies to an {@code EntityAgent} that gets the property in {@code createEntityAgent}, except that
+     * with {@link ExclusiveConnectionMode#Transactional} it uses the other database as soon as its transaction begins.
+     * <p>
      * This property alters ConnectionPolicy.
      * The property cannot be applied to existing active persistence unit context.
      * The context could be removed by calling clear method on the {@code EntityManager} when there is no active transaction.
@@ -302,6 +334,7 @@ public final class EntityManagerProperties {
      * The value is a map:
      * the key is a member persistence unit's name,
      * the value is a map of properties to be passed to this persistence unit.
+     * To connect a member to another database, see {@link #JDBC_URL}.
      * <p>
      * "eclipselink.composite-unit.properties" {@literal ->} (<br>
      *  &nbsp;("memberPu1" {@literal ->} (<br>

@@ -269,7 +269,6 @@
                 <configuration>
                     <workingDirectory>${project.build.directory}/test-run</workingDirectory>
                     <systemPropertyVariables>
-                        <java.naming.provider.url>rmi://localhost:1099</java.naming.provider.url>
                         <java.naming.factory.initial>com.sun.jndi.rmi.registry.RegistryContextFactory</java.naming.factory.initial>
                         <!--<dummy2>dummy</dummy2>-->
                         <jakarta.persistence.jdbc.url>${db.url}</jakarta.persistence.jdbc.url>

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,6 +24,7 @@ package org.eclipse.persistence.internal.jpa.metamodel;
 
 import java.io.Serial;
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 
 import jakarta.persistence.metamodel.Bindable;
@@ -35,6 +37,7 @@ import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.AggregateMapping;
+import org.eclipse.persistence.mappings.AttributeAccessor;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.mappings.VariableOneToOneMapping;
@@ -79,7 +82,7 @@ public class SingularAttributeImpl<X, T> extends AttributeImpl<X, T> implements 
     protected SingularAttributeImpl(ManagedTypeImpl<X> managedType, DatabaseMapping mapping, boolean validationEnabled) {
         super(managedType, mapping);
         // Case: Handle primitive or java lang type (non-Entity) targets
-        Class<?> attributeClass = mapping.getAttributeClassification();
+        Class<?> attributeClass = attributeClassification(managedType, mapping);
         /*
          * Case: Handle Entity targets
          * Process supported mappings by assigning their elementType.
@@ -126,9 +129,21 @@ public class SingularAttributeImpl<X, T> extends AttributeImpl<X, T> implements 
         elementType = (Type<T>) getMetamodel().getType(attributeClass);
     }
 
+    /**
+     * Return the type the mapping knows. An accessor set by the application returns Object unless it overrides
+     * getAttributeClass, the field or method knows more then. A type the accessor states is kept, it is the one of the
+     * values queries return.
+     */
+    private static Class<?> attributeClassification(ManagedTypeImpl<?> managedType, DatabaseMapping mapping) {
+        Class<?> type = mapping.getAttributeClassification();
+        AttributeAccessor accessor = mapping.getAttributeAccessor();
+        return mapping.isAbstractDirectMapping() && ManagedTypeImpl.isCustomAccessor(accessor) && type == Object.class
+                ? managedType.getTypeClassFromAttributeOrMethodLevelAccessor(mapping) : type;
+    }
+
     /** Resolve the domain type before any converter's relational field type. */
     static Class<?> basicAttributeClass(ManagedTypeImpl<?> managedType, DatabaseMapping mapping) {
-        Class<?> type = mapping.getAttributeClassification();
+        Class<?> type = attributeClassification(managedType, mapping);
         if (type == null) {
             type = managedType.getTypeClassFromAttributeOrMethodLevelAccessor(mapping);
             if (type == null && mapping.getField() != null) {
@@ -166,6 +181,12 @@ public class SingularAttributeImpl<X, T> extends AttributeImpl<X, T> implements 
                 } catch (NoSuchFieldException ignored) {
                     // Uninitialized mapped-superclass accessors still have their declared field.
                 }
+            }
+        } else if (ManagedTypeImpl.isCustomAccessor(mapping.getAttributeAccessor())) {
+            Member member = managedType.getMemberOfCustomAccessor(mapping);
+            // An accessor which converts the value can state another type than the one of the member.
+            if (member != null && basicAttributeClass(managedType, mapping) == managedType.getTypeClassFromAttributeOrMethodLevelAccessor(mapping)) {
+                return member instanceof Method method ? method.getGenericReturnType() : ((Field) member).getGenericType();
             }
         }
         return basicAttributeClass(managedType, mapping);

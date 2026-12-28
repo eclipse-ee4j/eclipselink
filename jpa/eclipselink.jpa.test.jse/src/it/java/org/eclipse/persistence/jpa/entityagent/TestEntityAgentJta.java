@@ -143,6 +143,35 @@ public class TestEntityAgentJta {
     }
 
     @Test
+    public void otherJtaDataSource() throws Exception {
+        try (AgentJtaFixture other = new AgentJtaFixture()) {
+            for (String mode : new String[] {ExclusiveConnectionMode.Transactional, ExclusiveConnectionMode.Always}) {
+                long id = mode.equals(ExclusiveConnectionMode.Always) ? 50 : 40;
+                try (EntityAgent agent = fixture.factory.createEntityAgent(Map.of(
+                        EntityManagerProperties.JTA_DATASOURCE, other.jtaDataSource,
+                        EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, mode))) {
+                    agent.insert(new AgentJtaRecord(id, "immediate"));
+                    fixture.transactions.begin();
+                    agent.insert(new AgentJtaRecord(id + 1, "committed"));
+                    assertEquals("immediate", agent.get(AgentJtaRecord.class, id).name);
+                    fixture.transactions.commit();
+                    fixture.transactions.begin();
+                    agent.insert(new AgentJtaRecord(id + 2, "rolled back"));
+                    fixture.transactions.rollback();
+                }
+                assertEquals("immediate", other.observedName(id));
+                assertEquals("committed", other.observedName(id + 1));
+                assertNull(other.observedName(id + 2));
+                assertNull(fixture.observedName(id));
+                assertNull(fixture.observedName(id + 1));
+            }
+            assertEquals(0, other.activeEnlistments.get());
+            assertEquals(other.physicalOpened.get(), other.physicalClosed.get());
+            assertEquals(0, other.illegalLocalTransactionCalls.get());
+        }
+    }
+
+    @Test
     public void noCallerTransactionPermitsImmediateWriteAndRejectsResourceLocalTransaction() throws Exception {
         try (EntityAgent agent = fixture.factory.createEntityAgent()) {
             assertThrows(IllegalStateException.class, agent::getTransaction);
