@@ -41,6 +41,7 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.CommitManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.RepeatableWriteUnitOfWork;
@@ -1128,6 +1129,20 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
     }
 
     /**
+     * Clear the change sets of the aggregates, also of nested ones. The next comparison uses the same change sets.
+     * It does not replace the record of an attribute that has its original value again.
+     */
+    private static void clearAggregateChanges(ObjectChangeSet changeSet) {
+        for (org.eclipse.persistence.sessions.changesets.ChangeRecord record : changeSet.getChanges()) {
+            if (record instanceof AggregateChangeRecord aggregateRecord
+                    && aggregateRecord.getChangedObject() instanceof ObjectChangeSet aggregateChanges) {
+                clearAggregateChanges(aggregateChanges);
+                aggregateChanges.clear(false);
+            }
+        }
+    }
+
+    /**
      * Update the object.
      * This is used by the unit-of-work update.
      */
@@ -1171,6 +1186,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                         // clear the change set without clearing the maps keys since they are not alterable by the event
                         // if the map is changed, it will be changed in the owning object and the
                         // change set will be changed there as well.
+                        clearAggregateChanges(writeQuery.getObjectChangeSet());
                         writeQuery.getObjectChangeSet().clear(false);
                     }
                     if (descriptor.getObjectChangePolicy().calculateChangesForExistingObject(object, uowChangeSet, ((UnitOfWorkImpl)session), descriptor, false) == null) {

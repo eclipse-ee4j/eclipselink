@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
@@ -27,6 +28,7 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 import jakarta.persistence.Version;
@@ -128,7 +130,7 @@ public class TestInheritedEmbeddableChanges {
     public static class MutableChild extends Parent {
         @Mutable
         @Temporal(TemporalType.TIMESTAMP)
-        private Date date = new Date(0);
+        private Date mutableDate = new Date(0);
     }
 
     @Entity(name = "EmbGrandchild")
@@ -157,6 +159,36 @@ public class TestInheritedEmbeddableChanges {
     @Access(AccessType.FIELD)
     public static class TrackingChild extends Parent {
         private String extra;
+    }
+
+    /** The change of a callback, which is applied after the changes are calculated. */
+    private static Consumer<Outer> onUpdate = outer -> { };
+
+    @Entity(name = "EmbCallbackChild")
+    @Access(AccessType.FIELD)
+    public static class CallbackChild extends MutableChild {
+        @PreUpdate
+        void preUpdate() {
+            onUpdate.accept(((Parent) this).outer);
+        }
+    }
+
+    /** The embeddable is not inherited, the entity and the embeddable compare. */
+    @Entity(name = "EmbComparing")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class Comparing {
+        @Id
+        private long id;
+        @Embedded
+        private Outer outer = new Outer();
+        @ElementCollection
+        private List<Inner> list = new ArrayList<>();
+
+        @PreUpdate
+        void preUpdate() {
+            onUpdate.accept(outer);
+        }
     }
 
     /** Attribute change tracking has to be configured, it is not the default with a collection of embeddables. */
@@ -194,7 +226,7 @@ public class TestInheritedEmbeddableChanges {
 
     @Emf(name = "inheritedEmbeddableChanges", createTables = DDLGen.DROP_CREATE,
             classes = {Parent.class, MutableChild.class, Grandchild.class, DeferredChild.class, CollectionChild.class,
-                    TrackingChild.class, ListParent.class, ListChild.class, Outer.class, Inner.class})
+                    TrackingChild.class, CallbackChild.class, Comparing.class, ListParent.class, ListChild.class, Outer.class, Inner.class})
     private EntityManagerFactory emf;
 
     @Test
@@ -268,6 +300,67 @@ public class TestInheritedEmbeddableChanges {
         checkStored(ListChild.class, 70, "c");
         emf.runInTransaction(em -> em.find(ListChild.class, 70L).replace("d"));
         checkStored(ListChild.class, 70, "d");
+    }
+
+    @Test
+    public void testCallbackOfChild() {
+        CallbackChild child = new CallbackChild();
+        ((Parent) child).id = 90;
+        ((Parent) child).outer.change("a");
+        checkCallback(child, 90, entity -> ((Parent) entity).outer);
+    }
+
+    /** This does not depend on inheritance. */
+    @Test
+    public void testCallbackOfComparingEntity() {
+        Comparing entity = new Comparing();
+        entity.id = 100;
+        entity.outer.change("a");
+        checkCallback(entity, 100, found -> ((Comparing) found).outer);
+    }
+
+    /** The callback runs after the changes are calculated. Only what is left after it may be written. */
+    private void checkCallback(Object entity, long id, Function<Object, Outer> outer) {
+        Class<?> type = entity.getClass();
+        emf.runInTransaction(em -> em.persist(entity));
+        try {
+            // Discards everything, then only the nested value, then only the outer one.
+            onUpdate = o -> o.change("a");
+            emf.runInTransaction(em -> outer.apply(em.find(type, id)).change("x"));
+            checkOuter(type, id, outer, "a/a");
+            onUpdate = o -> o.inner.change("a");
+            emf.runInTransaction(em -> outer.apply(em.find(type, id)).change("b"));
+            checkOuter(type, id, outer, "b/a");
+            onUpdate = o -> o.text = "b";
+            emf.runInTransaction(em -> outer.apply(em.find(type, id)).change("c"));
+            checkOuter(type, id, outer, "b/c");
+            // Another value and another instance
+            onUpdate = o -> o.replaceInner("c");
+            emf.runInTransaction(em -> outer.apply(em.find(type, id)).change("d"));
+            checkOuter(type, id, outer, "d/c");
+            onUpdate = o -> o.change("d");
+            emf.runInTransaction(em -> outer.apply(em.find(type, id)).replaceInner("x"));
+            checkOuter(type, id, outer, "d/d");
+            // The first flush writes a value, the callback of the second one discards the next value.
+            emf.runInTransaction(em -> {
+                Outer found = outer.apply(em.find(type, id));
+                onUpdate = o -> { };
+                found.change("e");
+                em.flush();
+                onUpdate = o -> o.change("e");
+                found.change("x");
+                em.flush();
+            });
+            checkOuter(type, id, outer, "e/e");
+        } finally {
+            onUpdate = o -> { };
+        }
+    }
+
+    private void checkOuter(Class<?> type, long id, Function<Object, Outer> outer, String expected) {
+        assertEquals("shared cache", expected, emf.callInTransaction(em -> outer.apply(em.find(type, id)).toString()));
+        emf.getCache().evictAll();
+        assertEquals("database", expected, emf.callInTransaction(em -> outer.apply(em.find(type, id)).toString()));
     }
 
     private void checkChanges(Parent entity, long id, boolean tracking) {
