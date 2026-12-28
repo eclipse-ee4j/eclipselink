@@ -33,21 +33,11 @@ final class TruncateQualifiedSchemaSupport {
     /**
      * @return {@code true} when the database accepted the schema and both tables
      */
-    static boolean dropAndCreate(JpaEntityManagerFactory emf) {
-        // Create the schema first: DROP TABLE schema.table fails when the schema
-        // does not exist yet (H2), and that must not look like "schema unsupported".
-        TruncateSchemaSupport.dropTableIfExists(emf, TABLE);
-        TruncateSchemaSupport.dropSchemaIfExists(emf, SCHEMA, TABLE);
-        if (TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + SCHEMA)
-                && TruncateSchemaSupport.statementRejected(emf, "CREATE SCHEMA " + SCHEMA)) {
-            return false;
-        }
-        TruncateSchemaSupport.dropTableIfExists(emf, QUALIFIED);
+    static boolean create(JpaEntityManagerFactory emf, TruncateSchemaSupport.Fixture fixture) {
+        fixture.createSchema(emf, SCHEMA);
         try {
-            TruncateSchemaSupport.execute(emf,
-                    "CREATE TABLE " + QUALIFIED + " (ID INTEGER NOT NULL, NAME VARCHAR(50), PRIMARY KEY (ID))");
-            TruncateSchemaSupport.execute(emf,
-                    "CREATE TABLE " + TABLE + " (ID INTEGER NOT NULL, NAME VARCHAR(50), PRIMARY KEY (ID))");
+            fixture.createTable(emf, QUALIFIED, " (ID INTEGER NOT NULL, NAME VARCHAR(50), PRIMARY KEY (ID))");
+            fixture.createTable(emf, TABLE, " (ID INTEGER NOT NULL, NAME VARCHAR(50), PRIMARY KEY (ID))");
             TruncateSchemaSupport.execute(emf,
                     "INSERT INTO " + QUALIFIED + " (ID, NAME) VALUES (1, 'qualified')");
             TruncateSchemaSupport.execute(emf,

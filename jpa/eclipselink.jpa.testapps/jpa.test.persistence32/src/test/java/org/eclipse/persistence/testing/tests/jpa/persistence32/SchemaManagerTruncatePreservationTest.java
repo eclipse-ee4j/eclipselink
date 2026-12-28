@@ -236,7 +236,15 @@ public class SchemaManagerTruncatePreservationTest {
 
     private void assertOutsideChildSurvives(Class<?> mappedType, String mappedTable,
                                             String outsideTable) throws SQLException {
+        assertOutsideChildSurvives(mappedType, mappedTable, outsideTable, false);
+    }
+
+    private void assertOutsideChildSurvives(Class<?> mappedType, String mappedTable,
+                                            String outsideTable, boolean nullableReference) throws SQLException {
         execute("CREATE TABLE P (ID INT PRIMARY KEY)", "INSERT INTO P VALUES (1)");
+        if (nullableReference) {
+            execute("CREATE TABLE OTHER_REF (PID INT REFERENCES P(ID))", "INSERT INTO OTHER_REF VALUES (NULL)");
+        }
         if (mappedTable != null) {
             execute("CREATE TABLE " + mappedTable + " (ID INT PRIMARY KEY)",
                     "INSERT INTO " + mappedTable + " VALUES (2)");
@@ -256,6 +264,17 @@ public class SchemaManagerTruncatePreservationTest {
             }
         }
         assertEquals("Unmapped row lost from " + outsideTable, 1, count(outsideTable));
+        assertEquals("Outside row lost its parent", 1, count(outsideTable + " C JOIN P ON C.PID = P.ID"));
+    }
+
+    @Test
+    public void missingMappedChildDoesNotOwnQuotedNamesake() throws SQLException {
+        assertOutsideChildSurvives(Child.class, null, "\"child\"");
+    }
+
+    @Test
+    public void nullableReferenceDoesNotMakeQuotedNamesakeSafeToDelete() throws SQLException {
+        assertOutsideChildSurvives(Child.class, null, "\"child\"", true);
     }
 
     @Test

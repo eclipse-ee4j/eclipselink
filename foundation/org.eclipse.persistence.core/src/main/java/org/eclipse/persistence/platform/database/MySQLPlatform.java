@@ -41,7 +41,6 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.database;
 
-import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionOperator;
@@ -60,11 +59,9 @@ import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DataReadQuery;
-import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
-import org.eclipse.persistence.tools.schemaframework.ForeignKeyReferences;
 import org.eclipse.persistence.tools.schemaframework.TableDefinition;
 
 import java.io.IOException;
@@ -86,7 +83,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Vector;
 
 /**
  * <p><b>Purpose</b>: Provides MySQL specific behavior.
@@ -1101,62 +1097,28 @@ public class MySQLPlatform extends DatabasePlatform {
         return true;
     }
 
-    /**
-     * INTERNAL:
-     * Empty the tables with {@code TRUNCATE TABLE} statements while the
-     * foreign key checks of the connection are off: MySQL rejects truncating
-     * a table referenced by a foreign key, and a {@code DELETE FROM} fallback
-     * would cascade into a referencing table whose foreign key the metadata
-     * read cannot see (for example, one the connection account may not
-     * see). Truncation with the checks off does not cascade, so rows of such
-     * a table survive.
-     * <p>
-     * {@code FOREIGN_KEY_CHECKS} is a connection setting, so the whole sequence
-     * relies on the session executing every statement on one and the same
-     * connection. The original value of the setting is read first and restored
-     * in a {@code finally} block; failing to restore it is reported like a
-     * failing truncation, because a connection returned to a pool with the
-     * checks off stops enforcing foreign keys for its next user.
-     */
     @Override
-    public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
-        checkTruncateRequest(tables, foreignKeys);
-        if (foreignKeys.hasExternalReferences()) {
-            // A visible outside reference is handled by the default checked
-            // path: a cascading one is rejected there, and a referencing
-            // outside row blocks the deletion instead of being cascaded into.
-            super.truncateTables(tables, foreignKeys, session);
-            return;
-        }
-        String originalChecks = readForeignKeyChecks(session);
-        DatabaseException failure = null;
-        try {
-            failure = executeTruncationStatement("SET FOREIGN_KEY_CHECKS = 0", session, failure);
-            for (TableDefinition table : tables) {
-                failure = truncateTable(table, session, failure);
-            }
-        } finally {
-            failure = executeTruncationStatement("SET FOREIGN_KEY_CHECKS = " + (originalChecks == null ? "1" : originalChecks), session, failure);
-        }
-        if (failure != null) {
-            throw failure;
-        }
-    }
-
-    // Current value of the FOREIGN_KEY_CHECKS setting of the connection,
-    // null when it cannot be read and the default of the database applies.
-    private String readForeignKeyChecks(AbstractSession session) {
-        try {
-            Vector<?> rows = session.priviledgedExecuteSelectingCall(new SQLCall("SELECT @@FOREIGN_KEY_CHECKS AS EL_FK_CHECKS"));
-            if (!rows.isEmpty()) {
-                Object value = ((AbstractRecord) rows.get(0)).get(new DatabaseField("EL_FK_CHECKS"));
-                if (value != null) {
-                    return value.toString();
+    public boolean hasCompleteTruncationVisibility(DatabaseMetaData metadata) throws SQLException {
+        // A database-level grant cannot rule out a cascading FK in another catalog.
+        // Partial revokes can also restrict a global grant.
+        boolean globalSelect = false;
+        try (var statement = metadata.getConnection().createStatement();
+             var grants = statement.executeQuery("SHOW GRANTS")) {
+            while (grants.next()) {
+                String grant = grants.getString(1);
+                if (grant.startsWith("REVOKE ")) {
+                    return false;
+                }
+                int scope = grant.indexOf(" ON *.* TO ");
+                if (grant.startsWith("GRANT ") && scope > 6) {
+                    for (String privilege : grant.substring(6, scope).split(", ")) {
+                        if ("SELECT".equals(privilege) || "ALL PRIVILEGES".equals(privilege)) {
+                            globalSelect = true;
+                        }
+                    }
                 }
             }
-        } catch (DatabaseException ex) {
-            // The checks are on unless the application said otherwise: fall back to restoring the default.
         }
-        return null;
+        return globalSelect;
     }
 }

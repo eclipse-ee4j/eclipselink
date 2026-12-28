@@ -3625,6 +3625,13 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
+     * Whether exported keys are visible across schemas for the DELETE fallback.
+     */
+    public boolean hasCompleteTruncationVisibility(DatabaseMetaData metadata) throws SQLException {
+        return true;
+    }
+
+    /**
      * INTERNAL:
      * Empty the given tables without modifying any foreign key constraint of
      * the schema: the names, the rules and the deferrability of the constraints
@@ -3643,15 +3650,14 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * (see {@link #supportsTruncateAfterReferencingTablesEmptied()}), the
      * referenced tables are truncated instead: the database rejects the
      * statement while any referencing table still has rows, including one
-     * the metadata cannot see. H2 and MySQL empty the tables with
-     * {@code TRUNCATE TABLE} while their foreign key checks are suspended
-     * for the duration of the sequence, which does not cascade into a
-     * referencing table the metadata cannot see. Elsewhere a {@code DELETE
-     * FROM} relies on the metadata read, which only reports the foreign
-     * keys the connection account may see: a cascading foreign key from a
-     * table the account cannot see cannot be detected by any portable
-     * metadata read, so on those platforms the caller must be able to see
-     * every foreign key referencing the truncated tables.
+     * the metadata cannot see.
+     * <p>
+     * H2 and MySQL keep foreign key enforcement active. A {@code DELETE FROM}
+     * can cascade into a table invisible to the connection account, so the
+     * caller must be able to see all referencing foreign keys. When MySQL
+     * reports exported keys, the operation requires an unrestricted global
+     * {@code SELECT} grant before modifying any table. Without reported keys,
+     * MySQL uses only {@code TRUNCATE TABLE}, which rejects hidden references.
      * <p>
      * The truncation of the whole set is attempted even if a statement failed:
      * the tables that can be emptied are emptied, then the first failure is
@@ -3688,7 +3694,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         List<TableDefinition> ordered = new ArrayList<>(referenced.size());
         for (String name : foreignKeys.childFirstOrder(referenced.stream().map(this::getTruncationTableName).collect(Collectors.toList()))) {
             for (TableDefinition table : referenced) {
-                if (getTruncationTableName(table).equalsIgnoreCase(name)) {
+                if (getTruncationTableName(table).equals(name)) {
                     ordered.add(table);
                     break;
                 }

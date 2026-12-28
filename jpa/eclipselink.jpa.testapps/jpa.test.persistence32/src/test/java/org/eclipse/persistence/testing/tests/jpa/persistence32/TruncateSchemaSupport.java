@@ -79,10 +79,6 @@ final class TruncateSchemaSupport {
      * missing tables on the drops, what the schema being created first allows.
      */
     static void dropAndCreate(JpaEntityManagerFactory emf) {
-        // Drop the optional namesake-outside schema first: it references PARENT
-        // and would block the plain DROP TABLE PARENT of the shared fixture.
-        dropTableIfExists(emf, "EL_T_NS." + CHILD);
-        dropSchemaIfExists(emf, "EL_T_NS", CHILD);
         for (String statement : STATEMENTS) {
             if (statement.startsWith("DROP TABLE IF EXISTS ")) {
                 dropTableIfExists(emf, statement.substring("DROP TABLE IF EXISTS ".length()));
@@ -103,52 +99,27 @@ final class TruncateSchemaSupport {
         }
     }
 
-    /**
-     * Drops a schema whether or not it exists, in the forms the databases
-     * accept. The fixture's own tables are dropped first, and the schema
-     * itself is dropped only once it holds nothing at all: no {@code CASCADE}
-     * is ever issued, so a schema that also holds unrelated tables, views or
-     * sequences is left alone.
-     */
-    static void dropSchemaIfExists(JpaEntityManagerFactory emf, String schema, String... fixtureTables) {
-        for (String table : fixtureTables) {
-            dropTableIfExists(emf, schema + "." + table);
-        }
-        if (!schemaIsEmpty(emf, schema)) {
-            return;
-        }
-        statementRejected(emf, "DROP SCHEMA IF EXISTS " + schema);
-        statementRejected(emf, "DROP SCHEMA " + schema + " RESTRICT");
-        statementRejected(emf, "DROP SCHEMA " + schema);
-    }
+    // Only successful CREATE statements establish ownership. JDBC table
+    // metadata says nothing about procedures or other schema objects.
+    static final class Fixture {
+        private final List<String> cleanup = new ArrayList<>();
 
-    /**
-     * Whether the schema is absent or holds no tables, views or sequences.
-     * The schema name is folded the way the database stores undelimited
-     * identifiers (lowercase on PostgreSQL). On MySQL a schema is a catalog.
-     */
-    private static boolean schemaIsEmpty(JpaEntityManagerFactory emf, String schema) {
-        return emf.callInTransaction(em -> {
-            try {
-                Connection connection = em.unwrap(Connection.class);
-                DatabaseMetaData metaData = connection.getMetaData();
-                String name = schema;
-                if (metaData.storesLowerCaseIdentifiers()) {
-                    name = schema.toLowerCase(java.util.Locale.ROOT);
-                } else if (metaData.storesUpperCaseIdentifiers()) {
-                    name = schema.toUpperCase(java.util.Locale.ROOT);
-                }
-                String catalog = emf.getDatabaseSession().getPlatform().isMySQL() ? name : connection.getCatalog();
-                String schemaArg = emf.getDatabaseSession().getPlatform().isMySQL() ? null : name;
-                try (ResultSet objects = metaData.getTables(catalog, schemaArg, "%",
-                        new String[] {"TABLE", "VIEW", "SEQUENCE"})) {
-                    return !objects.next();
-                }
-            } catch (SQLException e) {
-                // Ownership cannot be established: keep the schema.
-                return false;
+        void createSchema(JpaEntityManagerFactory emf, String schema) {
+            if (!statementRejected(emf, "CREATE SCHEMA " + schema)) {
+                cleanup.add("DROP SCHEMA " + schema + (emf.getDatabaseSession().getPlatform().isDerby() ? " RESTRICT" : ""));
             }
-        });
+        }
+
+        void createTable(JpaEntityManagerFactory emf, String table, String definition) {
+            execute(emf, "CREATE TABLE " + table + definition);
+            cleanup.add("DROP TABLE " + table);
+        }
+
+        void close(JpaEntityManagerFactory emf) {
+            for (int i = cleanup.size() - 1; i >= 0; i--) {
+                execute(emf, cleanup.remove(i));
+            }
+        }
     }
 
     /**
@@ -187,21 +158,14 @@ final class TruncateSchemaSupport {
      *
      * @return {@code true} when the namesake table was created
      */
-    static boolean createNamesakeOutsideChild(JpaEntityManagerFactory emf) {
+    static boolean createNamesakeOutsideChild(JpaEntityManagerFactory emf, Fixture fixture) {
         final String schema = "EL_T_NS";
         final String namesake = schema + "." + CHILD;
-        dropTableIfExists(emf, namesake);
-        dropSchemaIfExists(emf, schema, CHILD);
-        // IF NOT EXISTS keeps re-runs and databases without plain CREATE SCHEMA happy.
-        if (statementRejected(emf, "CREATE SCHEMA IF NOT EXISTS " + schema)
-                && statementRejected(emf, "CREATE SCHEMA " + schema)) {
-            return false;
-        }
+        fixture.createSchema(emf, schema);
         try {
             // Qualify the parent: a bare name resolves inside EL_T_NS, not in
             // the schema the mapped tables live in.
-            execute(emf, "CREATE TABLE " + namesake
-                    + " (ID INTEGER NOT NULL, PARENT_ID INTEGER, PRIMARY KEY (ID),"
+            fixture.createTable(emf, namesake, " (ID INTEGER NOT NULL, PARENT_ID INTEGER, PRIMARY KEY (ID),"
                     + " CONSTRAINT FK_T_NS_CHILD_PARENT FOREIGN KEY (PARENT_ID) REFERENCES "
                     + qualifiedParent(emf) + " (ID) ON DELETE CASCADE)");
             execute(emf, "INSERT INTO " + namesake + " (ID, PARENT_ID) VALUES (1, 1)");

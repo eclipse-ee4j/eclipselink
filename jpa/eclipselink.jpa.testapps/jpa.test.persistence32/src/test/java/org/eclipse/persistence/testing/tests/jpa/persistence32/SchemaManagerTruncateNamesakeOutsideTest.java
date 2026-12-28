@@ -44,11 +44,22 @@ public class SchemaManagerTruncateNamesakeOutsideTest extends AbstractSchemaMana
         return "persistence32_truncate_fk";
     }
 
+    private final TruncateSchemaSupport.Fixture fixture = new TruncateSchemaSupport.Fixture();
+
+    @Override
+    public void tearDown() {
+        try {
+            fixture.close(emf);
+        } finally {
+            super.tearDown();
+        }
+    }
+
     @Override
     public void setUp() {
         super.setUp();
         TruncateSchemaSupport.dropAndCreate(emf);
-        namesakeCreated = TruncateSchemaSupport.createNamesakeOutsideChild(emf);
+        namesakeCreated = TruncateSchemaSupport.createNamesakeOutsideChild(emf, fixture);
     }
 
     public void testTruncateRejectedByNamesakeOutsideChild() {

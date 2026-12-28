@@ -40,10 +40,18 @@ public class SchemaManagerTruncateQualifiedSchemaTest extends AbstractSchemaMana
 
     private boolean schemaReady;
 
+    private final TruncateSchemaSupport.Fixture fixture = new TruncateSchemaSupport.Fixture();
+
+    @Override
+    void dropTables() {
+        // AbstractSchemaManager also calls this before setup. Only drop tables we created.
+        fixture.close(emf);
+    }
+
     @Override
     public void setUp() {
         super.setUp();
-        schemaReady = TruncateQualifiedSchemaSupport.dropAndCreate(emf);
+        schemaReady = TruncateQualifiedSchemaSupport.create(emf, fixture);
     }
 
     public void testTruncateQualifiedSchemaOnly() {

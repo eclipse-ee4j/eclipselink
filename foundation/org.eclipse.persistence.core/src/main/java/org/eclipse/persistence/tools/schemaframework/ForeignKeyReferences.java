@@ -182,26 +182,12 @@ public class ForeignKeyReferences {
     // connection account is incomplete and the foreign key graph cannot be
     // trusted to decide a safe order of emptying.
     private final boolean metadataComplete;
-    // Keys built from a physical row of DatabaseMetaData.getTables: their
-    // schema and name are exact, so a case-insensitive match must never be
-    // used for them, or a case-only namesake would be taken for the table.
-    private final Set<String> resolvedKeys;
-
-    private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys) {
-        this(knownTables, exportedKeys, true, Set.of());
-    }
 
     private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys,
                                  boolean metadataComplete) {
-        this(knownTables, exportedKeys, metadataComplete, Set.of());
-    }
-
-    private ForeignKeyReferences(Map<String, String> knownTables, Map<String, List<ForeignKey>> exportedKeys,
-                                 boolean metadataComplete, Set<String> resolvedKeys) {
         this.knownTables = knownTables;
         this.exportedKeys = exportedKeys;
         this.metadataComplete = metadataComplete;
-        this.resolvedKeys = resolvedKeys;
     }
 
     /**
@@ -238,7 +224,6 @@ public class ForeignKeyReferences {
     public static ForeignKeyReferences read(DatabaseMetaData metaData, String connectionCatalog, String connectionSchema,
                                             List<TableDefinition> tables, DatabasePlatform platform) throws SQLException {
         Map<String, String> knownTables = new HashMap<>(tables.size());
-        Set<String> resolvedKeySet = new HashSet<>();
         // Resolved key, JDBC catalog/schema and physical name used to read
         // the exported keys of each table.
         List<String> resolvedKeys = new ArrayList<>(tables.size());
@@ -276,9 +261,6 @@ public class ForeignKeyReferences {
             }
             String key = knownTableKey(schemaKey, physicalName);
             knownTables.put(key, platform.getTruncationTableName(table));
-            if (resolved != null) {
-                resolvedKeySet.add(key);
-            }
             resolvedKeys.add(key);
             mdCatalogs.add(mdCatalog);
             mdSchemas.add(mdSchema);
@@ -321,9 +303,10 @@ public class ForeignKeyReferences {
             }
         }
         resolveSelfReferenceNullability(metaData, connectionCatalog, platform, exportedKeys);
-        ForeignKeyReferences references = new ForeignKeyReferences(knownTables, exportedKeys, true, resolvedKeySet);
-        boolean complete = references.isMetadataComplete(metaData, platform, mdCatalogs, mdSchemas, resolvedNames);
-        return complete ? references : new ForeignKeyReferences(knownTables, exportedKeys, false, resolvedKeySet);
+        ForeignKeyReferences references = new ForeignKeyReferences(knownTables, exportedKeys, true);
+        boolean complete = references.isMetadataComplete(metaData, platform, mdCatalogs, mdSchemas, resolvedNames)
+                && (exportedKeys.values().stream().allMatch(List::isEmpty) || platform.hasCompleteTruncationVisibility(metaData));
+        return complete ? references : new ForeignKeyReferences(knownTables, exportedKeys, false);
     }
 
     // Every foreign key a table of the set declares to another table of the
@@ -495,11 +478,7 @@ public class ForeignKeyReferences {
                 return candidate;
             }
         }
-        // One candidate only: the driver reports the physical name in its own
-        // case, and there is nothing else it could be, but a name that differs
-        // in more than case is a different table.
-        return candidates.size() == 1 && candidates.get(0).name.equalsIgnoreCase(physicalName)
-                ? candidates.get(0) : null;
+        return null;
     }
 
     /** Whether a database-reported name is the resolved physical name of a mapped table. */
@@ -571,7 +550,7 @@ public class ForeignKeyReferences {
      * @return the empty references
      */
     public static ForeignKeyReferences empty() {
-        return new ForeignKeyReferences(Collections.emptyMap(), Collections.emptyMap());
+        return new ForeignKeyReferences(Collections.emptyMap(), Collections.emptyMap(), true);
     }
 
     /**
@@ -929,40 +908,8 @@ public class ForeignKeyReferences {
         if (tableName == null) {
             return null;
         }
-        // Physical names as reported by the database, case included: a
-        // distinct table whose name or schema differs only in case is not
-        // the mapped table, so the exact key is tried first.
-        String exact = knownTableKey(schema, tableName);
-        if (knownTables.containsKey(exact)) {
-            return exact;
-        }
-        // A table that could not be resolved from metadata keeps the
-        // spelling of the mapping: accept a case-insensitive match only
-        // when it is unique, so a case-only namesake stays outside. A
-        // resolved key already carries the physical case, so it is never
-        // matched case-insensitively.
-        String match = null;
-        for (String key : knownTables.keySet()) {
-            if (resolvedKeys.contains(key)) {
-                continue;
-            }
-            int separator = key.indexOf('\0');
-            String knownSchema = separator < 0 ? "" : key.substring(0, separator);
-            String knownName = separator < 0 ? key : key.substring(separator + 1);
-            // A foreign key that names a schema is not the unqualified
-            // table: the generated SQL addresses the latter through the
-            // connection's search path, not through that schema.
-            boolean schemaMatches = (schema == null || schema.isEmpty() || knownSchema.isEmpty())
-                    ? (schema == null || schema.isEmpty()) && knownSchema.isEmpty()
-                    : knownSchema.equalsIgnoreCase(stripDelimiters(schema));
-            if (schemaMatches && knownName.equalsIgnoreCase(tableName)) {
-                if (match != null) {
-                    return null;
-                }
-                match = key;
-            }
-        }
-        return match;
+        String key = knownTableKey(schema, tableName);
+        return knownTables.containsKey(key) ? key : null;
     }
 
     private String resolveKey(String statementOrName) {
@@ -970,7 +917,7 @@ public class ForeignKeyReferences {
             return null;
         }
         for (Map.Entry<String, String> entry : knownTables.entrySet()) {
-            if (entry.getValue().equalsIgnoreCase(statementOrName)) {
+            if (entry.getValue().equals(statementOrName)) {
                 return entry.getKey();
             }
         }
@@ -982,9 +929,7 @@ public class ForeignKeyReferences {
      * Key of a table in the set: the exact physical schema and name, as the
      * database reports them. No case folding happens here: a delimited name
      * and an undelimited name that differ only in case are distinct tables,
-     * and folding either part would merge them. A case-insensitive match is
-     * only tried, uniquely, when an exact match fails, see
-     * {@link #resolveKnownKey(String, String)}.
+     * and folding either part would merge them.
      */
     private static String knownTableKey(String schema, String physicalName) {
         String schemaPart = schema == null ? "" : stripDelimiters(schema);
