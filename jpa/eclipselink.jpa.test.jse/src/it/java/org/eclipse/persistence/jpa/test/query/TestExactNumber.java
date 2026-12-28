@@ -131,7 +131,8 @@ public class TestExactNumber {
     @Test
     public void testNumberIdInDoubleColumn() {
         // the first three are stored rounded, a double holds the others exactly
-        for (String value : new String[] {"0.1", "0.30000000000000004", "123456789012345.67",
+        // the Derby client accepts only 31 digits, also after the rounding
+        for (String value : new String[] {"9007199254740993", "1000000000000000.1", "123456789012345.67",
                 "0.5", "-1000000000000000.125", "1152921504606846976"}) {
             BigDecimal id = new BigDecimal(value);
             assertOneInstancePerRow(new NumberDoubleIdEntity(id), id);
