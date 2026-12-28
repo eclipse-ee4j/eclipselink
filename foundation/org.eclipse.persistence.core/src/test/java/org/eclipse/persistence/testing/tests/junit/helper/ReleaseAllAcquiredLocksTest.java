@@ -132,14 +132,60 @@ public class ReleaseAllAcquiredLocksTest {
         DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
         assertNotNull(lockManager);
         lockManager.incrementDepth();
+        assertEquals(2, lockManager.getThreadDepth());
         assertEquals(enclosingId, lockManager.activeAcquisitionId(lockManager.getActiveLocks().size() - 1));
+        CacheKey owned = acquiredKey(211L);
+        mergeManager.getAcquiredLocks().add(owned);
 
         writeLockManager.releaseAllAcquiredLocks(mergeManager);
 
         assertFalse(mergeManager.trackedRelease);
+        assertFree(owned);
+        assertEquals(1, lockManager.getThreadDepth());
         assertTrue(enclosing.holdsOpenAcquisition(enclosingId));
         assertEquals(enclosingId, enclosing.newestOpenAcquisitionId());
         enclosing.release();
+    }
+
+    @Test
+    public void notTransitionedMergeLeavesTheEnclosingDepthOneManager() {
+        TrackingMergeManager mergeManager = new TrackingMergeManager();
+        CacheKey shared = acquiredKey(31L);
+        int enclosingId = shared.newestOpenAcquisitionId();
+        DeferredLockManager lockManager = new DeferredLockManager();
+        shared.putDeferredLock(Thread.currentThread(), lockManager);
+        lockManager.incrementDepth();
+        lockManager.addActiveLock(shared);
+        lockManager.tagNewestUntagged(shared, enclosingId);
+        assertEquals(1, lockManager.getThreadDepth());
+        assertFalse(lockManager.isThreadComplete());
+        assertFalse(lockManager.isBuildVisibleToReaders());
+        shared.acquire();
+        int mergeId = shared.newestOpenAcquisitionId();
+        assertFalse(mergeId == enclosingId);
+        mergeManager.getAcquiredLocks().add(shared);
+        assertFalse(mergeManager.isTransitionedToDeferredLocks());
+
+        try {
+            writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+            assertFalse(mergeManager.trackedRelease);
+            assertFalse(shared.holdsOpenAcquisition(mergeId));
+            assertTrue(shared.holdsOpenAcquisition(enclosingId));
+            assertEquals(enclosingId, shared.newestOpenAcquisitionId());
+            assertSame(lockManager, ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+            assertEquals(1, lockManager.getThreadDepth());
+            assertFalse(lockManager.isThreadComplete());
+            assertFalse(lockManager.isBuildVisibleToReaders());
+            assertEquals(enclosingId, lockManager.activeAcquisitionId(0));
+        } finally {
+            while (shared.isAcquired() && shared.getActiveThread() == Thread.currentThread()) {
+                shared.release();
+            }
+            if (ConcurrencyManager.getDeferredLockManager(Thread.currentThread()) == lockManager) {
+                ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+            }
+        }
     }
 
     @Test

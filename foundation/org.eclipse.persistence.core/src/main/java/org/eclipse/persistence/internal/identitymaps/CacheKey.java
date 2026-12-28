@@ -389,12 +389,17 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     }
 
     public Object getObject() {
-        return object;
+        // A removed manager still has the cache field, so no-wait stays blocked.
+        // The thread that owns the write still sees the field. Another thread does not.
+        if (this.object != null && abandonedFailedReadGate() && !currentThreadOwnsOpenAcquisition()) {
+            return null;
+        }
+        return this.object;
     }
 
     @Override
     protected boolean holdsCacheObject() {
-        return getObject() != null;
+        return this.object != null;
     }
 
     public IdentityMap getOwningMap(){

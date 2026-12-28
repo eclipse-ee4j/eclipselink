@@ -537,8 +537,12 @@ public class ConcurrencyManager implements Serializable {
             }
             // Cannot check for starving writers as will lead to deadlocks.
             // readBlocked is false for the deferred manager that owns the gate, so the building thread is not stuck.
+            try {
             while (readBlocked(Thread.currentThread())
                     || ((this.activeThread != null) && (this.activeThread != Thread.currentThread()))) {
+                // A removed manager signals this wait without clearing the gate. Refuse it
+                // on every pass, including the one after a wake, so the reader does not park.
+                refuseAbandonedRead();
                 try {
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                     // A reader blocked only by the gate waits for the build, not for a writer.
@@ -549,14 +553,13 @@ public class ConcurrencyManager implements Serializable {
                     }
                 } catch (InterruptedException exception) {
                     releaseAllLocksAcquiredByThread(lockManager);
-                    if (currentThreadWillEnterTheWhileWait) {
-                        removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
-                    }
                     throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
                 }
             }
-            if (currentThreadWillEnterTheWhileWait) {
-                removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+            } finally {
+                if (currentThreadWillEnterTheWhileWait) {
+                    removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+                }
             }
             try {
                 addReadLockToReadLockManager();
@@ -682,6 +685,30 @@ public class ConcurrencyManager implements Serializable {
      */
     protected boolean holdsCacheObject() {
         return false;
+    }
+
+    /**
+     * This thread pushed a write id that is still open. Isolated acquires do not set {@link #activeThread}.
+     */
+    protected boolean currentThreadOwnsOpenAcquisition() {
+        if (this.activeThread == Thread.currentThread()) {
+            return true;
+        }
+        instanceLock.lock();
+        try {
+            if (this.openAcquisitionIds == null) {
+                return false;
+            }
+            Thread current = Thread.currentThread();
+            for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
+                if (this.openAcquisitionIds.get(i).owner == current) {
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            instanceLock.unlock();
+        }
     }
 
     /**

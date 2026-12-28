@@ -161,10 +161,10 @@ public class WriteLockManager {
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
                 // Depth is already zero and the manager will not signal. This is not a read lock
-                // the clone acquired. Leave successful false so partial read locks are dropped,
-                // and do not spin to the clone retry limit.
+                // the clone acquired. Fail the acquire so the caller does not clone the hidden
+                // object, and do not spin to the clone retry limit.
                 if (!toWaitOn.isAcquired() && toWaitOn.abandonedFailedReadGate()) {
-                    return lockedObjects;
+                    throw new ConcurrencyManager.AbandonedReadGateException();
                 }
                 for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
                     ((CacheKey)lockedList.next()).releaseReadLock();
@@ -651,9 +651,10 @@ public class WriteLockManager {
     /**
      * INTERNAL:
      * This method will release all acquired locks.
-     * A manager that is already present uses the 4.0 completion path:
-     * {@code releaseDeferredLock()} for its active locks, and {@code release()} for
-     * every other lock this thread holds. A missing manager is logged, then ownership
+     * A manager that is already present uses the 4.0 completion path.
+     * A merge that has not transitioned releases each acquired key with {@code release()}.
+     * After transition, {@code releaseDeferredLock()} is used for that manager's active
+     * locks, and {@code release()} for every other lock this thread holds. A missing manager is logged, then ownership
      * records release only this merge's acquisitions. That arm does not call
      * {@code release()}, which would pop the newest acquire of an enclosing scope.
      */

@@ -549,7 +549,12 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // cache the current time to avoid calculating it every time through the loop
             long currentTimeInMillis = System.currentTimeMillis();
             while (cacheEnum.hasMoreElements()) {
-                CacheKey key = cacheEnum.nextElement();
+                CacheKey key;
+                try {
+                    key = cacheEnum.nextElement();
+                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
+                    continue;
+                }
                 if ((key.getObject() == null) || (!shouldReturnInvalidatedObjects && descriptor.getCacheInvalidationPolicy().isInvalidated(key, currentTimeInMillis))) {
                     continue;
                 }
@@ -866,7 +871,12 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // cache the current time to avoid calculating it every time through the loop
             long currentTimeInMillis = System.currentTimeMillis();
             while (cacheEnum.hasMoreElements()) {
-                CacheKey key = cacheEnum.nextElement();
+                CacheKey key;
+                try {
+                    key = cacheEnum.nextElement();
+                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
+                    continue;
+                }
                 if (!shouldReturnInvalidatedObjects && descriptor.getCacheInvalidationPolicy().isInvalidated(key, currentTimeInMillis)) {
                     continue;
                 }

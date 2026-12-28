@@ -5275,7 +5275,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
 
            if (cacheKey.getActiveThread() != Thread.currentThread()) {
                int counter = 0;
-               while ((cacheKey.getObject() == null) && (counter < 1000)) {
+               while ((cacheKey.getObject() == null) && !cacheKey.abandonedFailedReadGate() && (counter < 1000)) {
                    //must release lock here to prevent acquiring multiple deferred locks but only
                    //releasing one at the end of the build object call.
                    //bug 5156075

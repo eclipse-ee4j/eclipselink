@@ -2060,7 +2060,8 @@ public class MergeManager {
     private boolean removeEmptyPlaceholder(CacheKey key, CacheKey locked, int id, IdentityMap owningMap) {
         locked.getInstanceLock().lock();
         try {
-            if (!locked.holdsOpenAcquisition(id) || locked.getDepth() != 1 || key.getObject() != null) {
+            if (!locked.holdsOpenAcquisition(id) || locked.getDepth() != 1 || key.getObject() != null
+                    || key.abandonedFailedReadGate()) {
                 return false;
             }
             if (owningMap == null) {
@@ -2357,16 +2358,19 @@ public class MergeManager {
     }
 
     /**
-     * The deferred lock manager is still on this thread. Active locks use
-     * {@link ConcurrencyManager#releaseDeferredLock()}. Every other lock this thread
-     * holds uses {@link CacheKey#release()}. This is not recorded-id release.
+     * The deferred lock manager is still on this thread. A merge that has not
+     * transitioned releases each acquired key with {@link CacheKey#release()},
+     * as 4.0 did. {@link ConcurrencyManager#releaseDeferredLock()} runs only after
+     * transition, and only for that manager's active locks. Every other lock this
+     * thread holds uses {@link CacheKey#release()}. This is not recorded-id release.
      * {@link #releaseTrackedAcquisitions} stays on the missing-manager arm, where
      * {@code release()} would pop the newest acquire of an enclosing scope.
      */
     public Throwable releaseThroughDeferredLockManager(Throwable firstFailure) {
         ArrayList<CacheKey> keys = new ArrayList<CacheKey>(this.acquiredLocks);
         Thread currentThread = Thread.currentThread();
-        DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
+        boolean transitioned = isTransitionedToDeferredLocks();
+        DeferredLockManager lockManager = transitioned ? ConcurrencyManager.getDeferredLockManager(currentThread) : null;
         RuntimeException exception = null;
         for (int i = 0; i < keys.size(); i++) {
             CacheKey cacheKeyToRemove = keys.get(i);
@@ -2374,10 +2378,13 @@ public class MergeManager {
                 continue;
             }
             try {
-                if (cacheKeyToRemove.getObject() == null) {
+                // getObject hides an abandoned value. That value is still in the map.
+                if (cacheKeyToRemove.getObject() == null && !cacheKeyToRemove.abandonedFailedReadGate()) {
                     cacheKeyToRemove.removeFromOwningMap();
                 }
-                if (isActiveLockOf(lockManager, cacheKeyToRemove)) {
+                if (!transitioned) {
+                    cacheKeyToRemove.release();
+                } else if (isActiveLockOf(lockManager, cacheKeyToRemove)) {
                     cacheKeyToRemove.releaseDeferredLock();
                     // A deferred wait can remove the manager after releasing its active locks.
                     // Later keys in this list are not active locks of that manager.
