@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.internal.sessions;
 
+import java.io.ObjectStreamClass;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -98,6 +99,12 @@ class SessionQueriesTest {
         assertFalse(session.containsQuery(null));
         session.removeQuery(null);
         session.removeQuery(null, new Vector<>());
+    }
+
+    @Test
+    void sessionsOfEarlierBuildsCanBeRead() {
+        // A remote unit of work is sent between client and server.
+        assertEquals(8839566584597623605L, ObjectStreamClass.lookup(AbstractSession.class).getSerialVersionUID());
     }
 
     private static DatabaseQuery query(Class<?>... argumentTypes) {

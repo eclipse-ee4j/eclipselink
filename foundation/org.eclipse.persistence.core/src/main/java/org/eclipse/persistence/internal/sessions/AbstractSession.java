@@ -134,6 +134,7 @@ import org.eclipse.persistence.sessions.serializers.Serializer;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.io.StringWriter;
 import java.io.Writer;
@@ -182,6 +183,10 @@ import java.util.concurrent.TimeUnit;
  * @see org.eclipse.persistence.sessions.Session
  */
 public abstract class AbstractSession extends CoreAbstractSession<ClassDescriptor, Login, Platform, Project, SessionEventManager> implements org.eclipse.persistence.sessions.Session, CommandProcessor, Serializable, Cloneable {
+
+    // The value computed for the class before queries was volatile, which didn't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = 8839566584597623605L;
 
     /**
      * See <a href="https://github.com/eclipse-ee4j/eclipselink/issues/2094">issue 2094</a>.
