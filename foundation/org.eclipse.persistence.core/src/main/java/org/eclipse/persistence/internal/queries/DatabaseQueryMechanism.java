@@ -41,6 +41,7 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.CommitManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.RepeatableWriteUnitOfWork;
@@ -1129,6 +1130,21 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
     }
 
     /**
+     * Forget the change sets of the aggregates, also of nested ones, so that the next comparison creates new ones.
+     * It would not replace the record of an attribute that has its original value again. The old change sets are not
+     * cleared, because another object with the same aggregate can use them too.
+     */
+    private static void forgetAggregateChanges(ObjectChangeSet changeSet, UnitOfWorkChangeSet uowChangeSet) {
+        for (org.eclipse.persistence.sessions.changesets.ChangeRecord record : changeSet.getChanges()) {
+            if (record instanceof AggregateChangeRecord aggregateRecord
+                    && aggregateRecord.getChangedObject() instanceof ObjectChangeSet aggregateChanges) {
+                forgetAggregateChanges(aggregateChanges, uowChangeSet);
+                uowChangeSet.getCloneToObjectChangeSet().remove(aggregateChanges.getUnitOfWorkClone());
+            }
+        }
+    }
+
+    /**
      * Return if the row needs an update. A DOMRecord doesn't store null values and empty collections,
      * so it can be empty although values were written.
      */
@@ -1180,6 +1196,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                         // clear the change set without clearing the maps keys since they are not alterable by the event
                         // if the map is changed, it will be changed in the owning object and the
                         // change set will be changed there as well.
+                        forgetAggregateChanges(writeQuery.getObjectChangeSet(), uowChangeSet);
                         writeQuery.getObjectChangeSet().clear(false);
                     }
                     if (descriptor.getObjectChangePolicy().calculateChangesForExistingObject(object, uowChangeSet, ((UnitOfWorkImpl)session), descriptor, false) == null) {
