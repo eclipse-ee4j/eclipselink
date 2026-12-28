@@ -59,6 +59,7 @@ import org.eclipse.persistence.jpa.jpql.parser.LengthExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LikeExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LocateExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LowerExpression;
+import org.eclipse.persistence.jpa.jpql.parser.MathDoubleExpression;
 import org.eclipse.persistence.jpa.jpql.parser.MaxFunction;
 import org.eclipse.persistence.jpa.jpql.parser.MinFunction;
 import org.eclipse.persistence.jpa.jpql.parser.ModExpression;
@@ -479,6 +480,17 @@ public abstract class ParameterTypeVisitor extends AbstractTraverseParentVisitor
     public void visit(LowerExpression expression) {
         // The lower function always have a return type
         this.expression = expression;
+    }
+
+    @Override
+    public void visit(MathDoubleExpression.Power expression) {
+        // Both arguments are numeric, but the base and exponent can have different types.
+        if (expression.isAncestor(inputParameter)) {
+            type = Number.class;
+        }
+        else {
+            this.expression = expression;
+        }
     }
 
     @Override
