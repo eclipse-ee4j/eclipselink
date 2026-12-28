@@ -267,6 +267,7 @@ public class WriteLockManager {
                 return;
             }
             DeferredLockManager before = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            mergeManager.adoptDeferredScopePresentAtTransition(before);
             for (CacheKey cacheKey : mergeManager.getAcquiredLocks()){
                 cacheKey.transitionToDeferredLock();
                 mergeManager.noteDeferredRegistration(cacheKey);

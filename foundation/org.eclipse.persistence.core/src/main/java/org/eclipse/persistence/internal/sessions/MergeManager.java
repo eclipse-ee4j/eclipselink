@@ -89,20 +89,26 @@ public class MergeManager {
     /** Empty placeholders removed from the map. The map is the one captured before that removal. */
     private final ArrayList<PendingUnlink> pendingUnlinks = new ArrayList<PendingUnlink>();
 
-    /** Deferred-lock manager already on this thread when the merge started. Never removed here. */
-    private final DeferredLockManager baselineManager;
+    /** Deferred-lock manager already on this thread when the merge transitioned. Never removed here. */
+    private DeferredLockManager baselineManager;
 
-    /** {@link DeferredLockManager#getThreadDepth()} of {@link #baselineManager} at construction, or 0. */
-    private final int baselineDepth;
+    /** {@link DeferredLockManager#getThreadDepth()} of {@link #baselineManager} at transition, or 0. */
+    private int baselineDepth;
 
-    /** Completed deferred notes already on {@link #baselineManager} at construction. This merge does not drop them. */
-    private final int baselineCompletedDeferredLocks;
+    /** Completed deferred notes already on {@link #baselineManager}. This merge does not drop them. */
+    private int baselineCompletedDeferredLocks;
 
     /** Active-lock instances already on the thread when this merge started. Sweep does not release these. */
     private final ArrayList<ConcurrencyManager> baselineActiveLocks = new ArrayList<ConcurrencyManager>();
 
     /** Manager installed by this merge's transition, when the thread had none. */
     private DeferredLockManager managerCreatedByThisMerge;
+
+    /** A nested wait returned only because the other waiter has to return too. Keep the last write hold. */
+    private boolean keepLastHolds;
+
+    /** Keys whose null-object merge wait already ran. Release must not wait for them again. */
+    private final ArrayList<CacheKey> mergeWaitsAttempted = new ArrayList<CacheKey>();
 
     /** If this variable is not null then the mergemanager is waiting on a particular primary key */
     protected Object writeLockQueued;
@@ -206,6 +212,33 @@ public class MergeManager {
     }
 
     /**
+     * A deferred scope opened after construction and before transition is an enclosing scope.
+     * The constructor has not seen it yet. Ownership follows the manager present at transition.
+     */
+    public void adoptDeferredScopePresentAtTransition(DeferredLockManager before) {
+        if (this.baselineManager != null || before == null || this.isTransitionedToDeferredLocks) {
+            return;
+        }
+        this.baselineManager = before;
+        this.baselineDepth = before.getThreadDepth();
+        this.baselineCompletedDeferredLocks = before.completedDeferredLockCount();
+        Vector<ConcurrencyManager> active = before.getActiveLocks();
+        for (int i = 0; i < active.size(); i++) {
+            ConcurrencyManager entry = active.get(i);
+            boolean seen = false;
+            for (int existing = 0; existing < this.baselineActiveLocks.size(); existing++) {
+                if (this.baselineActiveLocks.get(existing) == entry) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                this.baselineActiveLocks.add(entry);
+            }
+        }
+    }
+
+    /**
      * Completed deferred notes already on this thread. A release that does not grow this count
      * did not push a new deferred entry.
      */
@@ -215,8 +248,34 @@ public class MergeManager {
     }
 
     /**
-     * Record {@code key} only when {@code releaseDeferredLock} appended a completed note after {@code completedBefore}.
+     * The merge read path already spun on this key while its object was null.
      */
+    public void noteMergeWaitAttempted(CacheKey key) {
+        if (key == null) {
+            return;
+        }
+        CacheKey locked = key.getWrappedCacheKey();
+        for (int i = 0; i < this.mergeWaitsAttempted.size(); i++) {
+            if (this.mergeWaitsAttempted.get(i) == locked) {
+                return;
+            }
+        }
+        this.mergeWaitsAttempted.add(locked);
+    }
+
+    private boolean mergeWaitWasAttempted(ConcurrencyManager dependency) {
+        if (!(dependency instanceof CacheKey)) {
+            return false;
+        }
+        CacheKey locked = ((CacheKey) dependency).getWrappedCacheKey();
+        for (int i = 0; i < this.mergeWaitsAttempted.size(); i++) {
+            if (this.mergeWaitsAttempted.get(i) == locked) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void noteFinishedDeferredPair(CacheKey key, int completedBefore) {
         DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
         DeferredLockManager.DeferredPairSlot slot = current == null ? null : current.takeFinishedPair();
@@ -374,18 +433,25 @@ public class MergeManager {
         if (this.isTransitionedToDeferredLocks) {
             ArrayList<ConcurrencyManager> dependencies = new ArrayList<ConcurrencyManager>();
             if (defersReleaseUntilBuildCompletes(dependencies)) {
-                try {
+                // getCacheKeyFromTargetSessionForMerge already waited on these keys.
+                // A second wait uses the short deadlock timer and aborts the commit.
+                for (int i = dependencies.size() - 1; i >= 0; i--) {
+                    if (mergeWaitWasAttempted(dependencies.get(i))) {
+                        dependencies.remove(i);
+                    }
+                }
+                if (!dependencies.isEmpty()) try {
                     ConcurrencyManager.waitUntilDeferredDependenciesComplete(
                             ConcurrencyManager.getDeferredLockManager(Thread.currentThread()),
                             dependencies,
                             keysThisWaitWillRelease(),
                             this.baselineDepth == 0);
+                    this.keepLastHolds = ConcurrencyManager.takeReleaseWaitCycle();
                 } catch (RuntimeException | Error failure) {
                     if (firstFailure == null) {
                         firstFailure = failure;
                     }
-                    // The recorded write locks and the outer write lock stay held.
-                    // releaseOne, releaseActiveLocksOnThread, and dropFinishedDeferredPairs do not run.
+                    ConcurrencyManager.takeReleaseWaitCycle();
                     DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
                     if (current != null) {
                         if (this.baselineDepth == 0) {
@@ -394,7 +460,11 @@ public class MergeManager {
                         current.clearNestedWaitDependencies();
                     }
                     restoreDeferredDepth();
-                    return firstFailure;
+                    // A unit of work calls releaseWriteLocks again and still needs these holds.
+                    // A distributed command has no second cleanup, so the holds are retired below.
+                    if (this.session instanceof UnitOfWorkImpl) {
+                        return firstFailure;
+                    }
                 }
             }
         }
@@ -435,6 +505,7 @@ public class MergeManager {
                 firstFailure = failure;
             }
         }
+        this.keepLastHolds = false;
         clearTracking();
         return firstFailure;
     }
@@ -1685,8 +1756,8 @@ public class MergeManager {
     /**
      * With no outer scope, true when this merge recorded deferred builds and thread depth is at most
      * the number of unreleased acquisitions. That is not limited to depth 1.
-     * With an outer scope, true when this merge recorded its own deferred builds and still holds write locks.
-     * Outer deferred locks are not collected. The wait does not release write locks and does not remove the manager.
+     * With an outer scope, true when this merge still holds write locks and recorded deferred builds.
+     * The wait returns without publishing those locks. A cycle of two such waits is not a finished build.
      */
     private boolean defersReleaseUntilBuildCompletes(List<ConcurrencyManager> dependencies) {
         DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
@@ -1785,6 +1856,10 @@ public class MergeManager {
     }
 
     private boolean stillHoldsContendingKey(CacheIdentityMap map, CacheKey placeholder, Thread current) {
+        // An ordinary write is not in this batch. Eviction still needs that key.
+        if (ConcurrencyManager.threadOwnsAnotherKeyOn(current, map, placeholder)) {
+            return true;
+        }
         for (int i = 0; i < this.pendingUnlinks.size(); i++) {
             PendingUnlink other = this.pendingUnlinks.get(i);
             if (other.map == map && other.key != placeholder && thisThreadHolds(other.key, current)) {
@@ -1864,9 +1939,38 @@ public class MergeManager {
         return null;
     }
 
+    /**
+     * After a cycle of nested waits, the last write hold stays for the enclosing release.
+     * Freeing it here would publish an object whose dependency has not finished.
+     */
+    private boolean isBaselineHold(CacheKey locked) {
+        for (int i = 0; i < this.baselineActiveLocks.size(); i++) {
+            ConcurrencyManager entry = this.baselineActiveLocks.get(i);
+            if (entry == locked || (entry instanceof CacheKey && ((CacheKey) entry).getWrappedCacheKey() == locked)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isLastHoldOnThisThread(ConcurrencyManager entry) {
+        if (!(entry instanceof CacheKey)) {
+            return false;
+        }
+        CacheKey locked = ((CacheKey) entry).getWrappedCacheKey();
+        return locked.getDepth() <= 1 && locked.getActiveThread() == Thread.currentThread();
+    }
+
     private void releaseOne(MergeLockAcquisition acquisition) {
         CacheKey key = acquisition.cacheKey;
         CacheKey locked = key.getWrappedCacheKey();
+        // The write lock drops so this merge's acquire is finished. Readers still wait
+        // while the enclosing build has not released the outer key.
+        boolean ownLastHold = this.keepLastHolds && isLastHoldOnThisThread(locked);
+        if (ownLastHold && isBaselineHold(locked)) {
+            return;
+        }
+        boolean gateReaders = ownLastHold;
         int id = acquisition.acquisitionId;
         boolean wasOpen = locked.holdsOpenAcquisition(id);
         IdentityMap owningMap = locked.getOwningMap();
@@ -1885,6 +1989,13 @@ public class MergeManager {
             // The callback can throw after the depth drop. Detach still has to run.
             retired = wasOpen && !locked.holdsOpenAcquisition(id);
             releaseFailure = failure;
+        }
+        if (gateReaders && !locked.isAcquired()) {
+            DeferredLockManager gate = acquisition.manager;
+            if (gate == null) {
+                gate = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            }
+            locked.gateReadsUntilComplete(gate);
         }
         if (retired || acquisition.activeLockAdds > 0) {
             detachOneActiveLock(acquisition);
@@ -1996,8 +2107,11 @@ public class MergeManager {
             }
             // On an outer manager, only an id this merge recorded. release() of id 0 would pop
             // the newest hold, which can be an outer read on a key this merge also acquired.
-            // A manager this merge created has no outer read, so an untagged active entry is its own.
-            if (!hasRecordForId(entry, ids[i]) && !(createdHere && ids[i] == 0)) {
+            // A manager this merge created has no outer read. A nested read's id is its own hold.
+            if (!hasRecordForId(entry, ids[i]) && !createdHere) {
+                continue;
+            }
+            if (this.keepLastHolds && isLastHoldOnThisThread(entry)) {
                 continue;
             }
             try {

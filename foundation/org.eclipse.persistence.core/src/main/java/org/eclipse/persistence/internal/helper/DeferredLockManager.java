@@ -278,6 +278,13 @@ public class DeferredLockManager {
                 continue;
             }
             ConcurrencyManager key = partner.key;
+            // The same acquisition moved to another thread. That is not a release.
+            if (partner.acquisitionId != 0 && key != null && key.holdsOpenAcquisition(partner.acquisitionId)) {
+                if (!partner.observed) {
+                    return false;
+                }
+                continue;
+            }
             if (key == null || !key.isAcquired() || key.getActiveThread() != partner.ownerAtStart) {
                 continue;
             }
@@ -323,7 +330,7 @@ public class DeferredLockManager {
             }
             Thread owner = key.getActiveThread();
             if (owner != null) {
-                partners.add(new NestedWaitPartner(key, owner));
+                partners.add(new NestedWaitPartner(key, owner, key.newestOpenAcquisitionId()));
             }
         }
         if (partners.isEmpty()) {
@@ -373,8 +380,8 @@ public class DeferredLockManager {
     }
 
     /**
-     * True when a partner was recorded for {@code key} and that thread no longer holds it.
-     * The replacement owner is a new acquire, not the build this wait deferred on.
+     * True when a partner was recorded for {@code key} and that hold is gone.
+     * Moving the same acquisition to another thread is not a new acquire.
      */
     public boolean nestedWaitOwnerWasReplaced(ConcurrencyManager key) {
         ArrayList<NestedWaitPartner> waiting = partners();
@@ -385,6 +392,9 @@ public class DeferredLockManager {
         for (int i = 0; i < waiting.size(); i++) {
             NestedWaitPartner partner = waiting.get(i);
             if (partner.key == key) {
+                if (partner.acquisitionId != 0 && key.holdsOpenAcquisition(partner.acquisitionId)) {
+                    return false;
+                }
                 return partner.ownerAtStart != owner;
             }
         }
@@ -496,11 +506,13 @@ public class DeferredLockManager {
     private static final class NestedWaitPartner {
         final ConcurrencyManager key;
         final Thread ownerAtStart;
+        final int acquisitionId;
         volatile boolean observed;
 
-        NestedWaitPartner(ConcurrencyManager key, Thread ownerAtStart) {
+        NestedWaitPartner(ConcurrencyManager key, Thread ownerAtStart, int acquisitionId) {
             this.key = key;
             this.ownerAtStart = ownerAtStart;
+            this.acquisitionId = acquisitionId;
         }
     }
 

@@ -38,6 +38,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.identitymaps.IdentityMap;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
 import org.eclipse.persistence.internal.localization.TraceLocalization;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -75,6 +76,12 @@ public class ConcurrencyManager implements Serializable {
     protected volatile transient Thread activeThread;
 
     protected boolean lockedByMergeManager;
+
+    /**
+     * Write lock already dropped, but a nested build has not finished.
+     * Readers wait until that deferred lock manager is thread-complete.
+     */
+    private volatile DeferredLockManager readGate;
     protected Exception stack;
 
     // Extended logging info fields
@@ -422,6 +429,9 @@ public class ConcurrencyManager implements Serializable {
     public boolean acquireReadLockNoWait() {
         instanceLock.lock();
         try {
+            if (readBlocked(Thread.currentThread())) {
+                return false;
+            }
             if ((this.activeThread == null) || (this.activeThread == Thread.currentThread())) {
                 acquireReadLock();
                 return true;
@@ -511,6 +521,28 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
+     * The write lock is gone, but {@code manager} has not finished the outer build.
+     * A reader on another thread does not see the object yet.
+     */
+    public void gateReadsUntilComplete(DeferredLockManager manager) {
+        if (manager != null && !manager.isThreadComplete()) {
+            this.readGate = manager;
+        }
+    }
+
+    private boolean readBlocked(Thread caller) {
+        DeferredLockManager gate = this.readGate;
+        if (gate == null) {
+            return false;
+        }
+        if (gate.isThreadComplete()) {
+            this.readGate = null;
+            return false;
+        }
+        return getDeferredLockManager(caller) != gate;
+    }
+
+    /**
      * Check if the deferred locks of a thread are all released.
      * Should write dead lock diagnostic information into the {@link #THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE}.
      * <br>
@@ -594,7 +626,16 @@ public class ConcurrencyManager implements Serializable {
         boolean willRelease = ownerManager != null && ownerManager.willReleaseNestedWaitKey(scope, key);
         if (owner == root || owner == scanning) {
             // A hold this wait will drop is not a self-wait. An outer hold stays a blocker for every other builder.
-            if (willRelease || owner == Thread.currentThread()) {
+            if (willRelease) {
+                return true;
+            }
+            if (owner == Thread.currentThread()) {
+                DeferredLockManager mine = getDeferredLockManager(owner);
+                // Nested release. This hold belongs to the enclosing build, so the merge's
+                // keys stay locked until that build releases them.
+                if (mine != null && !mine.isThreadComplete()) {
+                    noteReleaseWaitCycle();
+                }
                 return true;
             }
             explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
@@ -622,6 +663,17 @@ public class ConcurrencyManager implements Serializable {
                 recursiveSet.remove(owner);
             }
             return satisfied;
+        }
+        // Two nested releases can each hold the key the other is waiting on.
+        // Each has to return so its enclosing scope can finish. An outermost release
+        // has already marked itself complete and must keep waiting: returning here
+        // would drop the active locks that scope still owns.
+        DeferredLockManager rootManager = getDeferredLockManager(root);
+        if (rootManager != null && !rootManager.isThreadComplete()
+                && THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.contains(owner)
+                && THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.contains(root)) {
+            noteReleaseWaitCycle();
+            return true;
         }
         explainBuildStuck(diagnostic, parentChain, key, owner, true);
         return false;
@@ -882,7 +934,9 @@ public class ConcurrencyManager implements Serializable {
         }
         this.depth.decrementAndGet();
         if (this.depth.get() == 0) {
+            Thread owner = this.activeThread;
             this.activeThread = null;
+            noteWriteReleased(owner, this);
             if (shouldTrackStack) {
                 this.stack = null;
             }
@@ -933,7 +987,9 @@ public class ConcurrencyManager implements Serializable {
                 if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
                     return;
                 }
-                this.depth.decrementAndGet();
+                if (this.depth.decrementAndGet() == 0) {
+                    noteWriteReleased(Thread.currentThread(), this);
+                }
             } finally {
                 instanceLock.unlock();
             }
@@ -947,6 +1003,94 @@ public class ConcurrencyManager implements Serializable {
      * A merge uses this to unlink an empty cache node once the contending key is gone.
      */
     private static volatile Runnable afterWriteRelease;
+
+    /** Write locks this thread still owns, including an acquire that is not part of the current merge. */
+    private static final ConcurrentHashMap<Thread, ArrayList<ConcurrencyManager>> WRITE_HELD_BY_THREAD =
+            new ConcurrentHashMap<Thread, ArrayList<ConcurrencyManager>>();
+
+    /** Set when a deferred-release wait treated another waiter as finished so both can return. */
+    private static final ThreadLocal<Boolean> RELEASE_WAIT_CYCLE = new ThreadLocal<Boolean>();
+
+    static void noteReleaseWaitCycle() {
+        RELEASE_WAIT_CYCLE.set(Boolean.TRUE);
+    }
+
+    /**
+     * True once per call when {@link #noteReleaseWaitCycle()} ran during the wait that just finished.
+     */
+    public static boolean takeReleaseWaitCycle() {
+        boolean cycle = Boolean.TRUE.equals(RELEASE_WAIT_CYCLE.get());
+        RELEASE_WAIT_CYCLE.remove();
+        return cycle;
+    }
+
+    /**
+     * True when {@code thread} still owns a write lock on {@code map} other than {@code except}.
+     * Placeholder unlink takes the cache list monitor, and eviction waits on that other key.
+     */
+    public static boolean threadOwnsAnotherKeyOn(Thread thread, IdentityMap map, ConcurrencyManager except) {
+        if (thread == null || map == null) {
+            return false;
+        }
+        ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
+        if (held == null) {
+            return false;
+        }
+        synchronized (held) {
+            for (int i = 0; i < held.size(); i++) {
+                ConcurrencyManager entry = held.get(i);
+                if (entry == except || !(entry instanceof CacheKey)) {
+                    continue;
+                }
+                CacheKey locked = ((CacheKey) entry).getWrappedCacheKey();
+                if (locked == except) {
+                    continue;
+                }
+                if (locked.getOwningMap() == map && locked.isAcquired() && locked.getActiveThread() == thread) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void noteWriteHeld(Thread thread, ConcurrencyManager key) {
+        if (thread == null || key == null) {
+            return;
+        }
+        ArrayList<ConcurrencyManager> created = new ArrayList<ConcurrencyManager>(2);
+        ArrayList<ConcurrencyManager> existing = WRITE_HELD_BY_THREAD.putIfAbsent(thread, created);
+        ArrayList<ConcurrencyManager> held = existing == null ? created : existing;
+        synchronized (held) {
+            for (int i = 0; i < held.size(); i++) {
+                if (held.get(i) == key) {
+                    return;
+                }
+            }
+            held.add(key);
+        }
+    }
+
+    private static void noteWriteReleased(Thread thread, ConcurrencyManager key) {
+        if (thread == null || key == null) {
+            return;
+        }
+        ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
+        if (held == null) {
+            return;
+        }
+        synchronized (held) {
+            for (int i = 0; i < held.size(); i++) {
+                if (held.get(i) == key) {
+                    held.remove(i);
+                    break;
+                }
+            }
+            if (held.isEmpty()) {
+                WRITE_HELD_BY_THREAD.remove(thread, held);
+            }
+        }
+    }
 
     public static void setAfterWriteRelease(Runnable callback) {
         afterWriteRelease = callback;
@@ -963,6 +1107,7 @@ public class ConcurrencyManager implements Serializable {
         if (this.openAcquisitionIds == null) {
             this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
         }
+        boolean firstHold = this.openAcquisitionIds.isEmpty();
         int id = ++this.nextAcquisitionId;
         // 0 means "no id" to every caller. Skip it, and skip an id that is still open,
         // so a wrapped counter cannot alias a live hold. A normal non-zero id is unchanged.
@@ -970,6 +1115,9 @@ public class ConcurrencyManager implements Serializable {
             id = ++this.nextAcquisitionId;
         }
         this.openAcquisitionIds.add(0, new OpenAcquisition(id, Thread.currentThread()));
+        if (firstHold) {
+            noteWriteHeld(Thread.currentThread(), this);
+        }
         return id;
     }
 
@@ -1283,7 +1431,13 @@ public class ConcurrencyManager implements Serializable {
      * Set the active thread.
      */
     public void setActiveThread(Thread activeThread) {
+        Thread previous = this.activeThread;
         this.activeThread = activeThread;
+        if (previous != activeThread && this.depth.get() > 0) {
+            // The same hold changed threads. Eviction has to see the new owner.
+            noteWriteReleased(previous, this);
+            noteWriteHeld(activeThread, this);
+        }
     }
 
     /**

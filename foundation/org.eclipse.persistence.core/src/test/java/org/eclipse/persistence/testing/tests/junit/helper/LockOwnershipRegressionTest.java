@@ -339,6 +339,45 @@ public class LockOwnershipRegressionTest {
         }
     }
 
+    @Test public void topLevelMergeReleasesTheNestedReadAndKeepsAnUnrelatedHold() {
+        CacheKey unrelated = new CacheKey(9L);
+        unrelated.acquire();
+        try {
+            MergeManager merge = begin();
+            ClassDescriptor d = descriptor();
+            locks.appendLock(1L, new Value(), d, merge, parent);
+            locks.transitionToDeferredLocks(merge);
+            CacheKey key = parent.getIdentityMapAccessorInstance().acquireDeferredLock(2L, Value.class, d, true);
+            Value value = new Value();
+            key.setObject(value);
+            key.releaseDeferredLock();
+            assertEquals(1, key.getDepth());
+            int readId = key.newestOpenAcquisitionId();
+            assertTrue(readId != 0);
+            assertSame(key, locks.appendLock(2L, value, d, merge, parent));
+            int appendId = key.newestOpenAcquisitionId();
+            assertTrue(appendId != 0 && appendId != readId);
+            assertTrue(key.holdsOpenAcquisition(readId));
+            uow.releaseWriteLocks();
+            assertEquals("The unrelated hold is still this thread's", 1, unrelated.getDepth());
+            assertSame(Thread.currentThread(), unrelated.getActiveThread());
+            assertFalse(key.holdsOpenAcquisition(readId));
+            assertFalse(key.holdsOpenAcquisition(appendId));
+            assertEquals(0, key.getDepth());
+            assertTrue("After cleanup another writer must be able to acquire the key", onWorker(() -> {
+                if (!key.acquireNoWait()) {
+                    return false;
+                }
+                key.release();
+                return true;
+            }));
+        } finally {
+            if (unrelated.isAcquired() && unrelated.getActiveThread() == Thread.currentThread()) {
+                unrelated.release();
+            }
+        }
+    }
+
     @Test public void deadUnitOfWorkUnlinksPlaceholderWhenOuterHoldDrops() {
         CacheIdentityMap map = new CacheIdentityMap(4, null, null, false);
         MergeManager merge = begin();
