@@ -23,9 +23,9 @@ package org.eclipse.persistence.queries;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.ExpressionOperator;
-import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
@@ -198,9 +198,7 @@ public class ReportQueryResult implements Serializable, Map {
         Class<?>[] constructorArgTypes = constructorItem.getConstructorArgTypes();
         int numberOfArguments = constructorItem.getReportItems().size();
         Object[] constructorArgs = new Object[numberOfArguments];
-
         Constructor<?> itemConstructor = constructorItem.getConstructor();
-        Class<?>[] actualParamTypes = itemConstructor != null ? itemConstructor.getParameterTypes() : null;
 
         for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
             ReportItem argumentItem = constructorItem.getReportItems().get(argumentIndex);
@@ -219,16 +217,25 @@ public class ReportQueryResult implements Serializable, Map {
             if (itemConstructor != null && preparer instanceof UnaryOperator<?> operator) {
                 result = ((UnaryOperator<Object>) operator).apply(result);
             }
+            constructorArgs[argumentIndex] = result;
+        }
 
-            // Use actual constructor parameter type if constructorArgTypes is Object.class
+        Constructor<?> constructor = constructorItem.getConstructor(constructorArgs);
+        Class<?>[] actualParamTypes = constructor != null ? constructor.getParameterTypes() : null;
+        for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
+            // Use actual constructor parameter type if constructorArgTypes is less specific, for example Object.class
             Class<?> targetType = constructorArgTypes[argumentIndex];
-            if (targetType == CoreClassConstants.OBJECT && actualParamTypes != null) {
-                targetType = actualParamTypes[argumentIndex];
+            if (targetType != null && actualParamTypes != null) {
+                targetType = ConstructorMatcher.getConversionType(targetType, actualParamTypes[argumentIndex]);
             }
 
-            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(result, targetType);
+            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(constructorArgs[argumentIndex], targetType);
         }
-        return constructorItem.buildResult(constructorArgs, query);
+        if (constructor == null) {
+            // The item packages the values itself
+            return constructorItem.buildResult(constructorArgs, query);
+        }
+        return constructorItem.buildResult(constructor, constructorArgs, query);
     }
 
     private Object processItemFromMapping(ReportQuery query, AbstractRecord row, DatabaseMapping mapping, ReportItem item, int itemIndex) {

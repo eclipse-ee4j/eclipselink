@@ -25,7 +25,7 @@ package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.SystemProperties;
-import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
@@ -387,37 +387,19 @@ public class PrivilegedAccessHelper {
 
     /**
      * Get the public constructor for the given class and given arguments and wrap it in doPrivileged if
-     * necessary.  The shouldSetAccessible parameter allows the the setAccessible API to be called as well.
+     * necessary.  Without an exact match it is the one that fits the argument types best.  The shouldSetAccessible parameter allows the the setAccessible API to be called as well.
      * This option was added to avoid making multiple doPrivileged calls within InstantiationPolicy.
      * @param javaClass The class to get the Constructor for
      * @param args An array of classes representing the argument types of the constructor
      * @param shouldSetAccessible whether or not to call the setAccessible API
      */
-    @SuppressWarnings({"unchecked"})
     public static <T> Constructor<T> getConstructorFor(final Class<T> javaClass, final Class<?>[] args, final boolean shouldSetAccessible) throws NoSuchMethodException {
         Constructor<T> result = null;
         try {
             result = javaClass.getConstructor(args);
         } catch (NoSuchMethodException missing) {
-            // Search for any constructor with the same number of arguments and assignable types.
-            for (Constructor<?> constructor : javaClass.getConstructors()) {
-                if (constructor.getParameterTypes().length == args.length) {
-                    boolean found = true;
-                    for (int index = 0; index < args.length; index++) {
-                        Class<?> parameterType = Helper.getObjectClass(constructor.getParameterTypes()[index]);
-                        Class<?> argType = Helper.getObjectClass(args[index]);
-                        if ((!parameterType.isAssignableFrom(argType))
-                                && (!argType.isAssignableFrom(parameterType))) {
-                            found = false;
-                            break;
-                        }
-                    }
-                    if (found) {
-                        result = (Constructor<T>) constructor;
-                        break;
-                    }
-                }
-            }
+            // Search for the best constructor with the same number of arguments and assignable types.
+            result = ConstructorMatcher.find(javaClass, args);
             if (result == null) {
                 throw missing;
             }
