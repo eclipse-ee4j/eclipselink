@@ -630,6 +630,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             cloneQuery.fetchGroup = fetchGroup.clone();
             // don't clone immutable entityFetchGroup
         }
+        if (this.loadGroup != null) {
+            cloneQuery.loadGroup = this.loadGroup.clone();
+        }
         return cloneQuery;
     }
 
