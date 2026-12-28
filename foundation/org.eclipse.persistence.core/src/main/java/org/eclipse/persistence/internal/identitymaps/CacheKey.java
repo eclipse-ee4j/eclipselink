@@ -381,6 +381,11 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
         return object;
     }
 
+    @Override
+    protected boolean holdsCacheObject() {
+        return getObject() != null;
+    }
+
     public IdentityMap getOwningMap(){
         return this.mapOwner;
     }

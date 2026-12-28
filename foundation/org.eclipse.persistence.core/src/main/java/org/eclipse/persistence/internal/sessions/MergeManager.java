@@ -514,12 +514,11 @@ public class MergeManager {
                 firstFailure = failure;
             }
         }
-        // Removal does not finish the build. With no baseline hold left, the command has
-        // nowhere to complete the gate later, so close it after the locks are retired.
-        // A baseline id that is still open leaves the manager incomplete.
-        if (failedDeferredWait && managerAtFailure != null && !managerAtFailure.isThreadComplete()
-                && !baselineHoldRemains()) {
-            managerAtFailure.setIsThreadComplete(true);
+        // Removal does not finish the build. A baseline id that is still open leaves the manager incomplete.
+        // With no baseline hold, a gated key that still has its object stays hidden from readers.
+        // The gate closes here only when that object is already gone.
+        if (failedDeferredWait && managerAtFailure != null && !baselineHoldRemains()) {
+            managerAtFailure.finishFailedBuild();
         }
         this.keepLastHolds = false;
         clearTracking();
@@ -2004,7 +2003,7 @@ public class MergeManager {
             if (gate == null) {
                 gate = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
             }
-            if (gate != null && gate.isThreadComplete()) {
+            if (gate != null && gate.isBuildVisibleToReaders()) {
                 gate = null;
             }
         }

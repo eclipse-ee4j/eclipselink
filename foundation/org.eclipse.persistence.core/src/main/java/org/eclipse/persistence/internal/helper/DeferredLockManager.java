@@ -37,6 +37,16 @@ public class DeferredLockManager {
     protected int threadDepth;
     /** Volatile so observing completion also observes the builder's earlier writes. */
     protected volatile boolean isThreadComplete;
+    /**
+     * Set when the cache object is finished. The walk flag above can be set earlier so other
+     * builders will traverse this thread, and that earlier flag does not open the read gate.
+     */
+    private volatile boolean buildVisibleToReaders;
+    /**
+     * A failed build left a gated object in the cache. A later writer may take the key.
+     * Readers stay out until the build is finished or the object is gone.
+     */
+    private volatile boolean writerMayPassFailedBuild;
     /** acquireDeferredLock calls waiting for the matching releaseDeferredLock. Index 0 is the newest. */
     private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
     /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
@@ -170,10 +180,19 @@ public class DeferredLockManager {
     }
 
     /**
-     * Release the active lock on the DLM
+     * Release the active lock on the DLM and mark the build finished.
      */
     public void releaseActiveLocksOnThread() {
+        releaseActiveLocksOnThread(true);
+    }
+
+    /**
+     * Release the active locks. {@code finishBuild} is false when a deferred wait failed:
+     * the read gate stays up while a cache object is still present.
+     */
+    void releaseActiveLocksOnThread(boolean finishBuild) {
         ActiveLockVector locks = activeVector();
+        DeferredLockManager gate = (!finishBuild && !isBuildVisibleToReaders()) ? this : null;
         // Release from the tail. remove(size - 1) does not shift the entries still waiting.
         // A throw leaves that element at the tail, which is the first one the next pass releases.
         while (!locks.isEmpty()) {
@@ -186,7 +205,7 @@ public class DeferredLockManager {
             }
             try {
                 if (acquisitionId != 0) {
-                    manager.releaseAcquisition(acquisitionId);
+                    manager.releaseAcquisition(acquisitionId, gate);
                 } else {
                     manager.release();
                 }
@@ -199,7 +218,9 @@ public class DeferredLockManager {
             }
             locks.removeElementAt(index);
         }
-        setIsThreadComplete(true);
+        if (finishBuild) {
+            setIsThreadComplete(true);
+        }
     }
 
     /**
@@ -227,13 +248,64 @@ public class DeferredLockManager {
     }
 
     /**
-     * set if the thread is complete in the given DLM
+     * The cache object is finished, or this manager is being closed because nothing remains to hide.
+     * Readers parked on a gated key are signaled. The deferred-lock walk uses {@link #allowDeferredLockWalk()}
+     * and does not call this method.
      */
     public void setIsThreadComplete(boolean isThreadComplete) {
         this.isThreadComplete = isThreadComplete;
         if (isThreadComplete) {
+            this.buildVisibleToReaders = true;
+            this.writerMayPassFailedBuild = false;
             signalGatedKeys();
+        } else {
+            this.buildVisibleToReaders = false;
         }
+    }
+
+    /**
+     * Other builders may walk this thread. The cache object is not finished, so gated readers stay parked.
+     */
+    void allowDeferredLockWalk() {
+        this.isThreadComplete = true;
+    }
+
+    public boolean isBuildVisibleToReaders() {
+        return this.buildVisibleToReaders;
+    }
+
+    boolean writerMayPassFailedBuild() {
+        return this.writerMayPassFailedBuild;
+    }
+
+    /**
+     * A non-unit-of-work wait failed and no baseline hold remains.
+     * A gated key that still has its object stays hidden from readers. A later writer may take that key.
+     * When every gated object is already gone, the build can close.
+     */
+    public void finishFailedBuild() {
+        if (this.buildVisibleToReaders) {
+            return;
+        }
+        if (gatedKeyHoldsCacheObject()) {
+            this.writerMayPassFailedBuild = true;
+            return;
+        }
+        setIsThreadComplete(true);
+    }
+
+    private boolean gatedKeyHoldsCacheObject() {
+        ConcurrencyManager[] snapshot;
+        synchronized (this.gatedKeys) {
+            snapshot = this.gatedKeys.toArray(new ConcurrencyManager[this.gatedKeys.size()]);
+        }
+        for (int i = 0; i < snapshot.length; i++) {
+            ConcurrencyManager key = snapshot[i];
+            if (key != null && key.holdsCacheObject()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -531,15 +603,28 @@ public class DeferredLockManager {
         return isThreadComplete || ConcurrencyManager.isWaitingToReleaseDeferred(thread);
     }
 
+    /**
+     * The thread that still owns this partner's open acquisition. A released id names nobody.
+     * An open id names only {@code getActiveThread}, including after that hold moves.
+     */
     private static Thread ownerOf(NestedWaitPartner partner) {
         if (partner == null) {
             return null;
         }
         ConcurrencyManager named = partner.key;
-        if (named != null && named.isAcquired() && named.getActiveThread() != null) {
+        if (named == null) {
+            return null;
+        }
+        if (partner.acquisitionId != 0) {
+            if (!named.holdsOpenAcquisition(partner.acquisitionId)) {
+                return null;
+            }
             return named.getActiveThread();
         }
-        return partner.ownerAtStart;
+        if (named.isAcquired()) {
+            return named.getActiveThread();
+        }
+        return null;
     }
 
     /**

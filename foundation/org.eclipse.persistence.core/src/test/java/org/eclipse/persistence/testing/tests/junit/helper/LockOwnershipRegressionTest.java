@@ -772,6 +772,92 @@ public class LockOwnershipRegressionTest {
         }
     }
 
+    @Test public void failedCommandWaitWithoutBaselineKeepsTheObjectHidden() throws Exception {
+        CacheKey blocked = new CacheKey(87L);
+        blocked.setObject(new Value());
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch releaseBlocked = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            blocked.acquire();
+            held.countDown();
+            try {
+                releaseBlocked.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (blocked.isAcquired() && blocked.getActiveThread() == Thread.currentThread()) {
+                    blocked.release();
+                }
+            }
+        }, "failed-wait-no-baseline-holder");
+        holder.setDaemon(true);
+        holder.start();
+        assertTrue(held.await(5, TimeUnit.SECONDS));
+        CacheKey built = new CacheKey(86L);
+        built.setObject(new Value());
+        AtomicReference<DeferredLockManager> managerRef = new AtomicReference<DeferredLockManager>();
+        AtomicInteger builtId = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        Thread merger = new Thread(() -> {
+            try {
+                Parent session = new Parent();
+                MergeManager merge = new MergeManager(session);
+                built.acquireDeferredLock();
+                builtId.set(built.newestOpenAcquisitionId());
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                managerRef.set(manager);
+                merge.setManagerCreatedByThisMerge(manager);
+                merge.noteOwnedAcquire(built, builtId.get());
+                int noted = MergeManager.completedDeferredNotes();
+                blocked.acquireDeferredLock();
+                blocked.releaseDeferredLock();
+                merge.noteFinishedDeferredPair(blocked, noted);
+                merge.transitionToDeferredLocks();
+                merge.releaseTrackedAcquisitions(null);
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+            }
+        }, "failed-wait-no-baseline");
+        merger.setDaemon(true);
+        try {
+            merger.start();
+            assertTrue(inWaitingSet(merger, 5, TimeUnit.SECONDS));
+            assertTrue(blocked.isAcquired());
+            merger.interrupt();
+            merger.join(5000);
+            assertFalse(merger.isAlive());
+            DeferredLockManager manager = managerRef.get();
+            assertNotNull(manager);
+            assertNotNull(built.getObject());
+            assertFalse(built.holdsOpenAcquisition(builtId.get()));
+            assertEquals(0, built.getDepth());
+            assertFalse(manager.isThreadComplete());
+            assertFalse(manager.isBuildVisibleToReaders());
+            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+            assertTrue(onWorker(() -> {
+                if (!built.acquireNoWait()) {
+                    return false;
+                }
+                built.release();
+                return true;
+            }));
+            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+        } finally {
+            releaseBlocked.countDown();
+            merger.interrupt();
+            holder.interrupt();
+            merger.join(2000);
+            holder.join(2000);
+            ConcurrencyManager.removeDeferredLockManager(merger);
+            if (built.isAcquired()) {
+                built.release();
+            }
+        }
+        if (failure.get() != null && !causedByInterrupt(failure.get())) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
     @Test public void gateOnlyReadDoesNotDeadlockAndWakesWhenComplete() throws Exception {
         CacheKey key = new CacheKey(91L);
         key.setObject(new Value());
@@ -790,7 +876,7 @@ public class LockOwnershipRegressionTest {
         });
         try {
             ConcurrencyUtil.SINGLETON.setMaxAllowedSleepTime(-1L);
-            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(10000L);
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(20L);
             ConcurrencyUtil.SINGLETON.setAllowConcurrencyExceptionToBeFiredUp(true);
             ConcurrencyUtil.SINGLETON.setAllowInterruptedExceptionFired(true);
             Future<Boolean> read = readers.submit(() -> {
@@ -802,17 +888,19 @@ public class LockOwnershipRegressionTest {
                 return true;
             });
             try {
-                read.get(300, TimeUnit.MILLISECONDS);
+                read.get(250, TimeUnit.MILLISECONDS);
                 fail("checkReadLock returned while the gate was incomplete");
             } catch (TimeoutException expected) {
-                // Still waiting on the gate.
+                // await returned and the reader is still outside the gate.
             }
             try {
-                deferred.get(300, TimeUnit.MILLISECONDS);
+                deferred.get(250, TimeUnit.MILLISECONDS);
                 fail("checkDeferredLock returned while the gate was incomplete");
             } catch (TimeoutException expected) {
-                // Still waiting on the gate.
+                // await returned and the reader is still outside the gate.
             }
+            assertFalse(read.isDone());
+            assertFalse(deferred.isDone());
             manager.setIsThreadComplete(true);
             assertTrue(read.get(2, TimeUnit.SECONDS));
             assertTrue(deferred.get(2, TimeUnit.SECONDS));
@@ -1085,6 +1173,8 @@ public class LockOwnershipRegressionTest {
             assertTrue(held.isAcquired());
             assertSame(Thread.currentThread(), held.getActiveThread());
             assertFalse(ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot().contains(merger));
+            assertTrue(returned.get());
+            assertNull(failure.get());
         } finally {
             if (held.isAcquired() && held.getActiveThread() == Thread.currentThread()) {
                 held.release();
@@ -1092,10 +1182,9 @@ public class LockOwnershipRegressionTest {
             merger.interrupt();
             merger.join(2000);
         }
-        if (failure.get() != null && !causedByInterrupt(failure.get())) {
+        if (failure.get() != null) {
             throw new AssertionError(failure.get());
         }
-        assertTrue(returned.get() || causedByInterrupt(failure.get()));
     }
 
     private static Thread chainWaiter(String name, CacheKey baseline, CacheKey owns, CacheKey waitsFor,

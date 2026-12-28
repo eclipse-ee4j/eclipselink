@@ -161,14 +161,14 @@ public class ConcurrencyManager implements Serializable {
             // NOTE: this step bares no influence in acquiring or not acquiring locks
             // is just storing debug metadata that we can use when we detect the system is frozen in a dead lock
             final boolean currentThreadWillEnterTheWhileWait = this.activeThread != currentThread
-                    && (readBlocked(currentThread) || this.activeThread != null || this.numberOfReaders.get() > 0);
+                    && (writeBlockedByReadGate(currentThread) || this.activeThread != null || this.numberOfReaders.get() > 0);
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_METHOD_NAME);
             }
-            // A free key can still be hidden until the outer build is thread-complete.
-            // The building thread is not blocked by its own gate.
+            // A free key can still be hidden until the outer build is visible to readers.
+            // The building thread is not blocked by its own gate. A failed build may let a later writer through.
             while (this.activeThread != Thread.currentThread()
-                    && (readBlocked(Thread.currentThread()) || this.activeThread != null || this.numberOfReaders.get() > 0)) {
+                    && (writeBlockedByReadGate(Thread.currentThread()) || this.activeThread != null || this.numberOfReaders.get() > 0)) {
                 // This must be in a while as multiple threads may be released, or another thread may rush the acquire after one is released.
                 try {
                     this.numberOfWritersWaiting.incrementAndGet();
@@ -232,7 +232,7 @@ public class ConcurrencyManager implements Serializable {
     public boolean acquireNoWait(boolean forMerge) throws ConcurrencyException {
         instanceLock.lock();
         try {
-            if (this.activeThread != Thread.currentThread() && readBlocked(Thread.currentThread())) {
+            if (this.activeThread != Thread.currentThread() && writeBlockedByReadGate(Thread.currentThread())) {
                 return false;
             }
             if ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == Thread.currentThread())) {
@@ -257,7 +257,7 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
-            if (!readBlocked(currentThread)
+            if (!writeBlockedByReadGate(currentThread)
                     && ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == currentThread))) {
                 // if I own the lock increment depth
                 acquire(forMerge);
@@ -271,7 +271,7 @@ public class ConcurrencyManager implements Serializable {
                 } finally {
                     removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
                 }
-                if (!readBlocked(currentThread)
+                if (!writeBlockedByReadGate(currentThread)
                         && ((this.activeThread == null && this.numberOfReaders.get() == 0)
                         || (this.activeThread == currentThread))) {
                     acquire(forMerge);
@@ -295,7 +295,8 @@ public class ConcurrencyManager implements Serializable {
         try {
             // Only acquire lock if active thread is null. Do not check current thread.
             // A gated key is not free. A no-wait miss must not take the write lock.
-            if (readBlocked(Thread.currentThread())) {
+            // A failed build that left the object in place still blocks readers and may let a writer through.
+            if (writeBlockedByReadGate(Thread.currentThread())) {
                 return false;
             }
             if (this.activeThread == null && this.numberOfReaders.get() == 0) {
@@ -568,10 +569,17 @@ public class ConcurrencyManager implements Serializable {
      * A reader on another thread does not see the object yet.
      */
     public void gateReadsUntilComplete(DeferredLockManager manager) {
-        if (manager != null && !manager.isThreadComplete()) {
+        if (manager != null && !manager.isBuildVisibleToReaders()) {
             this.readGate = manager;
             manager.watchGatedKey(this);
         }
+    }
+
+    /**
+     * A concurrency manager that is not a cache key has no cache object to hide.
+     */
+    protected boolean holdsCacheObject() {
+        return false;
     }
 
     private boolean readBlocked(Thread caller) {
@@ -579,11 +587,24 @@ public class ConcurrencyManager implements Serializable {
         if (gate == null) {
             return false;
         }
-        if (gate.isThreadComplete()) {
+        // The deferred-lock walk flag is not enough. Readers pass when the build is finished,
+        // or when this key no longer has the object that build was hiding.
+        if (gate.isBuildVisibleToReaders() || !holdsCacheObject()) {
             this.readGate = null;
             return false;
         }
         return getDeferredLockManager(caller) != gate;
+    }
+
+    /**
+     * Readers stay out while a failed build's object is still cached. A later writer may take the key.
+     */
+    private boolean writeBlockedByReadGate(Thread caller) {
+        if (!readBlocked(caller)) {
+            return false;
+        }
+        DeferredLockManager gate = this.readGate;
+        return gate == null || !gate.writerMayPassFailedBuild();
     }
 
     /**
@@ -1027,7 +1048,7 @@ public class ConcurrencyManager implements Serializable {
             throw ConcurrencyException.signalAttemptedBeforeWait();
         }
         DeferredLockManager gateIfEmptied = this.readGateIfThisDecrementEmpties;
-        if (this.depth.get() == 1 && gateIfEmptied != null && !gateIfEmptied.isThreadComplete()) {
+        if (this.depth.get() == 1 && gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()) {
             this.readGate = gateIfEmptied;
             gateIfEmptied.watchGatedKey(this);
         }
@@ -1374,10 +1395,11 @@ public class ConcurrencyManager implements Serializable {
     private static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager, ReadLockManager readLockManager,
             ConcurrencyManager diag, List<ConcurrencyManager> dependencies, List<ConcurrencyManager> releasing, boolean markThreadComplete) {
         Thread currentThread = Thread.currentThread();
-        // Other builders treat this thread as done with its own work and will walk its deferred locks.
+        // Other builders treat this thread as inside the deferred-lock walk.
         // Leaving the flag clear would keep both sides from ever observing completion.
+        // This flag does not mean the cache object is finished, so it does not signal gated readers.
         if (markThreadComplete) {
-            lockManager.setIsThreadComplete(true);
+            lockManager.allowDeferredLockWalk();
         } else if (dependencies != null) {
             // Do not set isThreadComplete. That would let a waiter on an outer active lock finish.
             lockManager.publishNestedWait(dependencies, releasing);
@@ -1390,6 +1412,10 @@ public class ConcurrencyManager implements Serializable {
                 boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
                 if (dependenciesComplete(currentThread, dependencies, isBuildObjectCompleteSlow)
                         && lockManager.nestedWaitPartnersObserved()) {
+                    // The dependency wait returned. Readers may see the object. The earlier walk flag did not.
+                    if (markThreadComplete) {
+                        lockManager.setIsThreadComplete(true);
+                    }
                     return;
                 }
                 if (!registered) {
@@ -1500,8 +1526,13 @@ public class ConcurrencyManager implements Serializable {
                 // releaseActiveLocksOnThread failed after the wait. The old catch logged that before the fallback.
                 if (buildComplete) {
                     AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, failure);
+                    releaseAllLocksAcquiredByThread(lockManager);
+                } else {
+                    // The dependency wait did not finish. Do not mark the build visible while the object remains.
+                    lockManager.releaseActiveLocksOnThread(false);
+                    lockManager.finishFailedBuild();
+                    removeDeferredLockManager(currentThread);
                 }
-                releaseAllLocksAcquiredByThread(lockManager);
             }
             throw failure;
         }
@@ -1553,7 +1584,7 @@ public class ConcurrencyManager implements Serializable {
     void signalReadGate() {
         instanceLock.lock();
         try {
-            if (this.readGate != null && this.readGate.isThreadComplete()) {
+            if (this.readGate != null && (this.readGate.isBuildVisibleToReaders() || !holdsCacheObject())) {
                 this.readGate = null;
             }
             instanceLockCondition.signalAll();
