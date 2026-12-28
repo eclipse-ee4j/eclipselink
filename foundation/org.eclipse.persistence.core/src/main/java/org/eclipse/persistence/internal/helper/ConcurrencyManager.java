@@ -423,7 +423,11 @@ public class ConcurrencyManager implements Serializable {
                 }
                 acquireDeferredLock();
                 releaseDeferredLock();
-                return;
+                // One acquire and release. Loop only when that wait stored a read gate.
+                // A writer that still holds the key must not be acquired again here.
+                if (!readGateHidesObject()) {
+                    return;
+                }
             }
         } finally {
             if (!nested) {
@@ -489,6 +493,12 @@ public class ConcurrencyManager implements Serializable {
      * This optimizes out the normal read-lock check if not locked.
      */
     public void checkReadLock() throws ConcurrencyException {
+        // The thread that holds the write lock is repairing the value. It must not wait for its own release.
+        // A failed build whose manager was removed must not park a later read.
+        // No-wait still sees the gate, so an unfinished value stays hidden from other threads.
+        if (this.activeThread == Thread.currentThread() || abandonedFailedReadGate()) {
+            return;
+        }
         instanceLock.lock();
         boolean blocked;
         try {
@@ -667,6 +677,19 @@ public class ConcurrencyManager implements Serializable {
      */
     protected boolean holdsCacheObject() {
         return false;
+    }
+
+    /**
+     * The read gate belongs to a failed build whose manager is no longer on any thread.
+     * A blocking read must not wait for a writer that will not arrive. No-wait still sees the gate.
+     */
+    public boolean abandonedFailedReadGate() {
+        DeferredLockManager gate = this.readGate;
+        if (gate == null || gate.isBuildVisibleToReaders() || !gate.writerMayPassFailedBuild()
+                || !gate.wasRemovedFromThread() || !holdsCacheObject()) {
+            return false;
+        }
+        return true;
     }
 
     private boolean readBlocked(Thread caller) {
@@ -1138,6 +1161,11 @@ public class ConcurrencyManager implements Serializable {
                 } catch (RuntimeException | Error failure) {
                     restoreOpenId(removed, removedAt);
                     throw failure;
+                }
+                // Isolated acquires never set activeThread, so the decrement above
+                // cannot find the registry entry. The id's owner still can.
+                if (this.depth.get() == 0) {
+                    noteWriteReleased(removed.owner, this);
                 }
                 return true;
             } finally {
@@ -1733,7 +1761,11 @@ public class ConcurrencyManager implements Serializable {
         // Do not mark the manager complete. A failed wait stores the read gate on this
         // object, and completing it here would publish the unfinished key. The build
         // sets the flag when it really finishes.
-        return getDeferredLockManagers().remove(thread);
+        DeferredLockManager removed = getDeferredLockManagers().remove(thread);
+        if (removed != null) {
+            removed.markRemovedFromThread();
+        }
+        return removed;
     }
 
     /**

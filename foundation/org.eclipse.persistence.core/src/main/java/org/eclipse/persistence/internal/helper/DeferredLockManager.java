@@ -47,6 +47,8 @@ public class DeferredLockManager {
      * Readers stay out until the build is finished or the object is gone.
      */
     private volatile boolean writerMayPassFailedBuild;
+    /** Set when {@link ConcurrencyManager#removeDeferredLockManager} drops this manager. */
+    private volatile boolean removedFromThread;
     /** acquireDeferredLock calls waiting for the matching releaseDeferredLock. Index 0 is the newest. */
     private final ArrayDeque<PairedDeferredAcquire> pairedAcquires = new ArrayDeque<PairedDeferredAcquire>(2);
     /** Deferred-branch keys whose releaseDeferredLock saw thread depth above 1 and did not remove the entry. */
@@ -278,6 +280,14 @@ public class DeferredLockManager {
         return this.writerMayPassFailedBuild;
     }
 
+    void markRemovedFromThread() {
+        this.removedFromThread = true;
+    }
+
+    boolean wasRemovedFromThread() {
+        return this.removedFromThread;
+    }
+
     /**
      * A non-unit-of-work wait failed and no baseline hold remains.
      * A gated key that still has its object stays hidden from readers. A later writer may take that key.
@@ -316,9 +326,13 @@ public class DeferredLockManager {
             return;
         }
         synchronized (this.gatedKeys) {
-            if (!this.gatedKeys.contains(key)) {
-                this.gatedKeys.add(key);
+            // Identity, not CacheKey.equals. Two maps can share a primary key.
+            for (int i = 0; i < this.gatedKeys.size(); i++) {
+                if (this.gatedKeys.get(i) == key) {
+                    return;
+                }
             }
+            this.gatedKeys.add(key);
         }
     }
 

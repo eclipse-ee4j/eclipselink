@@ -160,6 +160,11 @@ public class WriteLockManager {
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
+                // Depth is already zero. The read gate of a finished failed build is not a writer to wait for.
+                if (!toWaitOn.isAcquired() && toWaitOn.abandonedFailedReadGate()) {
+                    toWaitOn = null;
+                    break;
+                }
                 for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
                     ((CacheKey)lockedList.next()).releaseReadLock();
                     lockedList.remove();
@@ -644,7 +649,11 @@ public class WriteLockManager {
 
     /**
      * INTERNAL:
-     * This method will release all acquired locks
+     * This method will release all acquired locks.
+     * A missing deferred lock manager is logged, then ownership records release only
+     * this merge's acquisitions. A manager that is already present uses the same
+     * recorded-id release: {@code release()} would pop the newest acquire and drop
+     * a hold an enclosing scope still has.
      */
     public void releaseAllAcquiredLocks(MergeManager mergeManager) {
         if (!MergeManager.LOCK_ON_MERGE) {//lockOnMerge is a backdoor and not public
@@ -652,8 +661,9 @@ public class WriteLockManager {
         }
         Throwable firstFailure = null;
         DeferredLockManager currentManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        boolean managerMissing = currentManager == null;
         if (mergeManager.isTransitionedToDeferredLocks()
-                && currentManager == null
+                && managerMissing
                 && !mergeManager.getAcquiredLocks().isEmpty()) {
             try {
                 logTransitionedMergeWithoutDeferredLockManager(mergeManager.getSession(), "releaseAllAcquiredLocks", null);
@@ -661,7 +671,11 @@ public class WriteLockManager {
                 firstFailure = failure;
             }
         }
-        firstFailure = mergeManager.releaseTrackedAcquisitions(firstFailure);
+        if (managerMissing) {
+            firstFailure = mergeManager.releaseTrackedAcquisitions(firstFailure);
+        } else {
+            firstFailure = mergeManager.releaseThroughDeferredLockManager(firstFailure);
+        }
         if (firstFailure instanceof Error) {
             throw (Error) firstFailure;
         }

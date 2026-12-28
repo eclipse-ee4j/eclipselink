@@ -1969,6 +1969,13 @@ public class MergeManager {
      * After a cycle of nested waits, the last write hold stays for the enclosing release.
      * Freeing it here would publish an object whose dependency has not finished.
      */
+    private boolean isBaselineHoldFromEntry(ConcurrencyManager entry) {
+        if (!(entry instanceof CacheKey)) {
+            return false;
+        }
+        return isBaselineHold((CacheKey) entry);
+    }
+
     private boolean isBaselineHold(CacheKey locked) {
         for (int i = 0; i < this.baselineActiveLocks.size(); i++) {
             ConcurrencyManager entry = this.baselineActiveLocks.get(i);
@@ -2140,7 +2147,10 @@ public class MergeManager {
             if (!hasRecordForId(entry, ids[i]) && !createdHere) {
                 continue;
             }
-            if (this.keepLastHolds && isLastHoldOnThisThread(entry)) {
+            // Keep a recorded or enclosing last hold so an unfinished object stays hidden.
+            // A listener read that this merge did not record still has to be released.
+            if (this.keepLastHolds && isLastHoldOnThisThread(entry)
+                    && (isBaselineHoldFromEntry(entry) || hasRecordForId(entry, ids[i]))) {
                 continue;
             }
             try {
@@ -2152,6 +2162,9 @@ public class MergeManager {
             }
         }
         if (createdHere) {
+            // A nested read can leave a completed deferred note. This manager has no
+            // outer scope, so that note must not keep the manager on the thread.
+            current.removeCompletedDeferredLocks();
             unwindCreatedManager(current);
             if (!current.hasDeferredLock() && !hasUncountedActiveEntry(current)) {
                 ConcurrencyManager.removeDeferredLockManager(currentThread);
@@ -2338,6 +2351,15 @@ public class MergeManager {
             }
         }
         return false;
+    }
+
+    /**
+     * The deferred lock manager is still on this thread. Release this merge's recorded
+     * ids and leave an enclosing scope's holds in place. {@code release()} is not used,
+     * because it pops the newest acquire.
+     */
+    public Throwable releaseThroughDeferredLockManager(Throwable firstFailure) {
+        return releaseTrackedAcquisitions(firstFailure);
     }
 
     private void clearTracking() {
