@@ -158,35 +158,6 @@ mapping metadata instead of modifying your domain classes. This is also
 useful when mapping third-party classes, because you might not have
 access to the source to add annotations.
 
-[[OTLCG119]]
-
-[[sthref10]]
-
-==== SDO Component
-
-The Service Data Objects (SDO) component provides the reference
-implementation of Service Data Objects version 2.1.1. The reference
-implementation is described in http://jcp.org/en/home/index[JSR-235].
-The SDO implementation incorporates the reference implementation and
-provides additional features primarily used for converting Java objects
-to XML, and for building and using data object models that can be
-incorporated into service architectures.
-
-SDO provides you with the following capabilities:
-
-* Use of the SDO APIs
-* Conversion an XML Schema
-* Customization of your XSD for SDO usage
-* Use of dynamic data objects to manipulate XML
-* Use of static data objects
-** Run the SDO compiler—generate type safe data objects
-** Use type safe data objects to manipulate XML
-
-For more information, see "Getting Started with EclipseLink SDO" in the
-EclipseLink documentation:
-
-`http://www.eclipse.org/eclipselink/moxy.php`
-
 [[CHDIGIDF]][[OTLCG120]]
 
 ==== Database Web Services Component

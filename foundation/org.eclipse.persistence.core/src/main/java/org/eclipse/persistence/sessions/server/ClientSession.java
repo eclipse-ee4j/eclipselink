@@ -883,7 +883,12 @@ public class ClientSession extends AbstractSession {
             this.parent.releaseFailedConnection(this, poolName, failure);
             throw failure;
         }
-        return getWriteConnections().get(poolName);
+        Accessor accessor = getWriteConnections().get(poolName);
+        if (accessor == null) {
+            // The retry failed too, and the exception handler ignored the failure.
+            throw DatabaseException.databaseAccessorNotConnected();
+        }
+        return accessor;
     }
 
     /**

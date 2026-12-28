@@ -86,6 +86,9 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
     protected int numberOfNonPooledConnectionsUsed;
     protected int maxNumberOfNonPooledConnections;
 
+    /** Initializes the table per tenant descriptors that this session leaves to its clients. */
+    private transient volatile TenantDescriptorSession tenantDescriptorSession;
+
     public static final int NO_MAX = -1;
     public static final String DEFAULT_POOL = "default";
     public static final String NOT_POOLED = "not-pooled";
@@ -263,6 +266,42 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
      */
     public ServerSession(Project project, ConnectionPolicy defaultConnectionPolicy, Login readLogin, Login sequenceLogin) {
         this(project, defaultConnectionPolicy, ConnectionPool.INITIAL_CONNECTIONS, ConnectionPool.MIN_CONNECTIONS, ConnectionPool.MAX_CONNECTIONS, readLogin, sequenceLogin);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a descriptor that can be used to inspect an entity of the given class without knowing
+     * its tenant. Table per tenant descriptors are initialized for each client session only, so for
+     * them this is an initialized copy without a tenant. It must not be used to access the database.
+     */
+    public ClassDescriptor getTenantIndependentDescriptor(Class<?> entityClass) {
+        ClassDescriptor descriptor = getDescriptor(entityClass);
+        if (descriptor == null || !descriptor.hasTablePerMultitenantPolicy() || descriptor.isFullyInitialized()) {
+            return descriptor;
+        }
+        TenantDescriptorSession session = this.tenantDescriptorSession;
+        if (session == null) {
+            synchronized (getTablePerTenantDescriptors()) {
+                session = this.tenantDescriptorSession;
+                if (session == null) {
+                    session = new TenantDescriptorSession(this);
+                    this.tenantDescriptorSession = session;
+                }
+            }
+        }
+        return session.getDescriptor(entityClass);
+    }
+
+    /**
+     * INTERNAL:
+     * Descriptors can be added at runtime.
+     */
+    @Override
+    protected void addTablePerTenantDescriptor(ClassDescriptor descriptor) {
+        synchronized (getTablePerTenantDescriptors()) {
+            super.addTablePerTenantDescriptor(descriptor);
+            this.tenantDescriptorSession = null;
+        }
     }
 
     /**

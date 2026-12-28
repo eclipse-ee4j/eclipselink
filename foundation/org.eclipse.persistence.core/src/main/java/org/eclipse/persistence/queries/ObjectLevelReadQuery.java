@@ -630,6 +630,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             cloneQuery.fetchGroup = fetchGroup.clone();
             // don't clone immutable entityFetchGroup
         }
+        if (this.loadGroup != null) {
+            cloneQuery.loadGroup = this.loadGroup.clone();
+        }
         return cloneQuery;
     }
 
@@ -3452,6 +3455,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         this.nativeFetchGroup = newFetchGroup != null;
         this.fetchGroupName = null;
         setIsPrePrepared(false);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a fetch group that can be changed for this query only, create it if the query has none.
+     * Once the query is prepared, a named or default fetch group is the one of the descriptor, which all
+     * queries use. The query gets a copy of it, a new one with each call. A group that was set in the query
+     * is returned as it is.
+     */
+    public FetchGroup getFetchGroupForUpdate() {
+        if (this.fetchGroup == null) {
+            setFetchGroup(new FetchGroup());
+        } else if (this.fetchGroupName != null || !(this.nativeFetchGroup || this.entityGraphFetchGroup)) {
+            this.fetchGroup = this.fetchGroup.clone();
+        }
+        // The prepared SQL only reads the attributes of the unchanged group.
+        setIsPrePrepared(false);
+        return this.fetchGroup;
     }
 
     /**

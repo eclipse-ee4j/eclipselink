@@ -79,7 +79,7 @@ org/eclipse/persistence/exceptions/DynamicException::entityHasNullType::(Lorg/ec
 org/eclipse/persistence/jpa/osgi/eclipselink/Activator
 
 #
-# MOXy/SDO/DBWS
+# MOXy/DBWS
 #
 
 # INTERNAL types

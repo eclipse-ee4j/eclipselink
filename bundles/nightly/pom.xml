@@ -222,14 +222,6 @@
                                         ${project.build.directory}${nightlyDir}/Eclipse/eclipselink-oxm-lrg${nightlyVersion}.html
                                     </destinationFile>
                                 </fileSet>
-                                <fileSet>
-                                    <sourceFile>
-                                        ../../sdo/org.eclipse.persistence.sdo/target/${project.build.testReports.subdirectory}/${project.build.testReports.summaryFile}.html
-                                    </sourceFile>
-                                    <destinationFile>
-                                        ${project.build.directory}${nightlyDir}/Eclipse/eclipselink-sdo-lrg${nightlyVersion}.html
-                                    </destinationFile>
-                                </fileSet>
                             </fileSets>
                         </configuration>
                     </execution>

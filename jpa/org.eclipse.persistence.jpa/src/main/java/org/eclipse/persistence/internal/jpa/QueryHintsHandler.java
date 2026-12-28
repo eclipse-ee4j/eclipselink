@@ -1456,12 +1456,7 @@ public class QueryHintsHandler {
         @Override
         DatabaseQuery applyToDatabaseQuery(Object valueToApply, DatabaseQuery query, ClassLoader loader, AbstractSession activeSession) {
             if (query.isObjectLevelReadQuery()) {
-                FetchGroup fetchGroup = ((ObjectLevelReadQuery)query).getFetchGroup();
-                if (fetchGroup == null) {
-                    fetchGroup = new FetchGroup();
-                    ((ObjectLevelReadQuery)query).setFetchGroup(fetchGroup);
-                }
-                fetchGroup.addAttribute((String)valueToApply);
+                ((ObjectLevelReadQuery)query).getFetchGroupForUpdate().addAttribute((String)valueToApply);
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
             }
@@ -1481,12 +1476,7 @@ public class QueryHintsHandler {
         @Override
         DatabaseQuery applyToDatabaseQuery(Object valueToApply, DatabaseQuery query, ClassLoader loader, AbstractSession activeSession) {
             if (query.isObjectLevelReadQuery()) {
-                FetchGroup fetchGroup = ((ObjectLevelReadQuery)query).getFetchGroup();
-                if (fetchGroup == null) {
-                    fetchGroup = new FetchGroup();
-                    ((ObjectLevelReadQuery)query).setFetchGroup(fetchGroup);
-                }
-                fetchGroup.setShouldLoadAll((Boolean)valueToApply);
+                ((ObjectLevelReadQuery)query).getFetchGroupForUpdate().setShouldLoadAll((Boolean)valueToApply);
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
             }

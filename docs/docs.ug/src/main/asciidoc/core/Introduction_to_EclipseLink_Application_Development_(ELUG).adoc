@@ -2127,45 +2127,6 @@ Using DBWS requires JDK 1.6 (or higher).
 See http://wiki.eclipse.org/EclipseLink/UserGuide/DBWS/Overview[DBWS for
 more information].
 
-== Considering EclipseLink Service Data Objects (SDO) Architecture
-
-An EclipseLink SDO architecture uses the SDO 2.1 framework for data
-application and development. The EclipseLink implementation provides
-additional features beyond the SDO specification provides and is
-primarily used for converting Java objects to XML. See
-link:Introduction_to_XML_Projects_(ELUG)#EclipseLink_Support_for_Java_Architecture_for_XML_Binding_(JAXB)[EclipseLink
-Support for Java Architecture for XML Binding (JAXB)] for more
-information.
-
-=== Example Implementation
-
-The EclipseLink implementation can be used with application similar to
-JAXB or OX mappings. Typical implementations include:
-
-* Reading in XML with no Types or Properties (metadata) defined. In this
-case the user is returned a graph of DataObjects that can be accesses
-much like a DO
-* Reading in XML with Types and Properties defined, but no generated
-classes. In this case the user is returned a graph of DataObjects with
-associated Types that allow the user to introspect the objects. In this
-case the user is using a very dynamic but still typed, object model.
-* Reading in XML with Types and Properties defined using generated
-classes. In this case the user is returned a graph of bean like objects.
-This is very similar to JAXB except that the user will have access to
-both the static and dynamic APIs.
-
-=== [#Advantages-and-Disadvantages6]#Advantages and Disadvantages#
-
-Using EclipseLink with SDO has many advantages, including, but not
-limited to the following:
-
-* generation of Java SDO classes from an XML schema;
-* generation of SDO types and properties at runtime, to create dynamic
-SDOs;
-* generation of an XML XML schema that corresponds to the types and
-properties of your SDO model; ability to capture and marshall (to XML)
-the set of changes made to an SDO object graph in an SDO Change Summary.
-
 '''''
 
 _link:EclipseLink_User's_Guide_Copyright_Statement[Copyright Statement]_
