@@ -115,6 +115,7 @@ import org.eclipse.persistence.transaction.AbstractTransactionController;
  */
 public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     static final String OPERATION = EntityAgentProperties.OPERATION;
+    private static final Set<String> CACHE_MODES = Set.of(QueryHints.CACHE_RETRIEVE_MODE, QueryHints.CACHE_STORE_MODE);
     private final EntityManagerFactoryDelegate factory;
     /** The client session, or the client session broker of a composite persistence unit. */
     private final AbstractSession session;
@@ -708,6 +709,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
         }
         Map<String, Object> defaults = new HashMap<>(hints);
+        // With an explicit setting, the query does not use the prepared query of the entity, which has none of these hints.
+        // Without any of them, keep the prepared query, because it can be a custom one of the application.
+        if (known.stream().anyMatch(Timeout.class::isInstance) || !CACHE_MODES.containsAll(hints.keySet())) {
+            addUnitProperty(defaults, QueryHints.BIND_PARAMETERS);
+        }
         addTimeoutUnit(defaults, QueryHints.QUERY_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
         addTimeoutUnit(defaults, QueryHints.JDBC_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
         addTimeoutUnit(defaults, QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT);
@@ -716,8 +722,14 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     /** A timeout of the agent without a time unit has the time unit of the persistence unit. */
     private void addTimeoutUnit(Map<String, Object> defaults, String timeout, String unit) {
-        if (defaults.containsKey(timeout) && !defaults.containsKey(unit) && properties.get(unit) != null) {
-            defaults.put(unit, properties.get(unit));
+        if (defaults.containsKey(timeout)) {
+            addUnitProperty(defaults, unit);
+        }
+    }
+
+    private void addUnitProperty(Map<String, Object> defaults, String name) {
+        if (properties.get(name) != null) {
+            defaults.put(name, properties.get(name));
         }
     }
 

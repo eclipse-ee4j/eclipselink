@@ -20,29 +20,42 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityAgent;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.FindOption;
 import jakarta.persistence.Id;
+import jakarta.persistence.Inheritance;
+import jakarta.persistence.InheritanceType;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
+import jakarta.persistence.Timeout;
 
+import org.eclipse.persistence.annotations.JoinFetch;
 import org.eclipse.persistence.annotations.Partitioned;
 import org.eclipse.persistence.annotations.PinnedPartitioning;
 import org.eclipse.persistence.config.BatchWriting;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorCustomizer;
+import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.server.ClientSession;
@@ -205,6 +218,200 @@ public class TestEntityAgentUnitProperties {
         }
     }
 
+    @Test
+    public void partitioningOfAgentWithBinding() {
+        partitioningOfAgent("true");
+    }
+
+    @Test
+    public void partitioningOfAgentWithoutBinding() {
+        partitioningOfAgent("false");
+    }
+
+    /** The policy of the agent has priority over the ones of the entity and the persistence unit. */
+    private void partitioningOfAgent(String binding) {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, binding,
+                PersistenceUnitProperties.PARTITIONING, "unit-policy"));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.PARTITIONING, "entity-policy",
+                    QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS))) {
+                Item item = agent.find(Item.class, 1);
+                assertEquals("Agent " + i, "other", item.name);
+                agent.setProperty(QueryHints.PARTITIONING, "unit-policy");
+                assertEquals("Agent " + i, "unit", agent.find(PartitionedItem.class, 1).name);
+                agent.refresh(item);
+                assertEquals("Agent " + i, "unit", item.name);
+                agent.setProperty(QueryHints.PARTITIONING, "entity-policy");
+                agent.refresh(item);
+                assertEquals("Agent " + i, "other", item.name);
+            }
+        }
+    }
+
+    @Test
+    public void hintsOfAgentWithBinding() {
+        hintsOfAgent("true");
+    }
+
+    @Test
+    public void hintsOfAgentWithoutBinding() {
+        hintsOfAgent("false");
+    }
+
+    /** Hints of the agent and options of the call have priority over the settings of the persistence unit. */
+    private void hintsOfAgent(String binding) {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, binding,
+                PersistenceUnitProperties.QUERY_TIMEOUT, "5000", PersistenceUnitProperties.PESSIMISTIC_LOCK_TIMEOUT, "3000"));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.QUERY_TIMEOUT, 6000,
+                    QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 4000, QueryHints.JDBC_FETCH_SIZE, 33,
+                    QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS))) {
+                DatabaseCall call = findCall(agent, Item.class);
+                ObjectLevelReadQuery query = (ObjectLevelReadQuery) call.getQuery();
+                assertEquals("Agent " + i, 6000, call.getQueryTimeout());
+                assertEquals("Agent " + i, 33, query.getFetchSize());
+                assertEquals("Agent " + i, Integer.valueOf(4000), query.getEffectiveWaitTimeout());
+                assertEquals("Agent " + i, 8000, findCall(agent, Item.class, Timeout.milliseconds(8000)).getQueryTimeout());
+            }
+        }
+    }
+
+    /** The option of the call is enough, the agent itself has no hints but the cache mode. */
+    @Test
+    public void timeoutOfCall() {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true",
+                PersistenceUnitProperties.QUERY_TIMEOUT, "5000"));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS))) {
+                assertEquals("Agent " + i, 8000, findCall(agent, Item.class, Timeout.milliseconds(8000)).getQueryTimeout());
+                assertEquals("Agent " + i, 5000, findCall(agent, Item.class).getQueryTimeout());
+            }
+        }
+    }
+
+    /** Without other hints, the setting of the persistence unit must not replace the read query of the entity. */
+    @Test
+    public void customReadQueryWithBindingOfUnit() {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true",
+                PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyItem", CustomReadQuery.class.getName()));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                Item item = agent.find(Item.class, 1);
+                assertEquals("Agent " + i, "custom", item.name);
+                item.name = "changed";
+                agent.refresh(item);
+                assertEquals("Agent " + i, "custom", item.name);
+                assertEquals("Agent " + i, "unit", agent.find(Item.class, 1, CacheRetrieveMode.BYPASS, Timeout.milliseconds(8000)).name);
+                agent.setCacheRetrieveMode(CacheRetrieveMode.BYPASS);
+                agent.setCacheStoreMode(CacheStoreMode.BYPASS);
+                assertEquals("Agent " + i, "custom", agent.find(Item.class, 1).name);
+            }
+        }
+    }
+
+    @Test
+    public void joinedRelation() throws SQLException {
+        joinedRelation(Map.of(), JoinedItem.class, joined -> joined.item);
+    }
+
+    @Test
+    public void joinedRelationWithBindingOfUnit() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true"), JoinedItem.class, joined -> joined.item);
+    }
+
+    @Test
+    public void joinedRelationWithoutBindingOfUnit() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "false"), JoinedItem.class, joined -> joined.item);
+    }
+
+    /** The query that the application sets for the entity must be used as well. */
+    @Test
+    public void joinedRelationWithReadQueryOfEntity() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyJoinedItem", FilteringReadQuery.class.getName()),
+                JoinedItem.class, joined -> joined.item);
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                assertNull("Agent " + i, agent.find(JoinedItem.class, 2));
+                assertEquals("Agent " + i, 0, agent.createQuery("select j from UnitPropertyJoinedItem j where j.id = 2", JoinedItem.class)
+                        .getResultList().size());
+            }
+        }
+    }
+
+    @Test
+    public void relationJoinedByReadQueryOfEntity() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyReferringItem", JoiningReadQuery.class.getName()),
+                ReferringItem.class, referring -> referring.item);
+    }
+
+    @Test
+    public void relationJoinedByReadQueryOfEntityWithBindingOfUnit() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyReferringItem", JoiningReadQuery.class.getName(),
+                PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true"), ReferringItem.class, referring -> referring.item);
+    }
+
+    /** The query that the descriptor creates cannot read a class with a table per subclass and a joined relation. */
+    @Test
+    public void joinedRelationOfTablePerClass() {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true"));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                assertEquals("Agent " + i, "unit", agent.find(TableParent.class, 1).item.name);
+            }
+        }
+    }
+
+    /** An agent must not read a joined relation from the shared cache or put it there, least of all uncommitted data. */
+    private <T> void joinedRelation(Map<String, String> properties, Class<T> type, Function<T, Item> relation) throws SQLException {
+        createFactory(properties);
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                agent.getTransaction().begin();
+                Item changed = new Item();
+                changed.id = 1;
+                changed.name = "rolled back";
+                agent.update(changed);
+                T found = agent.find(type, 1);
+                assertEquals("Agent " + i, "rolled back", relation.apply(found).name);
+                agent.refresh(found);
+                assertEquals("Agent " + i, "rolled back", relation.apply(found).name);
+                agent.getTransaction().rollback();
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals("Agent " + i, "unit", em.find(Item.class, 1).name);
+                // The second agent runs after an entity manager has prepared the query of the entity.
+                assertEquals("Agent " + i, "unit", relation.apply(em.find(type, 1)).name);
+            }
+            // The entity is in the shared cache now, so a change by somebody else is visible in the database only.
+            setName("committed");
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                assertEquals("Agent " + i, "committed", relation.apply(agent.find(type, 1, CacheRetrieveMode.BYPASS)).name);
+            }
+            setName("unit");
+            emf.getCache().evictAll();
+        }
+    }
+
+    private void setName(String name) throws SQLException {
+        try (var statement = unitDatabase.createStatement()) {
+            statement.execute("UPDATE AGENT_UNIT_ITEM SET NAME = '" + name + "'");
+        }
+    }
+
+    /** The agent can replace the setting of the persistence unit. */
+    @Test
+    public void bindingOfAgent() {
+        createFactory(Map.of(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true"));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.JDBC_FETCH_SIZE, 33,
+                    QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS))) {
+                assertEquals("Agent " + i, Boolean.TRUE, findCall(agent, Item.class).getQuery().getShouldBindAllParameters());
+                agent.setProperty(QueryHints.BIND_PARAMETERS, "false");
+                assertEquals("Agent " + i, Boolean.FALSE, findCall(agent, Item.class).getQuery().getShouldBindAllParameters());
+            }
+        }
+    }
+
     /** A timeout of the agent without a time unit has the time unit of the persistence unit. */
     @Test
     public void timeoutUnits() {
@@ -304,7 +511,7 @@ public class TestEntityAgentUnitProperties {
     }
 
     /** The database call of the find operation. The parent session executes it, because there is no transaction. */
-    private static DatabaseCall findCall(EntityAgent agent, Class<?> entity) {
+    private static DatabaseCall findCall(EntityAgent agent, Class<?> entity, FindOption... options) {
         DatabaseCall[] executed = new DatabaseCall[1];
         SessionEventAdapter listener = new SessionEventAdapter() {
             @Override
@@ -315,7 +522,7 @@ public class TestEntityAgentUnitProperties {
         ServerSession session = agent.unwrap(ClientSession.class).getParent();
         session.getEventManager().addListener(listener);
         try {
-            assertNotNull(agent.find(entity, 1));
+            assertNotNull(agent.find(entity, 1, options));
         } finally {
             session.getEventManager().removeListener(listener);
         }
@@ -328,6 +535,10 @@ public class TestEntityAgentUnitProperties {
                 .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
                 .managedClass(Item.class)
                 .managedClass(PartitionedItem.class)
+                .managedClass(JoinedItem.class)
+                .managedClass(ReferringItem.class)
+                .managedClass(TableParent.class)
+                .managedClass(TableChild.class)
                 .property(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver")
                 .property(PersistenceUnitProperties.JDBC_URL, url(unitName))
                 .property(PersistenceUnitProperties.JDBC_USER, "sa")
@@ -346,12 +557,49 @@ public class TestEntityAgentUnitProperties {
                 statement.execute("CREATE TABLE " + table + " (ID INTEGER PRIMARY KEY, NAME VARCHAR(20))");
                 statement.execute("INSERT INTO " + table + " VALUES (1, '" + content + "')");
             }
+            statement.execute("CREATE TABLE AGENT_UNIT_JOINED (ID INTEGER PRIMARY KEY, ITEM_ID INTEGER)");
+            statement.execute("INSERT INTO AGENT_UNIT_JOINED VALUES (1, 1), (2, 1)");
+            for (String table : List.of("AGENT_UNIT_PARENT", "AGENT_UNIT_CHILD")) {
+                statement.execute("CREATE TABLE " + table + " (ID INTEGER PRIMARY KEY, ITEM_ID INTEGER)");
+            }
+            statement.execute("INSERT INTO AGENT_UNIT_CHILD VALUES (1, 1)");
         }
         return connection;
     }
 
     private static String url(String name) {
         return "jdbc:h2:mem:" + name;
+    }
+
+    public static class CustomReadQuery implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            descriptor.getQueryManager().setReadObjectQuery(new ReadObjectQuery(Item.class,
+                    new SQLCall("SELECT ID, 'custom' AS NAME FROM AGENT_UNIT_ITEM WHERE ID = #ID")));
+        }
+    }
+
+    /** Does not find the entity with id 2. */
+    public static class FilteringReadQuery implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            ExpressionBuilder builder = new ExpressionBuilder();
+            descriptor.getQueryManager().setReadObjectQuery(new ReadObjectQuery(JoinedItem.class,
+                    builder.getField("AGENT_UNIT_JOINED.ID").equal(builder.getParameter("AGENT_UNIT_JOINED.ID"))
+                            .and(builder.get("id").notEqual(2))));
+        }
+    }
+
+    /** Joins a relation that the mapping does not join. */
+    public static class JoiningReadQuery implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            ExpressionBuilder builder = new ExpressionBuilder();
+            ReadObjectQuery query = new ReadObjectQuery(ReferringItem.class,
+                    builder.getField("AGENT_UNIT_JOINED.ID").equal(builder.getParameter("AGENT_UNIT_JOINED.ID")));
+            query.addJoinedAttribute("item");
+            descriptor.getQueryManager().setReadObjectQuery(query);
+        }
     }
 
     @Entity(name = "UnitPropertyItem")
@@ -371,5 +619,40 @@ public class TestEntityAgentUnitProperties {
         @Id
         public int id;
         public String name;
+    }
+
+    @Entity(name = "UnitPropertyJoinedItem")
+    @Table(name = "AGENT_UNIT_JOINED")
+    public static class JoinedItem {
+        @Id
+        public int id;
+        @ManyToOne
+        @JoinFetch
+        public Item item;
+    }
+
+    @Entity(name = "UnitPropertyReferringItem")
+    @Table(name = "AGENT_UNIT_JOINED")
+    public static class ReferringItem {
+        @Id
+        public int id;
+        @ManyToOne
+        public Item item;
+    }
+
+    @Entity(name = "UnitPropertyParent")
+    @Table(name = "AGENT_UNIT_PARENT")
+    @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
+    public static class TableParent {
+        @Id
+        public int id;
+        @ManyToOne
+        @JoinFetch
+        public Item item;
+    }
+
+    @Entity(name = "UnitPropertyChild")
+    @Table(name = "AGENT_UNIT_CHILD")
+    public static class TableChild extends TableParent {
     }
 }

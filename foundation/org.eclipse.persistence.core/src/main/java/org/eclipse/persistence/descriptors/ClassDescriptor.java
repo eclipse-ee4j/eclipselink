@@ -3311,6 +3311,7 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             // Prepare static read object query always.
             ReadObjectQuery readObjectQuery = new ReadObjectQuery();
             readObjectQuery.setSelectionCriteria(getObjectBuilder().getPrimaryKeyExpression());
+            readObjectQuery.setIsGeneratedReadQuery(true);
             queryManager.setReadObjectQuery(readObjectQuery);
         }
         queryManager.getReadObjectQuery().setName("read" + getJavaClass().getSimpleName());

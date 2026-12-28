@@ -847,6 +847,15 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
             Map<Object, Object> operationProperties = new HashMap<>(queryToExecute.getProperties());
             operationProperties.putAll(getProperties());
             queryToExecute.setProperties(operationProperties);
+            // The application's own query reads joined relations with the shared cache, which a detached read must not use.
+            if (this instanceof ObjectLevelReadQuery read && read.shouldRetainUnfetchedRelationships()
+                    && queryToExecute instanceof ObjectLevelReadQuery customRead && !customRead.isGeneratedReadQuery()) {
+                customRead.prepareForDetachedRead();
+                // The queries of the joined relations copy it when the query is prepared.
+                if (!read.shouldMaintainCache()) {
+                    customRead.dontMaintainCache();
+                }
+            }
             if ("UPSERT".equals(getProperty(EntityAgentProperties.OPERATION))
                     && queryToExecute.isInsertObjectQuery()
                     && queryToExecute.getQueryMechanism().isExpressionQueryMechanism()) {

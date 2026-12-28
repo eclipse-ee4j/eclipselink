@@ -169,6 +169,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     /** Keep deferred association holders when building detached graph results. */
     protected boolean shouldRetainUnfetchedRelationships;
 
+    /** Set for the read query that a descriptor creates because the application has not set one. */
+    private boolean generatedReadQuery;
+
     /** Specifies indirection that should be instantiated before returning result */
     protected LoadGroup loadGroup;
 
@@ -3488,6 +3491,16 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         this.shouldUseDefaultFetchGroup = false;
         this.shouldRetainUnfetchedRelationships = true;
         setIsPrePrepared(false);
+    }
+
+    /** INTERNAL: Whether the descriptor created this query, not the application. */
+    public boolean isGeneratedReadQuery() {
+        return generatedReadQuery;
+    }
+
+    /** INTERNAL: Mark the query as created by the descriptor. */
+    public void setIsGeneratedReadQuery(boolean generated) {
+        this.generatedReadQuery = generated;
     }
 
     /** INTERNAL: Propagate detached holder construction into joined and batched reads. */

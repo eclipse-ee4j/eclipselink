@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -327,7 +328,10 @@ public class ReadObjectQuery extends ObjectLevelReadQuery {
             if (!isCallQuery()
                     // By default all descriptors have a custom ("static") read-object query.
                     // This allows the read-object query and SQL to be prepare once.
-                    && this.descriptor.getQueryManager().hasReadObjectQuery()) {
+                    && this.descriptor.getQueryManager().hasReadObjectQuery()
+                    // The generated query reads joined relations with the shared cache, which a detached read must not use.
+                    && !(this.shouldRetainUnfetchedRelationships && this.descriptor.getObjectBuilder().hasJoinedAttributes()
+                            && getReadQuery().isGeneratedReadQuery())) {
                 // If the query require special SQL generation or execution do not use the static read object query.
                 // PERF: the read-object query should always be static to ensure no regeneration of SQL.
                 if ((!hasJoining() || !this.joinedAttributeManager.hasJoinedAttributeExpressions())
