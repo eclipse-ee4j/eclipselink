@@ -653,10 +653,11 @@ public class WriteLockManager {
      * This method will release all acquired locks.
      * A manager that is already present uses the 4.0 completion path.
      * A merge that has not transitioned releases each acquired key with {@code release()}.
-     * After transition, {@code releaseDeferredLock()} is used for that manager's active
-     * locks, and {@code release()} for every other lock this thread holds. A missing manager is logged, then ownership
-     * records release only this merge's acquisitions. That arm does not call
-     * {@code release()}, which would pop the newest acquire of an enclosing scope.
+     * After transition, nested {@code releaseDeferredLock()} only unwinds manager depth.
+     * Ids this merge recorded are released once that depth is back at the enclosing scope.
+     * A missing manager is logged, then ownership records release only this merge's
+     * acquisitions. That arm does not call {@code release()}, which would pop the newest
+     * acquire of an enclosing scope.
      */
     public void releaseAllAcquiredLocks(MergeManager mergeManager) {
         if (!MergeManager.LOCK_ON_MERGE) {//lockOnMerge is a backdoor and not public

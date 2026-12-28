@@ -135,6 +135,14 @@ public class CacheKeyInterceptor extends CacheKey{
             return wrappedKey.releaseAcquisition(acquisitionId);
         }
 
+        /**
+         * The active-lock list stores this wrapper. The write depth is on {@link #wrappedKey}.
+         */
+        @Override
+        public boolean releaseAcquisition(int acquisitionId, DeferredLockManager gateIfEmptied) {
+            return wrappedKey.releaseAcquisition(acquisitionId, gateIfEmptied);
+        }
+
         @Override
         public Object clone() {
             return new CacheKeyInterceptor((CacheKey)wrappedKey.clone());

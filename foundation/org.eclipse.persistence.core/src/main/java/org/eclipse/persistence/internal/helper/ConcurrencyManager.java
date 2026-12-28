@@ -415,8 +415,9 @@ public class ConcurrencyManager implements Serializable {
                     instanceLock.unlock();
                 }
                 if (readGateBlocks) {
-                    refuseAbandonedRead();
-                    awaitReadGateClear();
+                    // checkDeferredLock stays on the reader rule. An abandoned gate still hides the
+                    // object until a later writer releases it. acquireReadLock is what refuses the wait.
+                    awaitReadGateClear(false);
                     continue;
                 }
                 if (!writerHolds) {
@@ -457,20 +458,32 @@ public class ConcurrencyManager implements Serializable {
      * Caller does not hold {@code instanceLock}. A gate with no other writer is not a deadlock.
      */
     protected void awaitReadGateClear() throws ConcurrencyException {
+        awaitReadGateClear(true);
+    }
+
+    /**
+     * {@code refuseAbandoned} is false for {@link #checkDeferredLock()}, which must keep waiting
+     * while the cached object is still hidden. Blocking acquire and checkReadLock refuse the wait.
+     */
+    protected void awaitReadGateClear(boolean refuseAbandoned) throws ConcurrencyException {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
             final long whileStartTimeMillis = System.currentTimeMillis();
             DeferredLockManager lockManager = getDeferredLockManager(currentThread);
             ReadLockManager readLockManager = getReadLockManager(currentThread);
-            refuseAbandonedRead();
+            if (refuseAbandoned) {
+                refuseAbandonedRead();
+            }
             boolean waiting = readBlocked(currentThread);
             if (waiting) {
                 putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
             }
             try {
                 while (readBlocked(Thread.currentThread())) {
-                    refuseAbandonedRead();
+                    if (refuseAbandoned) {
+                        refuseAbandonedRead();
+                    }
                     try {
                         instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                         if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
