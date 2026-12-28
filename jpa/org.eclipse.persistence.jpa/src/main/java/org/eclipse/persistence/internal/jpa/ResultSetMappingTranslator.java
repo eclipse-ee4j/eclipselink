@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -30,7 +31,9 @@ import jakarta.persistence.sql.ResultSetMapping;
 import jakarta.persistence.sql.TupleMapping;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -82,7 +85,11 @@ public final class ResultSetMappingTranslator {
         return translated;
     }
 
-    /** Reconstruct the public typed form from the initialized annotation/XML metadata. */
+    /**
+     * Reconstruct the public typed form from the initialized annotation/XML metadata.
+     *
+     * @param session null if the persistence unit is not deployed yet
+     */
     static ResultSetMapping<?> toJakartaMapping(SQLResultSetMapping mapping, AbstractSession session) {
         MappingElement<?>[] elements = mapping.getResults().stream()
                 .map(result -> toMappingElement(result, session)).toArray(MappingElement<?>[]::new);
@@ -106,15 +113,15 @@ public final class ResultSetMappingTranslator {
         }
         if (result instanceof EntityResult entity) {
             Class<?> type = entity.getEntityClass();
-            ClassDescriptor descriptor = session.getDescriptor(type);
+            ClassDescriptor descriptor = session == null ? null : session.getDescriptor(type);
             List<MemberMapping<?>> fields = new ArrayList<>();
             for (Object value : entity.getFieldResults().values()) {
                 FieldResult field = (FieldResult) value;
                 if (field.getFieldResults() == null) {
-                    fields.add(toMemberMapping(descriptor, field, 0));
+                    fields.add(toMemberMapping(type, descriptor, field, 0));
                 } else {
                     for (FieldResult component : field.getFieldResults()) {
-                        fields.add(toMemberMapping(descriptor, component, 0));
+                        fields.add(toMemberMapping(type, descriptor, component, 0));
                     }
                 }
             }
@@ -127,23 +134,51 @@ public final class ResultSetMappingTranslator {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static MemberMapping<?> toMemberMapping(ClassDescriptor descriptor, FieldResult field, int index) {
+    private static MemberMapping<?> toMemberMapping(Class<?> owner, ClassDescriptor descriptor, FieldResult field, int index) {
         String[] path = field.getMultipleFieldIdentifiers();
-        DatabaseMapping attribute = descriptor.getMappingForAttributeName(path[index]);
-        if (attribute == null) {
-            throw new IllegalArgumentException("Unknown result mapping attribute: " + path[index]);
+        boolean isLast = index == path.length - 1;
+        Class<?> type;
+        ClassDescriptor embedded = null;
+        if (descriptor == null) {
+            type = getMemberType(owner, path[index]);
+        } else {
+            DatabaseMapping attribute = descriptor.getMappingForAttributeName(path[index]);
+            if (attribute == null) {
+                throw new IllegalArgumentException("Unknown result mapping attribute: " + path[index]);
+            }
+            type = attribute.getAttributeClassification();
+            if (!isLast) {
+                embedded = attribute.getReferenceDescriptor();
+                if (embedded == null) {
+                    throw new IllegalArgumentException("Result mapping path has no nested descriptor: " + path[index]);
+                }
+                type = embedded.getJavaClass();
+            }
         }
-        Class<?> type = attribute.getAttributeClassification();
-        if (index == path.length - 1) {
-            return new FieldMapping(descriptor.getJavaClass(), type == null ? Object.class : type,
-                    path[index], field.getColumn().getName());
+        if (isLast) {
+            return new FieldMapping(owner, type == null ? Object.class : type, path[index], field.getColumn().getName());
         }
-        ClassDescriptor embedded = attribute.getReferenceDescriptor();
-        if (embedded == null) {
-            throw new IllegalArgumentException("Result mapping path has no nested descriptor: " + path[index]);
+        return new EmbeddedMapping(owner, type, path[index],
+                new MemberMapping[] {toMemberMapping(type, embedded, field, index + 1)});
+    }
+
+    /** Return the type of a persistent attribute, without the mapping which does not know it before the deployment. */
+    private static Class<?> getMemberType(Class<?> owner, String name) {
+        String property = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        for (Class<?> current = owner; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (field.getName().equals(name)) {
+                    return field.getType();
+                }
+            }
+            for (Method method : current.getDeclaredMethods()) {
+                if (method.getParameterCount() == 0 && !method.isBridge()
+                        && (method.getName().equals("get" + property) || method.getName().equals("is" + property))) {
+                    return method.getReturnType();
+                }
+            }
         }
-        return new EmbeddedMapping(descriptor.getJavaClass(), embedded.getJavaClass(), path[index],
-                new MemberMapping[] {toMemberMapping(embedded, field, index + 1)});
+        throw new IllegalArgumentException("Unknown result mapping attribute: " + name);
     }
 
     static boolean mappingRequiresTransaction(SQLResultSetMapping mapping) {

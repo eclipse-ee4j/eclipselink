@@ -333,4 +333,144 @@ public class TestProcessor40 extends ProcessorTestBase {
                 getFields(result, "org/basic/Virtual", "public static volatile "));
     }
 
+    @Test
+    public void testNamedStatementsAndResultSetMappings() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "all", query = "SELECT i FROM Item i")
+                @NamedQuery(name = "typed", query = "SELECT i FROM Item i", resultClass = Item.class)
+                @NamedQuery(name = "count", query = "SELECT i.id FROM Item i", resultClass = int.class)
+                @NamedQuery(name = "data", query = "SELECT i.data FROM Item i", resultClass = byte[].class)
+                @NamedQuery(name = "names", query = "SELECT i.names FROM Item i", resultClass = String[].class)
+                @NamedStatement(name = "delete.all", statement = "DELETE FROM Item")
+                @NamedNativeStatement(name = "nativeDelete", statement = "DELETE FROM ITEM")
+                @SqlResultSetMapping(name = "row", classes = @ConstructorResult(targetClass = Item.Row.class, columns = @ColumnResult(name = "ID")))
+                @SqlResultSetMapping(name = "entity", entities = @EntityResult(entityClass = Item.class))
+                @SqlResultSetMapping(name = "date-column", columns = @ColumnResult(name = "D", type = java.util.Date.class))
+                @SqlResultSetMapping(name = "number", columns = @ColumnResult(name = "N", type = long.class))
+                @SqlResultSetMapping(name = "bytes", columns = @ColumnResult(name = "B", type = byte[].class))
+                @SqlResultSetMapping(name = "untyped", columns = @ColumnResult(name = "D"))
+                @SqlResultSetMapping(name = "several", entities = @EntityResult(entityClass = Item.class), columns = @ColumnResult(name = "D"))
+                public class Item {
+                    @Id int id;
+                    public static class Row { public Row(Object id) { } }
+                    private static class Hidden { public Hidden(Object id) { } }
+                    // The same names as in the outer class.
+                    @Entity
+                    @NamedStatement(name = "nested", statement = "DELETE FROM Nested")
+                    @SqlResultSetMapping(name = "hidden", classes = @ConstructorResult(targetClass = Item.Hidden.class, columns = @ColumnResult(name = "ID")))
+                    @SqlResultSetMapping(name = "nestedEntity", entities = @EntityResult(entityClass = Nested.class))
+                    public static class Nested { @Id int id; int queryNested; }
+                }
+                """);
+        Result result = runProject("namedStatements", getFullJavacOptions(), List.of(item), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Item> class_", "EntityType<Nested> class_",
+                "NumericAttribute<Item, Integer> id", "NumericAttribute<Nested, Integer> id", "NumericAttribute<Nested, Integer> queryNested",
+                "ResultSetMapping<? extends Object> _hidden", "ResultSetMapping<Date> _date_column", "ResultSetMapping<Item> _entity",
+                "ResultSetMapping<Long> _number", "ResultSetMapping<Nested> _nestedEntity", "ResultSetMapping<Object> _untyped",
+                "ResultSetMapping<Object[]> _several", "ResultSetMapping<Row> _row", "ResultSetMapping<byte[]> _bytes",
+                "StatementReference _delete_all_", "StatementReference _nativeDelete_", "StatementReference _nested_",
+                "TypedQueryReference<Integer> _count_", "TypedQueryReference<Item> _typed_",
+                "TypedQueryReference<String[]> _names_", "TypedQueryReference<byte[]> _data_"),
+                getFields(result, "org/named/Item", "public static volatile "));
+        // The specification defines no constant for a statement.
+        Assert.assertEquals(List.of("ID", "ID", "MAPPING_BYTES", "MAPPING_DATE_COLUMN", "MAPPING_ENTITY", "MAPPING_HIDDEN", "MAPPING_NESTED_ENTITY",
+                "MAPPING_NUMBER", "MAPPING_ROW", "MAPPING_SEVERAL", "MAPPING_UNTYPED", "QUERY_ALL", "QUERY_COUNT",
+                "QUERY_DATA", "QUERY_NAMES", "QUERY_NESTED", "QUERY_TYPED"),
+                getFields(result, "org/named/Item", "public static final String ").stream().map(field -> field.substring(0, field.indexOf(' '))).toList());
+    }
+
+    @Test
+    public void testNamedStatementsAndResultSetMappingsFromXML() throws Exception {
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <package>org.named</package>
+                    <entity class="FromXML">
+                        <named-statement name="xml.delete"><statement>DELETE FROM FromXML</statement></named-statement>
+                        <named-native-statement name="xmlNative"><statement>DELETE FROM FROMXML</statement></named-native-statement>
+                        <sql-result-set-mapping name="xmlDate"><column-result name="D" class="java.sql.Date"/></sql-result-set-mapping>
+                        <sql-result-set-mapping name="xmlUntyped"><column-result name="D"/></sql-result-set-mapping>
+                        <sql-result-set-mapping name="xmlEntity"><entity-result entity-class="FromXML"/></sql-result-set-mapping>
+                        <attributes><id name="id"/></attributes>
+                    </entity>
+                </entity-mappings>
+                """;
+        TestFO entity = new TestFO("org.named.FromXML", "package org.named; public class FromXML { int id; }");
+        // The processor runs only if there is an annotation.
+        TestFO other = new TestFO("org.named.Other", "package org.named; import jakarta.persistence.*; @Entity public class Other { @Id int id; }");
+        Result result = runProject("namedStatementsFromXML", getFullJavacOptions(), List.of(entity, other), PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<FromXML> class_", "NumericAttribute<FromXML, Integer> id", "ResultSetMapping<Date> _xmlDate",
+                "ResultSetMapping<FromXML> _xmlEntity", "ResultSetMapping<Object> _xmlUntyped",
+                "StatementReference _xmlNative_", "StatementReference _xml_delete_"),
+                getFields(result, "org/named/FromXML", "public static volatile "));
+    }
+
+    /**
+     * Classes with the same simple name can not all be imported.
+     */
+    @Test
+    public void testNamedDeclarationsWithEqualClassNames() throws Exception {
+        TestFO entity = new TestFO("org.named.Date", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "own", query = "SELECT d FROM Date d", resultClass = Date.class)
+                @NamedStatement(name = "delete", statement = "DELETE FROM Date")
+                @SqlResultSetMapping(name = "sql", columns = @ColumnResult(name = "D", type = java.sql.Date.class))
+                @SqlResultSetMapping(name = "statement", entities = @EntityResult(entityClass = StatementReference.class))
+                public class Date { @Id int id; }
+                """);
+        TestFO reference = new TestFO("org.named.StatementReference", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedStatement(name = "deleteReference", statement = "DELETE FROM StatementReference")
+                public class StatementReference { @Id int id; }
+                """);
+        Result result = runProject("namedDeclarationsClassNames", getFullJavacOptions(), List.of(entity, reference), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        String sql = "jakarta.persistence.sql.ResultSetMapping<";
+        Map<String, String> types = getFieldTypes(result, "org.named.Date_");
+        Assert.assertEquals("jakarta.persistence.TypedQueryReference<org.named.Date>", types.get("_own_"));
+        Assert.assertEquals("jakarta.persistence.StatementReference", types.get("_delete_"));
+        Assert.assertEquals(sql + "java.sql.Date>", types.get("_sql"));
+        Assert.assertEquals(sql + "org.named.StatementReference>", types.get("_statement"));
+        Assert.assertEquals("jakarta.persistence.StatementReference", getFieldTypes(result, "org.named.StatementReference_").get("_deleteReference_"));
+    }
+
+    @Test
+    public void testNamedDeclarationsClash() throws Exception {
+        TestFO entity = new TestFO("org.named.Clash", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedEntityGraph(name = "same")
+                @SqlResultSetMapping(name = "same", entities = @EntityResult(entityClass = Clash.class))
+                @SqlResultSetMapping(name = "attribute", entities = @EntityResult(entityClass = Clash.class))
+                @NamedStatement(name = "delete.all", statement = "DELETE FROM Clash")
+                @NamedStatement(name = "delete-all", statement = "DELETE FROM Clash")
+                @SqlResultSetMapping(name = "CONSTANT", entities = @EntityResult(entityClass = Clash.class))
+                @NamedStatement(name = "OTHER", statement = "DELETE FROM Clash")
+                public class Clash { @Id int id; int _attribute; int _constant; int _other_; }
+                """);
+        Result result = runProject("namedDeclarationsClash", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertFalse("Compilation must fail", result.success);
+        String messages = String.join("\n", result.messages);
+        for (String message : List.of(
+                "The result set mapping [CONSTANT] and the name constant of the attribute [_constant] in the class [org.named.Clash]"
+                        + " have the same field [_CONSTANT]",
+                "The named statement [OTHER] and the name constant of the attribute [_other_] in the class [org.named.Clash]"
+                        + " have the same field [_OTHER_]",
+                "The named entity graph [same] and the result set mapping [same] in the class [org.named.Clash] have the same field [_same]",
+                "The result set mapping [attribute] and the attribute [_attribute] in the class [org.named.Clash] have the same field [_attribute]",
+                "The named statement [delete-all] and the named statement [delete.all] in the class [org.named.Clash] have the same field [_delete_all_]")) {
+            Assert.assertTrue(messages, messages.contains(message));
+        }
+        Assert.assertFalse(messages, messages.contains("already defined"));
+    }
+
 }

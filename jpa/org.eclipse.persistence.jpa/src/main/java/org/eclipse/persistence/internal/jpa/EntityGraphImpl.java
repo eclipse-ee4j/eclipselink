@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,7 +62,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     protected transient Metamodel metamodel;
 
-    protected Map<String, AttributeNodeImpl<?>> attributeNodes;
+    protected volatile Map<String, AttributeNodeImpl<?>> attributeNodes;
 
     protected EntityGraphImpl(AttributeGroup group, ClassDescriptor descriptor) {
         super();
@@ -459,7 +460,8 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
     protected void buildAttributeNodes() {
         //this instance was built from a pre-existing attribute group so we need to rebuild
         //and entity graph
-        this.attributeNodes = new HashMap<>();
+        // Published when it is complete, because threads can share a graph which is not mutable.
+        Map<String, AttributeNodeImpl<?>> nodes = new HashMap<>();
         for (AttributeItem item : this.attributeGroup.getItems().values()) {
             AttributeNodeImpl<?> node = new AttributeNodeImpl<>(item.getAttributeName(), this);
             ClassDescriptor localDescriptor = null;
@@ -505,11 +507,12 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
                     }
                 }
             }
-            this.attributeNodes.put(item.getAttributeName(), node);
+            nodes.put(item.getAttributeName(), node);
         }
         for (String attributeName : attributeGroup.getAttributeOptions().keySet()) {
-            attributeNodes.computeIfAbsent(attributeName, name -> new AttributeNodeImpl<>(name, this));
+            nodes.computeIfAbsent(attributeName, name -> new AttributeNodeImpl<>(name, this));
         }
+        this.attributeNodes = nodes;
     }
 
     @Override

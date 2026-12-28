@@ -338,6 +338,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     private MetadataProcessor processor = null;
     // Definition snapshots survive processor disposal; instances belong to each public factory.
     private List<PersistenceUnitListener> persistenceUnitListeners = List.of();
+    // The names for the fields of the canonical metamodel classes.
+    private NamedDeclarations namedDeclarations = NamedDeclarations.NONE;
     /** Holds a reference to the weaver class transformer so it can be cleared after login. */
     private PersistenceWeaver weaver = null;
     // Supplied-connection schema requests own a disposable setup rather than an ordinary factory setup.
@@ -2339,6 +2341,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
                     //moved from deployment:
                     processor.addNamedQueries();
+                    namedDeclarations = new NamedDeclarations(processor.getProject());
                     processor.addStructConverterNames();
                     persistenceUnitListeners = processor.getPersistenceUnitListeners();
                 }
@@ -4485,6 +4488,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                         throw v;
                     }
                 }
+                namedDeclarations.initialize(clazz, manType.getJavaType().getName(), getSession(), model);
             }
         }
     }
@@ -4556,7 +4560,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 try {
                     return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
                 } catch (ConversionException exception) {
-                    return null;
+                    // The platform does not have the class loader of the persistence unit until the deployment.
+                    try {
+                        return Class.forName(className, true, persistenceUnitInfo.getClassLoader());
+                    } catch (ClassNotFoundException e) {
+                        return null;
+                    }
                 }
             });
             if (clazz != null && classes.add(clazz)) {
@@ -4787,6 +4796,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             }
                         }
                     }
+                    namedDeclarations.preInitialize(clazz, ((ManagedTypeImpl<?>) manType).getJavaTypeName(), factory, getSession());
                 } catch (IllegalAccessException pae){
                     getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
                 }

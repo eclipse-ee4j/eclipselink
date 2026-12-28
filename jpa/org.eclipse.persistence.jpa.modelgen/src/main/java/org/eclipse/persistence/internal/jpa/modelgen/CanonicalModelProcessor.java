@@ -30,20 +30,25 @@ package org.eclipse.persistence.internal.jpa.modelgen;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.constant.ClassDesc;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -53,6 +58,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.PrimitiveType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import jakarta.persistence.Embeddable;
@@ -72,7 +78,12 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappingA
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotatedElement;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.ColumnResultMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.ConstructorResultMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.NamedNativeStatementMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.NamedStatementMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnitReader;
@@ -83,6 +94,9 @@ import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.server.ServerSession;
+
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_NATIVE_STATEMENT;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_STATEMENT;
 
 /**
  * The main APT processor to generate the JPA 2.0 Canonical model.
@@ -103,9 +117,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     private static final String TYPE_TEMPLATE = "    public static volatile %s<%s> class_;%n";
     private static final String ATTRIBUTE_NAME_TEMPLATE = "    public static final String %s = \"%s\";%n";
-    private static final String ATTRIBUTE_TYPE_TEMPLATE = "    public static volatile %s<%s> %s;%n";
-    private static final String REFERENCE_TEMPLATE = "    public static volatile %s<%s> _%s_;%n";
-    private static final String GRAPH_TEMPLATE = "    public static volatile %s<%s> _%s;%n";
+    private static final String FIELD_TEMPLATE = "    public static volatile %s %s;%n";
     // The package and the imports at the beginning of a source file. Group 1 is there for an import only.
     private static final Pattern IMPORT = Pattern.compile("\\G(?:[\\s;]++|//.*|/\\*(?s:.*?)\\*/)*+(?:package|(import)(?:\\s+static)?)\\s+([^;]+);");
 
@@ -382,12 +394,13 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             // process accessor to find all necessary imports
             MetadataProject project = accessor.getProject();
             Map<String, String> constants = new HashMap<>();
+            Map<String, String> fields = new HashMap<>();
             for (Collection<String> processedAttributes : List.of(
                     processAccessorType(accessor, className, imports),
-                    processNamedQueries(project, accessor, constants, element, imports, canonicalpackage),
-                    processNamedGraphs(project, accessor, className, constants, element, imports),
-                    processNamedSqlResultSets(project, accessor, constants, element),
-                    processMappings(accessor, className, constants, element, imports, canonicalpackage))) {
+                    processNamedQueries(project, accessor, constants, fields, element, imports, canonicalpackage),
+                    processNamedGraphs(project, accessor, className, constants, fields, element, imports),
+                    processNamedSqlResultSets(project, accessor, constants, fields, element, imports, canonicalpackage),
+                    processMappings(accessor, className, constants, fields, element, imports, canonicalpackage))) {
                 if (attributes.addAll(processedAttributes)) {
                     attributes.add(System.lineSeparator());
                 }
@@ -600,21 +613,48 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      * Add the constant for a name. The names of a class must have different constants, e.g. userId and userID do not.
      *
      * @param constants names of the class by constant
+     * @param fields descriptions of the elements of the class by field
+     * @return false if another name has the same constant
      */
-    private void addNameConstant(Set<String> attributes, String prefix, String name, Map<String, String> constants, Element element) {
+    private boolean addNameConstant(Set<String> attributes, String prefix, String name, Map<String, String> constants,
+            Map<String, String> fields, Element element) {
         String constant = prefix + toUpperCase(name);
         String other = constants.putIfAbsent(constant, name);
         if (other != null) {
             if (!other.equals(name)) {
                 processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ("The names [%s] and [%s] in the class [%s] have the same constant [%s]"
                         + " in the metamodel class. Rename one of them.").formatted(other, name, element, constant), element);
+                return false;
             }
         } else if (constant.equals(name)) {
             // Only an attribute like ID, the other constants have a prefix.
             processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The attribute [%s] in the class [%s] has no name constant"
                     + " in the metamodel class, because the constant would have the same name as the attribute.").formatted(name, element), element);
+        } else if (fields.containsKey(constant)) {
+            // The constant for an attribute _name is _NAME, like the field for a result set mapping NAME.
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ("The %s and the name constant of the attribute [%s] in the class [%s]"
+                    + " have the same field [%s] in the metamodel class. Rename one of them.").formatted(fields.get(constant), name, element, constant), element);
+            return false;
         } else {
             attributes.add(ATTRIBUTE_NAME_TEMPLATE.formatted(constant, name));
+        }
+        return true;
+    }
+
+    /**
+     * Add the field for an attribute or a named element. Different names can lead to the same field, and so can the
+     * same name for an entity graph and a result set mapping.
+     *
+     * @param description the element, as in "named query [findAll]"
+     * @param fields descriptions of the elements of the class by field
+     */
+    private void addField(Set<String> attributes, String type, String field, String description, Map<String, String> fields, Element element) {
+        String other = fields.putIfAbsent(field, description);
+        if (other == null) {
+            attributes.add(FIELD_TEMPLATE.formatted(type, field));
+        } else {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ("The %s and the %s in the class [%s] have the same field [%s]"
+                    + " in the metamodel class. Rename one of them.").formatted(other, description, element, field), element);
         }
     }
 
@@ -781,8 +821,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return attributes;
     }
 
-    private Collection<String> processMappings(ClassAccessor accessor, String className, Map<String, String> constants, Element element,
-            Map<String, String> imports, String canonicalpackage) {
+    private Collection<String> processMappings(ClassAccessor accessor, String className, Map<String, String> constants,
+            Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
         // Sorted, so that an attribute X comes before x. The constant for x must not be added then.
         Set<String> names = new TreeSet<>();
@@ -853,18 +893,19 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 attributeType = importType("jakarta.persistence.metamodel." + attributeType, imports);
                 // Add the mapping attribute to the list of attributes for this class.
                 names.add(annotatedElement.getAttributeName());
-                attributes.add(ATTRIBUTE_TYPE_TEMPLATE.formatted(attributeType, types, annotatedElement.getAttributeName()));
+                addField(attributes, attributeType + "<" + types + ">", annotatedElement.getAttributeName(),
+                        "attribute [" + annotatedElement.getAttributeName() + "]", fields, element);
             }
         }
         for (String name : names) {
-            addNameConstant(attributes, "", name, constants, element);
+            addNameConstant(attributes, "", name, constants, fields, element);
         }
 
         return attributes;
     }
 
     private Collection<String> processNamedGraphs(MetadataProject project, ClassAccessor accessor, String className,
-            Map<String, String> constants, Element element, Map<String, String> imports) {
+            Map<String, String> constants, Map<String, String> fields, Element element, Map<String, String> imports) {
         Set<String> attributes = new TreeSet<>();
         for (NamedEntityGraphMetadata namedEntityGraph : project.getNamedEntityGraphs(accessor)) {
             String name = namedEntityGraph.getName();
@@ -876,35 +917,85 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     name = getName(accessor.getAccessibleObjectName());
                 }
             }
-            addNameConstant(attributes, "GRAPH_", name, constants, element);
-            attributes.add(GRAPH_TEMPLATE.formatted(importType("jakarta.persistence.EntityGraph", imports), className, toJavaIdentifier(name)));
+            if (addNameConstant(attributes, "GRAPH_", name, constants, fields, element)) {
+                addField(attributes, importType("jakarta.persistence.EntityGraph", imports) + "<" + className + ">",
+                        "_" + toJavaIdentifier(name), "named entity graph [" + name + "]", fields, element);
+            }
         }
         return attributes;
     }
 
     private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
-            Element element, Map<String, String> imports, String canonicalpackage) {
+            Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
-        Set<String> refAttributes = new HashSet<>();
-        for (NamedQueryMetadata namedQueryMetadata : project.getNamedQueries(accessor)) {
-            addNameConstant(attributes, "QUERY_", namedQueryMetadata.getName(), constants, element);
-
-            if (!namedQueryMetadata.getResultClass().isVoid()) {
-                MetadataClass resultClass = namedQueryMetadata.getResultClass();
-                refAttributes.add(REFERENCE_TEMPLATE.formatted(importType("jakarta.persistence.TypedQueryReference", imports),
-                        getUnqualifiedType(resultClass.getName(), imports, canonicalpackage, element), toJavaIdentifier(namedQueryMetadata.getName())));
+        for (NamedQueryMetadata query : sort(project.getNamedQueries(accessor), NamedQueryMetadata::getName)) {
+            String name = query.getName();
+            String field = "_" + toJavaIdentifier(name) + "_";
+            if (isStatement(query)) {
+                // The specification defines no constant for the name of a statement.
+                addField(attributes, importType("jakarta.persistence.StatementReference", imports), field,
+                        "named statement [" + name + "]", fields, element);
+            } else if (addNameConstant(attributes, "QUERY_", name, constants, fields, element) && !query.getResultClass().isVoid()) {
+                addField(attributes, importType("jakarta.persistence.TypedQueryReference", imports)
+                        + "<" + getResultType(query.getResultClass(), imports, canonicalpackage, element) + ">", field,
+                        "named query [" + name + "]", fields, element);
             }
         }
-        attributes.addAll(refAttributes);
         return attributes;
     }
 
-    private Collection<String> processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants, Element element) {
+    private static boolean isStatement(NamedQueryMetadata query) {
+        String annotation = query.getAnnotation() == null ? null : query.getAnnotation().getName();
+        return query instanceof NamedStatementMetadata || query instanceof NamedNativeStatementMetadata
+                || JPA_NAMED_STATEMENT.equals(annotation) || JPA_NAMED_NATIVE_STATEMENT.equals(annotation);
+    }
+
+    private Collection<String> processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
+            Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
-        for (SQLResultSetMappingMetadata sqlResultSetMapping : project.getNamedSQLResultSetMappings(accessor)) {
-            addNameConstant(attributes, "MAPPING_", sqlResultSetMapping.getName(), constants, element);
+        for (SQLResultSetMappingMetadata mapping : sort(project.getNamedSQLResultSetMappings(accessor), SQLResultSetMappingMetadata::getName)) {
+            String name = mapping.getName();
+            if (addNameConstant(attributes, "MAPPING_", name, constants, fields, element)) {
+                addField(attributes, importType("jakarta.persistence.sql.ResultSetMapping", imports)
+                        + "<" + getResultType(mapping, imports, canonicalpackage, element) + ">", "_" + toJavaIdentifier(name),
+                        "result set mapping [" + name + "]", fields, element);
+            }
         }
         return attributes;
+    }
+
+    private static <T> List<T> sort(Collection<T> elements, Function<T, String> name) {
+        return elements.stream().sorted(Comparator.comparing(name)).toList();
+    }
+
+    /**
+     * Return the type of the only result of the mapping, or Object[] if there are several.
+     */
+    private String getResultType(SQLResultSetMappingMetadata mapping, Map<String, String> imports, String canonicalpackage, Element element) {
+        List<MetadataClass> types = Stream.of(
+                mapping.getEntityResults().stream().map(EntityResultMetadata::getEntityClass),
+                mapping.getConstructorResults().stream().map(ConstructorResultMetadata::getTargetClass),
+                mapping.getColumnResults().stream().map(ColumnResultMetadata::getType)).flatMap(Function.identity()).toList();
+        if (types.size() > 1) {
+            return "Object[]";
+        }
+        // The type of a column is optional.
+        return types.isEmpty() || types.get(0).isVoid() ? "Object" : getResultType(types.get(0), imports, canonicalpackage, element);
+    }
+
+    /**
+     * Return the name to use for a class given in an annotation, which may be primitive or an array.
+     */
+    private String getResultType(MetadataClass type, Map<String, String> imports, String canonicalpackage, Element element) {
+        for (TypeKind kind : TypeKind.values()) {
+            if (kind.isPrimitive() && kind.name().toLowerCase(Locale.ROOT).equals(type.getName())) {
+                PrimitiveType primitive = processingEnv.getTypeUtils().getPrimitiveType(kind);
+                return importType(processingEnv.getTypeUtils().boxedClass(primitive).getQualifiedName().toString(), imports);
+            }
+        }
+        // The metadata has the binary name of an array of primitives, e.g. [B.
+        String name = type.getName().startsWith("[") ? ClassDesc.ofDescriptor(type.getName()).displayName() : type.getName();
+        return getUnqualifiedType(name, imports, canonicalpackage, element);
     }
 
     private void logMissingClasses(MetadataMirrorFactory factory) {

@@ -32,6 +32,7 @@ import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
 
+import jakarta.persistence.EntityGraph;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
@@ -48,6 +49,7 @@ import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -422,10 +424,122 @@ public class TestGeneratedMetamodel {
                 "sample.voiding.Reason", "package sample.voiding; public class Reason<T> implements java.io.Serializable { }")));
     }
 
+    /** The class loader of the entities is not known to EclipseLink before the deployment. */
+    @Test
+    public void fieldsAreSetByCreationOfFactory() throws Exception {
+        Map<String, String> fields = open(null, Map.of("sample.Item", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "query.\uD83D\uDE00", query = "SELECT i FROM Item i", resultClass = Item.class)
+                @NamedStatement(name = "statement.\uD835\uDC00", statement = "DELETE FROM Item")
+                @NamedEntityGraph(name = "graph \uD83D\uDE00", attributeNodes = @NamedAttributeNode("name"))
+                @SqlResultSetMapping(name = "mapping.\uD83D\uDE00", entities = @EntityResult(entityClass = Item.class))
+                @SqlResultSetMapping(name = "invalid", entities = @EntityResult(entityClass = Item.class,
+                        fields = @FieldResult(name = "", column = "A")))
+                public class Item { @Id int id; String name; }
+                """), (factory, metamodelClass) -> {
+            Map<String, String> before = describeFields(metamodelClass);
+            factory.createEntityManager().close();
+            // The deployment sets class_. The invalid mapping does not prevent the use of the other fields.
+            Map<String, String> after = describeFields(metamodelClass);
+            assertEquals("EntityType", after.put("class_", "null"));
+            assertEquals(before, after);
+            return before;
+        });
+        assertEquals(new TreeMap<>(Map.of("_query___", "TypedQueryReference", "_statement_\uD835\uDC00_", "StatementReference",
+                "_graph__", "EntityGraph", "_mapping__", "ResultSetMapping", "_invalid", "null",
+                "class_", "null", "id", "NumericAttribute", "name", "TextAttribute")), fields);
+    }
+
+    /** Both classes have an invalid mapping, so one of them is not the first which the deployment sets. */
+    @Test
+    public void invalidMappingDoesNotAffectOtherClasses() throws Exception {
+        String source = """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "%1$s", query = "SELECT e FROM %1$s e", resultClass = %1$s.class)
+                @SqlResultSetMapping(name = "invalid%1$s", entities = @EntityResult(entityClass = %1$s.class,
+                        fields = @FieldResult(name = "unknown", column = "A")))
+                public class %1$s { @Id int id; }
+                """;
+        open("""
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                    <entity class="sample.Second"/>
+                </entity-mappings>
+                """, Map.of("sample.Item", source.formatted("Item"), "sample.Second", source.formatted("Second")), (factory, metamodelClass) -> {
+            factory.createEntityManager().close();
+            for (String name : List.of("Item", "Second")) {
+                Class<?> metamodel = metamodelClass.getClassLoader().loadClass("sample." + name + "_");
+                assertEquals(Map.of("class_", "EntityType", "id", "NumericAttribute", "_" + name + "_", "TypedQueryReference",
+                        "_invalid" + name, "null"), describeFields(metamodel));
+            }
+            return null;
+        });
+    }
+
+    /** The subgraph of another entity has the same name. It is not a graph of its own. */
+    @Test
+    public void graphWithSubgraphOfOtherEntity() throws Exception {
+        open("""
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                    <entity class="sample.Second"/>
+                </entity-mappings>
+                """, Map.of("sample.Item", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedEntityGraph(name = "same")
+                public class Item { @Id int id; @ManyToOne @Fetch(graph = "same", subgraph = "same") Second second; }
+                """, "sample.Second", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity @NamedEntityGraph(name = "same") public class Second { @Id int id; }
+                """), (factory, metamodelClass) -> {
+            factory.createEntityManager().close();
+            EntityGraph<?> graph = (EntityGraph<?>) metamodelClass.getDeclaredField("_same").get(null);
+            assertEquals("sample.Item", graph.getGraphedType().getJavaType().getName());
+            assertNull(metamodelClass.getClassLoader().loadClass("sample.Second_").getDeclaredField("_same").get(null));
+            return null;
+        });
+    }
+
+    private static Map<String, String> describeFields(Class<?> metamodelClass) throws IllegalAccessException {
+        Map<String, String> values = new TreeMap<>();
+        for (Field field : metamodelClass.getDeclaredFields()) {
+            if (field.getType() != String.class) {
+                values.put(field.getName(), field.get(null) == null ? "null" : field.getType().getSimpleName());
+            }
+        }
+        return values;
+    }
+
     /**
      * Compile the classes, create an entity manager and return the types of the fields for the attributes of sample.Item.
      */
     private String attributes(String mappings, Map<String, String> sources) throws Exception {
+        return open(mappings, sources, (factory, metamodelClass) -> {
+            factory.createEntityManager().close();
+            StringBuilder result = new StringBuilder();
+            for (Map.Entry<String, SingularAttribute<?, ?>> attribute : read(metamodelClass).entrySet()) {
+                String name = attribute.getKey();
+                assertEquals(name, attribute.getValue().getName());
+                String type = metamodelClass.getDeclaredField(name).getGenericType().getTypeName();
+                result.append(name).append(' ').append(type.replace("jakarta.persistence.metamodel.", "")).append('\n');
+            }
+            return result.toString();
+        });
+    }
+
+    private interface MetamodelReader<R> {
+        R read(EntityManagerFactory factory, Class<?> metamodelClass) throws Exception;
+    }
+
+    /**
+     * Compile the classes, create a factory in their class loader and read the metamodel class of sample.Item.
+     */
+    private <R> R open(String mappings, Map<String, String> sources, MetamodelReader<R> reader) throws Exception {
         Path root = folder.newFolder().toPath();
         Path output = Files.createDirectories(root.resolve("classes"));
         Path metaInf = Files.createDirectories(output.resolve("META-INF"));
@@ -469,19 +583,9 @@ public class TestGeneratedMetamodel {
                 configuration.mappingFile("META-INF/orm.xml");
             }
             Class<?> metamodelClass = loader.loadClass("sample.Item_");
-            Map<String, String> attributes = new TreeMap<>();
             try (EntityManagerFactory factory = configuration.createEntityManagerFactory()) {
-                factory.createEntityManager().close();
-                for (Map.Entry<String, SingularAttribute<?, ?>> attribute : read(metamodelClass).entrySet()) {
-                    String name = attribute.getKey();
-                    assertEquals(name, attribute.getValue().getName());
-                    String type = metamodelClass.getDeclaredField(name).getGenericType().getTypeName();
-                    attributes.put(name, type.replace("jakarta.persistence.metamodel.", ""));
-                }
+                return reader.read(factory, metamodelClass);
             }
-            StringBuilder result = new StringBuilder();
-            attributes.forEach((name, type) -> result.append(name).append(' ').append(type).append('\n'));
-            return result.toString();
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }
