@@ -12,6 +12,7 @@
 
 package org.eclipse.persistence.jpa.test.record.model;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
@@ -21,6 +22,7 @@ public class NestedRecordSimple {
     @Id
     private Long id;
 
+    @Column(name = "SIMPLE_VALUE")
     private String value;
 
     protected NestedRecordSimple() {
