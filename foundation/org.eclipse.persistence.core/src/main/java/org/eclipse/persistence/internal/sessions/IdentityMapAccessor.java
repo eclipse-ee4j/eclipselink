@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -184,7 +185,7 @@ public class IdentityMapAccessor implements org.eclipse.persistence.sessions.Ide
      */
     @Override
     public void clearQueryCache(String sessionQueryName) {
-        getIdentityMapManager().clearQueryCache((ReadQuery)session.getQuery(sessionQueryName));
+        clearQueryCache((ReadQuery)session.getQuery(sessionQueryName));
     }
 
     /**
@@ -193,7 +194,7 @@ public class IdentityMapAccessor implements org.eclipse.persistence.sessions.Ide
      */
     @Override
     public void clearQueryCache(String descriptorQueryName, Class<?> queryClass) {
-        getIdentityMapManager().clearQueryCache((ReadQuery)session.getDescriptor(queryClass).getQueryManager().getQuery(descriptorQueryName));
+        clearQueryCache((ReadQuery)session.getDescriptor(queryClass).getQueryManager().getQuery(descriptorQueryName));
     }
 
     /**

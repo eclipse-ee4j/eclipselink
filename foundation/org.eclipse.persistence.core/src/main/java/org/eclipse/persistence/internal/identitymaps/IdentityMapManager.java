@@ -45,6 +45,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.InMemoryQueryIndirectionPolicy;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadQuery;
@@ -1054,12 +1055,35 @@ public class IdentityMapManager implements Serializable, Cloneable {
         return key.getObject();
     }
 
-    /** Materialized report shapes share a named bucket, but never a result entry. */
+    /** Materialized report shapes and entity graphs share a named bucket, but never a result entry. */
     private static Object queryResultKey(ReadQuery query, List parameters) {
         CacheId arguments = parameters == null || parameters.isEmpty()
                 ? CacheId.EMPTY : new CacheId(parameters.toArray());
-        return query instanceof ReportQuery report
+        Object key = query instanceof ReportQuery report
                 ? new ReportResultKey(arguments, report.getResultCacheShape()) : arguments;
+        AttributeGroup graph = resultGraph(query);
+        return graph == null ? key
+                : new GraphResultKey(key, graph, query.getProperty(GraphResultKey.FETCH_GRAPH_PROPERTY) != null);
+    }
+
+    /**
+     * The graph that the result belongs to, or null. A load graph counts only if it excludes attributes. Otherwise
+     * queries can share a result, because JPA queries load the attributes of the graph into a cached result too.
+     */
+    private static AttributeGroup resultGraph(ReadQuery query) {
+        Object graph = query.getProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
+        // The fetch group of a load graph has the excluded attributes.
+        if (graph == null && query instanceof ObjectLevelReadQuery objectQuery && objectQuery.getFetchGroup() != null
+                && objectQuery.getFetchGroup().shouldIncludeDefaultAttributes()) {
+            graph = query.getProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
+        }
+        return (AttributeGroup) graph;
+    }
+
+    /** Without parameters and graphs there is only one result, and the cache may have been created for that. */
+    private static boolean isTooSmall(IdentityMap results, ReadQuery query) {
+        return results.getMaxSize() == 1 && query.getQueryResultsCachePolicy().getMaximumCachedResults() > 1
+                && resultGraph(query) != null;
     }
 
     private record ReportResultKey(CacheId arguments, Object shape) implements Serializable {
@@ -1427,13 +1451,14 @@ public class IdentityMapManager implements Serializable, Cloneable {
             queryKey = query;
         }
         IdentityMap map = this.queryResults.get(queryKey);
-        if (map == null) {
+        if (map == null || isTooSmall(map, query)) {
             synchronized (this.queryResults) {
                 map = this.queryResults.get(queryKey);
-                if (map == null) {
+                if (map == null || isTooSmall(map, query)) {
                     int size = query.getQueryResultsCachePolicy().getMaximumCachedResults();
-                    // PERF: If no parameters, then there can only be one result.
-                    if (!(query instanceof ReportQuery) && ((parameters == null) || parameters.isEmpty())) {
+                    // PERF: If no parameters and no graph, then there can only be one result.
+                    if (!(query instanceof ReportQuery) && ((parameters == null) || parameters.isEmpty())
+                            && resultGraph(query) == null) {
                         size = 1;
                     }
                     map = buildNewIdentityMap(query.getQueryResultsCachePolicy().getCacheType(), size, null, false);

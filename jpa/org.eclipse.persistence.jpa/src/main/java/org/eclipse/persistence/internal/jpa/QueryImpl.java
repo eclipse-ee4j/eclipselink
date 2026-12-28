@@ -564,7 +564,8 @@ public class QueryImpl {
             // tenant multitenant entity queries may be isolated per EM meaning
             // those queries will not have been initialized (and made available)
             // from their parent session.
-            this.databaseQuery = this.executionContext.getSession().getQuery(this.queryName);
+            AbstractSession session = this.executionContext.getSession();
+            this.databaseQuery = QueryHintsHandler.withCurrentGraph(session.getQuery(this.queryName), session);
             // need error checking and appropriate exception for non-existing query
             if (this.databaseQuery != null) {
                 if (!this.databaseQuery.isPrepared()) {
