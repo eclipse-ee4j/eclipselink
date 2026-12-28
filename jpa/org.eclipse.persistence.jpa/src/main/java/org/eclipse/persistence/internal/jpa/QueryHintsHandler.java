@@ -76,6 +76,7 @@ import org.eclipse.persistence.history.AsOfClause;
 import org.eclipse.persistence.history.AsOfSCNClause;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.identitymaps.GraphResultKey;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -133,8 +134,6 @@ public class QueryHintsHandler {
     public static final String QUERY_HINT_PROPERTY = "eclipselink.query.hints";
     private static final String CACHE_STORE_REFRESH_PREVIOUS = "eclipselink.query.cache-store-refresh-previous";
 
-    /** The graph that a query got by its name. */
-    private static final String NAMED_GRAPH_PROPERTY = "eclipselink.query.named-graph";
     /** Set in named queries whose groups the application changed after they got a graph by its name. */
     private static final String CHANGED_GRAPH_PROPERTY = "eclipselink.query.changed-graph";
     /** Hints that change the groups of a query, a graph sets them too. */
@@ -1295,7 +1294,6 @@ public class QueryHintsHandler {
         }
         if (hasGroupsOf(replaced, hint, changed, session)) {
             applyGraph(hint, graph, changed);
-            changed.setProperty(NAMED_GRAPH_PROPERTY, graph);
         } else {
             // Remember it, its groups may be equal to those of a later graph.
             changed.setProperty(CHANGED_GRAPH_PROPERTY, Boolean.TRUE);
@@ -1308,7 +1306,12 @@ public class QueryHintsHandler {
      * which {@link #namedGraphReplaced} does not reach. Replace such a copy if its graph is not the current one.
      */
     static DatabaseQuery withCurrentGraph(DatabaseQuery namedQuery, AbstractSession session) {
-        if (namedQuery == null || !(namedQuery.getProperty(NAMED_GRAPH_PROPERTY) instanceof AttributeGroup used)) {
+        if (namedQuery == null) {
+            return null;
+        }
+        Object fetchGraph = namedQuery.getProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
+        Object applied = fetchGraph != null ? fetchGraph : namedQuery.getProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
+        if (!(applied instanceof AttributeGroup used) || used.getName() == null) {
             return namedQuery;
         }
         AttributeGroup graph = namedGraph(used.getName(), session);
@@ -1446,12 +1449,17 @@ public class QueryHintsHandler {
         FetchGroup fetchGroup = graphFetchGroup(graph, false);
         fetchGroup.setShouldLoadAll(true);
         query.setEntityGraphFetchGroup(fetchGroup);
+        // It takes the place of a load graph.
+        query.removeProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
+        query.setProperty(GraphResultKey.FETCH_GRAPH_PROPERTY, graph);
     }
 
     private static void applyLoadGraph(AttributeGroup graph, ObjectLevelReadQuery query) {
         // A normal LoadGroup is additive. The optional fetch-group overlay
         // suppresses explicitly excluded mappings before eager construction.
         query.setEntityGraphLoadGroup(graph.toLoadGroup(new IdentityHashMap<>(), false), graphFetchGroup(graph, true));
+        query.removeProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
+        query.setProperty(GraphResultKey.LOAD_GRAPH_PROPERTY, graph);
     }
 
     protected static class FetchGraphHint extends Hint {
@@ -1467,7 +1475,6 @@ public class QueryHintsHandler {
                         AttributeGroup eg = namedGraph(valueToApply, activeSession);
                         if (eg != null){
                             applyFetchGraph(eg, (ObjectLevelReadQuery)query);
-                            query.setProperty(NAMED_GRAPH_PROPERTY, eg);
                         }else{
                             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("no_entity_graph_of_name", new Object[]{valueToApply}));
                         }
@@ -1478,6 +1485,7 @@ public class QueryHintsHandler {
                     }
                 } else {
                     ((ObjectLevelReadQuery)query).setEntityGraphFetchGroup(null);
+                    query.removeProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
                 }
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
@@ -1565,7 +1573,6 @@ public class QueryHintsHandler {
                         AttributeGroup eg = namedGraph(valueToApply, activeSession);
                         if (eg != null){
                             applyLoadGraph(eg, (ObjectLevelReadQuery)query);
-                            query.setProperty(NAMED_GRAPH_PROPERTY, eg);
                         }else{
                             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("no_entity_graph_of_name", new Object[]{valueToApply}));
                         }
@@ -1576,6 +1583,7 @@ public class QueryHintsHandler {
                     }
                 } else {
                     ((ObjectLevelReadQuery)query).setEntityGraphLoadGroup(null, null);
+                    query.removeProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
                 }
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));

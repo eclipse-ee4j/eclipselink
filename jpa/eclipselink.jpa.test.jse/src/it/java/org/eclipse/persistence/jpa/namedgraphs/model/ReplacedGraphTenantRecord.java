@@ -36,6 +36,14 @@ import org.eclipse.persistence.annotations.MultitenantType;
         hints = @QueryHint(name = "jakarta.persistence.loadgraph", value = "Rng.tenant.graph"))
 @NamedQuery(name = "Rng.tenant.fetch", query = "select r from ReplacedGraphTenantRecord r",
         hints = @QueryHint(name = "jakarta.persistence.fetchgraph", value = "Rng.tenant.graph"))
+@NamedQuery(name = "Rng.tenant.cached.load", query = "select r from ReplacedGraphTenantRecord r",
+        hints = {@QueryHint(name = "jakarta.persistence.loadgraph", value = "Rng.tenant.graph"),
+                @QueryHint(name = "eclipselink.query-results-cache", value = "true"),
+                @QueryHint(name = "eclipselink.read-only", value = "true")})
+@NamedQuery(name = "Rng.tenant.cached.fetch", query = "select r from ReplacedGraphTenantRecord r where r.id = :id",
+        hints = {@QueryHint(name = "jakarta.persistence.fetchgraph", value = "Rng.tenant.graph"),
+                @QueryHint(name = "eclipselink.query-results-cache", value = "true"),
+                @QueryHint(name = "eclipselink.read-only", value = "true")})
 @NamedQuery(name = "Rng.tenant.plain", query = "select r from ReplacedGraphTenantRecord r")
 public class ReplacedGraphTenantRecord {
     @Id

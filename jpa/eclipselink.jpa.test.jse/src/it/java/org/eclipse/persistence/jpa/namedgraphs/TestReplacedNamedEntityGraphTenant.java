@@ -23,6 +23,7 @@ import jakarta.persistence.TypedQuery;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.JpaEntityManager;
+import org.eclipse.persistence.jpa.namedgraphs.model.ReplacedGraphOther;
 import org.eclipse.persistence.jpa.namedgraphs.model.ReplacedGraphTenantRecord;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -36,6 +37,7 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 /**
  * With a table per tenant, an entity manager has its own copies of the named queries. They have to
@@ -46,7 +48,7 @@ public class TestReplacedNamedEntityGraphTenant {
     private static final List<String> TENANTS = List.of("A", "B");
     private static final List<String> QUERIES = List.of("Rng.tenant.member", "Rng.tenant.load", "Rng.tenant.fetch");
 
-    @Emf(name = "replaced-named-graph-tenant", classes = ReplacedGraphTenantRecord.class,
+    @Emf(name = "replaced-named-graph-tenant", classes = {ReplacedGraphTenantRecord.class, ReplacedGraphOther.class},
             properties = {@Property(name = "jakarta.persistence.validation.mode", value = "NONE"),
                     @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory emf;
@@ -138,6 +140,42 @@ public class TestReplacedNamedEntityGraphTenant {
         }
     }
 
+    /** Queries with the same graph share a cached result, queries with different graphs do not. */
+    @Test
+    public void cachedResultsBelongToTheGraph() {
+        for (String name : List.of("Rng.tenant.cached.load", "Rng.tenant.cached.fetch")) {
+            for (boolean oldFirst : new boolean[] {true, false}) {
+                addGraph("tags");
+                try (EntityManager manager = emf.createEntityManager(tenant("A"))) {
+                    manager.getTransaction().begin();
+                    TypedQuery<ReplacedGraphTenantRecord> before = cached(manager, name);
+                    addGraph("notes");
+                    TypedQuery<ReplacedGraphTenantRecord> after = cached(manager, name);
+                    if (oldFirst) {
+                        assertHasLoaded(manager, before, "tags");
+                    }
+                    ReplacedGraphTenantRecord current = assertHasLoaded(manager, after, "notes");
+                    assertHasLoaded(manager, before, "tags");
+                    assertSame(name, current, cached(manager, name).getSingleResult());
+                    manager.getTransaction().rollback();
+                }
+            }
+        }
+    }
+
+    /** The entity may have been loaded by another query too. */
+    private static ReplacedGraphTenantRecord assertHasLoaded(EntityManager manager,
+            TypedQuery<ReplacedGraphTenantRecord> query, String attribute) {
+        ReplacedGraphTenantRecord row = query.getSingleResult();
+        assertTrue(attribute, loaded(manager, row).contains(attribute));
+        return row;
+    }
+
+    private static TypedQuery<ReplacedGraphTenantRecord> cached(EntityManager manager, String name) {
+        TypedQuery<ReplacedGraphTenantRecord> query = manager.createNamedQuery(name, ReplacedGraphTenantRecord.class);
+        return name.endsWith("fetch") ? query.setParameter("id", 1) : query;
+    }
+
     /** The query that the named queries of the entity manager are created from. */
     private static DatabaseQuery shared(EntityManager manager, String name) {
         return manager.unwrap(JpaEntityManager.class).getUnitOfWork().getQuery(name);
@@ -164,7 +202,7 @@ public class TestReplacedNamedEntityGraphTenant {
                 loaded(manager, manager.createNamedQuery(name, ReplacedGraphTenantRecord.class).getSingleResult()));
     }
 
-    /** PersistenceUnitUtil can't tell it, the mappings are initialized for each tenant only. */
+    /** Asks the session of the entity manager, because the mappings are initialized for each tenant. */
     private static List<String> loaded(EntityManager manager, ReplacedGraphTenantRecord row) {
         AbstractSession session = (AbstractSession) manager.unwrap(JpaEntityManager.class).getUnitOfWork();
         return Stream.of("tags", "notes").filter(each -> EntityManagerFactoryImpl.isLoaded(row, each, session)).toList();

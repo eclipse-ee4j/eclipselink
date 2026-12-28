@@ -29,6 +29,7 @@ import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 
@@ -38,6 +39,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.jpa.test.framework.SQLCallListener;
 import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.FetchGroup;
@@ -49,6 +51,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -65,6 +68,9 @@ public class TestReplacedNamedEntityGraph {
             properties = {@Property(name = "jakarta.persistence.validation.mode", value = "NONE"),
                     @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory emf;
+
+    @SQLCallListener(name = "replaced-named-graph")
+    private List<String> sql;
 
     /** Gets a lot of graphs. */
     @Emf(name = "added-named-graphs", createTables = DDLGen.NONE,
@@ -184,6 +190,182 @@ public class TestReplacedNamedEntityGraph {
             assertEquals(false, names(manager.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.moved"));
             assertEquals(false, names(agent.getEntityGraphs(ReplacedGraphRecord.class)).contains("Rng.moved"));
         }
+    }
+
+    /** Queries with the same graph share a cached result, queries with different graphs do not. */
+    @Test
+    public void cachedResultsBelongToTheGraph() {
+        // The second one has a shared cache.
+        for (EntityManagerFactory factory : List.of(emf, addedEmf)) {
+            for (String hint : HINTS) {
+                for (boolean oldFirst : new boolean[] {true, false}) {
+                    String name = "Rng.cached." + hint;
+                    factory.getCache().evictAll();
+                    addGraph(factory, "Rng.graph", "tags");
+                    try (EntityManager manager = factory.createEntityManager()) {
+                        factory.addNamedQuery(name, manager.createQuery(JPQL, ReplacedGraphRecord.class)
+                                .setHint(hint, "Rng.graph").setHint("eclipselink.query-results-cache", "true")
+                                .setHint("eclipselink.read-only", "true"));
+                        TypedQuery<ReplacedGraphRecord> before = manager.createNamedQuery(name, ReplacedGraphRecord.class);
+                        addGraph(factory, "Rng.graph", "notes");
+                        TypedQuery<ReplacedGraphRecord> after = manager.createNamedQuery(name, ReplacedGraphRecord.class);
+                        if (oldFirst) {
+                            assertHasLoaded(factory, before, "tags");
+                        }
+                        ReplacedGraphRecord current = assertHasLoaded(factory, after, "notes");
+                        assertHasLoaded(factory, before, "tags");
+                        assertSame(name, current,
+                                manager.createNamedQuery(name, ReplacedGraphRecord.class).getSingleResult());
+                    }
+                }
+            }
+        }
+    }
+
+    /** Another graph that the query gets when it is created, or none, does not change the result of the named query. */
+    @Test
+    public void cachedResultsBelongToTheGraphOfTheQuery() {
+        EntityGraph<ReplacedGraphRecord> notes = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        notes.addAttributeNodes("notes");
+        for (String hint : HINTS) {
+            String name = "Rng.cached.own." + hint;
+            Map<String, Object> own = new HashMap<>();
+            own.put("graph", notes);
+            own.put("null", null);
+            own.put("empty", "");
+            own.forEach((message, value) -> {
+                try (EntityManager manager = emf.createEntityManager()) {
+                    addCachedQuery(manager, name, hint);
+                    TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery(name, ReplacedGraphRecord.class);
+                    ReplacedGraphRecord row = manager.createNamedQuery(name, ReplacedGraphRecord.class)
+                            .setHint(hint, value).getSingleResult();
+                    assertEquals(hint + " " + message, value == notes ? List.of("notes") : List.of(), loaded(row));
+                    assertHasLoaded(emf, named, "tags");
+                }
+            });
+        }
+    }
+
+    /** A fetch graph leaves out what a load graph with the same attributes does not. */
+    @Test
+    public void cachedResultsBelongToTheKindOfTheGraph() {
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.kind", LOAD);
+            TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery("Rng.cached.kind", ReplacedGraphRecord.class);
+            ReplacedGraphRecord row = manager.createNamedQuery("Rng.cached.kind", ReplacedGraphRecord.class)
+                    .setHint(FETCH, "Rng.graph").getSingleResult();
+            assertEquals(false, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+            assertHasLoaded(emf, named, "text");
+        }
+        // The fetch graph takes the place of the load graph, so no graph is left.
+        try (EntityManager manager = emf.createEntityManager()) {
+            TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery("Rng.cached.kind", ReplacedGraphRecord.class);
+            ReplacedGraphRecord row = manager.createNamedQuery("Rng.cached.kind", ReplacedGraphRecord.class)
+                    .setHint(FETCH, "Rng.graph").setHint(FETCH, null).getSingleResult();
+            assertEquals(List.of(), loaded(row));
+            assertHasLoaded(emf, named, "tags");
+        }
+        // The same the other way round.
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.kind.fetch", FETCH);
+            TypedQuery<ReplacedGraphRecord> load = manager.createNamedQuery("Rng.cached.kind.fetch", ReplacedGraphRecord.class)
+                    .setHint(LOAD, "Rng.graph");
+            TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery("Rng.cached.kind.fetch", ReplacedGraphRecord.class);
+            // Preparing the queries removes the results.
+            load.getSingleResult();
+            named.getSingleResult();
+            manager.clear();
+            ReplacedGraphRecord row = named.getSingleResult();
+            assertEquals(false, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+            assertHasLoaded(emf, load, "text");
+        }
+    }
+
+    /** A load graph can leave out attributes too. */
+    @Test
+    public void cachedResultsBelongToTheLoadGraphWithExclusions() {
+        EntityGraph<ReplacedGraphRecord> noText = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        noText.addAttributeNode("text").addOption(FetchType.LAZY);
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.exclusion", LOAD);
+            TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery("Rng.cached.exclusion", ReplacedGraphRecord.class);
+            ReplacedGraphRecord row = manager.createNamedQuery("Rng.cached.exclusion", ReplacedGraphRecord.class)
+                    .setHint(LOAD, noText).getSingleResult();
+            assertEquals(false, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+            assertHasLoaded(emf, named, "text");
+        }
+    }
+
+    /** One graph object, as fetch graph and as load graph. */
+    @Test
+    public void cachedResultsBelongToTheUseOfTheGraph() {
+        EntityGraph<ReplacedGraphRecord> noNotes = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        noNotes.addAttributeNode("notes").addOption(FetchType.LAZY);
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.use", LOAD);
+            TypedQuery<ReplacedGraphRecord> load = manager.createNamedQuery("Rng.cached.use", ReplacedGraphRecord.class)
+                    .setHint(LOAD, noNotes);
+            TypedQuery<ReplacedGraphRecord> fetch = manager.createNamedQuery("Rng.cached.use", ReplacedGraphRecord.class)
+                    .setHint(FETCH, noNotes);
+            // Preparing the queries removes the results.
+            load.getSingleResult();
+            fetch.getSingleResult();
+            manager.clear();
+            ReplacedGraphRecord row = fetch.getSingleResult();
+            assertEquals(false, emf.getPersistenceUnitUtil().isLoaded(row, "text"));
+            assertHasLoaded(emf, load, "text");
+        }
+    }
+
+    /** The entity manager returns another copy of the graph each time. */
+    @Test
+    public void loadGraphsShareTheCachedResult() {
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.share", LOAD);
+            // Preparing the first queries removes the result.
+            for (int i = 0; i < 5; i++) {
+                if (i == 3) {
+                    sql.clear();
+                }
+                List<ReplacedGraphRecord> rows = manager.createNamedQuery("Rng.cached.share", ReplacedGraphRecord.class)
+                        .setHint(LOAD, manager.getEntityGraph("Rng.graph")).getResultList();
+                assertEquals(List.of("tags"), loaded(rows.get(0)));
+            }
+            assertEquals(List.of(), sql);
+        }
+    }
+
+    /** The first result is one without a graph, there is still room for the others. */
+    @Test
+    public void cachedResultsOfDifferentGraphsAreKept() {
+        try (EntityManager manager = emf.createEntityManager()) {
+            addCachedQuery(manager, "Rng.cached.keep", FETCH);
+            TypedQuery<ReplacedGraphRecord> none = manager.createNamedQuery("Rng.cached.keep", ReplacedGraphRecord.class)
+                    .setHint(FETCH, null);
+            TypedQuery<ReplacedGraphRecord> named = manager.createNamedQuery("Rng.cached.keep", ReplacedGraphRecord.class);
+            // Preparing the queries removes the results.
+            for (int i = 0; i < 5; i++) {
+                if (i == 3) {
+                    sql.clear();
+                }
+                none.getResultList();
+                named.getResultList();
+            }
+            assertEquals(List.of(), sql);
+        }
+    }
+
+    private void addCachedQuery(EntityManager manager, String name, String hint) {
+        emf.addNamedQuery(name, manager.createQuery(JPQL, ReplacedGraphRecord.class).setHint(hint, "Rng.graph")
+                .setHint("eclipselink.query-results-cache", "true").setHint("eclipselink.read-only", "true"));
+    }
+
+    /** The entity may have been loaded by another query too. */
+    private static ReplacedGraphRecord assertHasLoaded(EntityManagerFactory factory, TypedQuery<ReplacedGraphRecord> query,
+            String attribute) {
+        ReplacedGraphRecord row = query.getSingleResult();
+        assertTrue(attribute, factory.getPersistenceUnitUtil().isLoaded(row, attribute));
+        return row;
     }
 
     /** A named query with a graph and other settings for its groups stays as it was added. */
@@ -644,9 +826,14 @@ public class TestReplacedNamedEntityGraph {
     }
 
     private void addGraph(String name, String attribute) {
-        EntityGraph<ReplacedGraphRecord> graph = emf.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
+        addGraph(emf, name, attribute);
+    }
+
+    private static void addGraph(EntityManagerFactory factory, String name, String attribute) {
+        EntityGraph<ReplacedGraphRecord> graph =
+                factory.getMetamodel().entity(ReplacedGraphRecord.class).createEntityGraph();
         graph.addAttributeNodes(attribute);
-        emf.addNamedEntityGraph(name, graph);
+        factory.addNamedEntityGraph(name, graph);
     }
 
     private void assertQuery(String hint, String graph, String loaded) {
