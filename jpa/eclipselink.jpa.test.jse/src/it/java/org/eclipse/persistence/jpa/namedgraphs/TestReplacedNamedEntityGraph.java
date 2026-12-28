@@ -33,6 +33,8 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.namedgraphs.model.ReplacedGraphOther;
 import org.eclipse.persistence.jpa.namedgraphs.model.ReplacedGraphRecord;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -45,12 +47,16 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadQuery;
+import org.eclipse.persistence.sessions.UnitOfWork;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -77,6 +83,13 @@ public class TestReplacedNamedEntityGraph {
             classes = {ReplacedGraphRecord.class, ReplacedGraphOther.class},
             properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
     private EntityManagerFactory addedEmf;
+
+    /** Has a shared and an isolated entity, so its entity managers have a cache of their own. */
+    @Emf(name = "mixed-named-graph", createTables = DDLGen.NONE,
+            classes = {ReplacedGraphRecord.class, ReplacedGraphOther.class},
+            properties = {@Property(name = "jakarta.persistence.validation.mode", value = "NONE"),
+                    @Property(name = "eclipselink.cache.shared.ReplacedGraphOther", value = "false")})
+    private EntityManagerFactory mixedEmf;
 
     @Before
     public void seed() {
@@ -355,8 +368,89 @@ public class TestReplacedNamedEntityGraph {
         }
     }
 
+    /** Each query gets another copy of the graph. Only the result of the last one can be used again. */
+    @Test
+    public void cachedResultsOfEarlierGraphsAreRemoved() {
+        for (EntityManagerFactory factory : List.of(addedEmf, mixedEmf)) {
+            List<ReadQuery> queries = new ArrayList<>();
+            try (EntityManager manager = factory.createEntityManager()) {
+                addCachedQuery(factory, manager, "Rng.cached.earlier", FETCH);
+                for (int i = 0; i < 5; i++) {
+                    TypedQuery<ReplacedGraphRecord> query = manager
+                            .createNamedQuery("Rng.cached.earlier", ReplacedGraphRecord.class)
+                            .setHint(FETCH, manager.getEntityGraph("Rng.graph"));
+                    query.getResultList();
+                    queries.add(query.unwrap(ReadQuery.class));
+                }
+            }
+            assertEquals(List.of(false, false, false, false, true),
+                    queries.stream().map(query -> isResultShared(factory, query)).toList());
+        }
+    }
+
+    @Test
+    public void cachedResultIsRemovedByName() {
+        for (EntityManagerFactory factory : List.of(addedEmf, mixedEmf)) {
+            try (EntityManager manager = factory.createEntityManager()) {
+                addCachedQuery(factory, manager, "Rng.cached.name", FETCH);
+                AbstractSession unitOfWork = (AbstractSession) manager.unwrap(UnitOfWork.class);
+                for (AbstractSession session : List.of(unitOfWork, unitOfWork.getParent())) {
+                    TypedQuery<ReplacedGraphRecord> query =
+                            manager.createNamedQuery("Rng.cached.name", ReplacedGraphRecord.class);
+                    query.getResultList();
+                    assertTrue(isResultShared(factory, query.unwrap(ReadQuery.class)));
+                    session.getIdentityMapAccessor().clearQueryCache("Rng.cached.name");
+                    assertFalse(isResultShared(factory, query.unwrap(ReadQuery.class)));
+                    // Nothing to do for an unknown name or a query that was never used.
+                    session.getIdentityMapAccessor().clearQueryCache("Rng.cached.unknown");
+                    session.getIdentityMapAccessor().clearQueryCache(new ReadAllQuery());
+
+                    query.getResultList();
+                    assertTrue(isResultShared(factory, query.unwrap(ReadQuery.class)));
+                    session.getDescriptor(ReplacedGraphRecord.class).getQueryManager()
+                            .addQuery("Rng.cached.name", (ReadQuery) query.unwrap(ReadQuery.class).clone());
+                    session.getIdentityMapAccessor().clearQueryCache("Rng.cached.name", ReplacedGraphRecord.class);
+                    assertFalse(isResultShared(factory, query.unwrap(ReadQuery.class)));
+                }
+            }
+        }
+    }
+
+    /** A query with an exclusive connection keeps its result in the session of the entity manager. */
+    @Test
+    public void cachedResultsAreRemovedFromBothSessions() {
+        try (EntityManager manager = mixedEmf.createEntityManager()) {
+            addCachedQuery(mixedEmf, manager, "Rng.cached.both", FETCH);
+            TypedQuery<ReplacedGraphRecord> exclusive = manager
+                    .createNamedQuery("Rng.cached.both", ReplacedGraphRecord.class)
+                    .setHint("eclipselink.exclusive-connection", "true");
+            TypedQuery<ReplacedGraphRecord> named =
+                    manager.createNamedQuery("Rng.cached.both", ReplacedGraphRecord.class);
+            exclusive.getResultList();
+            named.getResultList();
+            AbstractSession client = ((AbstractSession) manager.unwrap(UnitOfWork.class)).getParent();
+            assertTrue(isResultCached(client, exclusive.unwrap(ReadQuery.class)));
+            assertTrue(isResultShared(mixedEmf, named.unwrap(ReadQuery.class)));
+            client.getIdentityMapAccessor().clearQueryCache("Rng.cached.both");
+            assertFalse(isResultCached(client, exclusive.unwrap(ReadQuery.class)));
+            assertFalse(isResultShared(mixedEmf, named.unwrap(ReadQuery.class)));
+        }
+    }
+
+    private static boolean isResultShared(EntityManagerFactory factory, ReadQuery query) {
+        return isResultCached((AbstractSession) JpaHelper.getServerSession(factory), query);
+    }
+
+    private static boolean isResultCached(AbstractSession session, ReadQuery query) {
+        return session.getIdentityMapAccessorInstance().getQueryResult(query, List.of(), false) != null;
+    }
+
     private void addCachedQuery(EntityManager manager, String name, String hint) {
-        emf.addNamedQuery(name, manager.createQuery(JPQL, ReplacedGraphRecord.class).setHint(hint, "Rng.graph")
+        addCachedQuery(emf, manager, name, hint);
+    }
+
+    private static void addCachedQuery(EntityManagerFactory factory, EntityManager manager, String name, String hint) {
+        factory.addNamedQuery(name, manager.createQuery(JPQL, ReplacedGraphRecord.class).setHint(hint, "Rng.graph")
                 .setHint("eclipselink.query-results-cache", "true").setHint("eclipselink.read-only", "true"));
     }
 
