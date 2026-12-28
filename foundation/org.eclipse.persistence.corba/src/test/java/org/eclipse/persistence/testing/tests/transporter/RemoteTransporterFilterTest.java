@@ -16,6 +16,7 @@ import example.remote.VendorSql;
 import example.remote.FailureBox;
 import example.remote.RegisteredFailure;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
+import org.eclipse.persistence.internal.sessions.remote.RemoveServerSideRemoteValueHolderCommand;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.eclipse.persistence.queries.DataReadQuery;
@@ -23,7 +24,15 @@ import org.eclipse.persistence.sessions.remote.corba.sun.TransporterHelper;
 import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionControllerDispatcher_Tie;
 import org.eclipse.persistence.sessions.remote.rmi.iiop._RMIRemoteSessionController_Stub;
 import org.junit.Test;
+import org.omg.CORBA.Context;
+import org.omg.CORBA.ContextList;
+import org.omg.CORBA.ExceptionList;
 import org.omg.CORBA.MARSHAL;
+import org.omg.CORBA.NVList;
+import org.omg.CORBA.NamedValue;
+import org.omg.CORBA.ORB;
+import org.omg.CORBA.Request;
+import org.omg.CORBA.portable.Delegate;
 import org.omg.CORBA.portable.InputStream;
 import org.omg.CORBA.portable.OutputStream;
 
@@ -31,6 +40,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectOutputStream;
+import java.rmi.server.ObjID;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
@@ -38,13 +48,15 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
  * Drives the length-prefixed readers on the stub, tie, and Sun helper.
  * Core tests cannot depend on this module.
- * processCommand uses CORBA read_value. These tests do not cover that path.
+ * processCommand writes a CORBA value. {@link #processCommandFraming()} checks that
+ * the stub's first word matches ORB {@code write_value} of the same transporter.
  */
 public class RemoteTransporterFilterTest {
 
@@ -215,6 +227,24 @@ public class RemoteTransporterFilterTest {
     public void emptyBytesReturnNull() {
         assertNull(_RMIRemoteSessionController_Stub.readTransporter(stream(new byte[0], true)));
         assertNull(TransporterHelper.read(stream(new byte[0], true)));
+    }
+
+    @Test
+    public void processCommandFraming() {
+        RemoveServerSideRemoteValueHolderCommand command = new RemoveServerSideRemoteValueHolderCommand(new ObjID(123));
+        Transporter request = new Transporter(command);
+        // ORB.init() returns a singleton. Destroying it is denied and is not part of the frame check.
+        ORB orb = ORB.init();
+        org.omg.CORBA_2_3.portable.OutputStream old =
+                (org.omg.CORBA_2_3.portable.OutputStream) orb.create_output_stream();
+        old.write_value(request, Transporter.class);
+        int tag = old.create_input_stream().read_ulong();
+
+        _RMIRemoteSessionController_Stub stub = new _RMIRemoteSessionController_Stub();
+        Capture capture = new Capture();
+        stub._set_delegate(capture);
+        assertThrows(Sent.class, () -> stub.processCommand(request));
+        assertEquals("The same operation changed its message format", tag, capture.word);
     }
 
     @Test
@@ -645,6 +675,91 @@ public class RemoteTransporterFilterTest {
 
         private static UnsupportedOperationException unused() {
             return new UnsupportedOperationException();
+        }
+    }
+
+    private static final class Sent extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /**
+     * Implements just the remote request path, without connecting to a listener.
+     * Only the first word of the request is read. It is never used as an array length.
+     */
+    private static final class Capture extends Delegate {
+        private int word;
+
+        @Override
+        public boolean is_local(org.omg.CORBA.Object self) {
+            return false;
+        }
+
+        @Override
+        public OutputStream request(org.omg.CORBA.Object self, String operation, boolean reply) {
+            assertEquals("processCommand", operation);
+            return ORB.init().create_output_stream();
+        }
+
+        @Override
+        public InputStream invoke(org.omg.CORBA.Object self, OutputStream out) {
+            word = out.create_input_stream().read_ulong();
+            throw new Sent();
+        }
+
+        @Override
+        public void releaseReply(org.omg.CORBA.Object self, InputStream input) {
+        }
+
+        @Override
+        public org.omg.CORBA.Object get_interface_def(org.omg.CORBA.Object object) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public org.omg.CORBA.Object duplicate(org.omg.CORBA.Object object) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void release(org.omg.CORBA.Object object) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean is_a(org.omg.CORBA.Object object, String id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean non_existent(org.omg.CORBA.Object object) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean is_equivalent(org.omg.CORBA.Object left, org.omg.CORBA.Object right) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int hash(org.omg.CORBA.Object object, int maximum) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Request request(org.omg.CORBA.Object object, String operation) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Request create_request(org.omg.CORBA.Object object, Context context, String operation,
+                NVList arguments, NamedValue result) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Request create_request(org.omg.CORBA.Object object, Context context, String operation,
+                NVList arguments, NamedValue result, ExceptionList exceptions, ContextList contexts) {
+            throw new UnsupportedOperationException();
         }
     }
 }

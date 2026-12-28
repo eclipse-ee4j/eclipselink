@@ -179,6 +179,16 @@ public final class EclipseLinkSerialFilter implements ObjectInputFilter {
     }
 
     /**
+     * Drop one class from {@link #registerDataClass}. The registration is JVM-wide,
+     * so a test that opted a class in has to opt it back out.
+     */
+    public static void unregisterDataClass(Class<?> type) {
+        if (type != null) {
+            dataClasses.remove(type);
+        }
+    }
+
+    /**
      * A mapped class the remote read may name. Used when a remote write decides
      * whether an application exception must stay itself.
      */

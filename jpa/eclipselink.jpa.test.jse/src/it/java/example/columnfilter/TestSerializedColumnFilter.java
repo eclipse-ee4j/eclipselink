@@ -14,7 +14,9 @@
 //     EclipseLink contributors - initial API and implementation
 package example.columnfilter;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InvalidClassException;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.sql.DriverManager;
 import java.util.ArrayList;
@@ -40,6 +42,7 @@ import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 import org.eclipse.persistence.annotations.Mutable;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
 import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -117,6 +120,32 @@ public class TestSerializedColumnFilter {
 
     @Entity
     @Table(name = "DOCS")
+    public static class ListDocument {
+        @Id
+        public int id = 1;
+        @ElementCollection
+        @Lob
+        @CollectionTable(name = "PARTS", joinColumns = @JoinColumn(name = "DOC_ID"))
+        @Column(name = "ITEM")
+        public List<Payload> parts = new ArrayList<>();
+    }
+
+    public static class Registered implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public byte[] bytes = new byte[1_048_576];
+    }
+
+    @Entity
+    @Table(name = "DOCS")
+    public static class RegisteredDocument {
+        @Id
+        public int id = 1;
+        @Lob
+        public Registered item;
+    }
+
+    @Entity
+    @Table(name = "DOCS")
     public static class LobCollection {
         @Id
         public int id = 1;
@@ -183,7 +212,8 @@ public class TestSerializedColumnFilter {
             keeper = DriverManager.getConnection(url, user, password);
             hasPartsTable = entity == LobCollection.class
                     || entity == PartsDocument.class
-                    || entity == MapDocument.class;
+                    || entity == MapDocument.class
+                    || entity == ListDocument.class;
             try (var sql = keeper.createStatement()) {
                 sql.execute("CREATE TABLE DOCS (ID INT PRIMARY KEY, ITEM BLOB)");
                 if (hasPartsTable) {
@@ -257,6 +287,18 @@ public class TestSerializedColumnFilter {
                 throw failure;
             }
             assertEquals(1, docs);
+        }
+
+        void insertExisting(Serializable value) throws Exception {
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            try (ObjectOutputStream out = new ObjectOutputStream(data)) {
+                out.writeObject(value);
+            }
+            try (java.sql.PreparedStatement stmt = keeper.prepareStatement(
+                    "INSERT INTO DOCS (ID, ITEM) VALUES (1, ?)")) {
+                stmt.setBytes(1, data.toByteArray());
+                assertEquals(1, stmt.executeUpdate());
+            }
         }
 
         void read(java.util.function.Consumer<EntityManager> check) {
@@ -422,6 +464,70 @@ public class TestSerializedColumnFilter {
             } catch (RuntimeException rejected) {
                 assertTrue(hasFilterRejection(rejected));
             }
+        }
+    }
+
+    @Test
+    public void serializedListControl() throws Exception {
+        try (Database db = new Database(ListDocument.class)) {
+            ListDocument doc = new ListDocument();
+            doc.parts.add(new Payload(false));
+            db.persist(doc);
+            db.read(em -> {
+                Payload read = em.find(ListDocument.class, 1).parts.get(0);
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void serializedListNested() throws Exception {
+        try (Database db = new Database(ListDocument.class)) {
+            ListDocument doc = new ListDocument();
+            doc.parts.add(new Payload(true));
+            try {
+                db.persist(doc);
+                fail("nested field in serialized list value must be rejected before commit");
+            } catch (RuntimeException rejected) {
+                assertTrue(hasFilterRejection(rejected));
+            }
+        }
+    }
+
+    @Test
+    public void directControl() throws Exception {
+        try (Database db = new Database(Document.class)) {
+            Document doc = new Document();
+            doc.item = new Payload(false);
+            db.persist(doc);
+            db.read(em -> {
+                Payload read = em.find(Document.class, 1).item;
+                assertEquals("ok", read.label);
+                assertNull(read.detail);
+            });
+        }
+    }
+
+    @Test
+    public void previousSerializedLob() throws Exception {
+        try (Database db = new Database(Document.class)) {
+            Payload item = new Payload(1_048_576);
+            db.insertExisting(item);
+            db.read(em -> assertArrayEquals(item.bytes, em.find(Document.class, 1).item.bytes));
+        }
+    }
+
+    @Test
+    public void previousRegisteredLob() throws Exception {
+        JavaSerializer.registerRemoteDataClass(Registered.class);
+        try (Database db = new Database(RegisteredDocument.class)) {
+            Registered item = new Registered();
+            item.bytes[0] = 7;
+            db.insertExisting(item);
+            db.read(em -> assertArrayEquals(item.bytes, em.find(RegisteredDocument.class, 1).item.bytes));
+        } finally {
+            JavaSerializer.unregisterRemoteDataClass(Registered.class);
         }
     }
 

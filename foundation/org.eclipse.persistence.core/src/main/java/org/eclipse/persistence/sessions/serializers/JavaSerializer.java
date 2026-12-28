@@ -92,6 +92,13 @@ public class JavaSerializer extends AbstractSerializer {
         EclipseLinkSerialFilter.registerDataClass(dataClass);
     }
 
+    /**
+     * Remove a class added by {@link #registerRemoteDataClass}. Registration is JVM-wide.
+     */
+    public static void unregisterRemoteDataClass(Class<?> dataClass) {
+        EclipseLinkSerialFilter.unregisterDataClass(dataClass);
+    }
+
     @Override
     public Object serialize(Object object, Session session) {
         ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
