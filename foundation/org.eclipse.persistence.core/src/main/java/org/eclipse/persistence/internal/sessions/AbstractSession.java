@@ -752,15 +752,18 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         if (accessors == null) {
             return;
     }
+        // A copy, a retry replaces the dead connection in the map of a client session.
+        List<Accessor> notStarted = new ArrayList<>(accessors);
         try {
-            // Loop over a copy, a retry replaces the dead connection in the map of a client session.
-            for (Accessor accessor : new ArrayList<>(accessors)) {
-                basicBeginTransaction(accessor);
+            while (!notStarted.isEmpty()) {
+                basicBeginTransaction(notStarted.get(0));
+                notStarted.remove(0);
             }
         } catch (RuntimeException exception) {
             // If begin failed, rollback ones already started, also those that replaced a dead one.
+            // The others may be in a transaction of another session, a server session shares its accessor with the pool.
             for (Accessor accessor : new ArrayList<>(accessors)) {
-                if (accessor.isInTransaction()) {
+                if (!notStarted.contains(accessor) && accessor.isInTransaction()) {
                     try {
                         accessor.rollbackTransaction(this);
                     } catch (RuntimeException ignore) { }

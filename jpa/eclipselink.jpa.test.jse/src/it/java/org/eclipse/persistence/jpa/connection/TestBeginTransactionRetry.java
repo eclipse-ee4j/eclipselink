@@ -38,12 +38,14 @@ import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
+import org.eclipse.persistence.tools.profiler.PerformanceMonitor;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -125,6 +127,40 @@ public class TestBeginTransactionRetry {
         beginFails(List.copyOf(client.getWriteConnections().keySet()).get(1));
     }
 
+    /** The connection of the other pool is healthy, its transaction must not stay open either. */
+    @Test(timeout = 10000)
+    public void onlyLastPoolIsDead() throws Exception {
+        String last = List.copyOf(client.getWriteConnections().keySet()).get(1);
+        client.getWriteConnections().get(last).getConnection().close();
+        beginFails(last);
+    }
+
+    /** The accessor of the server session is in the pool too, so a client may have a transaction on it. */
+    @Test(timeout = 10000)
+    public void failedBeginOfServerKeepsTransactionOfClient() throws Exception {
+        assertSame(server.getAccessor(), client.getWriteConnections().get(ServerSession.DEFAULT_POOL));
+        client.beginTransaction();
+        insertIntoBothPools();
+
+        RuntimeException failure = new RuntimeException("begin fails");
+        server.setProfiler(new PerformanceMonitor() {
+            @Override
+            public void startOperationProfile(String operationName) {
+                if (operationName.equals(Transaction)) {
+                    throw failure;
+                }
+            }
+        });
+        assertSame(failure, assertThrows(RuntimeException.class, server::beginTransaction));
+        server.setProfiler(null);
+
+        assertTrue(server.getAccessor().isInTransaction());
+        client.commitTransaction();
+        assertEquals(4, rows());
+        server.rollbackTransaction();
+        assertNothingInUseAfterRelease();
+    }
+
     private void beginFails(String deadPool) throws Exception {
         connectors.get(deadPool).isDown = true;
         assertThrows(DatabaseException.class, client::beginTransaction);
@@ -153,12 +189,16 @@ public class TestBeginTransactionRetry {
 
     private void writeToBothPools() {
         client.beginTransaction();
+        insertIntoBothPools();
+        client.commitTransaction();
+    }
+
+    private void insertIntoBothPools() {
         for (String pool : POOLS) {
             DataModifyQuery query = new DataModifyQuery("insert into BEGIN_RETRY values ('" + pool + "')");
             query.setPartitioningPolicy(new SinglePoolPolicy(pool));
             client.executeQuery(query);
         }
-        client.commitTransaction();
     }
 
     private int rows() throws SQLException {
