@@ -726,11 +726,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * @return An EntityManagerFactory to be used by the Container to obtain EntityManagers
      */
     public AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties) {
-        if (this.state != STATE_PREDEPLOYED && this.state != STATE_DEPLOYED && this.state != STATE_HALF_DEPLOYED) {
+        // Read the fields only once for the checks below: another thread that deploys at the same time changes them.
+        String currentState = this.state;
+        MetadataProcessor currentProcessor = this.processor;
+        if (currentState != STATE_PREDEPLOYED && currentState != STATE_DEPLOYED && currentState != STATE_HALF_DEPLOYED) {
             if (mustBeCompositeMember()) {
                 throw new IllegalStateException(EntityManagerSetupException.compositeMemberCannotBeUsedStandalone(this.persistenceUnitInfo.getPersistenceUnitName()));
             }
-            throw new PersistenceException(EntityManagerSetupException.cannotDeployWithoutPredeploy(this.persistenceUnitInfo.getPersistenceUnitName(), this.state, this.persistenceException));
+            throw new PersistenceException(EntityManagerSetupException.cannotDeployWithoutPredeploy(this.persistenceUnitInfo.getPersistenceUnitName(), currentState, this.persistenceException));
         }
         // state is PREDEPLOYED or DEPLOYED
         this.session.log(SessionLog.FINEST, SessionLog.JPA, "deploy_begin", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), this.session.getName(), this.state, this.factoryCount});
@@ -739,7 +742,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
         if (additionalProperties.containsKey(PersistenceUnitProperties.CLASSLOADER)) {
             classLoaderToUse = (ClassLoader) additionalProperties.get(PersistenceUnitProperties.CLASSLOADER);
-        } else if ((this.processor != null) && (this.processor.getProject() != null) && (this.processor.getProject().hasVirtualClasses()) && (this.state == STATE_PREDEPLOYED) && (!(classLoaderToUse instanceof DynamicClassLoader))) {
+        } else if ((currentProcessor != null) && (currentProcessor.getProject() != null) && (currentProcessor.getProject().hasVirtualClasses()) && (this.state == STATE_PREDEPLOYED) && (!(classLoaderToUse instanceof DynamicClassLoader))) {
             classLoaderToUse = new DynamicClassLoader(classLoaderToUse);
         }
 
@@ -997,8 +1000,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     private void clearWeaver() {
-        if (this.weaver != null) {
-            this.weaver.clear();
+        // Read it only once: another thread that deploys at the same time sets the field to null.
+        PersistenceWeaver currentWeaver = this.weaver;
+        if (currentWeaver != null) {
+            currentWeaver.clear();
             this.weaver = null;
         }
     }
@@ -1993,12 +1998,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     public synchronized ClassTransformer predeploy(PersistenceUnitInfo info, Map extendedProperties) {
         ClassLoader classLoaderToUse = null;
+        // Read the state only once for the checks below: deploy is not synchronized and can change it at the same time.
+        String currentState = state;
         // session == null
-        if (state == STATE_DEPLOY_FAILED || state == STATE_UNDEPLOYED) {
-            throw new PersistenceException(EntityManagerSetupException.cannotPredeploy(persistenceUnitInfo.getPersistenceUnitName(), state, persistenceException));
+        if (currentState == STATE_DEPLOY_FAILED || currentState == STATE_UNDEPLOYED) {
+            throw new PersistenceException(EntityManagerSetupException.cannotPredeploy(persistenceUnitInfo.getPersistenceUnitName(), currentState, persistenceException));
         }
         // session != null
-        if (state == STATE_PREDEPLOYED || state == STATE_DEPLOYED || state == STATE_HALF_DEPLOYED) {
+        if (currentState == STATE_PREDEPLOYED || currentState == STATE_DEPLOYED || currentState == STATE_HALF_DEPLOYED) {
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_begin", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});
             factoryCount++;
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_end", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});
