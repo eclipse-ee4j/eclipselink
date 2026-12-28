@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -755,22 +756,18 @@ public abstract class AggregateMapping extends DatabaseMapping {
     public void mergeIntoObject(Object target, boolean isTargetUnInitialized, Object source, MergeManager mergeManager, AbstractSession targetSession) {
         Object sourceAttributeValue = getAttributeValueFromObject(source);
         if (sourceAttributeValue == null) {
-            setAttributeValueInObject(target, null);
+            replaceAttributeValueInObject(target, null, mergeManager);
+            return;
+        }
+        if (sourceAttributeValue instanceof Record sourceRecord && isMergeIntoWorkingCopy(mergeManager)) {
+            mergeRecordIntoObject(target, sourceRecord, source, mergeManager, targetSession, false);
             return;
         }
 
         Object targetAttributeValue = null;
         boolean originalWasNull = false;
         if (sourceAttributeValue instanceof Record) {
-            Object existing = isTargetUnInitialized ? null : getAttributeValueFromObject(target);
-            if (!mergeManager.isForRefresh()
-                    && (mergeManager.shouldMergeCloneIntoWorkingCopy() || mergeManager.shouldMergeCloneWithReferencesIntoWorkingCopy())
-                    && canReuseTemporalAggregate(existing, sourceAttributeValue, referenceDescriptor)) {
-                // Unchanged record: keep the working instance so its backup still shares it.
-                targetAttributeValue = existing;
-            } else {
-                targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
-            }
+            targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
         } else {
             targetAttributeValue = getAttributeValueFromObject(target);
             originalWasNull = targetAttributeValue == null;
@@ -805,6 +802,45 @@ public abstract class AggregateMapping extends DatabaseMapping {
 
         // Must re-set variable to allow for set method to re-morph changes.
         setAttributeValueInObject(target, targetAttributeValue);
+    }
+
+    private void mergeRecordIntoObject(Object target, Record sourceRecord, Object source, MergeManager mergeManager, AbstractSession targetSession,
+            boolean isRepeated) {
+        Object current = getAttributeValueFromObject(target);
+        if (canReuseTemporalAggregate(current, sourceRecord, getReferenceDescriptor())) {
+            // Unchanged record: keep the working instance so its backup still shares it.
+            setAttributeValueInObject(target, current);
+            return;
+        }
+        Runnable repeat = isRepeated ? null : () -> mergeRecordIntoObject(target, sourceRecord, source, mergeManager, targetSession, true);
+        // The flush does not look into a class embeddable for new entities.
+        boolean keepsNewEntities = isRepeated && !getDescriptor().isDescriptorTypeAggregate();
+        replaceAttributeValueInObject(target, RecordMerger.merge(sourceRecord, getAttributeValueFromObject(target), getReferenceDescriptor(),
+                source, mergeManager, targetSession, repeat, keepsNewEntities), mergeManager);
+    }
+
+    private static boolean isMergeIntoWorkingCopy(MergeManager mergeManager) {
+        return (mergeManager.shouldMergeCloneIntoWorkingCopy() || mergeManager.shouldMergeCloneWithReferencesIntoWorkingCopy()) && !mergeManager.isForRefresh();
+    }
+
+    /**
+     * Set null or a record, which cannot be merged attribute by attribute. Events of the target are disabled during a
+     * merge, so a merge into the unit of work has to report the change to the change tracking itself.
+     */
+    private void replaceAttributeValueInObject(Object target, Object value, MergeManager mergeManager) {
+        if (!isMergeIntoWorkingCopy(mergeManager)) {
+            setAttributeValueInObject(target, value);
+            return;
+        }
+        Object replaced = getAttributeValueFromObject(target);
+        // Keep an equal record, changes that are already recorded belong to this instance.
+        if (!RecordMerger.isEqual(this, replaced, value, mergeManager.getSession())) {
+            // Set the value first, the change set may be created directly from the target.
+            setAttributeValueInObject(target, value);
+            if (this.descriptor.getObjectChangePolicy().isObjectChangeTrackingPolicy()) {
+                this.descriptor.getObjectChangePolicy().raiseInternalPropertyChangeEvent(target, getAttributeName(), replaced, value);
+            }
+        }
     }
 
     /**
@@ -1128,6 +1164,9 @@ public abstract class AggregateMapping extends DatabaseMapping {
                             oldValue = null;
                         }
                     }
+                } else if (!isNewRecord && newValue instanceof Record) {
+                    // the changes are the difference to the original record, not to one that was set in the meantime.
+                    oldValue = changeRecord.getOldValue();
                 }
                 //force comparison change detection to build changeset.
                 changeRecord.setChangedObject(referenceDescriptor.getObjectChangePolicy().createObjectChangeSetThroughComparison(newValue,oldValue, uowChangeSet, (oldValue == null), uow, referenceDescriptor));

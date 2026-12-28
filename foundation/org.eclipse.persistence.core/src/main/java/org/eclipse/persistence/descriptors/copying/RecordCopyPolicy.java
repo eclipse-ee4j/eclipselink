@@ -81,6 +81,9 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     private static final long serialVersionUID = -2974884101866255026L;
 
+    /** INTERNAL: Returned by the function of {@link #buildDetachedClone} for a component that is null in the clone. */
+    public static final Object NULL_COMPONENT = new Object();
+
     /** Types without mutable state. A value of any other type, except enums and primitives, may change. */
     private static final Set<Class<?>> IMMUTABLE_TYPES = Set.of(
             Boolean.class, Byte.class, Character.class, Short.class, Integer.class, Long.class, Float.class, Double.class,
@@ -166,6 +169,9 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     /**
      * INTERNAL: Supply detached components before calling the canonical constructor.
      * The source record may still be reachable through another object graph.
+     *
+     * @param copyComponent called for embeddables and relationships that are not null. It returns null to let this policy
+     *        copy the value, and {@link #NULL_COMPONENT} for a component that is null in the clone.
      */
     public Record buildDetachedClone(Record template, Session session,
             BiFunction<DatabaseMapping, Object, Object> copyComponent) {
@@ -206,7 +212,10 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                 } else if (copyComponent != null && value != null && mapping != null
                         && (mapping.isAggregateObjectMapping() || mapping.isForeignReferenceMapping())) {
                     Object detached = copyComponent.apply(mapping, value);
-                    value = detached != null ? detached : cloneMappedValue(value, mapping, session, shareTemporal);
+                    if (detached == null) {
+                        detached = cloneMappedValue(value, mapping, session, shareTemporal);
+                    }
+                    value = detached == NULL_COMPONENT ? null : detached;
                 } else if (mapping != null) {
                     value = preserveReferences
                             ? wrapCollection(value, mapping, session)

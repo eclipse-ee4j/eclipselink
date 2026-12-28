@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,6 +23,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
+import jakarta.persistence.RollbackException;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.annotations.Cache;
@@ -163,7 +165,8 @@ public class TestProtectedRecordMerge {
     public void mergingOwnerDoesNotInsertDirectRecordTarget() {
         Owner owner = detachedOwner(false);
         owner.payload = new Payload(owner.payload.details(), newChild("direct"));
-        emf.runInTransaction(em -> em.merge(owner));
+        // The flush finds the new child (Jakarta Persistence 4.0, 3.6.6).
+        Assert.assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(owner)));
         assertNoChildren();
     }
 
