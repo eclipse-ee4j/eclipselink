@@ -12,6 +12,7 @@
 
 package org.eclipse.persistence.testing.tests.junit.helper;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -122,6 +123,63 @@ public class ReleaseAllAcquiredLocksTest {
     }
 
     @Test
+    public void presentManagerLeavesTheEnclosingAcquisitionAndDoesNotUseTrackedRelease() {
+        TrackingMergeManager mergeManager = new TrackingMergeManager();
+        CacheKey enclosing = acquiredKey(21L);
+        int enclosingId = enclosing.newestOpenAcquisitionId();
+        mergeManager.getAcquiredLocks().add(enclosing);
+        writeLockManager.transitionToDeferredLocks(mergeManager);
+        DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        assertNotNull(lockManager);
+        lockManager.incrementDepth();
+        assertEquals(enclosingId, lockManager.activeAcquisitionId(lockManager.getActiveLocks().size() - 1));
+
+        writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+        assertFalse(mergeManager.trackedRelease);
+        assertTrue(enclosing.holdsOpenAcquisition(enclosingId));
+        assertEquals(enclosingId, enclosing.newestOpenAcquisitionId());
+        enclosing.release();
+    }
+
+    @Test
+    public void missingManagerReleasesOnlyTheRecordedIdAndHidesTheUnfinishedObject() {
+        TrackingMergeManager mergeManager = new TrackingMergeManager();
+        mergeManager.transitionToDeferredLocks();
+        CacheKey key = acquiredKey(22L);
+        int recordedId = key.newestOpenAcquisitionId();
+        mergeManager.getAcquiredLocks().add(key);
+        key.acquire();
+        int enclosingId = key.newestOpenAcquisitionId();
+        assertFalse(recordedId == enclosingId);
+        DeferredLockManager detached = new DeferredLockManager();
+        detached.addActiveLock(key);
+        assertEquals(0, detached.activeAcquisitionId(0));
+        key.setObject("unfinished");
+        DeferredLockManager gate = new DeferredLockManager();
+        key.gateReadsUntilComplete(gate);
+        gate.finishFailedBuild();
+        key.putDeferredLock(Thread.currentThread(), gate);
+        ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+        assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+        assertFalse(key.acquireReadLockNoWait());
+
+        writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+        assertTrue(mergeManager.trackedRelease);
+        assertFalse(key.holdsOpenAcquisition(recordedId));
+        assertTrue(key.holdsOpenAcquisition(enclosingId));
+        assertEquals(enclosingId, key.newestOpenAcquisitionId());
+        assertSame(key, detached.getActiveLocks().get(0));
+        assertEquals(0, detached.activeAcquisitionId(0));
+        assertFalse(key.acquireReadLockNoWait());
+        gate.setIsThreadComplete(true);
+        assertTrue(key.acquireReadLockNoWait());
+        key.releaseReadLock();
+        key.release();
+    }
+
+    @Test
     public void keyAcquiredByAnotherThread_isLeftAlone() throws InterruptedException {
         MergeManager mergeManager = new MergeManager(null);
         mergeManager.transitionToDeferredLocks();
@@ -150,5 +208,22 @@ public class ReleaseAllAcquiredLocksTest {
     private static void assertFree(CacheKey key) {
         assertFalse("still acquired: " + key, key.isAcquired());
         assertNull("still owned: " + key, key.getActiveThread());
+    }
+
+    /**
+     * Records whether completion called {@link MergeManager#releaseTrackedAcquisitions}.
+     */
+    private static final class TrackingMergeManager extends MergeManager {
+        private boolean trackedRelease;
+
+        private TrackingMergeManager() {
+            super(null);
+        }
+
+        @Override
+        public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
+            this.trackedRelease = true;
+            return super.releaseTrackedAcquisitions(firstFailure);
+        }
     }
 }

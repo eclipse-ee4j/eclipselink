@@ -55,6 +55,8 @@ public class DeferredLockManager {
     private final ArrayList<ConcurrencyManager> completedDeferredLocks = new ArrayList<ConcurrencyManager>(2);
     /** One token per {@link #completedDeferredLocks} entry, same index. */
     private final ArrayList<Object> completedSlots = new ArrayList<Object>(2);
+    /** Deferred-list slot completed by the note at the same index, or null when the note has none. */
+    private final ArrayList<Object> completedDeferredSlots = new ArrayList<Object>(2);
     /** Pair the latest nested release added. Cleared when the merge records it or discards it. */
     private DeferredPairSlot pendingFinishedPair;
     /**
@@ -333,6 +335,21 @@ public class DeferredLockManager {
                 }
             }
             this.gatedKeys.add(key);
+        }
+    }
+
+    /**
+     * Wake readers parked on a gated key. Does not mark the build visible and does not clear the gate.
+     */
+    void wakeGatedReaders() {
+        ConcurrencyManager[] snapshot;
+        synchronized (this.gatedKeys) {
+            snapshot = this.gatedKeys.toArray(new ConcurrencyManager[this.gatedKeys.size()]);
+        }
+        for (int i = 0; i < snapshot.length; i++) {
+            if (snapshot[i] != null) {
+                snapshot[i].wakeReadGate();
+            }
         }
     }
 
@@ -877,12 +894,21 @@ public class DeferredLockManager {
      * The deferred branch left this key in {@link #deferredLocks} because thread depth was above 1.
      */
     public Object noteCompletedDeferredLock(ConcurrencyManager key) {
+        return noteCompletedDeferredLock(key, null);
+    }
+
+    /**
+     * {@code deferredSlot} is the token from {@link #addDeferredLock}. Removal uses that slot,
+     * not the first deferred entry with the same key.
+     */
+    public Object noteCompletedDeferredLock(ConcurrencyManager key, Object deferredSlot) {
         if (key == null) {
             return null;
         }
         this.completedDeferredLocks.add(key);
         Object slot = new Object();
         this.completedSlots.add(slot);
+        this.completedDeferredSlots.add(deferredSlot);
         return slot;
     }
 
@@ -942,26 +968,24 @@ public class DeferredLockManager {
             return;
         }
         for (int i = alreadyNoted; i < size; i++) {
-            ConcurrencyManager key = this.completedDeferredLocks.get(i);
-            Vector<ConcurrencyManager> deferred = getDeferredLocks();
-            for (int d = 0; d < deferred.size(); d++) {
-                if (deferred.get(d) == key) {
-                    deferred.remove(d);
-                    if (d < this.deferredSlots.size()) {
-                        this.deferredSlots.remove(d);
-                    }
-                    break;
-                }
+            Object deferredSlot = i < this.completedDeferredSlots.size() ? this.completedDeferredSlots.get(i) : null;
+            if (deferredSlot != null) {
+                removeSlot(getDeferredLocks(), this.deferredSlots, deferredSlot);
             }
         }
         if (alreadyNoted == 0) {
             this.completedDeferredLocks.clear();
             this.completedSlots.clear();
+            this.completedDeferredSlots.clear();
         } else {
             this.completedDeferredLocks.subList(alreadyNoted, size).clear();
             if (alreadyNoted < this.completedSlots.size()) {
                 int end = Math.min(size, this.completedSlots.size());
                 this.completedSlots.subList(alreadyNoted, end).clear();
+            }
+            if (alreadyNoted < this.completedDeferredSlots.size()) {
+                int end = Math.min(size, this.completedDeferredSlots.size());
+                this.completedDeferredSlots.subList(alreadyNoted, end).clear();
             }
         }
     }

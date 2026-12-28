@@ -160,10 +160,11 @@ public class WriteLockManager {
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
             while (toWaitOn != null) {// loop until we've tried too many times.
-                // Depth is already zero. The read gate of a finished failed build is not a writer to wait for.
+                // Depth is already zero and the manager will not signal. This is not a read lock
+                // the clone acquired. Leave successful false so partial read locks are dropped,
+                // and do not spin to the clone retry limit.
                 if (!toWaitOn.isAcquired() && toWaitOn.abandonedFailedReadGate()) {
-                    toWaitOn = null;
-                    break;
+                    return lockedObjects;
                 }
                 for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
                     ((CacheKey)lockedList.next()).releaseReadLock();
@@ -650,10 +651,11 @@ public class WriteLockManager {
     /**
      * INTERNAL:
      * This method will release all acquired locks.
-     * A missing deferred lock manager is logged, then ownership records release only
-     * this merge's acquisitions. A manager that is already present uses the same
-     * recorded-id release: {@code release()} would pop the newest acquire and drop
-     * a hold an enclosing scope still has.
+     * A manager that is already present uses the 4.0 completion path:
+     * {@code releaseDeferredLock()} for its active locks, and {@code release()} for
+     * every other lock this thread holds. A missing manager is logged, then ownership
+     * records release only this merge's acquisitions. That arm does not call
+     * {@code release()}, which would pop the newest acquire of an enclosing scope.
      */
     public void releaseAllAcquiredLocks(MergeManager mergeManager) {
         if (!MergeManager.LOCK_ON_MERGE) {//lockOnMerge is a backdoor and not public

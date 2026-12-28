@@ -263,6 +263,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     public void checkReadLock() {
         if (this.isIsolated) {
             if (readGateHidesObject()) {
+                refuseAbandonedRead();
                 awaitReadGateClear();
             }
             return;
@@ -279,6 +280,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     public void checkDeferredLock() {
         if (this.isIsolated) {
             if (readGateHidesObject()) {
+                refuseAbandonedRead();
                 awaitReadGateClear();
             }
             return;

@@ -2148,13 +2148,14 @@ public class MergeManager {
                 continue;
             }
             // Keep a recorded or enclosing last hold so an unfinished object stays hidden.
-            // A listener read that this merge did not record still has to be released.
+            // A listener read this merge did not record is released by its acquisition id.
+            // An untagged entry is left in place.
             if (this.keepLastHolds && isLastHoldOnThisThread(entry)
                     && (isBaselineHoldFromEntry(entry) || hasRecordForId(entry, ids[i]))) {
                 continue;
             }
             try {
-                releaseSweptEntry(current, entry, ids[i], createdHere);
+                releaseSweptEntry(current, entry, ids[i]);
             } catch (RuntimeException | Error failure) {
                 if (firstFailure == null) {
                     firstFailure = failure;
@@ -2164,9 +2165,13 @@ public class MergeManager {
         if (createdHere) {
             // A nested read can leave a completed deferred note. This manager has no
             // outer scope, so that note must not keep the manager on the thread.
+            // Removal signals gated readers without publishing an unfinished object.
             current.removeCompletedDeferredLocks();
             unwindCreatedManager(current);
             if (!current.hasDeferredLock() && !hasUncountedActiveEntry(current)) {
+                if (current.isBuildVisibleToReaders()) {
+                    current.setIsThreadComplete(true);
+                }
                 ConcurrencyManager.removeDeferredLockManager(currentThread);
             }
         }
@@ -2192,21 +2197,19 @@ public class MergeManager {
      * Release the hold named by {@code acquisitionId}, then drop that active-list entry.
      * A later {@code releaseActiveLocksOnThread} must not see it.
      */
-    private void releaseSweptEntry(DeferredLockManager manager, ConcurrencyManager entry, int acquisitionId,
-            boolean createdHere) {
+    private void releaseSweptEntry(DeferredLockManager manager, ConcurrencyManager entry, int acquisitionId) {
         if (!entry.isAcquired()) {
             // The write hold is already gone. Drop the stale active entry so a later flush cannot release() it.
             manager.removeActiveLockById(entry, acquisitionId);
             return;
         }
+        // Id 0 is an untagged entry. release() pops openAcquisitionIds index 0, the newest
+        // acquire, which can be an enclosing hold this merge did not record.
+        if (acquisitionId == 0) {
+            return;
+        }
         try {
-            if (acquisitionId != 0) {
-                entry.releaseAcquisition(acquisitionId);
-            } else if (createdHere) {
-                entry.release();
-            } else {
-                return;
-            }
+            entry.releaseAcquisition(acquisitionId);
             manager.removeActiveLockById(entry, acquisitionId);
         } catch (RuntimeException | Error failure) {
             if (acquisitionId != 0 && !entry.holdsOpenAcquisition(acquisitionId)) {
@@ -2354,12 +2357,70 @@ public class MergeManager {
     }
 
     /**
-     * The deferred lock manager is still on this thread. Release this merge's recorded
-     * ids and leave an enclosing scope's holds in place. {@code release()} is not used,
-     * because it pops the newest acquire.
+     * The deferred lock manager is still on this thread. Active locks use
+     * {@link ConcurrencyManager#releaseDeferredLock()}. Every other lock this thread
+     * holds uses {@link CacheKey#release()}. This is not recorded-id release.
+     * {@link #releaseTrackedAcquisitions} stays on the missing-manager arm, where
+     * {@code release()} would pop the newest acquire of an enclosing scope.
      */
     public Throwable releaseThroughDeferredLockManager(Throwable firstFailure) {
-        return releaseTrackedAcquisitions(firstFailure);
+        ArrayList<CacheKey> keys = new ArrayList<CacheKey>(this.acquiredLocks);
+        Thread currentThread = Thread.currentThread();
+        DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
+        RuntimeException exception = null;
+        for (int i = 0; i < keys.size(); i++) {
+            CacheKey cacheKeyToRemove = keys.get(i);
+            if (cacheKeyToRemove == null) {
+                continue;
+            }
+            try {
+                if (cacheKeyToRemove.getObject() == null) {
+                    cacheKeyToRemove.removeFromOwningMap();
+                }
+                if (isActiveLockOf(lockManager, cacheKeyToRemove)) {
+                    cacheKeyToRemove.releaseDeferredLock();
+                    // A deferred wait can remove the manager after releasing its active locks.
+                    // Later keys in this list are not active locks of that manager.
+                    lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
+                } else if (cacheKeyToRemove.isAcquired() && cacheKeyToRemove.getActiveThread() == currentThread) {
+                    cacheKeyToRemove.release();
+                }
+            } catch (RuntimeException failure) {
+                // The deadlock detector throws InterruptedException whose text starts with the
+                // stuck-thread dump, after releaseDeferredLock has already dropped its locks.
+                // A commit must still finish. An external interrupt does not carry that dump
+                // and still fails the merge.
+                lockManager = ConcurrencyManager.getDeferredLockManager(currentThread);
+                String message = failure.getMessage();
+                boolean stuckDump = message != null && message.contains("Stuck thread");
+                if (exception == null && !(stuckDump && lockManager == null)) {
+                    exception = failure;
+                }
+            }
+        }
+        this.acquiredLocks.clear();
+        if (firstFailure != null) {
+            return firstFailure;
+        }
+        return exception;
+    }
+
+    /**
+     * Identity, not {@link CacheKey#equals(Object)}, which compares primary keys.
+     */
+    private static boolean isActiveLockOf(DeferredLockManager lockManager, CacheKey cacheKey) {
+        if (lockManager == null || cacheKey == null) {
+            return false;
+        }
+        CacheKey wrapped = cacheKey.getWrappedCacheKey();
+        Vector<ConcurrencyManager> activeLocks = lockManager.getActiveLocks();
+        for (int i = 0; i < activeLocks.size(); i++) {
+            ConcurrencyManager activeLock = activeLocks.get(i);
+            if (activeLock == cacheKey || activeLock == wrapped) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void clearTracking() {

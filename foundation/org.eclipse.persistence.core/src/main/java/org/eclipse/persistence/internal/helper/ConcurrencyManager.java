@@ -415,6 +415,7 @@ public class ConcurrencyManager implements Serializable {
                     instanceLock.unlock();
                 }
                 if (readGateBlocks) {
+                    refuseAbandonedRead();
                     awaitReadGateClear();
                     continue;
                 }
@@ -462,12 +463,14 @@ public class ConcurrencyManager implements Serializable {
             final long whileStartTimeMillis = System.currentTimeMillis();
             DeferredLockManager lockManager = getDeferredLockManager(currentThread);
             ReadLockManager readLockManager = getReadLockManager(currentThread);
+            refuseAbandonedRead();
             boolean waiting = readBlocked(currentThread);
             if (waiting) {
                 putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
             }
             try {
                 while (readBlocked(Thread.currentThread())) {
+                    refuseAbandonedRead();
                     try {
                         instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                         if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
@@ -494,11 +497,13 @@ public class ConcurrencyManager implements Serializable {
      */
     public void checkReadLock() throws ConcurrencyException {
         // The thread that holds the write lock is repairing the value. It must not wait for its own release.
-        // A failed build whose manager was removed must not park a later read.
-        // No-wait still sees the gate, so an unfinished value stays hidden from other threads.
-        if (this.activeThread == Thread.currentThread() || abandonedFailedReadGate()) {
+        // That return is only legal once the read gate no longer hides the object.
+        Thread caller = Thread.currentThread();
+        if (this.activeThread == caller && !readBlocked(caller)) {
             return;
         }
+        // A removed manager must not return while the object is still hidden, and must not park.
+        refuseAbandonedRead();
         instanceLock.lock();
         boolean blocked;
         try {
@@ -690,6 +695,39 @@ public class ConcurrencyManager implements Serializable {
             return false;
         }
         return true;
+    }
+
+    /**
+     * The failed build's manager is gone, so nobody will open this gate.
+     * Throw instead of returning the cached object or waiting for a writer.
+     */
+    protected void refuseAbandonedRead() {
+        if (readBlocked(Thread.currentThread()) && abandonedFailedReadGate()) {
+            throw new AbandonedReadGateException();
+        }
+    }
+
+    /**
+     * A blocking lookup hit a failed build whose manager is no longer on a thread.
+     * Callers that already read {@link CacheKey#getObject()} must drop that reference.
+     */
+    public static final class AbandonedReadGateException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        AbandonedReadGateException() {
+        }
+    }
+
+    /**
+     * Wake a reader parked in {@link #awaitReadGateClear()} without clearing the gate.
+     */
+    void wakeReadGate() {
+        instanceLock.lock();
+        try {
+            instanceLockCondition.signalAll();
+        } finally {
+            instanceLock.unlock();
+        }
     }
 
     private boolean readBlocked(Thread caller) {
@@ -1535,7 +1573,7 @@ public class ConcurrencyManager implements Serializable {
                 throw failure;
             }
         } else if (paired.ownerAcquisitionId == 0) {
-            Object completedNote = lockManager.noteCompletedDeferredLock(paired.key);
+            Object completedNote = lockManager.noteCompletedDeferredLock(paired.key, paired.deferredEntry);
             lockManager.rememberFinishedPair(paired.key, paired.deferredEntry, completedNote);
         }
     }
@@ -1764,6 +1802,10 @@ public class ConcurrencyManager implements Serializable {
         DeferredLockManager removed = getDeferredLockManagers().remove(thread);
         if (removed != null) {
             removed.markRemovedFromThread();
+            // Readers must leave the wait. Completing the build here would publish the object.
+            if (!removed.isBuildVisibleToReaders()) {
+                removed.wakeGatedReaders();
+            }
         }
         return removed;
     }
