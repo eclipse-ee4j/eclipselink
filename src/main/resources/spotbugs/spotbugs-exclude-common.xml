@@ -24,7 +24,6 @@
             <Class name="org.eclipse.persistence.internal.sessions.EmptyRecord"/>
             <Class name="org.eclipse.persistence.oxm.XMLMarshaller"/>
             <Class name="org.eclipse.persistence.oxm.XMLUnmarshaller"/>
-            <Class name="org.eclipse.persistence.sdo.helper.ListWrapper"/>
             <Class name="org.eclipse.persistence.sessions.interceptors.CacheKeyInterceptor"/>
             <!-- optimized cloning -->
             <Class name="org.eclipse.persistence.core.queries.CoreAttributeGroup"/>

@@ -170,15 +170,6 @@ spec:
                 }
             }
         }
-        stage('SDO LRG') {
-            steps {
-                container('el-build') {
-                    sh """
-                                etc/jenkins/mvn_retry.sh -B -V verify -pl :org.eclipse.persistence.sdo -P staging,test-sdo
-                            """
-                }
-            }
-        }
         stage('CORBA') {
             steps {
                 container('el-build') {
@@ -237,7 +228,6 @@ spec:
                         'foundation/**/target/surefire-reports/*.xml,foundation/**/target/failsafe-reports/*.xml',
                         'jpa/**/target/surefire-reports/*.xml,jpa/**/target/failsafe-reports/*.xml',
                         'moxy/**/target/surefire-reports/*.xml,moxy/**/target/failsafe-reports/*.xml',
-                        'sdo/**/target/surefire-reports/*.xml,sdo/**/target/failsafe-reports/*.xml',
                         'utils/**/target/surefire-reports/*.xml,utils/**/target/failsafe-reports/*.xml'
                 ]
                 for (item in junitReportFiles) {

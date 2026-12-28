@@ -19,6 +19,8 @@ import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.util.ArrayList;
@@ -77,6 +79,28 @@ public class ReplicationPartitioningPolicy extends PartitioningPolicy {
      */
     public void setConnectionPools(List<String> connectionPools) {
         this.connectionPools = connectionPools;
+    }
+
+    /**
+     * INTERNAL:
+     * Return an accessor from the pool for the session. Dead pools are skipped, but if all of them are dead, the first
+     * one has to fail over, otherwise the query would be executed in a pool that doesn't belong to this policy.
+     */
+    @Override
+    public Accessor getAccessor(String poolName, AbstractSession session, DatabaseQuery query, boolean returnNullIfDead) {
+        return super.getAccessor(poolName, session, query,
+                returnNullIfDead && !(this.connectionPools.indexOf(poolName) == 0 && areAllPoolsDead(session)));
+    }
+
+    private boolean areAllPoolsDead(AbstractSession session) {
+        ServerSession server = session.isClientSession() ? ((ClientSession)session).getParent() : (ServerSession)session;
+        for (String poolName : this.connectionPools) {
+            ConnectionPool pool = server.getConnectionPool(poolName);
+            if (pool == null || !pool.isDead()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

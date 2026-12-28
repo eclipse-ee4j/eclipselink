@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/27/2026 - Doug Clarke
+//       - #3186: OXM coverage formerly provided only by the SDO tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.oxm.xmlmarshaller;
 
 import junit.framework.Test;
@@ -53,6 +56,8 @@ public class XMLMarshallerTestSuite extends TestCase {
         suite.addTestSuite(XMLMarshallerNoDefaultRootTestCases.class);
         suite.addTestSuite(XMLContextConstructorUsingXMLSessionConfigLoader.class);
         suite.addTestSuite(XMLContextStoreXMLDescriptorSimpleType.class);
+        suite.addTestSuite(XMLContextDescriptorRegistrationTestCases.class);
+        suite.addTestSuite(XMLMarshallerCopyTestCases.class);
         suite.addTestSuite(UnmarshalChildElementNSTestCases.class);
         suite.addTestSuite(UnmarshalLevelTestCases.class);
         suite.addTestSuite(XMLMarshallerContentHandlerTestCases.class);

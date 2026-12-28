@@ -26,7 +26,7 @@ Steps/resources to reproduce the behavior:
    - JDBC driver provider/version (it should be useful if bug is related with some "specific" datatype e.g. JSON)
 2. For problem in MOXy (JAXB implementation)
    - JAXBContext creation (in case of MOXy)
-- Other context description in case of SDO, DBWS or others
+- Other context description in case of DBWS or others
 - Other additional context like AspectJ pre-compiler, Spring FW, JEE Server, Lombok annotations....
 - Code example which leads into bug like:
 

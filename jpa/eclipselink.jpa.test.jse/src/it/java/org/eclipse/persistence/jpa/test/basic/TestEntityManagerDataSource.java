@@ -135,6 +135,25 @@ public class TestEntityManagerDataSource {
         assertFalse(log.toString(), log.toString().contains(IGNORED));
     }
 
+    /** The same user may have another password at another data source. */
+    @Test
+    public void passwordIsUsedWithNonJtaDataSource() throws SQLException {
+        try (var statement = otherDatabase.createStatement()) {
+            statement.execute("alter user SA set password 'other'");
+        }
+        Map<String, Object> properties = exclusive(Map.of(EntityManagerProperties.NON_JTA_DATASOURCE, otherDataSource,
+                EntityManagerProperties.JDBC_USER, "sa", EntityManagerProperties.JDBC_PASSWORD, "other"));
+        createUnitWithUrl();
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            assertEquals("other", itemName(em));
+        }
+        emf.close();
+        createUnitWithDataSource();
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            assertEquals("other", itemName(em));
+        }
+    }
+
     @Test
     public void nonJtaDataSourceIsUsedWithIgnoredJtaDataSource() {
         createUnitWithUrl();

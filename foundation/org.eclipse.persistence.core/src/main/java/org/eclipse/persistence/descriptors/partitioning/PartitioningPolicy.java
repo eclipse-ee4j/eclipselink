@@ -101,9 +101,15 @@ public abstract class PartitioningPolicy implements java.io.Serializable {
             } else {
                 accessor = client.getWriteConnections().get(poolName);
                 if (accessor == null) {
+                    // Another pool may have failed over to this one, don't acquire a second connection from it.
+                    for (Accessor other : client.getWriteConnections().values()) {
+                        if (other.getPool() != null && poolName.equals(other.getPool().getName())) {
+                            return other;
+                        }
+                    }
                     accessor = acquireAccessor(poolName, client.getParent(), query, returnNullIfDead);
                     // Assign a write connection for the duration of the transaction.
-                    if (client.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
+                    if (accessor != null && (client.isExclusiveIsolatedClientSession() || session.isInTransaction())) {
                         accessor = client.addWriteConnection(poolName, accessor);
                     }
                 }

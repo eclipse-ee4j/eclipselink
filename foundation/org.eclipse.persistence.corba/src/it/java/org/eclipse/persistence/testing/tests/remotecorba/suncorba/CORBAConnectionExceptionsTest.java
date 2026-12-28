@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,16 +15,13 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.testing.tests.remotecorba.suncorba;
 
-import java.util.Properties;
-
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.corba.sun.CORBAConnection;
 import org.eclipse.persistence.testing.tests.remote.RemoteConnectionExceptionsTest;
-import org.omg.CORBA.ORB;
+import org.eclipse.persistence.testing.tests.remotecorba.CorbaTestNameServer;
 import org.omg.CosNaming.NameComponent;
 import org.omg.CosNaming.NamingContext;
-import org.omg.CosNaming.NamingContextHelper;
 
 public class CORBAConnectionExceptionsTest extends RemoteConnectionExceptionsTest {
 
@@ -35,12 +33,9 @@ public class CORBAConnectionExceptionsTest extends RemoteConnectionExceptionsTes
     public void setup() throws Exception {
         Session session = new DatabaseSessionImpl();
         session.setProperty("TransporterGenerator", generator);
-        CORBAServerManagerController.start(session, getNameToBind(), "org.eclipse.persistence.testing.tests.remote.suncorba.CORBARemoteSessionControllerDispatcherForTestingExceptions", false);
+        CORBAServerManagerController.start(session, getNameToBind(), "org.eclipse.persistence.testing.tests.remotecorba.suncorba.CORBARemoteSessionControllerDispatcherForTestingExceptions");
 
-        // Initialize the ORB.
-        ORB orb = ORB.init(new String[0], new Properties());
-        org.omg.CORBA.Object objRef = orb.resolve_initial_references("NameService");
-        NamingContext ncRef = NamingContextHelper.narrow(objRef);
+        NamingContext ncRef = CorbaTestNameServer.getNamingContext(CorbaTestNameServer.createORB());
         NameComponent nc = new NameComponent(getNameToBind(), "");
         NameComponent[] path = { nc };
         CORBAServerManager manager = CORBAServerManagerHelper.narrow(ncRef.resolve(path));
@@ -50,9 +45,7 @@ public class CORBAConnectionExceptionsTest extends RemoteConnectionExceptionsTes
 
     @Override
     public void reset() throws Exception {
-        ORB orb = ORB.init(new String[0], new Properties());
-        org.omg.CORBA.Object objRef = orb.resolve_initial_references("NameService");
-        NamingContext ncRef = NamingContextHelper.narrow(objRef);
+        NamingContext ncRef = CorbaTestNameServer.getNamingContext(CorbaTestNameServer.createORB());
         NameComponent nc = new NameComponent(getNameToBind(), "");
         NameComponent[] path = { nc };
         ncRef.unbind(path);

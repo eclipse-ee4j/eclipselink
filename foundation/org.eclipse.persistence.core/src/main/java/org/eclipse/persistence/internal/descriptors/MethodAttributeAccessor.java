@@ -18,6 +18,9 @@
 //                       instead of throwing NPE during deploy validation.
 //                       Note: SDO overrides this class so an override of getMethodReturnType
 //                       will also need an override in SDO.
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -110,7 +113,6 @@ public class MethodAttributeAccessor extends AttributeAccessor {
      * Return the GetMethod return type for this MethodAttributeAccessor.
      * A special check is made to determine if a missing method is a result of failed weaving.
      */
-    // Note: SDO overrides this method and will handle a null GetMethod
     public Class<?> getGetMethodReturnType() throws DescriptorException {
         // 323403: If the getMethod is missing - check for "_persistence_*_vh" to see if weaving was expected
         if(null == getGetMethod() && null != getGetMethodName()

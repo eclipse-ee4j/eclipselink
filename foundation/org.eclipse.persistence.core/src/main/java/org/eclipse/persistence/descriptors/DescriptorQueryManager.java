@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -276,6 +277,9 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
     public Object clone() {
         try {
             DescriptorQueryManager manager = (DescriptorQueryManager) super.clone();
+            // The cached calls and queries contain the tables of this descriptor.
+            manager.cachedUpdateCalls = new ConcurrentFixedCache<>(getCachedUpdateCalls().getMaxSize());
+            manager.cachedExpressionQueries = new ConcurrentFixedCache<>(getCachedExpressionQueries().getMaxSize());
 
             // Bug 3037701 - clone the queries
             manager.setQueries(new LinkedHashMap<>(getQueries().size()));//bug5677655

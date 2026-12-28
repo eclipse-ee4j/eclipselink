@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -100,11 +101,12 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
                 return accessors;
             }
             Accessor accessor = nextAccessor((ServerSession)session.getParent(), query);
-            accessors.add(accessor);
             // Assign a write connection for the duration of the transaction.
             if (session.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
-                accessor = ((ClientSession)session).addWriteConnection(accessor.getPool().getName(), accessor);
+                // Use the returned connection, the acquired one may have been dead and replaced.
+                accessor = client.addWriteConnection(accessor.getPool().getName(), accessor);
             }
+            accessors.add(accessor);
         } else if (session.isServerSession()) {
             Accessor accessor = nextAccessor((ServerSession)session, query);
             accessors.add(accessor);

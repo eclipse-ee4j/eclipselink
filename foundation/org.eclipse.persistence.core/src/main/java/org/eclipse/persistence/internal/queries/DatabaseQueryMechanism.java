@@ -48,6 +48,7 @@ import org.eclipse.persistence.internal.sessions.RepeatableWriteUnitOfWork;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
+import org.eclipse.persistence.oxm.record.DOMRecord;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.DoesExistQuery;
 import org.eclipse.persistence.queries.ModifyQuery;
@@ -1061,7 +1062,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
             shouldModifyVersionField = (Boolean)((UnitOfWorkImpl)session).getOptimisticReadLockObjects().get(writeQuery.getObject());
         }
 
-        if (!getModifyRow().isEmpty() || (shouldModifyVersionField != null) || ((descriptor.getCMPPolicy() != null) && (descriptor.getCMPPolicy().getForceUpdate()))) {
+        if (hasWrittenValues(getModifyRow()) || (shouldModifyVersionField != null) || ((descriptor.getCMPPolicy() != null) && (descriptor.getCMPPolicy().getForceUpdate()))) {
             // If user defined the entire row is required. Must not be built until change is known.
             if ((writeQuery.isUserDefined() || writeQuery.isCallQuery()) && getSession().isUnitOfWork()) {
                 writeQuery.setModifyRow(descriptor.getObjectBuilder().buildRow(object, getSession(), WriteType.UNDEFINED));
@@ -1072,7 +1073,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                 OptimisticLockingPolicy policy = descriptor.getOptimisticLockingPolicy();
                 policy.addLockValuesToTranslationRow(writeQuery);
 
-                if ((!agentWrite || incrementVersion) && (!getModifyRow().isEmpty() || Boolean.TRUE.equals(shouldModifyVersionField))) {
+                if ((!agentWrite || incrementVersion) && (hasWrittenValues(getModifyRow()) || Boolean.TRUE.equals(shouldModifyVersionField))) {
                     // Update the row with newer lock value.
                     policy.updateRowAndObjectForUpdate(writeQuery, object);
                 } else if (!Boolean.TRUE.equals(shouldModifyVersionField) && (policy instanceof VersionLockingPolicy versionLockingPolicy)) {
@@ -1144,6 +1145,14 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
     }
 
     /**
+     * Return if the row needs an update. A DOMRecord doesn't store null values and empty collections,
+     * so it can be empty although values were written.
+     */
+    private static boolean hasWrittenValues(AbstractRecord row) {
+        return !row.isEmpty() || row instanceof DOMRecord domRecord && domRecord.hasWrittenValues();
+    }
+
+    /**
      * Update the object.
      * This is used by the unit-of-work update.
      */
@@ -1209,7 +1218,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
         writeQuery.setModifyRow(descriptor.getObjectBuilder().buildRowForUpdateWithChangeSet(writeQuery));
 
         Boolean shouldModifyVersionField = changeSet.shouldModifyVersionField();
-        if (!getModifyRow().isEmpty() || shouldModifyVersionField != null || changeSet.hasCmpPolicyForcedUpdate()) {
+        if (hasWrittenValues(getModifyRow()) || shouldModifyVersionField != null || changeSet.hasCmpPolicyForcedUpdate()) {
             // If user defined the entire row is required. Must not be built until change is known.
             if (writeQuery.isUserDefined() || writeQuery.isCallQuery()) {
                 writeQuery.setModifyRow(descriptor.getObjectBuilder().buildRow(object, session, WriteType.UNDEFINED));
@@ -1234,7 +1243,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                         org.eclipse.persistence.mappings.DatabaseMapping mapping = descriptor.getMappingForAttributeName(change.getAttribute());
                         return mapping == null || !Boolean.TRUE.equals(mapping.getProperty("jakarta.persistence.excluded-from-versioning"));
                     });
-                    if (Boolean.TRUE.equals(shouldModifyVersionField) || (!getModifyRow().isEmpty() && versionedChange)) {
+                    if (Boolean.TRUE.equals(shouldModifyVersionField) || (hasWrittenValues(getModifyRow()) && versionedChange)) {
                         // Update the row with newer lock value.
                         lockingPolicy.updateRowAndObjectForUpdate(writeQuery, object);
                     } else if (!Boolean.TRUE.equals(shouldModifyVersionField) && (lockingPolicy instanceof VersionLockingPolicy policy)) {

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,23 +15,9 @@
 //     Oracle - initial API and implementation
 package org.eclipse.persistence.asm;
 
-import org.eclipse.persistence.asm.internal.Util;
-
-import java.util.HashMap;
-import java.util.Map;
-
 public abstract class ClassWriter extends ClassVisitor {
 
-    private final static String ASM_CLASSWRITER_OW2 = "org.objectweb.asm.ClassWriter";
-
-    private final static Map<String, String> ASM_CLASSWRITER_MAP = new HashMap<>();
-
-    static {
-        ASM_CLASSWRITER_MAP.put(ASMFactory.ASM_SERVICE_OW2, ASM_CLASSWRITER_OW2);
-    }
-    //This block must be first - end
-
-    public static final int COMPUTE_FRAMES = valueInt("COMPUTE_FRAMES");
+    public static final int COMPUTE_FRAMES = 2;
     private ClassWriter cw;
     protected ClassWriter customClassWriter;
 
@@ -56,10 +43,6 @@ public abstract class ClassWriter extends ClassVisitor {
 
     public ClassWriter getInternal() {
         return cw;
-    }
-
-    private static int valueInt(String fieldName) {
-        return ((int) Util.getFieldValue(ASM_CLASSWRITER_MAP, fieldName, Integer.TYPE));
     }
 
     public abstract String getCommonSuperClass(final String type1, final String type2);

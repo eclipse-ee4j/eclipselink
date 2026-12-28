@@ -75,31 +75,18 @@ public class DirectMapChangeRecord extends DeferrableChangeRecord {
                 return;
             }
         }
-        Iterator addKeys = ((DirectMapChangeRecord)mergeFromRecord).getAddObjects().keySet().iterator();
-        while (addKeys.hasNext()) {
-            Object key = addKeys.next();
-
-            if (!this.getAddObjects().containsKey(key)) {
-                if (this.getRemoveObjects().containsKey(key)) {
-                    this.getRemoveObjects().remove(key);
-                } else {
-                    this.getAddObjects().put(key, ((DirectMapChangeRecord)mergeFromRecord).getAddObjects().get(key));
-                }
+        DirectMapChangeRecord mergeFrom = (DirectMapChangeRecord)mergeFromRecord;
+        // A replaced value is a removal and an addition of the same key. Removals are applied before
+        // additions, so the later removals have to be merged first and the last added value wins.
+        for (Object entry : mergeFrom.getRemoveObjects().entrySet()) {
+            Object key = ((Map.Entry<?, ?>)entry).getKey();
+            if (this.getAddObjects().containsKey(key)) {
+                this.getAddObjects().remove(key);
+            } else if (!this.getRemoveObjects().containsKey(key)) {
+                this.getRemoveObjects().put(key, ((Map.Entry<?, ?>)entry).getValue());
             }
         }
-
-        Iterator removeKeys = ((DirectMapChangeRecord)mergeFromRecord).getRemoveObjects().keySet().iterator();
-        while (removeKeys.hasNext()) {
-            Object key = removeKeys.next();
-
-            if (!this.getRemoveObjects().containsKey(key)) {
-                if (this.getAddObjects().containsKey(key)) {
-                    this.getAddObjects().remove(key);
-                } else {
-                    this.getRemoveObjects().put(key, ((DirectMapChangeRecord)mergeFromRecord).getRemoveObjects().get(key));
-                }
-            }
-        }
+        this.getAddObjects().putAll(mergeFrom.getAddObjects());
     }
 
     /**
@@ -217,18 +204,19 @@ public class DirectMapChangeRecord extends DeferrableChangeRecord {
   @Override
 public void internalRecreateOriginalCollection(Object currentMap, AbstractSession session) {
       ContainerPolicy cp = this.mapping.getContainerPolicy();
-       if(this.removeObjectsList != null) {
-           Iterator it = this.removeObjectsList.entrySet().iterator();
-           while(it.hasNext()) {
-               Map.Entry entry = (Map.Entry)it.next();
-               cp.addInto(entry.getKey(), entry.getValue(), currentMap, session);
-           }
-       }
+       // A replaced value is in both lists: take out the new value before the old one is put back.
        if(this.addObjectsList != null) {
            Iterator it = this.addObjectsList.entrySet().iterator();
            while(it.hasNext()) {
                Map.Entry entry = (Map.Entry)it.next();
                cp.removeFrom(entry.getKey(), entry.getValue(), currentMap, session);
+           }
+       }
+       if(this.removeObjectsList != null) {
+           Iterator it = this.removeObjectsList.entrySet().iterator();
+           while(it.hasNext()) {
+               Map.Entry entry = (Map.Entry)it.next();
+               cp.addInto(entry.getKey(), entry.getValue(), currentMap, session);
            }
        }
    }

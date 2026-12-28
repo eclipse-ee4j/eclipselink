@@ -50,8 +50,10 @@ import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.sql.ResultSetMapping;
 
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -69,6 +71,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.coordination.MetadataRefreshCommand;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
+import org.eclipse.persistence.jpa.exceptions.EntityManagerSetupException;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
@@ -160,6 +163,25 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     }
 
     /**
+     * Return the descriptor to inspect the given entity with, or null if it is not an entity of the
+     * persistence unit. The descriptor of a table per tenant entity is initialized for each entity
+     * manager only, the factory has to use a copy that does not belong to a tenant.
+     */
+    private static ClassDescriptor getDescriptor(Object entity, AbstractSession session) {
+        ClassDescriptor descriptor = session.getDescriptor(entity);
+        if (descriptor != null && descriptor.hasTablePerMultitenantPolicy() && !descriptor.isFullyInitialized()) {
+            AbstractSession owner = session.getSessionForClass(descriptor.getJavaClass());
+            while (owner.getParent() != null) {
+                owner = owner.getParent();
+            }
+            if (owner instanceof ServerSession server) {
+                return server.getTenantIndependentDescriptor(descriptor.getJavaClass());
+            }
+        }
+        return descriptor;
+    }
+
+    /**
      * Returns the id of the entity. A generated id is not guaranteed to be
      * available until after the database insert has occurred. Returns null if
      * the entity does not yet have an id
@@ -169,7 +191,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     public static Object getIdentifier(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage(
                     "jpa_persistence_util_non_persistent_class", new Object[] { entity }));
@@ -192,7 +214,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      * @return version of the entity instance
      */
     static <T> T getVersion(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage(
                     "jpa_persistence_util_get_version_non_persistent_class", new Object[] { entity }));
@@ -218,7 +240,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     static void load(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor != null) {
             List<DatabaseMapping> mappings = descriptor.getMappings();
             for (DatabaseMapping mapping : mappings) {
@@ -246,7 +268,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     static void load(Object entity, String attributeName, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor != null) {
             DatabaseMapping mapping = descriptor.getMappingForAttributeName(attributeName);
             if (mapping != null) {
@@ -296,7 +318,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         or {@code false} otherwise.
      */
     public static Boolean isLoaded(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             return null;
         }
@@ -320,7 +342,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         or {@code false} otherwise.
      */
     public static Boolean isLoaded(Object entity, String attributeName, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             return null;
         }
@@ -607,7 +629,8 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     synchronized (EntityManagerFactoryProvider.emSetupImpls){
                         storedImpl = EntityManagerFactoryProvider.emSetupImpls.get(sessionName);
                     }
-                    if (storedImpl != null) {
+                    // A factory in use stays on its old version if only a refused factory needed another one.
+                    if (storedImpl != null && !(storedImpl.isCreatedAfterRefusal() && delegate.session != null)) {
                         delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), this);
                     }
                 }
@@ -615,7 +638,42 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
             currentDelegate = delegate;
         }
 
-        return currentDelegate.createEntityManagerImpl(properties, syncType);
+        try {
+            return currentDelegate.createEntityManagerImpl(properties, syncType);
+        } catch (PersistenceException e) {
+            if (!isRefusedByOldVersion(currentDelegate, e)) {
+                throw e;
+            }
+        }
+        return replaceOldVersion(currentDelegate).createEntityManagerImpl(properties, syncType);
+    }
+
+    private static boolean isRefusedByOldVersion(EntityManagerFactoryDelegate delegate, PersistenceException exception) {
+        EntityManagerSetupImpl setupImpl = delegate.getSetupImpl();
+        return setupImpl != null && setupImpl.isMetadataExpired()
+                && exception.getCause() instanceof EntityManagerSetupException cause
+                && cause.getErrorCode() == EntityManagerSetupException.ATTEMPTED_REDEPLOY_WITHOUT_CLOSE;
+    }
+
+    /**
+     * Use the current version instead of an old one that must not generate its schema. If the factories of the current
+     * version have been closed, there is none, and this factory creates it.
+     */
+    private synchronized EntityManagerFactoryDelegate replaceOldVersion(EntityManagerFactoryDelegate oldDelegate) {
+        delegate.verifyOpen();
+        if (delegate == oldDelegate) {
+            EntityManagerSetupImpl oldSetupImpl = oldDelegate.getSetupImpl();
+            EntityManagerSetupImpl currentSetupImpl;
+            synchronized (EntityManagerFactoryProvider.emSetupImpls) {
+                currentSetupImpl = EntityManagerFactoryProvider.emSetupImpls.get(oldSetupImpl.getSessionName());
+                if (currentSetupImpl == null) {
+                    currentSetupImpl = oldSetupImpl.refreshMetadata(null);
+                    currentSetupImpl.setIsCreatedAfterRefusal();
+                }
+            }
+            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), this);
+        }
+        return delegate;
     }
 
     /**
@@ -1024,8 +1082,37 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     static <T> void addNamedEntityGraph(String graphName, EntityGraph<T> entityGraph, AbstractSession session) {
         AttributeGroup group = ((EntityGraphImpl)entityGraph).getAttributeGroup().clone();
         group.setName(graphName);
-        session.getAttributeGroups().put(graphName, group);
-        session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType()).addAttributeGroup(group);
+        ClassDescriptor descriptor = session.getDescriptor(((EntityGraphImpl)entityGraph).getClassType());
+        // The session, the descriptors and the named queries must agree on the graph, also after concurrent calls.
+        // Not the lock of the session: a changed named query is locked too, and a thread that prepares it may need the session.
+        synchronized (session.getAttributeGroups()) {
+            AttributeGroup replaced = session.getAttributeGroups().put(graphName, group);
+            descriptor.addAttributeGroup(group);
+            if (replaced != null) {
+                ClassDescriptor previous = session.getDescriptor(replaced.getType());
+                if (previous != null && previous != descriptor) {
+                    previous.getAttributeGroups().remove(graphName);
+                }
+                QueryHintsHandler.namedGraphReplaced(graphName, replaced, group, session);
+            }
+        }
+    }
+
+    /** The graphs of an entity and its parents. Graphs may be added or replaced at the same time. */
+    static <T> List<EntityGraph<? super T>> getEntityGraphs(ClassDescriptor descriptor, AbstractSession session, Metamodel metamodel) {
+        Map<ClassDescriptor, List<AttributeGroup>> groups = new LinkedHashMap<>();
+        synchronized (session.getAttributeGroups()) {
+            for (ClassDescriptor next = descriptor; next != null;
+                    next = next.hasInheritance() ? next.getInheritancePolicy().getParentDescriptor() : null) {
+                if (next.getAttributeGroups() != null) {
+                    groups.put(next, List.copyOf(next.getAttributeGroups().values()));
+                }
+            }
+        }
+        List<EntityGraph<? super T>> result = new ArrayList<>();
+        groups.forEach((owner, graphs) -> graphs.forEach(group ->
+                result.add(new EntityGraphImpl<>(group.clone(), owner, metamodel))));
+        return result;
     }
 
     // addNamedEntityGraph was implemented without calling the delegate so repeating the same pattern

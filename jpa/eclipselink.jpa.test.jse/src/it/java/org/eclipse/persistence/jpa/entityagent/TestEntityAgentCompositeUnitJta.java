@@ -18,6 +18,7 @@ import java.util.Map;
 
 import javax.sql.DataSource;
 
+import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityExistsException;
@@ -29,6 +30,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import jakarta.transaction.TransactionManager;
 
+import org.eclipse.persistence.config.EntityManagerProperties;
+import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
@@ -48,6 +51,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /** Entity agents of a composite persistence unit in a JTA transaction that spans two databases. */
 public class TestEntityAgentCompositeUnitJta {
@@ -107,6 +111,30 @@ public class TestEntityAgentCompositeUnitJta {
 
     private static DataSource dataSource(Login login) {
         return ((JNDIConnector) ((DatabaseLogin) login).getConnector()).getDataSource();
+    }
+
+    /** After the transaction, the refresh must not get another connection from the data source that enlists them. */
+    @Test
+    public void refreshWithExclusiveConnection() throws Exception {
+        Map<String, String> always = Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always);
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of("first", always, "second", always)))) {
+            agent.insert(new SecondRecord(1, "inserted"));
+            assertEquals("inserted", agent.get(SecondRecord.class, 1L, CacheStoreMode.REFRESH).name);
+            assertEquals("inserted", cachedName(1L));
+
+            transactions.begin();
+            agent.createStatement("update AgentSecondRecord r set r.name = 'updated' where r.id = 1").execute();
+            assertEquals("updated", agent.get(SecondRecord.class, 1L, CacheStoreMode.REFRESH).name);
+            assertEquals("inserted", cachedName(1L));
+            transactions.commit();
+            assertEquals("updated", cachedName(1L));
+        }
+    }
+
+    private String cachedName(long id) {
+        assertTrue(emf.getCache().contains(SecondRecord.class, id));
+        return ((SecondRecord) emf.unwrap(AbstractSession.class).getIdentityMapAccessor().getFromIdentityMap(id, SecondRecord.class)).name;
     }
 
     @Test

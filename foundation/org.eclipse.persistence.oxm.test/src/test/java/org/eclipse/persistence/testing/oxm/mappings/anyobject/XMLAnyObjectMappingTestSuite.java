@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/27/2026 - Doug Clarke
+//       - #3186: OXM coverage formerly provided only by the SDO tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.oxm.mappings.anyobject;
 
 import junit.framework.Test;
@@ -46,6 +49,7 @@ public class XMLAnyObjectMappingTestSuite extends TestCase {
 
         suite.addTestSuite(AnyObjectKeepAllAsElementTestCases.class);
 
+        suite.addTestSuite(AnyWrapperDescriptorTestCases.class);
         return suite;
     }
 

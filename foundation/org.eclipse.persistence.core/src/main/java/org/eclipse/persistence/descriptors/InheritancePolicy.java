@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -409,6 +410,16 @@ public class InheritancePolicy extends CoreInheritancePolicy<AbstractRecord, Abs
     public Object clone() {
         try {
             InheritancePolicy clone = (InheritancePolicy)super.clone();
+            // The children are added when their descriptors are initialized.
+            if (this.childDescriptors != null) {
+                clone.childDescriptors = new ArrayList<>(this.childDescriptors);
+            }
+            if (this.allChildClassIndicators != null) {
+                clone.allChildClassIndicators = new ArrayList<>(this.allChildClassIndicators);
+            }
+            if (this.classIndicatorMapping != null) {
+                clone.classIndicatorMapping = new HashMap<>(this.classIndicatorMapping);
+            }
             if (hasClassIndicator()) {
                 clone.setClassIndicatorField(clone.getClassIndicatorField().clone());
             }

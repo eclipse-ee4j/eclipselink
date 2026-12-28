@@ -38,8 +38,8 @@ support all leading relational databases with extensions specific to
 each. EclipseLink is also the best ORM solution for Oracle Database.
 * *A comprehensive persistence solution*: While EclipseLink offers
 industry leading object-relational support, EclipseLink also uses its
-core mapping functionality to deliver Object-XML (JAXB), Service Data
-Object (SDO), and Database Web Services (DBWS). Depending on your
+core mapping functionality to deliver Object-XML (JAXB) and Database
+Web Services (DBWS). Depending on your
 requirements, you can use one or more of the persistence services based
 on the same core persistence engine.
 * *JPA Support*: EclipseLink is the JPA reference implementation, and it

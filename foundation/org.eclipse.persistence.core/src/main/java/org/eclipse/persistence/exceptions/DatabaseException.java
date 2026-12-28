@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,6 +27,7 @@ import org.eclipse.persistence.sessions.DataRecord;
 
 import java.io.StringWriter;
 import java.sql.SQLException;
+import java.util.Collection;
 
 /**
  * <P><B>Purpose</B>:
@@ -344,7 +346,11 @@ public class DatabaseException extends EclipseLinkException {
         if (session == null) {
             return sqlException(exception, commError);
         } else {
-            return sqlException(exception, session.getAccessor(), session, commError);
+            // Don't use session.getAccessor(), in a transaction it acquires a connection if the session has none.
+            // If that is what failed, it would fail again and again.
+            Collection<Accessor> accessors = session.getAccessors();
+            Accessor accessor = accessors == null || accessors.isEmpty() ? null : accessors.iterator().next();
+            return sqlException(exception, accessor, session, commError);
         }
     }
 

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -123,6 +124,11 @@ public class TestEntityAgentQueryProcedures {
                 assertEquals("Procedure", result.get(1));
             }
             try (StoredProcedureQuery query = agent.createStoredProcedureQuery("EA_QUERY_PROC_TITLE", String.class)) {
+                query.registerParameter(1, Integer.class, ParameterMode.IN);
+                query.setParameter(1, 1);
+                assertEquals(List.of("Procedure"), query.getResultList());
+            }
+            try (StoredProcedureQuery query = agent.createStoredProcedureQuery("EA_QUERY_PROC_TITLE", Object.class)) {
                 query.registerParameter(1, Integer.class, ParameterMode.IN);
                 query.setParameter(1, 1);
                 assertEquals(List.of("Procedure"), query.getResultList());
