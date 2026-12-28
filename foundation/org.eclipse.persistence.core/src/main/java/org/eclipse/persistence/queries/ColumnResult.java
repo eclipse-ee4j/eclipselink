@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -75,7 +76,7 @@ public class ColumnResult extends SQLResult{
     public Object getValueFromRecord(DatabaseRecord record, ResultSetMappingQuery query){
         Object value = record.get(this.column);
         return column.getType() == null ? value
-                : query.getSession().getPlatform().getConversionManager().convertObject(value, column.getType());
+                : query.getSession().getPlatform().getConversionManager().convertResult(value, column.getType());
     }
 
     @Override

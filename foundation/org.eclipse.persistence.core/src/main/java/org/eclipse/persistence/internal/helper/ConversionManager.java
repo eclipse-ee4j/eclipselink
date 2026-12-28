@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation and/or its affiliates. All rights reserved.
  *
@@ -51,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ConversionException;
@@ -73,6 +75,13 @@ import org.eclipse.persistence.logging.SessionLog;
  *    </ul>
  */
 public class ConversionManager extends CoreConversionManager implements Serializable, Cloneable {
+
+    // the value of earlier versions
+    private static final long serialVersionUID = 1446854194342914540L;
+
+    /** From this number of zeros on, the exponent of an exact Number is not written out. */
+    protected static final int MAX_ZEROS = 1000;
+
     protected Map<Class<?>, Object> defaultNullValues;
     private static ZoneId defaultZoneOffset = null;
 
@@ -686,6 +695,36 @@ public class ConversionManager extends CoreConversionManager implements Serializ
         }
 
         throw ConversionException.couldNotBeConverted(sourceObject, CoreClassConstants.LONG);
+    }
+
+    /**
+     * INTERNAL:
+     * Convert a value of a query result that is not an attribute or id of an entity.
+     * Unlike {@link #convertObject}, this keeps the exact value of BigDecimal, BigInteger and long values that are
+     * converted to Number. Attributes and ids must not use it: their stored values were converted through double.
+     * A conversion manager of the application is used as it is.
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T convertResult(Object value, Class<T> javaClass) {
+        boolean builtIn = getClass() == ConversionManager.class || getClass() == JPAConversionManager.class;
+        BigDecimal exact = builtIn && javaClass == CoreClassConstants.NUMBER ? toExactNumber(value) : null;
+        return exact != null ? (T) exact : convertObject(value, javaClass);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the exact value without trailing zeros, or null if the value is not a BigDecimal, BigInteger or long.
+     */
+    protected static BigDecimal toExactNumber(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            BigDecimal number = decimal.stripTrailingZeros();
+            // a huge exponent stays, writing out all its zeros could take minutes
+            return number.scale() < 0 && number.scale() > -MAX_ZEROS ? number.setScale(0) : number;
+        }
+        if (value instanceof BigInteger integer) {
+            return new BigDecimal(integer);
+        }
+        return value instanceof Long || value instanceof AtomicLong ? BigDecimal.valueOf(((Number) value).longValue()) : null;
     }
 
     /**

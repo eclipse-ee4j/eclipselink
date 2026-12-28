@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,9 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.junit.helper;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -28,9 +32,12 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
+import org.eclipse.persistence.internal.helper.JPAConversionManager;
+import org.eclipse.persistence.oxm.platform.SAXPlatform;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -210,5 +217,78 @@ public class ConversionManagerTest {
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Instant.class));
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, LocalDateTime.class));
         Assert.assertThrows(ConversionException.class, () -> cm.convertObject(source, Timestamp.class));
+    }
+
+    /**
+     * Values that a double can't hold must not change in query results and in XML and JSON.
+     */
+    @Test
+    public void testNumberOfResultKeepsExactValue() {
+        ConversionManager xml = new SAXPlatform().getConversionManager();
+        BigDecimal large = new BigDecimal("9007199254740993");
+
+        for (Object value : new Object[] {9007199254740993L, new AtomicLong(9007199254740993L), new BigInteger("9007199254740993"), large}) {
+            Assert.assertEquals(large, cm.convertResult(value, Number.class));
+            Assert.assertEquals(large, xml.convertObject(value, Number.class));
+        }
+        // the scale of the column does not matter, and the zeros of a huge exponent are not written out
+        for (String[] value : new String[][] {{"0.10", "0.1"}, {"10.00", "10"}, {"1E+2", "100"}, {"0.00", "0"}, {"1E-400", "1E-400"}}) {
+            Assert.assertEquals(new BigDecimal(value[1]), cm.convertResult(new BigDecimal(value[0]), Number.class));
+            Assert.assertEquals(new BigDecimal(value[1]), xml.convertObject(new BigDecimal(value[0]), Number.class));
+        }
+
+        BigDecimal huge = new BigDecimal("1E+1000000000");
+        Assert.assertEquals(huge, cm.convertResult(huge, Number.class));
+        // XML and JSON are written without exponent
+        String message = Assert.assertThrows(ConversionException.class, () -> xml.convertObject(huge, Number.class)).getMessage();
+        Assert.assertTrue(message.contains("[1E+1000000000]"));
+        Assert.assertEquals(BigDecimal.ZERO, xml.convertObject(new BigDecimal("1E-1000000000"), Number.class));
+    }
+
+    /**
+     * Everything else is converted as before.
+     */
+    @Test
+    public void testOtherResultsAreConvertedAsBefore() {
+        for (Object value : new Object[] {(byte) 2, 2, 0.1f, 0.1d, "0.10", true}) {
+            Assert.assertEquals(cm.convertObject(value, Number.class), cm.convertResult(value, Number.class));
+        }
+        Assert.assertEquals("2", cm.convertResult(2L, String.class));
+        Assert.assertNull(cm.convertResult(null, Number.class));
+    }
+
+    /**
+     * Attributes and ids of type Number were always stored after a conversion through double. Existing rows must still be found.
+     */
+    @Test
+    public void testNumberOfEntityIsConvertedThroughDouble() {
+        for (Object value : new Object[] {9007199254740993L, new BigDecimal("0.1"), 0.1d}) {
+            Assert.assertEquals(new BigDecimal(((Number) value).doubleValue()), cm.convertObject(value, Number.class));
+        }
+    }
+
+    /**
+     * An application can still decide how the results of its queries are converted.
+     */
+    @Test
+    public void testOwnConversionManagerIsUsedForResults() {
+        BigDecimal tooLarge = new BigDecimal("1E+400");
+        ConversionException rejection = ConversionException.couldNotBeConverted(tooLarge, Number.class);
+        ConversionManager rounding = new ConversionManager() {
+            @Override
+            protected BigDecimal convertObjectToNumber(Object sourceObject) {
+                if (tooLarge.equals(sourceObject)) {
+                    throw rejection;
+                }
+                return ((BigDecimal) sourceObject).setScale(2, RoundingMode.HALF_UP);
+            }
+        };
+        Assert.assertEquals(new BigDecimal("0.10"), rounding.convertResult(new BigDecimal("0.1"), Number.class));
+        // the same as after a conversion through double
+        Assert.assertEquals(new BigDecimal("0.25"), rounding.convertResult(new BigDecimal("0.25000000000000001"), Number.class));
+        Assert.assertSame(rejection, Assert.assertThrows(ConversionException.class, () -> rounding.convertResult(tooLarge, Number.class)));
+
+        Assert.assertEquals(new BigDecimal("0.25000000000000001"),
+                new JPAConversionManager().convertResult(new BigDecimal("0.25000000000000001"), Number.class));
     }
 }

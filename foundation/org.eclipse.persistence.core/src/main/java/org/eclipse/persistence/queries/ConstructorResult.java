@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -179,7 +180,7 @@ public class ConstructorResult extends SQLResult {
         Object[] constructorArgs = new Object[columnResultsSize + getEntityResults().size()];
 
         for (int i = 0; i < columnResultsSize; i++) {
-            constructorArgs[i] = ConversionManager.getDefaultManager().convertObject(record.get(getColumnResults().get(i).getColumn()), constructorArgTypes[i]);
+            constructorArgs[i] = ConversionManager.getDefaultManager().convertResult(record.get(getColumnResults().get(i).getColumn()), constructorArgTypes[i]);
         }
         for (int i = 0; i < getEntityResults().size(); i++) {
             constructorArgs[columnResultsSize + i] = getEntityResults().get(i).getValueFromRecord(record, query);

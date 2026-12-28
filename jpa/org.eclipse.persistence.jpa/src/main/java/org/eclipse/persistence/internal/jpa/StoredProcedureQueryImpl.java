@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2025 IBM Corporation. All rights reserved.
  *
@@ -1398,7 +1399,7 @@ public class StoredProcedureQueryImpl extends QueryImpl implements StoredProcedu
             try {
                 Object value = executeCall.getOutputParameterValue((CallableStatement) executeStatement, 0, executionContext.getSession());
                 return (T) executionContext.getSession().getPlatform().getConversionManager()
-                        .convertObject(value, parameter.getParameterType());
+                        .convertResult(value, parameter.getParameterType());
             } catch (SQLException exception) {
                 RuntimeException failure = getDetailedException(DatabaseException.sqlException(exception, executeCall,
                         executeCall.getQuery().getAccessor(), executeCall.getQuery().getSession(), false));
