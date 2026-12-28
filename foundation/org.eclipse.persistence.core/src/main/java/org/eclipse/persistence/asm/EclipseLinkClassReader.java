@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -72,13 +73,8 @@ public class EclipseLinkClassReader extends ClassReader {
     }
 
     @Override
-    @SuppressWarnings({"unchecked"})
     public <T> T unwrap() {
-        if (this.classReader instanceof org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl) {
-            return (T)((org.eclipse.persistence.asm.internal.platform.ow2.ClassReaderImpl)this.classReader).getInternal();
-        } else {
-            return null;
-        }
+        return this.classReader.unwrap();
     }
 
 }

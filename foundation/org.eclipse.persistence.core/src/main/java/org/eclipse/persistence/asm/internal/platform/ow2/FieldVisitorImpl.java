@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -63,11 +64,6 @@ public class FieldVisitorImpl extends org.eclipse.persistence.asm.FieldVisitor {
 
     public FieldVisitorImpl(final int api, final org.eclipse.persistence.asm.FieldVisitor fieldVisitor) {
         this.ow2FieldVisitor = new OW2FieldVisitor(api, (fieldVisitor != null) ? fieldVisitor.unwrap() : null);
-    }
-
-    public FieldVisitor getInternal(final org.eclipse.persistence.asm.FieldVisitor fieldVisitor) {
-        this.customFieldVisitor = fieldVisitor;
-        return this.ow2FieldVisitor;
     }
 
     @Override

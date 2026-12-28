@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -89,12 +90,8 @@ public class EclipseLinkASMClassWriter extends ClassWriter {
     }
 
     @Override
-    @SuppressWarnings({"unchecked"})
     public <T> T unwrap() {
-        if (this.classWriter instanceof org.eclipse.persistence.asm.internal.platform.ow2.ClassWriterImpl) {
-            return (T)((org.eclipse.persistence.asm.internal.platform.ow2.ClassWriterImpl)this.classWriter).getInternal(this.customClassWriter);
-        } else {
-            return null;
-        }
+        this.classWriter.setCustomClassWriter(this.customClassWriter);
+        return this.classWriter.unwrap();
     }
 }

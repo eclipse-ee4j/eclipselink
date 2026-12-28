@@ -60,14 +60,7 @@ public abstract class Type {
     }
 
     public static Object getTypeClassName(Object value) {
-        try {
-            if (Class.forName("org.objectweb.asm.Type").isInstance(value)) {
-                return ((org.objectweb.asm.Type) value).getClassName();
-            }
-        } catch (ClassNotFoundException e) {
-            //ignore
-        }
-        return null;
+        return ASMFactory.getTypeClassName(value);
     }
 
     public abstract String getDescriptor();

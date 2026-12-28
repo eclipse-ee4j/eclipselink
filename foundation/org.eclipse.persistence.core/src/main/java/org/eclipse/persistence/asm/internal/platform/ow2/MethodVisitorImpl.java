@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -307,11 +308,6 @@ public class MethodVisitorImpl extends org.eclipse.persistence.asm.MethodVisitor
 
     public MethodVisitorImpl(final int api, final org.eclipse.persistence.asm.MethodVisitor methodVisitor) {
         this.ow2MethodVisitor = new OW2MethodVisitor(api, methodVisitor.unwrap());
-    }
-
-    public MethodVisitor getInternal(final org.eclipse.persistence.asm.MethodVisitor methodVisitor) {
-        this.customMethodVisitor = methodVisitor;
-        return this.ow2MethodVisitor;
     }
 
     @Override

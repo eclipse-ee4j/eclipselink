@@ -148,6 +148,7 @@
                                 <include>**/RelationshipsTest*</include>
                                 <include>**/XRDynamicEntityTest*</include>
                                 <include>**/XRServiceFactorySecureXmlTest*</include>
+                                <include>**/XRServiceFactoryWithoutAsmTest*</include>
                             </includes>
                         </configuration>
                     </execution>
