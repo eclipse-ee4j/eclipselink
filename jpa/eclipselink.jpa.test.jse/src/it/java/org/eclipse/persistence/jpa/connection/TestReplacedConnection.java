@@ -37,6 +37,7 @@ import jakarta.persistence.Table;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.ConnectionCustomizer;
@@ -45,6 +46,7 @@ import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.DataReadQuery;
+import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.services.RuntimeServices;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseSession;
@@ -81,6 +83,8 @@ public class TestReplacedConnection {
     private boolean failClose;
     private boolean failNextCheck;
     private boolean customize;
+    /** What the customizer does with the connection when it is cleared. */
+    private Action onClear = () -> { };
     private int maxConnections = 1;
     private int retryAttempts = 2;
 
@@ -96,6 +100,7 @@ public class TestReplacedConnection {
     @After
     public void logout() throws SQLException {
         failClose = false;
+        onClear = () -> { };
         try (Connection toClose = database) {
             if (session != null) {
                 session.logout();
@@ -234,9 +239,162 @@ public class TestReplacedConnection {
         insertWithoutSession();
         events.clear();
         failQueryAndCheck();
-        assertEquals(List.of("rollback", "clear", "close", "customize"), events);
+        assertEquals(List.of("rollback", "clear", "rollback", "close", "customize"), events);
         assertEquals(0, rows());
         assertEquals(1, openConnections());
+    }
+
+    /** The session doesn't know the work any more after the rollback failed. The driver ignores abort, as H2 does. */
+    @Test(timeout = 10000)
+    public void unfinishedWorkOfFailedRollback() throws SQLException {
+        maxConnections = 2;
+        TestConnection replaced = failRollback();
+        failQueryAndCheck();
+        assertEquals(List.of("rollback"), events);
+        replaced.connection.close();
+        assertEquals(0, rows());
+    }
+
+    @Test(timeout = 10000)
+    public void unfinishedWorkIsAborted() throws SQLException {
+        TestConnection replaced = failRollback();
+        replaced.supportsAbort = true;
+        failQueryAndCheck();
+        assertEquals(List.of("rollback", "abort", "close"), events);
+        assertEquals(0, rows());
+        assertEquals(1, openConnections());
+    }
+
+    /** Clearing the customizer would commit the work, so the connection stays as it is. */
+    @Test(timeout = 10000)
+    public void customizerWouldCommitUnfinishedWork() throws SQLException {
+        maxConnections = 2;
+        customize = true;
+        onClear = () -> accessor(session).getConnection().commit();
+        TestConnection replaced = failRollback();
+        failQueryAndCheck();
+        assertTrue(events.toString(), !events.contains("clear") && !events.contains("close"));
+        replaced.connection.close();
+        assertEquals(0, rows());
+    }
+
+    @Test(timeout = 10000)
+    public void customizerFailsWithUnfinishedWork() throws SQLException {
+        customize = true;
+        onClear = () -> {
+            insertWithoutSession();
+            throw new IllegalStateException("test clear");
+        };
+        databaseSession(false);
+        events.clear();
+        failQueryAndCheck();
+        assertEquals(List.of("clear", "rollback", "close", "customize"), events);
+        assertEquals(0, rows());
+        assertEquals(1, openConnections());
+    }
+
+    /** The query of the customizer must not replace the connection too. */
+    @Test(timeout = 10000)
+    public void customizerUsesDeadConnection() {
+        customize = true;
+        onClear = () -> session.executeSQL("select ID from REPLACED_ROW");
+        assertReplacedOnce();
+        assertEquals(List.of("clear", "close", "customize"), events);
+    }
+
+    @Test(timeout = 10000)
+    public void customizerConnectsAgain() {
+        maxConnections = 2;
+        customize = true;
+        onClear = () -> accessor(session).reestablishConnection((AbstractSession) session);
+        assertReplacedOnce();
+    }
+
+    /** The number was incremented on the lost connection. A new connection would return the old one again. */
+    @Test(timeout = 10000)
+    public void sequenceConnectionDiesAfterUpdate() throws SQLException {
+        for (int size : new int[] {1, 5}) {
+            maxConnections = openConnections() + 2;
+            sequenceSession(size);
+            List<Number> values = new ArrayList<>();
+            for (int i = 0; i < size; i++) {
+                values.add(nextValue());
+            }
+            TestConnection sequencing = connections.get(connections.size() - 1);
+            sequencing.dieAtSequenceSelect = true;
+            assertThrows(DatabaseException.class, this::nextValue);
+            // There is a new connection for the next number.
+            values.add(nextValue());
+            assertEquals(1, sequencing.returned);
+            assertEquals(size == 1 ? List.of(101L, 102L) : List.of(101L, 102L, 103L, 104L, 105L, 106L),
+                    values.stream().map(Number::longValue).toList());
+            session.logout();
+            assertEquals(0, openConnections());
+        }
+    }
+
+    /** A connection that isn't prepared must not be used for numbers, and must not stay open. */
+    @Test(timeout = 10000)
+    public void listenerFailsForNewSequenceConnection() throws SQLException {
+        maxConnections = 2;
+        sequenceSession(1);
+        assertEquals(101, nextValue().intValue());
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            @Override
+            public void postConnect(SessionEvent event) {
+                try {
+                    insert(((Accessor) event.getResult()).getConnection());
+                } catch (SQLException exception) {
+                    throw new AssertionError(exception);
+                }
+                throw new IllegalStateException("test listener");
+            }
+        };
+        session.getEventManager().addListener(listener);
+        connections.get(connections.size() - 1).dieAtSequenceSelect = true;
+        assertThrows(DatabaseException.class, this::nextValue);
+        for (int i = 0; i < 3; i++) {
+            assertThrows(IllegalStateException.class, this::nextValue);
+            assertEquals(1, openConnections());
+        }
+        assertEquals(0, rows());
+        session.getEventManager().removeListener(listener);
+        assertEquals(102, nextValue().intValue());
+        assertEquals(2, openConnections());
+    }
+
+    /** The connection could be neither rolled back nor replaced at first, and must not commit then. */
+    @Test(timeout = 10000)
+    public void sequenceConnectionIsRolledBackLater() throws SQLException {
+        maxConnections = 2;
+        sequenceSession(1);
+        assertEquals(101, nextValue().intValue());
+        TestConnection sequencing = connections.get(connections.size() - 1);
+        sequencing.failRollback = true;
+        sequencing.failSequenceSelect = true;
+        for (int i = 0; i < 2; i++) {
+            assertThrows(DatabaseException.class, this::nextValue);
+        }
+        assertEquals(0, sequencing.returned);
+        sequencing.failRollback = false;
+        assertEquals(102, nextValue().intValue());
+        assertEquals(1, sequencing.returned);
+        assertEquals(2, openConnections());
+    }
+
+    /** The pool disconnects its dead connections before the retry. */
+    @Test(timeout = 10000)
+    public void readWithPool() {
+        maxConnections = 10;
+        DatabaseLogin login = login();
+        login.dontUseExternalConnectionPooling();
+        server = (ServerSession) new Project(login).createServerSession(2, 2);
+        server.dontLogMessages();
+        server.login();
+        connections.forEach(connection -> connection.dead = true);
+        ClientSession client = server.acquireClientSession();
+        assertEquals(0, client.executeSQL("select ID from REPLACED_ROW").size());
+        client.release();
     }
 
     /** The transaction belongs to the external controller. */
@@ -284,11 +442,65 @@ public class TestReplacedConnection {
 
     /** The application starts a transaction on the JDBC connection, the accessor doesn't know it. */
     private void insertWithoutSession() throws SQLException {
-        Connection connection = accessor(session).getConnection();
+        insert(accessor(session).getConnection());
+    }
+
+    private static void insert(Connection connection) throws SQLException {
         connection.setAutoCommit(false);
         try (var statement = connection.createStatement()) {
             statement.execute(INSERT);
         }
+    }
+
+    private TestConnection failRollback() {
+        databaseSession(false);
+        TestConnection connection = connection(session);
+        session.beginTransaction();
+        session.executeNonSelectingSQL(INSERT);
+        connection.failRollback = true;
+        assertThrows(DatabaseException.class, session::rollbackTransaction);
+        events.clear();
+        return connection;
+    }
+
+    private void assertReplacedOnce() {
+        databaseSession(false);
+        events.clear();
+        connection(session).dead = true;
+        assertEquals(0, session.executeSQL("select ID from REPLACED_ROW").size());
+        assertEquals(2, connections.size());
+        assertEquals(1, connections.get(0).returned);
+        assertEquals(1, openConnections());
+    }
+
+    /** Uses one connection for the numbers and one for everything else. */
+    private void sequenceSession(int size) throws SQLException {
+        try (var statement = database.createStatement()) {
+            statement.execute("create table if not exists ROW_SEQUENCE (SEQ_NAME varchar(20), SEQ_COUNT bigint)");
+            statement.execute("delete from ROW_SEQUENCE");
+            statement.execute("insert into ROW_SEQUENCE values ('ROW_SEQ', 100)");
+        }
+        RelationalDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(Row.class);
+        descriptor.setTableName("REPLACED_ROW");
+        descriptor.addPrimaryKeyFieldName("ID");
+        descriptor.setSequenceNumberFieldName("ID");
+        descriptor.setSequenceNumberName("ROW_SEQ");
+        descriptor.addDirectMapping("id", "ID");
+        DatabaseLogin login = login();
+        TableSequence sequence = new TableSequence("ROW_SEQ", size);
+        sequence.setTableName("ROW_SEQUENCE");
+        login.addSequence(sequence);
+        Project project = new Project(login);
+        project.addDescriptor(descriptor);
+        session = project.createDatabaseSession();
+        session.dontLogMessages();
+        session.getSequencingControl().setShouldUseSeparateConnection(true);
+        session.login();
+    }
+
+    private Number nextValue() {
+        return (Number) ((AbstractSession) session).getSequencing().getNextValue(Row.class);
     }
 
     private void failQueryAndCheck() {
@@ -424,9 +636,19 @@ public class TestReplacedConnection {
 
         @Override
         public void clear() {
-            active = false;
             events.add("clear");
+            try {
+                onClear.run();
+            } catch (SQLException exception) {
+                throw new IllegalStateException(exception);
+            } finally {
+                active = false;
+            }
         }
+    }
+
+    private interface Action {
+        void run() throws SQLException;
     }
 
     @Entity(name = "ReplacedRow")
@@ -449,6 +671,10 @@ public class TestReplacedConnection {
         private final Connection proxy = (Connection) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {Connection.class}, this);
         private boolean dead;
+        private boolean dieAtSequenceSelect;
+        private boolean failRollback;
+        private boolean failSequenceSelect;
+        private boolean supportsAbort;
         private int returned;
 
         TestConnection() throws SQLException {
@@ -468,6 +694,25 @@ public class TestReplacedConnection {
             }
             if (method.getName().equals("rollback")) {
                 events.add("rollback");
+                if (failRollback) {
+                    throw new SQLException("test rollback");
+                }
+            }
+            if (method.getName().equals("abort") && supportsAbort) {
+                events.add("abort");
+                connection.close();
+                return null;
+            }
+            if (failSequenceSelect && method.getName().equals("prepareStatement")
+                    && ((String) arguments[0]).startsWith("SELECT")) {
+                failSequenceSelect = false;
+                failNextCheck = true;
+                throw new SQLException("test select");
+            }
+            if (dieAtSequenceSelect && method.getName().equals("prepareStatement")
+                    && ((String) arguments[0]).startsWith("SELECT")) {
+                // H2 rolls back.
+                connection.close();
             }
             try {
                 return method.invoke(connection, arguments);
@@ -477,12 +722,12 @@ public class TestReplacedConnection {
         }
 
         private void close() throws SQLException {
-            if (connection.isClosed()) {
+            if (returned > 0) {
                 return;
             }
             returned++;
             events.add("close");
-            if (!dead && !connection.getAutoCommit()) {
+            if (!dead && !connection.isClosed() && !connection.getAutoCommit()) {
                 connection.commit();
             }
             connection.close();

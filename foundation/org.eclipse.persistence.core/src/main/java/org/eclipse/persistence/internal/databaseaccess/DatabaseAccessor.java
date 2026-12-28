@@ -134,7 +134,8 @@ public class DatabaseAccessor extends DatasourceAccessor {
     protected boolean isDynamicStatementInUse;
 
     /** The connection of the last communication failure, until it is closed. */
-    private Object failedConnection;
+    private Connection failedConnection;
+    private boolean isClosingFailedConnection;
 
     public DatabaseAccessor() {
         super();
@@ -1901,6 +1902,10 @@ public class DatabaseAccessor extends DatasourceAccessor {
             // mean its connection is broken: the owner must still roll it back.
             return null;
         }
+        if (this.isClosingFailedConnection) {
+            // The customizer uses the connection that is given up. A retry would replace it a second time.
+            return null;
+        }
         // Another thread may replace it during the check.
         Connection connection = getConnection();
         if (session.getLogin().isConnectionHealthValidatedOnError((DatabaseCall)call, this)
@@ -1930,39 +1935,99 @@ public class DatabaseAccessor extends DatasourceAccessor {
 
     @Override
     public void replaceDeadConnection(AbstractSession session) throws DatabaseException {
-        closeFailedConnection(session);
-        reestablishConnection(session);
+        if (closeFailedConnection(session)) {
+            reestablishConnection(session);
+        }
     }
 
     /**
      * Even if the connection is dead, a data source may count it as used until it is closed.
      * The closed connection is kept until there is a new one: if connecting fails, the next call fails with
      * a communication failure and connects again. Without any connection it would not.
+     *
+     * @return whether a new connection is needed
      */
-    private synchronized void closeFailedConnection(AbstractSession session) {
+    private synchronized boolean closeFailedConnection(AbstractSession session) {
+        Connection connection = this.failedConnection;
         // Threads that share a database session may have replaced the connection already, or still use it.
-        if (this.failedConnection == null || this.failedConnection != this.datasourceConnection || this.callCount > 0) {
-            return;
+        if (connection == null || connection != this.datasourceConnection || this.callCount > 0) {
+            return true;
         }
         this.failedConnection = null;
-        // The connection may still work if only its check failed. So don't let the close commit anything, as Oracle
-        // does, and don't return a connection to the data source that is still customized.
-        if (!usesExternalTransactionController()) {
-            ignoreFailure(session, this::rollbackUnknownTransaction);
+        this.isClosingFailedConnection = true;
+        try {
+            // Clearing the customizer or closing the connection may commit. If that can't be prevented, leave both alone.
+            boolean canClose = canClose(session, connection);
+            if (canClose && this.customizer != null && this.customizer.isActive()) {
+                try {
+                    this.customizer.clear();
+                } catch (RuntimeException | Error failure) {
+                    logCleanupFailure(session, failure);
+                }
+                // It may leave work of its own.
+                canClose = canClose(session, connection);
+            }
+            if (canClose) {
+                try {
+                    connection.close();
+                } catch (SQLException | RuntimeException | Error failure) {
+                    logCleanupFailure(session, failure);
+                }
+            } else {
+                // Try again if no new connection can be opened.
+                this.failedConnection = connection;
+            }
+        } finally {
+            this.isClosingFailedConnection = false;
         }
-        if (this.customizer != null && this.customizer.isActive()) {
-            ignoreFailure(session, this.customizer::clear);
-        }
-        ignoreFailure(session, this::closeDatasourceConnection);
+        // The customizer may have connected again.
+        return this.datasourceConnection == null || this.datasourceConnection == connection;
     }
 
-    private void ignoreFailure(AbstractSession session, Runnable action) {
+    private boolean canClose(AbstractSession session, Connection connection) {
+        return usesExternalTransactionController() || endUnfinishedWork(session, connection) || abort(session, connection);
+    }
+
+    /**
+     * The connection may still work if only its check failed, and some databases, for example Oracle, commit
+     * when a connection is closed.
+     *
+     * @return false if a close could still commit something
+     */
+    private boolean endUnfinishedWork(AbstractSession session, Connection connection) {
+        boolean isUnfinished = false;
         try {
-            action.run();
-        } catch (RuntimeException | Error failure) {
-            // Expected if the connection is dead.
-            session.logThrowable(SessionLog.FINEST, SessionLog.CONNECTION, failure);
+            if (!connection.getAutoCommit()) {
+                isUnfinished = true;
+                connection.rollback();
+            }
+            return true;
+        } catch (SQLException | RuntimeException | Error failure) {
+            // If it can't even tell its auto-commit mode, it is dead.
+            logCleanupFailure(session, failure);
+            return !isUnfinished;
         }
+    }
+
+    /**
+     * End the connection without a commit.
+     *
+     * @return false if it still works, because some drivers ignore the call
+     */
+    private boolean abort(AbstractSession session, Connection connection) {
+        try {
+            connection.abort(Runnable::run);
+            // A wrapper may not notice that its connection is closed.
+            return connection.isClosed() || !connection.isValid(1);
+        } catch (SQLException | RuntimeException | Error failure) {
+            logCleanupFailure(session, failure);
+            return false;
+        }
+    }
+
+    private void logCleanupFailure(AbstractSession session, Throwable failure) {
+        // Expected if the connection is dead.
+        session.logThrowable(SessionLog.FINEST, SessionLog.CONNECTION, failure);
     }
 
     /**

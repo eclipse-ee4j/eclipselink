@@ -1940,7 +1940,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                 if (!isInTransaction() && query.isReadQuery() && getDatasourceLogin() instanceof DatabaseLogin) {
                     final int count = getLogin().getQueryRetryAttemptCount();
                     //was the failure communication based?  (ie timeout)
-                    if (databaseException.isCommunicationFailure() && retryCount < count) {
+                    if (databaseException.isCommunicationFailure() && retryCount < count
+                            && !hasLocalTransaction(databaseException.getAccessor())) {
                         Object[] args = new Object[1];
                         args[0] = databaseException;
                         log(SessionLog.INFO, SessionLog.QUERY, "communication_failure_attempting_query_retry", args, null);
@@ -1955,6 +1956,16 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             }
             return handleException(exception);
         }
+    }
+
+    /**
+     * Sequencing starts transactions on its own connection, the session doesn't know them. Their earlier changes
+     * are lost with the connection, so a retried read would return old values, for example used sequence numbers.
+     */
+    private static boolean hasLocalTransaction(Accessor accessor) {
+        // A pool disconnects a dead connection before this, and that sets the flag too.
+        return accessor != null && accessor.getDatasourceConnection() != null && accessor.isInTransaction()
+                && !accessor.usesExternalTransactionController();
     }
 
     /**
