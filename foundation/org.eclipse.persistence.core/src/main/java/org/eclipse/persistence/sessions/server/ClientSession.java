@@ -285,7 +285,7 @@ public class ClientSession extends AbstractSession {
      */
     @Override
     public boolean containsQuery(String queryName) {
-        boolean containsQuery = getQueries().containsKey(queryName);
+        boolean containsQuery = super.containsQuery(queryName);
         if (containsQuery == false) {
             containsQuery = this.parent.containsQuery(queryName);
         }
