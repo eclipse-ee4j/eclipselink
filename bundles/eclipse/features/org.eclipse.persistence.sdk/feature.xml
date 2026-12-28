@@ -56,10 +56,6 @@
             version="0.0.0"/>
 
     <includes
-            id="org.eclipse.persistence.sdk.sdo"
-            version="0.0.0"/>
-
-    <includes
             id="org.eclipse.persistence.sdk.dbws"
             version="0.0.0"/>
 

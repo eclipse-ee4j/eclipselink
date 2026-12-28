@@ -20,9 +20,8 @@ and read and write objects to virtually any type of data source, including
 relational databases, XML, or EIS systems. EclipseLink will focus on providing
 leading edge support, including advanced feature extensions, for the dominant
 persistence standards for each target data source; Java Persistence API (JPA)
-for relational databases, Java API for XML Binding (JAXB) for XML, Java
-Connector Architecture (JCA) for EIS and other types of legacy systems, and
-Service Data Objects (SDO).
+for relational databases, Java API for XML Binding (JAXB) for XML, and Java
+Connector Architecture (JCA) for EIS and other types of legacy systems.
 
 * https://projects.eclipse.org/projects/ee4j.eclipselink
 

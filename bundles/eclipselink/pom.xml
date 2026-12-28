@@ -32,7 +32,6 @@
 
     <properties>
         <jdoc.doclint>none</jdoc.doclint>
-        <!-- XXX deprecated comes from commonj.sdo which we don't want to touch -->
         <comp.xlint>-Xlint:all,-serial,-deprecation,-dep-ann</comp.xlint>
         <comp.test.xlint>-Xlint:none</comp.test.xlint>
         <comp.xdoclint>-Xdoclint:none</comp.xdoclint>
@@ -254,19 +253,7 @@
 
         <dependency>
             <groupId>org.eclipse.persistence</groupId>
-            <artifactId>org.eclipse.persistence.sdo</artifactId>
-            <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
             <artifactId>org.eclipse.persistence.dbws</artifactId>
-            <scope>provided</scope>
-        </dependency>
-        <!-- compiled into org.eclipse.persistence.sdo, and so into eclipselink.jar; declared so that the SBOM can describe it -->
-        <dependency>
-            <groupId>org.eclipse.persistence</groupId>
-            <artifactId>commonj.sdo</artifactId>
             <scope>provided</scope>
         </dependency>
 
@@ -369,8 +356,7 @@
                                 org.eclipse.persistence.jpars.server,
                                 org.eclipse.persistence.moxy,
                                 org.eclipse.persistence.moxy.utils.xjc,
-                                org.eclipse.persistence.oracle,
-                                org.eclipse.persistence.sdo
+                                org.eclipse.persistence.oracle
                             </includeArtifactIds>
                             <excludes>module-info.*,META-INF/versions/**,META-INF/MANIFEST.MF,*.html,org/eclipse/persistence/jpa/jpql/tools/**</excludes>
                             <overWriteSnapshots>true</overWriteSnapshots>
@@ -409,8 +395,7 @@
                                 org.eclipse.persistence.jpars.server,
                                 org.eclipse.persistence.moxy,
                                 org.eclipse.persistence.moxy.utils.xjc,
-                                org.eclipse.persistence.oracle,
-                                org.eclipse.persistence.sdo
+                                org.eclipse.persistence.oracle
                             </includeArtifactIds>
                             <excludeClassifiers>sources,javadoc</excludeClassifiers>
                             <includes>**/*.xsd</includes>
@@ -458,7 +443,6 @@
                                     <excludes>
                                         <exclude>**/*.java</exclude>
                                         <exclude>org/eclipse/persistence/version.properties</exclude>
-                                        <exclude>META-INF/maven/org.eclipse.persistence/commonj.sdo/pom.properties</exclude>
                                     </excludes>
                                 </resource>
                                 <resource>
@@ -466,8 +450,6 @@
                                     <filtering>true</filtering>
                                     <includes>
                                         <include>org/eclipse/persistence/version.properties</include>
-                                        <!--arrives unfiltered in the sources of the sdo module (#3061)-->
-                                        <include>META-INF/maven/org.eclipse.persistence/commonj.sdo/pom.properties</include>
                                     </includes>
                                 </resource>
                             </resources>
@@ -738,8 +720,6 @@
                                 <!-- for vulnerability monitoring (sbom.eclipse.org) only: not attached, so not deployed -->
                                 <argument>--monitor</argument>
                                 <argument>${project.build.directory}/${project.build.finalName}-monitoring-cyclonedx.json</argument>
-                                <argument>--claim</argument>
-                                <argument>commonj.sdo=org.eclipse.persistence:commonj.sdo</argument>
                             </arguments>
                         </configuration>
                     </execution>
@@ -771,8 +751,6 @@
                                 <argument>--update-baseline=${sbom.updateBaseline}</argument>
                                 <argument>--out</argument>
                                 <argument>${project.build.directory}/${project.build.finalName}-zip-cyclonedx.json</argument>
-                                <argument>--claim</argument>
-                                <argument>commonj.sdo=org.eclipse.persistence:commonj.sdo</argument>
                                 <argument>--own</argument>
                                 <argument>_dbws</argument>
                             </arguments>
