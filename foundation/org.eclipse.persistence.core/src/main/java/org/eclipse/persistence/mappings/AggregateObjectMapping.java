@@ -421,6 +421,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 if (targetFetchGroup != null && sourceQuery.getDescriptor().hasFetchGroupManager()) {
                     //if the parent object has a fetchgroup manager then aggregates can support a fetchgroup manager
                     nestedObjectQuery.setFetchGroup(targetFetchGroup);
+                    // The clone shares the nested queries of its source, but needs own ones for its fetch group.
+                    nestedObjectQuery.setIsPrepared(false);
                 } else {
                     targetFetchGroup = null;
                     nestedObjectQuery.setFetchGroup(null);
@@ -433,6 +435,41 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         }
         return sourceQuery;
+    }
+
+    /**
+     * Return the given nested query without its fetch group. The nested query keeps it for the next row.
+     */
+    private ObjectLevelReadQuery prepareCompleteNestedQuery(ObjectLevelReadQuery nestedQuery) {
+        ObjectLevelReadQuery completeQuery = nestedQuery.getAggregateQuery(this);
+        if (completeQuery == null) {
+            completeQuery = (ObjectLevelReadQuery) nestedQuery.clone();
+            completeQuery.setFetchGroup(null);
+            // A previous row can have cached a partial query for a nested embeddable.
+            completeQuery.setIsPrepared(false);
+            nestedQuery.setAggregateQuery(this, completeQuery);
+        }
+        return completeQuery;
+    }
+
+    /**
+     * Return if a partial aggregate can read its other attributes later. It can't if the entity gets no fetch group, or if
+     * the part comes from another group than the one of the queried class. With a protected cache, a copy takes the values
+     * from the cached aggregate and can lose its fetch group, for example in a refresh, so both are always complete.
+     */
+    private boolean canKeepFetchGroup(ObjectLevelReadQuery sourceQuery, CacheKey cacheKey, boolean hasProtectedCache) {
+        return cacheKey != null && sourceQuery.shouldMaintainCache() && !sourceQuery.shouldStoreBypassCache()
+                && !hasProtectedCache
+                && sourceQuery.getExecutionFetchGroup(this.descriptor) == sourceQuery.getExecutionFetchGroup();
+    }
+
+    /**
+     * Return if the entity has a protected cache. A subclass can have one if the class with this mapping has none.
+     */
+    private boolean hasProtectedCache(Object entity, AbstractSession session) {
+        ClassDescriptor entityDescriptor = entity == null || this.descriptor.isDescriptorTypeAggregate()
+                ? this.descriptor : session.getClassDescriptor(entity.getClass());
+        return entityDescriptor.getCachePolicy().isProtectedIsolation();
     }
 
     /**
@@ -479,6 +516,17 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
         ObjectBuildingQuery nestedQuery = prepareNestedQuery(sourceQuery);
         FetchGroup targetFetchGroup = nestedQuery instanceof ObjectLevelReadQuery readQuery ? readQuery.getFetchGroup() : null;
+        boolean hasProtectedCache = targetFetchGroup != null && hasProtectedCache(targetObject, executionSession);
+        if (targetFetchGroup != null && !canKeepFetchGroup((ObjectLevelReadQuery) sourceQuery, cacheKey, hasProtectedCache)) {
+            // Without its fetch group, the rest of a partial aggregate would count as loaded. Reading the rest later would
+            // replace the aggregate in a working copy and lose its changes. The row has all of its fields.
+            nestedQuery = prepareCompleteNestedQuery((ObjectLevelReadQuery) nestedQuery);
+            targetFetchGroup = null;
+            if (targetIsProtected && hasProtectedCache && !executionSession.isUnitOfWork()) {
+                // Without a unit of work, a copy must read its relationships from the row, not from the cached aggregate.
+                cacheKey = null;
+            }
+        }
         if (aggregate != null && executionSession.isUnitOfWork() && sharesCachedAggregate(targetObject, aggregate, cacheKey)) {
             // A shallow working copy must own its aggregate. Supply record components at construction
             // and keep any previously fetched values when a partial row updates a mutable aggregate.
@@ -525,8 +573,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 descriptor.getObjectBuilder().buildAttributesIntoObject(aggregate, buildWrapperCacheKeyForAggregate(cacheKey, targetIsProtected), databaseRow, nestedQuery, joinManager, nestedQuery.getExecutionFetchGroup(descriptor), refreshing, executionSession);
             }
         }
-        if ((targetFetchGroup != null) && descriptor.hasFetchGroupManager() && cacheKey != null
-                && !refreshing && sourceQuery.shouldMaintainCache() && !sourceQuery.shouldStoreBypassCache()) {
+        if ((targetFetchGroup != null) && descriptor.hasFetchGroupManager() && !refreshing) {
             // Set the fetch group to the domain object, after built.
             EntityFetchGroup entityFetchGroup = descriptor.getFetchGroupManager().getEntityFetchGroup(targetFetchGroup);
             if (entityFetchGroup != null) {

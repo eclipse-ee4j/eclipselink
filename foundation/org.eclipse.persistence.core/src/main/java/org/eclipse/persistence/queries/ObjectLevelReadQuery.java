@@ -36,6 +36,7 @@ package org.eclipse.persistence.queries;
 import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
+import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
@@ -1954,19 +1955,11 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             }
         }
         // Add specified fields.
-        for (Iterator<String> iterator = getExecutionFetchGroup().getAttributeNames().iterator(); iterator.hasNext();) {
-            String attribute = iterator.next();
-            DatabaseMapping mapping = getDescriptor().getObjectBuilder().getMappingForAttributeName(attribute);
-            if (mapping == null) {
-                throw QueryException.fetchGroupAttributeNotMapped(attribute);
-            }
-            fetchedFields.addAll(mapping.getFields());
-        }
-        if (shouldRetainUnfetchedRelationships) {
-            for (DatabaseMapping mapping : getDescriptor().getMappings()) {
-                if (mapping instanceof ForeignReferenceMapping reference && reference.usesIndirection()) {
-                    fetchedFields.addAll(mapping.getFields());
-                }
+        addFetchGroupFields(fetchedFields, getDescriptor());
+        if (readsSubclassFields(nestedMapping != null)) {
+            // An entity gets the group of its own class, which can have more attributes than the group of the query.
+            for (ClassDescriptor child : getDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
+                addFetchGroupFields(fetchedFields, child);
             }
         }
         if ((nestedMapping != null) && nestedMapping.isCollectionMapping()) {
@@ -1976,6 +1969,39 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             }
         }
         return fetchedFields;
+    }
+
+    /**
+     * Add the fields that an entity of the given class needs for its fetch group.
+     */
+    private void addFetchGroupFields(Set<DatabaseField> fetchedFields, ClassDescriptor concreteDescriptor) {
+        for (String attribute : getExecutionFetchGroup(concreteDescriptor).getAttributeNames()) {
+            DatabaseMapping mapping = concreteDescriptor.getObjectBuilder().getMappingForAttributeName(attribute);
+            if (mapping == null) {
+                throw QueryException.fetchGroupAttributeNotMapped(attribute);
+            }
+            fetchedFields.addAll(mapping.getFields());
+        }
+        if (shouldRetainUnfetchedRelationships) {
+            // A detached entity has its complete basic state and a holder for each deferred relationship.
+            for (DatabaseMapping mapping : concreteDescriptor.getMappings()) {
+                fetchedFields.addAll(mapping.getFields());
+            }
+        }
+    }
+
+    /**
+     * Return if one statement reads the entities of this class and of its subclasses. Otherwise, there is
+     * a query for each concrete class. Joined relationships always outer join the tables of the subclasses.
+     */
+    private boolean readsSubclassFields(boolean isNested) {
+        if (!getDescriptor().hasInheritance()) {
+            return false;
+        }
+        InheritancePolicy policy = getDescriptor().getInheritancePolicy();
+        return policy.shouldReadSubclasses()
+                && (isNested || !policy.hasMultipleTableChild() || policy.hasView() || shouldOuterJoinSubclasses()
+                        || !getQueryMechanism().isExpressionQueryMechanism());
     }
 
     /**
@@ -1996,8 +2022,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
         // Build field list in the same order as descriptor's fields so that the fields printed in the usual order in SELECT clause.
         List<DatabaseField> fields = new ArrayList(fetchedFields.size());
-        for (Iterator<DatabaseField> iterator = getDescriptor().getFields().iterator(); iterator.hasNext();) {
-            DatabaseField field = iterator.next();
+        for (DatabaseField field : readsSubclassFields(nestedMapping != null) ? getDescriptor().getAllFields() : getDescriptor().getFields()) {
             if (fetchedFields.contains(field)) {
                 fields.add(field);
             }
@@ -2237,7 +2262,8 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                 return true;
             }
             if (!fetched.containsAttribute(attribute)) {
-                return false;
+                // An entity agent also reads the relationships outside the graph that have no holder.
+                return shouldRetainUnfetchedRelationships && !mapping.usesIndirection();
             }
         }
         return !mapping.isLazy() || !mapping.usesIndirection();
@@ -3194,8 +3220,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         // if block
         if(fetchGroup  != null) {
             return fetchGroup.containsAttributeInternal(mapping.getAttributeName())
-                    || (shouldRetainUnfetchedRelationships && mapping instanceof ForeignReferenceMapping reference
-                            && reference.usesIndirection());
+                    || shouldRetainUnfetchedRelationships;
         }
 
         return isPartialAttribute(attrName);

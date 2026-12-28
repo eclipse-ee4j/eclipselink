@@ -561,7 +561,8 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
                 Object backupAttribute = mapping.getAttributeValueFromObject(backupClone);
                 if ((cloneAttrbute == null && attributeValue != null) || (cloneAttrbute != null && attributeValue == null)){
                     mapping.buildClone(cachedObject, null, workingClone, null, uow);
-                }else if (attributeValue != null && mapping.getReferenceDescriptor().getFetchGroupManager().shouldWriteInto(attributeValue, cloneAttrbute)) {
+                } else if (attributeValue != null && mapping.getReferenceDescriptor().hasFetchGroupManager()
+                        && mapping.getReferenceDescriptor().getFetchGroupManager().shouldWriteInto(attributeValue, cloneAttrbute)) {
                     //there might be cases when reverting/refreshing clone is needed.
                     mapping.getReferenceDescriptor().getFetchGroupManager().writePartialIntoClones(attributeValue, cloneAttrbute, backupAttribute, uow);
                 }
