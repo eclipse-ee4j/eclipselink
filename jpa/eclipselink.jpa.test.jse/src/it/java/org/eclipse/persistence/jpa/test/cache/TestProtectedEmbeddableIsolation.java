@@ -57,9 +57,9 @@ public class TestProtectedEmbeddableIsolation {
     @Before
     public void warmSharedCache() {
         emf.runInTransaction(em -> {
-            em.createStatement("DELETE FROM ProtectedEmbedTransientOwner").execute();
-            em.createStatement("DELETE FROM ProtectedEmbedChild").execute();
-            em.createStatement("DELETE FROM ProtectedEmbedOwner").execute();
+            em.createQuery("DELETE FROM ProtectedEmbedTransientOwner").executeUpdate();
+            em.createQuery("DELETE FROM ProtectedEmbedChild").executeUpdate();
+            em.createQuery("DELETE FROM ProtectedEmbedOwner").executeUpdate();
             ProtectedEmbedDetails details = new ProtectedEmbedDetails();
             details.setValue("original");
             details.setNote("note");
@@ -193,7 +193,39 @@ public class TestProtectedEmbeddableIsolation {
         try (EntityManager reader = emf.createEntityManager()) {
             ProtectedEmbedOwner owner = readOwner(reader);
             Assert.assertEquals("changed", owner.getDetails().getNote());
-            Assert.assertEquals("child", owner.getRecordValue().children().getFirst().getName());
+            Assert.assertEquals("child", owner.getRecordValue().children().get(0).getName());
+        }
+    }
+
+    @Test
+    public void partialReadIsolatesByteArray() {
+        try (EntityManager writer = emf.createEntityManager(); EntityManager reader = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            try {
+                byte[] writerData = readPartialOwner(writer, "details.value").getRecordValue().data();
+                byte[] readerData = readPartialOwner(reader, "details.value").getRecordValue().data();
+                Assert.assertEquals(7, readerData[0]);
+                writerData[0] = 42;
+                Assert.assertEquals("A partial read must not share the omitted record array", 7, readerData[0]);
+            } finally {
+                writer.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
+    public void partialReadIsolatesNestedEmbeddable() {
+        try (EntityManager writer = emf.createEntityManager(); EntityManager reader = emf.createEntityManager()) {
+            writer.getTransaction().begin();
+            try {
+                ProtectedEmbedDetails writerDetails = readPartialOwner(writer, "details.value").getRecordValue().extra();
+                ProtectedEmbedDetails readerDetails = readPartialOwner(reader, "details.value").getRecordValue().extra();
+                Assert.assertEquals("nested", readerDetails.getValue());
+                writerDetails.setValue("changed");
+                Assert.assertEquals("A partial read must not share the omitted record embeddable", "nested", readerDetails.getValue());
+            } finally {
+                writer.getTransaction().rollback();
+            }
         }
     }
 
@@ -212,12 +244,12 @@ public class TestProtectedEmbeddableIsolation {
             ProtectedEmbedOwner owner = readOwner(writer);
             ProtectedEmbedRecord original = owner.getRecordValue();
             Assert.assertArrayEquals(new byte[]{7}, original.data());
-            Assert.assertEquals("child", original.children().getFirst().getName());
+            Assert.assertEquals("child", original.children().get(0).getName());
             try (EntityManager reader = emf.createEntityManager()) {
                 ProtectedEmbedRecord other = readPartialOwner(reader, "recordValue").getRecordValue();
                 owner.setRecordValue(new ProtectedEmbedRecord(new byte[]{9}, original.children(), original.extra()));
                 Assert.assertArrayEquals(new byte[]{7}, other.data());
-                Assert.assertEquals("child", other.children().getFirst().getName());
+                Assert.assertEquals("child", other.children().get(0).getName());
             }
         });
         emf.getCache().evictAll();
@@ -236,10 +268,10 @@ public class TestProtectedEmbeddableIsolation {
             Assert.assertEquals("nested", second.extra().getValue());
             first.data()[0] = 42;
             Assert.assertArrayEquals("Uncommitted array mutation", new byte[]{7}, second.data());
-            ProtectedEmbedChild firstChild = first.children().getFirst();
+            ProtectedEmbedChild firstChild = first.children().get(0);
             Assert.assertTrue(writer.contains(firstChild));
             firstChild.setName("changed");
-            Assert.assertEquals("child", second.children().getFirst().getName());
+            Assert.assertEquals("child", second.children().get(0).getName());
             first.children().clear();
             Assert.assertEquals(1, second.children().size());
         }
@@ -357,7 +389,7 @@ public class TestProtectedEmbeddableIsolation {
         ProtectedEmbedRecord record = (ProtectedEmbedRecord) em.unwrap(JpaEntityManager.class).getUnitOfWork()
                 .getDescriptor(owner).getObjectBuilder().getMappingForAttributeName("recordValue")
                 .getAttributeValueFromObject(owner);
-        ProtectedEmbedChild child = record.children().getFirst();
+        ProtectedEmbedChild child = record.children().get(0);
         Assert.assertTrue("Omitted record child must be managed after a partial protected read", em.contains(child));
         Assert.assertSame(child, em.find(ProtectedEmbedChild.class, 1));
     }

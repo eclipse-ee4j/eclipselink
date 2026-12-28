@@ -116,6 +116,7 @@ import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.lang.reflect.RecordComponent;
 import java.sql.ResultSet;
@@ -145,6 +146,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * @since TOPLink/Java 1.0
  */
 public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSession, DatabaseField, DatabaseMapping> implements Cloneable, Serializable {
+
+    @Serial
+    private static final long serialVersionUID = 3449626978223507846L;
+
     protected ClassDescriptor descriptor;
     /** Mappings keyed by attribute name. */
     protected Map<String, DatabaseMapping> mappingsByAttribute;
