@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /** Another factory is created while the value of a field is created. Its placeholder may be in use already. */
@@ -53,6 +54,21 @@ class NamedDeclarationsTest {
         });
         assertSame(query, Metamodel._query_);
         assertEquals(String.class, placeholder.getResultType());
+    }
+
+    @Test
+    void valueOfOtherFactoryIsKept() {
+        TypedQueryReference<?> query = new TypedQueryReferenceImpl<>("query", String.class, Map.of());
+        Metamodel._query_ = query;
+        NamedDeclarations.initialize(Metamodel.class, "_query_", TypedQueryReference.class, () -> null);
+        assertSame(query, Metamodel._query_);
+    }
+
+    @Test
+    void placeholderOfWrongElementIsRemoved() {
+        preInitialize(() -> new MetamodelProxy.QueryProxy("query", null));
+        NamedDeclarations.initialize(Metamodel.class, "_query_", TypedQueryReference.class, () -> null);
+        assertNull(Metamodel._query_);
     }
 
     private static void preInitialize(Supplier<?> supplier) {

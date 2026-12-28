@@ -33,9 +33,13 @@ import jakarta.persistence.PessimisticLockScope;
 import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Reference;
 import jakarta.persistence.StatementReference;
+import jakarta.persistence.TransactionRequiredException;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 import jakarta.persistence.ValidationMode;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.PluralAttribute;
@@ -218,6 +222,113 @@ public class TestNamedDeclarations {
                 verifySameQuery(manager.createNamedQuery(reference.getName(), Item.class), manager.createQuery(augmented));
                 verifySameQuery(agent.createNamedQuery(reference.getName(), Item.class), agent.createQuery(augmented));
             }
+        }
+    }
+
+    /** The query for another selection is a new one, but it still has the lock, the flush mode and the entity graph of the reference. */
+    @Test
+    public void augmentedReferenceWithOtherSelection() {
+        for (TypedQueryReference<Item> reference : List.of(Item_._nd_hints_, Item_._nd_options_)) {
+            TypedQueryReference<Item> augmented = factory.getCriteriaBuilder().augment(reference, Item.class,
+                    criteria -> criteria.select((Root<Item>) criteria.getRoots().iterator().next()));
+            // The options are kept if the reference is augmented again.
+            TypedQueryReference<Item> twice = factory.getCriteriaBuilder().augment(augmented, Item.class,
+                    criteria -> criteria.select((Root<Item>) criteria.getRoots().iterator().next()));
+            for (TypedQueryReference<Item> other : List.of(augmented, twice)) {
+                try (EntityManager manager = factory.createEntityManager(); EntityAgent agent = factory.createEntityAgent()) {
+                    verifySameQuery(manager.createNamedQuery(reference.getName(), Item.class), manager.createQuery(other));
+                    verifySameQuery(agent.createNamedQuery(reference.getName(), Item.class), agent.createQuery(other));
+                    if (reference == Item_._nd_options_) {
+                        assertThrows(TransactionRequiredException.class, () -> manager.createQuery(other).getResultList());
+                        assertThrows(TransactionRequiredException.class, () -> agent.createQuery(other).getResultList());
+                    }
+                }
+            }
+        }
+    }
+
+    /** The lock is also required for a selection which is not an entity. */
+    @Test
+    public void lockOfAugmentedReferenceWithOtherResultType() {
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        List<TypedQueryReference<?>> references = List.of(
+                builder.augment(Item_._nd_options_, String.class, criteria -> criteria.select(criteria.getRoots().iterator().next().get("name"))),
+                builder.augment(Item_._nd_options_, Object[].class, criteria -> criteria.select(builder.array(
+                        criteria.getRoots().iterator().next().get("id"), criteria.getRoots().iterator().next().get("name")))),
+                builder.augment(Item_._nd_options_, Tuple.class, criteria -> criteria.select(builder.tuple(
+                        criteria.getRoots().iterator().next().get("id"), criteria.getRoots().iterator().next().get("name")))),
+                builder.augment(Item_._nd_options_, Row.class, criteria -> criteria.select(builder.construct(Row.class,
+                        criteria.getRoots().iterator().next().get("id"), criteria.getRoots().iterator().next().get("name")))));
+        for (TypedQueryReference<?> reference : references) {
+            try (EntityManager manager = factory.createEntityManager()) {
+                TypedQuery<?> query = manager.createQuery(reference);
+                assertEquals(LockModeType.PESSIMISTIC_READ, query.getLockMode());
+                assertEquals(PessimisticLockScope.EXTENDED, query.getLockScope());
+                assertEquals(QueryFlushMode.NO_FLUSH, query.getQueryFlushMode());
+                assertThrows(TransactionRequiredException.class, query::getResultList);
+            }
+        }
+    }
+
+    /** There are no rows to lock, a database would refuse it. */
+    @Test
+    public void augmentedReferenceWithAggregatedResult() {
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        // The order of the query is not allowed next to these results.
+        TypedQueryReference<Item> unordered = builder.augment(Item_._nd_options_, criteria -> criteria.orderBy(List.of()));
+        List<TypedQueryReference<?>> references = List.of(
+                builder.augment(unordered, Long.class, criteria -> criteria.select(builder.count(criteria.getRoots().iterator().next()))),
+                builder.augment(unordered, Long.class, criteria -> criteria.select(
+                        builder.sum(builder.count(criteria.getRoots().iterator().next()), 1L))),
+                builder.augment(unordered, Total.class, criteria -> criteria.select(builder.construct(Total.class,
+                        builder.count(criteria.getRoots().iterator().next())))),
+                builder.augment(unordered, String.class, criteria -> criteria.distinct(true).select(
+                        criteria.getRoots().iterator().next().get("name"))),
+                builder.augment(unordered, String.class, criteria -> criteria.select(criteria.getRoots().iterator().next().get("name"))
+                        .groupBy(criteria.getRoots().iterator().next().<String>get("name"))),
+                builder.augment(unordered, String.class, criteria -> criteria.select(builder.literal("many"))
+                        .having(builder.gt(builder.count(criteria.getRoots().iterator().next()), 0L))),
+                builder.augment(unordered, Item.class, criteria -> criteria.distinct(true).select((Root<Item>) criteria.getRoots().iterator().next())));
+        inTransaction(manager -> {
+            for (TypedQueryReference<?> reference : references) {
+                TypedQuery<?> query = manager.createQuery(reference);
+                assertEquals(LockModeType.NONE, query.getLockMode());
+                assertEquals(QueryFlushMode.NO_FLUSH, query.getQueryFlushMode());
+                assertFalse(query.getResultList().isEmpty());
+            }
+        });
+    }
+
+    /** The number of rows does not lock them, but the rows which are read afterwards are locked again. */
+    @Test
+    public void augmentedReferenceOfCount() {
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        TypedQueryReference<Long> count = builder.augment(Item_._nd_options_, Long.class,
+                criteria -> criteria.select(builder.count(criteria.getRoots().iterator().next())));
+        TypedQueryReference<Long> twice = builder.augment(count, Long.class,
+                criteria -> criteria.select(builder.countDistinct(criteria.getRoots().iterator().next())));
+        for (TypedQueryReference<Long> reference : List.of(count, twice)) {
+            TypedQueryReference<Item> items = builder.augment(reference, Item.class,
+                    criteria -> criteria.select((Root<Item>) criteria.getRoots().iterator().next()));
+            try (EntityManager manager = factory.createEntityManager()) {
+                assertEquals(LockModeType.NONE, manager.createQuery(reference).getLockMode());
+                assertEquals(LockModeType.PESSIMISTIC_READ, manager.createQuery(items).getLockMode());
+                assertThrows(TransactionRequiredException.class, () -> manager.createQuery(items).getResultList());
+            }
+        }
+    }
+
+    public record Total(Long count) {
+    }
+
+    /** The query has the flush mode, but no hint for it. */
+    @Test
+    public void augmentedReferenceOfAddedQuery() {
+        try (EntityManager manager = factory.createEntityManager()) {
+            factory.addNamedQuery("added", manager.createQuery("SELECT i FROM NdItem i", Item.class).setQueryFlushMode(QueryFlushMode.NO_FLUSH));
+            TypedQueryReference<String> names = factory.getCriteriaBuilder().augment(factory.getNamedQueries(Item.class).get("added"),
+                    String.class, criteria -> criteria.select(criteria.getRoots().iterator().next().get("name")));
+            assertEquals(QueryFlushMode.NO_FLUSH, manager.createQuery(names).getQueryFlushMode());
         }
     }
 

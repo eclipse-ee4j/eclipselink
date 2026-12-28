@@ -46,7 +46,10 @@ import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.PessimisticLockScope;
 import jakarta.persistence.Query;
 import jakarta.persistence.QueryFlushMode;
+import jakarta.persistence.Reference;
 import jakarta.persistence.StatementReference;
+import jakarta.persistence.TransactionRequiredException;
+import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 import jakarta.persistence.ValidationMode;
 import jakarta.persistence.metamodel.EntityType;
@@ -76,6 +79,7 @@ import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -648,14 +652,7 @@ public class TestGeneratedMetamodel {
                 StatementReference reference = beforeDeployment ? before : (StatementReference) field.get(null);
                 manager.getTransaction().begin();
                 try {
-                    Class<?> itemClass = metamodelClass.getClassLoader().loadClass("sample.Item");
-                    for (int id = 1; id <= 2; id++) {
-                        Object item = itemClass.getConstructor().newInstance();
-                        itemClass.getField("id").setInt(item, id);
-                        manager.persist(item);
-                    }
-                    manager.flush();
-                    manager.clear();
+                    persistItems(manager, metamodelClass);
                     assertEquals(1, manager.createStatement(reference).execute());
                     assertEquals(List.of(2), manager.createQuery("SELECT i.id FROM Item i", Integer.class).getResultList());
                     assertEquals(statement, reference.getName());
@@ -665,6 +662,182 @@ public class TestGeneratedMetamodel {
             }
             return null;
         });
+    }
+
+    /** Persist two items with the ids 1 and 2. */
+    private static void persistItems(EntityManager manager, Class<?> metamodelClass) throws Exception {
+        Class<?> itemClass = metamodelClass.getClassLoader().loadClass("sample.Item");
+        for (int id = 1; id <= 2; id++) {
+            Object item = itemClass.getConstructor().newInstance();
+            itemClass.getField("id").setInt(item, id);
+            manager.persist(item);
+        }
+        manager.flush();
+        manager.clear();
+    }
+
+    /** The queries and statements of the added mapping file read and delete other rows. */
+    @Test
+    public void executeReferencesAfterMappingFileIsAdded() throws Exception {
+        Map<String, Object> properties = Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE);
+        open(null, ADDED_MAPPINGS.formatted("false"), Map.of("sample.Item", ITEM.formatted("""
+                @NamedQuery(name = "item.find", query = "SELECT i FROM Item i WHERE i.id = 1", resultClass = Item.class)
+                @NamedNativeQuery(name = "item.native", query = "SELECT * FROM JPA_GM_ITEM WHERE ID = 1", resultClass = Item.class)
+                @NamedStatement(name = "item.delete", statement = "DELETE FROM Item i WHERE i.id = 1")
+                @NamedNativeStatement(name = "item.remove", statement = "DELETE FROM JPA_GM_ITEM WHERE ID = 1")
+                """)), properties, (factory, metamodelClass) -> {
+            List<Reference> references = new ArrayList<>();
+            for (String deployed : List.of("no", "yes")) {
+                for (String field : List.of("_item_find_", "_item_native_", "_item_delete_", "_item_remove_")) {
+                    references.add((Reference) metamodelClass.getDeclaredField(field).get(null));
+                }
+                factory.createEntityManager().close();
+            }
+            Field id = metamodelClass.getClassLoader().loadClass("sample.Item").getField("id");
+            for (Reference reference : references) {
+                try (EntityManager manager = factory.createEntityManager()) {
+                    manager.getTransaction().begin();
+                    try {
+                        persistItems(manager, metamodelClass);
+                        if (reference instanceof StatementReference statement) {
+                            assertEquals(reference.getName(), 1, manager.createStatement(statement).execute());
+                            assertEquals(List.of(2), manager.createQuery("SELECT i.id FROM Item i", Integer.class).getResultList());
+                        } else {
+                            assertEquals(reference.getName(), 1, id.get(manager.createQuery((TypedQueryReference<?>) reference).getSingleResult()));
+                        }
+                    } finally {
+                        manager.getTransaction().rollback();
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
+    /** The mapping file is added after the generator has run, its names lead to the same fields as the ones of the class. */
+    @Test
+    public void fieldsAfterMappingFileIsAdded() throws Exception {
+        Map<String, String> names = Map.of("_item_find_", "item.find", "_item_native_", "item.native", "_item_delete_", "item.delete",
+                "_item_remove_", "item.remove", "_item_graph", "item.graph", "_item_mapping", "item.mapping");
+        for (String metadataComplete : List.of("false", "true")) {
+            openWithAddedMappings(ADDED_MAPPINGS.formatted(metadataComplete), Map.of("sample.Item", ITEM.formatted("""
+                    @NamedQuery(name = "item.find", query = "SELECT i FROM Item i", resultClass = Item.class)
+                    @NamedNativeQuery(name = "item.native", query = "SELECT * FROM JPA_GM_ITEM", resultClass = Item.class)
+                    @NamedStatement(name = "item.delete", statement = "DELETE FROM Item i WHERE i.id = 1")
+                    @NamedStatement(name = "item.other", statement = "DELETE FROM Item i WHERE i.id = 3")
+                    @NamedNativeStatement(name = "item.remove", statement = "DELETE FROM JPA_GM_ITEM WHERE ID = 1")
+                    @NamedEntityGraph(name = "item.graph")
+                    @SqlResultSetMapping(name = "item.mapping", entities = @EntityResult(entityClass = Item.class, discriminatorColumn = "item.mapping"))
+                    """)), (factory, metamodelClass) -> {
+                for (String deployed : List.of("no", "yes")) {
+                    for (Map.Entry<String, String> name : names.entrySet()) {
+                        Object value = metamodelClass.getDeclaredField(name.getKey()).get(null);
+                        // The annotations are ignored if the mapping file is complete, and the graph of a mapping file replaces
+                        // the ones of the class. There is nothing the field can stand for then.
+                        boolean isReplaced = "true".equals(metadataComplete) || "_item_graph".equals(name.getKey());
+                        assertEquals(name.getKey() + " deployed: " + deployed, isReplaced ? null : name.getValue(), getName(value));
+                    }
+                    factory.createEntityManager().close();
+                }
+                return null;
+            });
+        }
+    }
+
+    private static final String ADDED_MAPPINGS = """
+            <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                <entity class="sample.Item" metadata-complete="%s">
+                    <named-query name="item-find" result-class="sample.Item"><query>SELECT i FROM Item i WHERE i.id = 2</query></named-query>
+                    <named-native-query name="item-native" result-class="sample.Item"><query>SELECT * FROM JPA_GM_ITEM WHERE ID = 2</query></named-native-query>
+                    <named-statement name="item-delete"><statement>DELETE FROM Item i</statement></named-statement>
+                    <named-native-statement name="item-remove"><statement>DELETE FROM JPA_GM_ITEM</statement></named-native-statement>
+                    <sql-result-set-mapping name="item-mapping"><entity-result entity-class="sample.Item" discriminator-column="item-mapping"/></sql-result-set-mapping>
+                    <named-entity-graph name="item-graph"/>
+                    <attributes><id name="id"/><many-to-one name="parent"/></attributes>
+                </entity>
+            </entity-mappings>
+            """;
+
+    private static String getName(Object value) {
+        return switch (value) {
+            case null -> null;
+            case Reference reference -> reference.getName();
+            case EntityGraph<?> graph -> graph.getName();
+            // Another part of the declaration, a mapping has no name.
+            default -> ((EntityMapping<?>) value).discriminatorColumn();
+        };
+    }
+
+    /** The generator does not know any of the names here, and neither the class nor a constant has them. */
+    @Test
+    public void statementsWithSameFieldInAddedMappingFile() throws Exception {
+        String statement = "<named-statement name=\"%s\"><statement>DELETE FROM Item</statement></named-statement>";
+        String mappings = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="sample.Item">%s</entity>
+                </entity-mappings>
+                """;
+        open(mappings.formatted(statement.formatted("a.b")), mappings.formatted(statement.formatted("a.b") + statement.formatted("a-b")),
+                Map.of("sample.Item", ITEM.formatted("")), Map.of(), (factory, metamodelClass) -> {
+            factory.createEntityManager().close();
+            assertNull(metamodelClass.getDeclaredField("_a_b_").get(null));
+            return null;
+        });
+    }
+
+    /** The second factory does not know the entity of the mapping. */
+    @Test
+    public void resultSetMappingWithEntityOfOneFactory() throws Exception {
+        open("""
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                    <entity class="sample.Second"/>
+                </entity-mappings>
+                """, Map.of("sample.Item", ITEM.formatted("""
+                @SqlResultSetMapping(name = "second", entities = @EntityResult(entityClass = Second.class, fields = @FieldResult(name = "id", column = "ID")))
+                """), "sample.Second", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity public class Second { @Id public int id; }
+                """), (factory, metamodelClass) -> {
+            factory.createEntityManager().close();
+            Object mapping = metamodelClass.getDeclaredField("_second").get(null);
+            assertNotNull(mapping);
+            ClassLoader loader = metamodelClass.getClassLoader();
+            try (EntityManagerFactory second = configure("only-item", loader, Map.of()).managedClass(loader.loadClass("sample.Item"))
+                    .createEntityManagerFactory()) {
+                second.createEntityManager().close();
+            }
+            assertSame(mapping, metamodelClass.getDeclaredField("_second").get(null));
+            return null;
+        });
+    }
+
+    @Test
+    public void declaredResultClasses() throws Exception {
+        String declarations = """
+                @NamedQuery(name = "object", query = "SELECT i FROM Item i", resultClass = Object.class)
+                @NamedQuery(name = "array", query = "SELECT i.id, i.id FROM Item i", resultClass = Object[].class)
+                @NamedNativeQuery(name = "column", query = "SELECT ID AS N FROM JPA_GM_ITEM", resultClass = Integer.class,
+                        columns = @ColumnResult(name = "N"))
+                """;
+        String tenant = """
+                @org.eclipse.persistence.annotations.Multitenant(org.eclipse.persistence.annotations.MultitenantType.TABLE_PER_TENANT)
+                @org.eclipse.persistence.annotations.TenantTableDiscriminator(
+                        type = org.eclipse.persistence.annotations.TenantTableDiscriminatorType.SUFFIX)
+                """;
+        Map<String, Class<?>> types = Map.of("_object_", Object.class, "_array_", Object[].class, "_column_", Integer.class);
+        for (String entity : List.of(declarations, declarations + tenant)) {
+            open(null, Map.of("sample.Item", ITEM.formatted(entity)), (factory, metamodelClass) -> {
+                for (String deployed : List.of("no", "yes")) {
+                    for (Map.Entry<String, Class<?>> type : types.entrySet()) {
+                        TypedQueryReference<?> reference = (TypedQueryReference<?>) metamodelClass.getDeclaredField(type.getKey()).get(null);
+                        assertNotNull(type.getKey() + " deployed: " + deployed, reference);
+                        assertEquals(type.getKey() + " deployed: " + deployed, type.getValue(), reference.getResultType());
+                    }
+                }
+                return null;
+            });
+        }
     }
 
     @Test
@@ -679,6 +852,52 @@ public class TestGeneratedMetamodel {
         for (TypedQueryReference<?> reference : queryBeforeAndAfterDeployment("_find_", QUERY_WITH_OPTIONS)) {
             assertEquals(Set.of(QueryFlushMode.NO_FLUSH, LockModeType.PESSIMISTIC_READ, PessimisticLockScope.EXTENDED), reference.getOptions());
         }
+    }
+
+    /** The reference which was read before the deployment, and another entity or attribute than the one of the query. */
+    @Test
+    public void optionsOfAugmentedQuery() throws Exception {
+        open(null, Map.of("sample.Item", ITEM.formatted(QUERY_WITH_OPTIONS)), (factory, metamodelClass) -> {
+            Field field = metamodelClass.getDeclaredField("_find_");
+            TypedQueryReference<?> before = (TypedQueryReference<?>) field.get(null);
+            try (EntityManager manager = factory.createEntityManager(); EntityAgent agent = factory.createEntityAgent()) {
+                for (TypedQueryReference<?> reference : List.of(before, (TypedQueryReference<?>) field.get(null))) {
+                    for (TypedQueryReference<?> augmented : List.of(
+                            factory.getCriteriaBuilder().augment(reference, reference.getResultType(),
+                                    criteria -> criteria.select(criteria.getRoots().iterator().next().get("parent"))),
+                            factory.getCriteriaBuilder().augment(reference, Integer.class,
+                                    criteria -> criteria.select(criteria.getRoots().iterator().next().get("id"))))) {
+                        assertEquals(reference.getOptions(), augmented.getOptions());
+                        for (TypedQuery<?> query : List.of(manager.createQuery(augmented), agent.createQuery(augmented))) {
+                            assertEquals(LockModeType.PESSIMISTIC_READ, query.getLockMode());
+                            assertEquals(PessimisticLockScope.EXTENDED, query.getLockScope());
+                            assertEquals(QueryFlushMode.NO_FLUSH, query.getQueryFlushMode());
+                            assertThrows(TransactionRequiredException.class, query::getResultList);
+                        }
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
+    /** This lock needs no lock in the database, so a count can have it. */
+    @Test
+    public void optimisticLockOfCount() throws Exception {
+        open(null, Map.of("sample.Item", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity @NamedQuery(name = "find", query = "SELECT i FROM Item i", resultClass = Item.class, lockMode = LockModeType.OPTIMISTIC)
+                public class Item { @Id public int id; @Version public int version; }
+                """), (factory, metamodelClass) -> {
+            TypedQueryReference<?> reference = (TypedQueryReference<?>) metamodelClass.getDeclaredField("_find_").get(null);
+            TypedQueryReference<Long> count = factory.getCriteriaBuilder().augment(reference, Long.class,
+                    criteria -> criteria.select(factory.getCriteriaBuilder().count(criteria.getRoots().iterator().next())));
+            try (EntityManager manager = factory.createEntityManager()) {
+                assertEquals(LockModeType.OPTIMISTIC, manager.createQuery(count).getLockMode());
+            }
+            return null;
+        });
     }
 
     @Test
@@ -933,7 +1152,22 @@ public class TestGeneratedMetamodel {
             factory.createEntityManager().close();
             EntityGraph<?> graph = (EntityGraph<?>) metamodelClass.getDeclaredField("_same").get(null);
             assertEquals("sample.Item", graph.getGraphedType().getJavaType().getName());
-            assertNull(metamodelClass.getClassLoader().loadClass("sample.Second_").getDeclaredField("_same").get(null));
+            ClassLoader loader = metamodelClass.getClassLoader();
+            Field field = loader.loadClass("sample.Second_").getDeclaredField("_same");
+            assertNull(field.get(null));
+            // The entity is the root of its graph in a persistence unit without the other one.
+            try (EntityManagerFactory second = configure("graph-of-second", loader, Map.of()).managedClass(loader.loadClass("sample.Second"))
+                    .createEntityManagerFactory()) {
+                second.createEntityManager().close();
+                EntityGraph<?> secondGraph = (EntityGraph<?>) field.get(null);
+                assertEquals("sample.Second", secondGraph.getGraphedType().getJavaType().getName());
+                try (EntityManagerFactory third = configure("graph-of-item", loader, Map.of()).managedClass(loader.loadClass("sample.Second"))
+                        .managedClass(loader.loadClass("sample.Item")).createEntityManagerFactory()) {
+                    assertSame(secondGraph, field.get(null));
+                    third.createEntityManager().close();
+                    assertSame(secondGraph, field.get(null));
+                }
+            }
             return null;
         });
     }
@@ -977,6 +1211,19 @@ public class TestGeneratedMetamodel {
     }
 
     private <R> R open(String mappings, Map<String, String> sources, Map<String, Object> properties, MetamodelReader<R> reader) throws Exception {
+        return open(mappings, mappings, sources, properties, reader);
+    }
+
+    private <R> R openWithAddedMappings(String mappings, Map<String, String> sources, MetamodelReader<R> reader) throws Exception {
+        return open(null, mappings, sources, Map.of(), reader);
+    }
+
+    /**
+     * @param mappings the mapping file for the generator
+     * @param deployedMappings the mapping file for the factory
+     */
+    private <R> R open(String mappings, String deployedMappings, Map<String, String> sources, Map<String, Object> properties,
+            MetamodelReader<R> reader) throws Exception {
         Path root = folder.newFolder().toPath();
         Path output = Files.createDirectories(root.resolve("classes"));
         Path metaInf = Files.createDirectories(output.resolve("META-INF"));
@@ -999,25 +1246,18 @@ public class TestGeneratedMetamodel {
             files.add(Files.writeString(file, source.getValue()));
         }
         compile(files, output);
+        if (deployedMappings != null) {
+            Files.writeString(metaInf.resolve("orm.xml"), deployedMappings);
+        }
 
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         try (URLClassLoader loader = new URLClassLoader(new URL[] {output.toUri().toURL()}, previous)) {
             Thread.currentThread().setContextClassLoader(loader);
-            PersistenceConfiguration configuration = new PersistenceConfiguration("generated-metamodel-" + root.getFileName())
-                    .provider(PersistenceProvider.class.getName()).transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
-                    .validationMode(ValidationMode.NONE)
-                    .property(PersistenceUnitProperties.CLASSLOADER, loader).property(PersistenceUnitProperties.WEAVING, "false");
-            properties.forEach(configuration::property);
-            for (String property : List.of(PersistenceUnitProperties.JDBC_DRIVER, PersistenceUnitProperties.JDBC_URL,
-                    PersistenceUnitProperties.JDBC_USER, PersistenceUnitProperties.JDBC_PASSWORD, PersistenceUnitProperties.TARGET_DATABASE)) {
-                if (System.getProperty(property) != null) {
-                    configuration.property(property, System.getProperty(property));
-                }
-            }
+            PersistenceConfiguration configuration = configure("generated-metamodel-" + root.getFileName(), loader, properties);
             for (Class<?> managed : List.of(loader.loadClass("sample.Item"), loader.loadClass("sample.Converters$ToString"))) {
                 configuration.managedClass(managed);
             }
-            if (mappings != null) {
+            if (deployedMappings != null) {
                 configuration.mappingFile("META-INF/orm.xml");
             }
             Class<?> metamodelClass = loader.loadClass("sample.Item_");
@@ -1027,6 +1267,21 @@ public class TestGeneratedMetamodel {
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }
+    }
+
+    private static PersistenceConfiguration configure(String name, ClassLoader loader, Map<String, Object> properties) {
+        PersistenceConfiguration configuration = new PersistenceConfiguration(name)
+                .provider(PersistenceProvider.class.getName()).transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
+                .validationMode(ValidationMode.NONE)
+                .property(PersistenceUnitProperties.CLASSLOADER, loader).property(PersistenceUnitProperties.WEAVING, "false");
+        properties.forEach(configuration::property);
+        for (String property : List.of(PersistenceUnitProperties.JDBC_DRIVER, PersistenceUnitProperties.JDBC_URL,
+                PersistenceUnitProperties.JDBC_USER, PersistenceUnitProperties.JDBC_PASSWORD, PersistenceUnitProperties.TARGET_DATABASE)) {
+            if (System.getProperty(property) != null) {
+                configuration.property(property, System.getProperty(property));
+            }
+        }
+        return configuration;
     }
 
     private static Map<String, SingularAttribute<?, ?>> read(Class<?> metamodelClass) throws IllegalAccessException {

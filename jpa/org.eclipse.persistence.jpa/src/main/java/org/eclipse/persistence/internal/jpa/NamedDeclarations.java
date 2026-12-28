@@ -13,12 +13,14 @@ package org.eclipse.persistence.internal.jpa;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -40,6 +42,7 @@ import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappingAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
@@ -51,6 +54,11 @@ import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ResultSetMappingQuery;
 import org.eclipse.persistence.queries.SQLResultSetMapping;
+
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_NATIVE_STATEMENT;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_NATIVE_STATEMENTS;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_STATEMENT;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_STATEMENTS;
 
 /**
  * INTERNAL:
@@ -71,11 +79,12 @@ final class NamedDeclarations {
      */
     private static final Object LOCK = new Object();
 
-    // By class name and field. A field has the type of its element, so different kinds of elements do not share a map.
-    private final Map<String, Map<String, QueryDeclaration>> queries = new HashMap<>();
-    private final Map<String, Map<String, QueryDeclaration>> statements = new HashMap<>();
-    private final Map<String, Map<String, String>> graphs = new HashMap<>();
-    private final Map<String, Map<String, SQLResultSetMapping>> mappings = new HashMap<>();
+    // A field has the type of its element, so each kind of element has its own declarations.
+    private final Declarations<QueryDeclaration> queries = new Declarations<>(TypedQueryReference.class, "_", "QUERY_");
+    // The specification defines no constant for the name of a statement.
+    private final Declarations<QueryDeclaration> statements = new Declarations<>(StatementReference.class, "_", null);
+    private final Declarations<String> graphs = new Declarations<>(EntityGraph.class, "", "GRAPH_");
+    private final Declarations<SQLResultSetMapping> mappings = new Declarations<>(ResultSetMapping.class, "", "MAPPING_");
     // Names of the attribute types used by the result set mappings, by entity name and path.
     private final Map<String, String> attributeTypes = new HashMap<>();
 
@@ -88,22 +97,36 @@ final class NamedDeclarations {
     }
 
     private void add(MetadataProject project, ClassAccessor accessor) {
-        String className = ((MetadataClass) accessor.getAccessibleObject()).getName();
-        // The generator reports two names with the same field. A query without a result class does not need a field.
+        MetadataClass metadataClass = (MetadataClass) accessor.getAccessibleObject();
+        String className = metadataClass.getName();
+        statements.annotatedNames.put(className, getAnnotatedStatements(metadataClass));
         // The name can be missing in a mapping file, which is not validated.
         project.getNamedQueries(accessor).stream().filter(query -> query.getName() != null)
-                .sorted(Comparator.comparing(NamedDeclarations::isUntyped).thenComparing(NamedQueryMetadata::getName))
-                .forEach(query -> add(query.isStatement() ? statements : queries, className, getReferenceField(query.getName()), new QueryDeclaration(query)));
-        project.getNamedEntityGraphs(accessor).stream().map(NamedEntityGraphMetadata::getName)
-                // An unnamed graph has the name of the entity.
-                .map(name -> name == null || name.isEmpty() ? ((EntityAccessor) accessor).getEntityName() : name)
-                .sorted().forEach(name -> add(graphs, className, getField(name), name));
+                .forEach(query -> (query.isStatement() ? statements : queries).add(className, query.getName(), new QueryDeclaration(query)));
+        for (NamedEntityGraphMetadata graph : project.getNamedEntityGraphs(accessor)) {
+            // An unnamed graph has the name of the entity.
+            String name = graph.getName() == null || graph.getName().isEmpty() ? ((EntityAccessor) accessor).getEntityName() : graph.getName();
+            // Several entities can contribute to a graph, but it is a graph of the root entity only.
+            AttributeGroup root = project.getProject().getAttributeGroups().get(name);
+            if (root != null && className.equals(root.getTypeName())) {
+                graphs.add(className, name, name);
+            }
+        }
         // A copy, the project converts the names of the classes in its own ones when it is deployed.
-        project.getNamedSQLResultSetMappings(accessor).stream().sorted(Comparator.comparing(SQLResultSetMappingMetadata::getName)).forEach(mapping -> {
-            add(mappings, className, getField(mapping.getName()), mapping.process());
+        project.getNamedSQLResultSetMappings(accessor).forEach(mapping -> {
+            mappings.add(className, mapping.getName(), mapping.process());
             Stream.concat(mapping.getEntityResults().stream(), mapping.getConstructorResults().stream()
                     .flatMap(constructor -> constructor.getEntityResults().stream())).forEach(result -> addAttributeTypes(project, result));
         });
+    }
+
+    /** Return the names of the statements which the class itself declares, whether or not a mapping file replaces them. */
+    private static List<String> getAnnotatedStatements(MetadataClass metadataClass) {
+        Stream<Object> repeated = Stream.of(JPA_NAMED_STATEMENTS, JPA_NAMED_NATIVE_STATEMENTS).map(metadataClass::getAnnotation)
+                .filter(Objects::nonNull).flatMap(container -> Stream.of(container.getAttributeArray("value")));
+        Stream<Object> single = Stream.of(JPA_NAMED_STATEMENT, JPA_NAMED_NATIVE_STATEMENT).map(metadataClass::getAnnotation);
+        return Stream.concat(repeated, single).filter(Objects::nonNull)
+                .map(statement -> ((MetadataAnnotation) statement).getAttributeString("name")).toList();
     }
 
     private static boolean isUntyped(NamedQueryMetadata query) {
@@ -114,13 +137,71 @@ final class NamedDeclarations {
     private record QueryDeclaration(String name, String resultClass, Map<String, Object> hints, Set<TypedQuery.Option> options, String entityGraph) {
 
         QueryDeclaration(NamedQueryMetadata query) {
-            this(query.getName(), isUntyped(query) ? null : query.getResultClass().getName(), query.getDeclaredHints(), getOptions(query),
+            this(query.getName(), isUntyped(query) ? null : query.getJavaClassName(query.getResultClass()), query.getDeclaredHints(), getOptions(query),
                     query.getEntityGraph() == null || query.getEntityGraph().isEmpty() ? null : query.getEntityGraph());
         }
     }
 
-    private static <T> void add(Map<String, Map<String, T>> declarations, String className, String field, T declaration) {
-        declarations.computeIfAbsent(className, key -> new HashMap<>()).putIfAbsent(field, declaration);
+    /**
+     * The declarations of one kind.
+     * <p>
+     * Several names can lead to the same field. The generator reports that, but a mapping file can be added after the
+     * class was compiled. The field must not stand for another declaration than the one it was generated for, which is
+     * known from the constant for its name or from the annotations. It is not known for a statement of a mapping file.
+     */
+    private static final class Declarations<T> {
+
+        private final Class<?> fieldType;
+        private final String fieldSuffix;
+        private final String constantPrefix;
+        // By class name, field and name.
+        private final Map<String, Map<String, Map<String, T>>> declarations = new HashMap<>();
+        // By class name.
+        private final Map<String, List<String>> annotatedNames = new HashMap<>();
+
+        Declarations(Class<?> fieldType, String fieldSuffix, String constantPrefix) {
+            this.fieldType = fieldType;
+            this.fieldSuffix = fieldSuffix;
+            this.constantPrefix = constantPrefix;
+        }
+
+        void add(String className, String name, T declaration) {
+            declarations.computeIfAbsent(className, key -> new HashMap<>()).computeIfAbsent(getField(name), key -> new TreeMap<>())
+                    .put(name, declaration);
+        }
+
+        void forEachField(Class<?> metamodelClass, String className, AbstractSession session, BiConsumer<String, T> action) {
+            declarations.getOrDefault(className, Map.of()).forEach((field, candidates) -> {
+                if (findField(metamodelClass, field, fieldType) == null) {
+                    return;
+                }
+                Optional<String> generatedName = getGeneratedNames(metamodelClass, className).filter(name -> getField(name).equals(field)).findFirst();
+                String name = generatedName.orElseGet(() -> candidates.size() == 1 ? candidates.keySet().iterator().next() : null);
+                if (name != null && candidates.containsKey(name)) {
+                    action.accept(field, candidates.get(name));
+                } else {
+                    session.logThrowable(SessionLog.WARNING, SessionLog.METAMODEL, new IllegalStateException(
+                            "The field [%s] of the class [%s] is not set, because it is not known to stand for one of the names %s."
+                                    .formatted(field, metamodelClass.getName(), candidates.keySet())));
+                }
+            });
+        }
+
+        private Stream<String> getGeneratedNames(Class<?> metamodelClass, String className) {
+            if (constantPrefix == null) {
+                return annotatedNames.getOrDefault(className, List.of()).stream();
+            }
+            return Stream.of(metamodelClass.getDeclaredFields())
+                    .filter(field -> field.getName().startsWith(constantPrefix) && field.getType() == String.class && Modifier.isStatic(field.getModifiers()))
+                    .map(field -> (String) getValue(field)).filter(Objects::nonNull);
+        }
+
+        /** Return the name of the field, in which each character that is not allowed in Java is replaced. */
+        private String getField(String name) {
+            StringBuilder field = new StringBuilder("_");
+            name.codePoints().map(c -> Character.isJavaIdentifierPart(c) ? c : '_').forEach(field::appendCodePoint);
+            return field.append(fieldSuffix).toString();
+        }
     }
 
     private void addAttributeTypes(MetadataProject project, EntityResultMetadata result) {
@@ -157,14 +238,14 @@ final class NamedDeclarations {
      * type, but it does not need a deployed persistence unit to create one.
      */
     void preInitialize(Class<?> metamodelClass, String className, EntityManagerFactoryImpl factory, AbstractSession session) {
-        queries.getOrDefault(className, Map.of()).forEach((field, query) ->
+        queries.forEachField(metamodelClass, className, session, (field, query) ->
                 preInitialize(metamodelClass, field, TypedQueryReference.class, () -> new MetamodelProxy.QueryProxy(query.name(), factory), factory));
-        statements.getOrDefault(className, Map.of()).forEach((field, statement) ->
+        statements.forEachField(metamodelClass, className, session, (field, statement) ->
                 preInitialize(metamodelClass, field, StatementReference.class,
                         () -> new MetamodelProxy.StatementProxy(statement.name(), factory), factory));
-        graphs.getOrDefault(className, Map.of()).forEach((field, name) ->
+        graphs.forEachField(metamodelClass, className, session, (field, name) ->
                 preInitialize(metamodelClass, field, EntityGraph.class, () -> new MetamodelProxy.GraphProxy(name, factory), factory));
-        mappings.getOrDefault(className, Map.of()).forEach((field, mapping) ->
+        mappings.forEachField(metamodelClass, className, session, (field, mapping) ->
                 preInitialize(metamodelClass, field, ResultSetMapping.class, () -> {
                     try {
                         ClassLoader loader = metamodelClass.getClassLoader();
@@ -217,14 +298,14 @@ final class NamedDeclarations {
      * Set the fields of a metamodel class.
      */
     void initialize(Class<?> metamodelClass, String className, AbstractSession session, Metamodel metamodel) {
-        queries.getOrDefault(className, Map.of()).forEach((field, query) ->
+        queries.forEachField(metamodelClass, className, session, (field, query) ->
                 initialize(metamodelClass, field, TypedQueryReference.class, () -> createQueryReference(query, session), session));
-        statements.getOrDefault(className, Map.of()).forEach((field, statement) ->
+        statements.forEachField(metamodelClass, className, session, (field, statement) ->
                 initialize(metamodelClass, field, StatementReference.class,
                         () -> new StatementReferenceImpl(statement.name(), statement.hints(), Set.of()), session));
-        graphs.getOrDefault(className, Map.of()).forEach((field, name) ->
-                initialize(metamodelClass, field, EntityGraph.class, () -> createEntityGraph(name, className, session, metamodel), session));
-        mappings.getOrDefault(className, Map.of()).forEach((field, mapping) ->
+        graphs.forEachField(metamodelClass, className, session, (field, name) ->
+                initialize(metamodelClass, field, EntityGraph.class, () -> createEntityGraph(name, session, metamodel), session));
+        mappings.forEachField(metamodelClass, className, session, (field, mapping) ->
                 initialize(metamodelClass, field, ResultSetMapping.class, () -> createResultSetMapping(mapping.getName(), session), session));
     }
 
@@ -246,6 +327,10 @@ final class NamedDeclarations {
             Object value = supplier.get();
             synchronized (LOCK) {
                 Object previous = getValue(field);
+                if (value == null && !(previous instanceof MetamodelProxy.Proxy)) {
+                    // The field is empty or has the value of another factory.
+                    return;
+                }
                 setValue(field, value);
                 if (previous instanceof MetamodelProxy.Proxy proxy) {
                     proxy.setValue(value);
@@ -255,12 +340,12 @@ final class NamedDeclarations {
     }
 
     private static TypedQueryReference<?> createQueryReference(QueryDeclaration declaration, AbstractSession session) {
-        DatabaseQuery query = session.getQuery(declaration.name());
-        Class<?> type = null;
-        if (query != null) {
-            type = getResultType(query, session);
-        } else if (declaration.resultClass() != null) {
-            // The query belongs to the entity managers if its tables depend on the tenant.
+        Class<?> type;
+        if (declaration.resultClass() == null) {
+            // There is no query if its tables depend on the tenant, then it belongs to the entity managers.
+            DatabaseQuery query = session.getQuery(declaration.name());
+            type = query == null ? null : getResultType(query, session);
+        } else {
             type = ConversionManager.getObjectClass(loadClass(declaration.resultClass(), session.getLoader()));
         }
         return new DeclaredQueryReference(declaration.name(), type, declaration.hints(), declaration.options(), declaration.entityGraph());
@@ -288,7 +373,7 @@ final class NamedDeclarations {
         }
     }
 
-    /** Return null if the query does not declare the type and it can not be inferred. */
+    /** Infer the type of a query which does not declare it. Return null if that is not possible. */
     private static Class<?> getResultType(DatabaseQuery query, AbstractSession session) {
         Class<?> type = EJBQueryImpl.queryResultType(query);
         if (type == null && query instanceof ResultSetMappingQuery mappingQuery) {
@@ -305,10 +390,9 @@ final class NamedDeclarations {
         return type == null ? null : ConversionManager.getObjectClass(type);
     }
 
-    private static EntityGraph<?> createEntityGraph(String name, String className, AbstractSession session, Metamodel metamodel) {
+    private static EntityGraph<?> createEntityGraph(String name, AbstractSession session, Metamodel metamodel) {
         AttributeGroup group = session.getAttributeGroups().get(name);
-        if (group == null || !className.equals(group.getTypeName())) {
-            // Another entity may contribute to a graph with the same name, which is a graph of one entity only.
+        if (group == null) {
             return null;
         }
         EntityGraphImpl<?> graph = new EntityGraphImpl<>(group.clone(), session.getDescriptor(group.getType()), metamodel);
@@ -322,16 +406,6 @@ final class NamedDeclarations {
         SQLResultSetMapping mapping = session.getProject().getSQLResultSetMappings().get(name);
         return mapping == null ? null : ResultSetMappingTranslator.toJakartaMapping(mapping,
                 (entity, path) -> getAttributeType(entity, path, session.getLoader(), session));
-    }
-
-    private static String getReferenceField(String name) {
-        return getField(name) + "_";
-    }
-
-    private static String getField(String name) {
-        StringBuilder field = new StringBuilder("_");
-        name.codePoints().map(c -> Character.isJavaIdentifierPart(c) ? c : '_').forEach(field::appendCodePoint);
-        return field.toString();
     }
 
     /** Return the field, or null if a metamodel class, e.g. of an older generator, does not have it. */
