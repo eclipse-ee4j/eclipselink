@@ -1174,13 +1174,30 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Add the properties given to a refresh. Schema generation properties among them replace the inherited ones.
+     * Return the given properties with those of a refresh, which also replace schema generation properties that were not inherited.
      */
-    static void addRefreshProperties(Map<String, Object> deployProperties, Map<String, Object> refreshProperties) {
-        if (!keepSchemaGenerationProperties(refreshProperties).isEmpty()) {
-            deployProperties.remove(REPLACED_SCHEMA_GENERATION);
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> addRefreshProperties(Map<String, Object> properties, Map<String, Object> refreshProperties) {
+        Map<String, Object> newProperties = new HashMap<>(properties);
+        newProperties.putAll(refreshProperties);
+        newProperties.computeIfPresent(REPLACED_SCHEMA_GENERATION, (name, replacedProperties) ->
+                addRefreshProperties((Map<String, Object>) replacedProperties, keepSchemaGenerationProperties(refreshProperties)));
+        return newProperties;
+    }
+
+    /**
+     * Return the given session properties with the schema generation properties that the factory which deployed the session
+     * did not inherit. Another factory may need them.
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> restoreSchemaGeneration(Map<String, Object> sessionProperties) {
+        Map<String, Object> inheritedProperties = new HashMap<>(sessionProperties);
+        Map<String, Object> replacedProperties = (Map<String, Object>) inheritedProperties.remove(REPLACED_SCHEMA_GENERATION);
+        if (replacedProperties != null) {
+            inheritedProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
+            inheritedProperties.putAll(replacedProperties);
         }
-        deployProperties.putAll(refreshProperties);
+        return inheritedProperties;
     }
 
     /**
@@ -1193,13 +1210,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             // The members have the schema generation properties.
             return sessionProperties;
         }
-        Map<String, Object> inheritedProperties = new HashMap<>(sessionProperties);
-        Map<String, Object> replacedProperties = (Map<String, Object>) inheritedProperties.remove(REPLACED_SCHEMA_GENERATION);
-        if (replacedProperties != null) {
-            // The factory that deployed this version did not inherit them, but this one may need them.
-            inheritedProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
-            inheritedProperties.putAll(replacedProperties);
-        }
+        Map<String, Object> inheritedProperties = restoreSchemaGeneration(sessionProperties);
         Map<String, Object> ownProperties = mergeMaps(factoryProperties, (Map) persistenceUnitInfo.getProperties());
         if (!replacesSchemaGeneration(ownProperties, inheritedProperties)) {
             return inheritedProperties;
@@ -1220,9 +1231,45 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 || runsScript(inheritedProperties) && !runsScript(ownProperties) && !dropsTables(ownProperties);
     }
 
-    private boolean runsScript(Map<String, ?> props) {
-        return !hasConfigProperty(DDL_GENERATION, props) && generatesSchema(props)
-                && (hasConfigProperty(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props) || hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
+    /**
+     * Return whether a create or load script is executed in the database. A drop script counts as dropping the tables.
+     */
+    private static boolean runsScript(Map<String, ?> props) {
+        return !hasConfigProperty(DDL_GENERATION, props)
+                && (runsLoadScript(props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props)
+                || hasDatabaseAction(props, SCHEMA_GENERATION_CREATE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
+                && runsScript(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props));
+    }
+
+    private static boolean runsScript(String sourceProperty, String scriptProperty, Map<String, ?> props) {
+        return hasConfigProperty(scriptProperty, props)
+                && generationSources(sourceProperty, scriptProperty, props).contains(SCHEMA_GENERATION_SCRIPT_SOURCE);
+    }
+
+    /**
+     * Return whether the JPA properties load a given SQL script. This does not need a database action.
+     */
+    private static boolean runsLoadScript(Map<String, ?> props) {
+        return !hasDatabaseAction(props, SCHEMA_GENERATION_NONE_ACTION, SCHEMA_GENERATION_DROP_ACTION, SCHEMA_GENERATION_VALIDATE_ACTION);
+    }
+
+    private static boolean hasDatabaseAction(Map<String, ?> props, String... actions) {
+        String databaseAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props);
+        return databaseAction != null && List.of(actions).contains(databaseAction.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Return what a database action uses, in this order: the metadata, the script or both. Empty for an unknown source.
+     */
+    private static List<String> generationSources(String sourceProperty, String scriptProperty, Map<String, ?> props) {
+        String defaultSource = hasConfigProperty(scriptProperty, props) ? SCHEMA_GENERATION_SCRIPT_SOURCE : SCHEMA_GENERATION_METADATA_SOURCE;
+        return switch (getConfigPropertyAsString(sourceProperty, props, defaultSource)) {
+            case SCHEMA_GENERATION_METADATA_SOURCE -> List.of(SCHEMA_GENERATION_METADATA_SOURCE);
+            case SCHEMA_GENERATION_SCRIPT_SOURCE -> List.of(SCHEMA_GENERATION_SCRIPT_SOURCE);
+            case SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE -> List.of(SCHEMA_GENERATION_METADATA_SOURCE, SCHEMA_GENERATION_SCRIPT_SOURCE);
+            case SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE -> List.of(SCHEMA_GENERATION_SCRIPT_SOURCE, SCHEMA_GENERATION_METADATA_SOURCE);
+            default -> List.of();
+        };
     }
 
     private static boolean dropsTables(Map<String, ?> props) {
@@ -1231,13 +1278,23 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             return writesDDLToDatabase(props)
                     && (PersistenceUnitProperties.DROP_ONLY.equalsIgnoreCase(ddlGeneration) || PersistenceUnitProperties.DROP_AND_CREATE.equalsIgnoreCase(ddlGeneration));
         }
-        String databaseAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props);
-        return SCHEMA_GENERATION_DROP_ACTION.equalsIgnoreCase(databaseAction) || SCHEMA_GENERATION_DROP_AND_CREATE_ACTION.equalsIgnoreCase(databaseAction);
+        return hasDatabaseAction(props, SCHEMA_GENERATION_DROP_ACTION, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
+                && (runsScript(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, props)
+                || interactsWithDatabase()
+                && generationSources(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, props).contains(SCHEMA_GENERATION_METADATA_SOURCE));
     }
 
     private static boolean writesDDLToDatabase(Map<String, ?> props) {
         String mode = getConfigPropertyAsString(PersistenceUnitProperties.DDL_GENERATION_MODE, props, PersistenceUnitProperties.DEFAULT_DDL_GENERATION_MODE);
-        return PersistenceUnitProperties.DDL_DATABASE_GENERATION.equals(mode) || PersistenceUnitProperties.DDL_BOTH_GENERATION.equals(mode);
+        return interactsWithDatabase()
+                && (PersistenceUnitProperties.DDL_DATABASE_GENERATION.equals(mode) || PersistenceUnitProperties.DDL_BOTH_GENERATION.equals(mode));
+    }
+
+    /**
+     * Return whether DDL from the metadata is executed in the database. A system property can turn this off.
+     */
+    private static boolean interactsWithDatabase() {
+        return Boolean.parseBoolean(getConfigPropertyAsString(PersistenceUnitProperties.JAVASE_DB_INTERACTION, null, "true"));
     }
 
     /**
@@ -5158,14 +5215,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 }
             } else {
                 // Look for JPA schema generation properties.
-                boolean loadScript = true;
 
                 // Schema generation for the database.
                 if (hasConfigProperty(SCHEMA_GENERATION_DATABASE_ACTION, props)) {
                     String databaseGenerationAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props).toLowerCase(Locale.ROOT);
                     switch (databaseGenerationAction) {
                         case SCHEMA_GENERATION_NONE_ACTION:
-                            loadScript = false;
                             break;
                         case SCHEMA_GENERATION_CREATE_ACTION:
                             writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.CREATE, props, session, classLoader);
@@ -5174,7 +5229,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.EXTEND, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_DROP_ACTION:
-                            loadScript = false;
                             writeDDL(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, TableCreationType.DROP, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_DROP_AND_CREATE_ACTION:
@@ -5182,7 +5236,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             writeDDL(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, TableCreationType.CREATE, props, session, classLoader);
                             break;
                         case SCHEMA_GENERATION_VALIDATE_ACTION:
-                            loadScript = false;
                             verifySchema(session, props);
                             break;
                         case SCHEMA_GENERATION_VERIFY_ACTION:
@@ -5221,7 +5274,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 }
 
                 // Load only after eligible database actions and independent script generation.
-                if (loadScript) {
+                if (runsLoadScript(props)) {
                     writeSourceScriptToDatabase(getConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props), session, classLoader);
                 }
             }
@@ -5316,31 +5369,23 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate the DDL per the properties given.
      */
     protected void writeDDL(String generationSourceProperty, String scriptGenerationSourceProperty, TableCreationType tableCreationType, Map props, DatabaseSessionImpl session, ClassLoader loader) {
-        String generationSource = getConfigPropertyAsString(generationSourceProperty, props);
-        Object scriptGenerationSource = getConfigProperty(scriptGenerationSourceProperty, props);
+        @SuppressWarnings("unchecked")
+        List<String> generationSources = generationSources(generationSourceProperty, scriptGenerationSourceProperty, props);
 
-        if (generationSource == null) {
-            if (scriptGenerationSource == null) {
+        for (String generationSource : generationSources) {
+            if (generationSource.equals(SCHEMA_GENERATION_METADATA_SOURCE)) {
                 writeMetadataDDLToDatabase(tableCreationType, props, session, loader);
             } else {
-                writeSourceScriptToDatabase(scriptGenerationSource, session, loader);
+                writeSourceScriptToDatabase(getConfigProperty(scriptGenerationSourceProperty, props), session, loader);
             }
-        } else if (generationSource.equals(SCHEMA_GENERATION_METADATA_SOURCE)) {
-            writeMetadataDDLToDatabase(tableCreationType, props, session, loader);
-        } else if (generationSource.equals(SCHEMA_GENERATION_SCRIPT_SOURCE)) {
-            writeSourceScriptToDatabase(scriptGenerationSource, session, loader);
-        } else if (generationSource.equals(SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE)) {
-            writeMetadataDDLToDatabase(tableCreationType, props, session, loader);
-            writeSourceScriptToDatabase(scriptGenerationSource, session, loader);
-        } else if (generationSource.equals(SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE)) {
-            writeSourceScriptToDatabase(scriptGenerationSource, session, loader);
-            writeMetadataDDLToDatabase(tableCreationType, props, session, loader);
-        } else {
+        }
+
+        if (generationSources.isEmpty()) {
             String validOptions = SCHEMA_GENERATION_METADATA_SOURCE + ", " +
                                   SCHEMA_GENERATION_SCRIPT_SOURCE + ", " +
                                   SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE + ", " +
                                   SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE;
-            session.log(SessionLog.WARNING, SessionLog.PROPERTIES, "ddl_generation_unknown_property_value", new Object[] {generationSourceProperty, generationSource, persistenceUnitInfo.getPersistenceUnitName(), validOptions});
+            session.log(SessionLog.WARNING, SessionLog.PROPERTIES, "ddl_generation_unknown_property_value", new Object[] {generationSourceProperty, getConfigPropertyAsString(generationSourceProperty, props), persistenceUnitInfo.getPersistenceUnitName(), validOptions});
         }
     }
 
@@ -5349,13 +5394,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate and write DDL from the persistence unit metadata to the database.
      */
     protected void writeDDLToDatabase(SchemaManager mgr, TableCreationType ddlType) {
-        String str = getConfigPropertyAsString(PersistenceUnitProperties.JAVASE_DB_INTERACTION, null ,"true");
-        boolean interactWithDB = Boolean.parseBoolean(str.toLowerCase());
-        if (!interactWithDB){
-            return;
+        if (interactsWithDatabase()) {
+            generateDefaultTables(mgr, ddlType);
         }
-
-        generateDefaultTables(mgr, ddlType);
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,6 +26,8 @@ import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.junit.jupiter.api.Test;
 
 import static org.eclipse.persistence.config.PersistenceUnitProperties.DDL_GENERATION;
+import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE;
+import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE;
 import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION;
 import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION;
 import static org.eclipse.persistence.config.PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE;
@@ -238,6 +241,39 @@ class EntityManagerSetupImplSchemaGenerationTest {
         } else {
             System.setProperty(SCHEMA_GENERATION_DATABASE_ACTION, previous);
         }
+    }
+
+    @Test
+    void createSourceSelectsMetadataAndScript() {
+        assertCreateEvents(null, false, "database:CREATE");
+        assertCreateEvents(null, true, "load");
+        assertCreateEvents("metadata", true, "database:CREATE");
+        assertCreateEvents("script", true, "load");
+        assertCreateEvents("metadata-then-script", true, "database:CREATE", "load");
+        assertCreateEvents("script-then-metadata", true, "load", "database:CREATE");
+    }
+
+    @Test
+    void unknownCreateSourceIsReported() {
+        Fixture fixture = assertCreateEvents("unknown", true);
+        fixture.singleWarning(SCHEMA_GENERATION_CREATE_SOURCE, "unknown");
+    }
+
+    private static Fixture assertCreateEvents(String source, boolean hasScript, String... expected) {
+        Fixture fixture = new Fixture("create");
+        fixture.properties.remove(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE);
+        if (source != null) {
+            fixture.properties.put(SCHEMA_GENERATION_CREATE_SOURCE, source);
+        }
+        if (hasScript) {
+            fixture.properties.put(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, fixture.source);
+        }
+        fixture.run();
+        // The load script is always looked up and passed on, here it is null.
+        List<String> events = new ArrayList<>(List.of(expected));
+        events.addAll(List.of("source", "load"));
+        assertEquals(events, fixture.events, "source " + source);
+        return fixture;
     }
 
     private static final class Fixture {

@@ -706,7 +706,8 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     @Override
     public SchemaManager getSchemaManager() {
         if (schemaManager == null) {
-            schemaManager = new SchemaManagerImpl(getDatabaseSession(), owner.getProperties());
+            // The load script may be one that the factory which deployed the session did not inherit.
+            schemaManager = new SchemaManagerImpl(getDatabaseSession(), EntityManagerSetupImpl.restoreSchemaGeneration(owner.getProperties()));
         }
         return schemaManager;
     }
@@ -807,12 +808,12 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
 
     /**
      * Return the properties for a new version of the metadata. The session may have been deployed by another factory, so
-     * its schema generation properties are not necessarily those of this one.
+     * its schema generation properties are not necessarily those of this one. The properties given to a refresh replace both.
      */
-    Map<String, Object> getPropertiesForNewVersion() {
-        Map<String, Object> currentProperties = getProperties();
-        return session == null
-                ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties, schemaGenerationProperties);
+    Map<String, Object> getPropertiesForNewVersion(Map<String, Object> refreshProperties) {
+        Map<String, Object> currentProperties = EntityManagerSetupImpl.addRefreshProperties(getProperties(), refreshProperties);
+        return session == null ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties,
+                EntityManagerSetupImpl.addRefreshProperties(schemaGenerationProperties, refreshProperties));
     }
 
     /**
