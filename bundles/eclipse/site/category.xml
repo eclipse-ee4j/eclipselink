@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <site>
    <description url="https://download.eclipse.org/rt/eclipselink/updates/">
-      This site contains runtime features and source bundles for EclipseLink JPA, MOXy and SDO components
+      This site contains runtime features and source bundles for EclipseLink JPA, MOXy, DBWS and NoSQL components
    </description>
 
    <feature id="org.eclipse.persistence.sdk">
@@ -14,9 +14,6 @@
       <category name="sdk"/>
    </feature>
    <feature id="org.eclipse.persistence.sdk.moxy">
-      <category name="sdk"/>
-   </feature>
-   <feature id="org.eclipse.persistence.sdk.sdo">
       <category name="sdk"/>
    </feature>
    <feature id="org.eclipse.persistence.sdk.dbws">

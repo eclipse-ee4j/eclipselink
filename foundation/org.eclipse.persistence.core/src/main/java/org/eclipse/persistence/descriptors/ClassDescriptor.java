@@ -136,6 +136,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -937,7 +938,11 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
                 table = getDefaultTable();
             }
             builtField.setTable(table);
-            getObjectBuilder().getFieldsMap().put(builtField, builtField);
+            // The field can have been built with the table of the tenant.
+            DatabaseField tenantField = getObjectBuilder().getFieldsMap().putIfAbsent(builtField, builtField);
+            if (tenantField != null) {
+                builtField = tenantField;
+            }
         }
         return builtField;
     }
@@ -1351,8 +1356,24 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             }
             clonedDescriptor.setPrimaryKeyFields(primaryKeyList);
 
+            // The primary key fields of the additional tables
+            if (this.additionalTablePrimaryKeyFields != null) {
+                Map<DatabaseTable, Map<DatabaseField, DatabaseField>> additionalFields = new HashMap<>();
+                this.additionalTablePrimaryKeyFields.forEach((table, keyFields) -> {
+                    Map<DatabaseField, DatabaseField> clonedKeyFields = new HashMap<>();
+                    keyFields.forEach((source, target) -> clonedKeyFields.put(source.clone(), target.clone()));
+                    additionalFields.put(table, clonedKeyFields);
+                });
+                clonedDescriptor.additionalTablePrimaryKeyFields = additionalFields;
+            }
+
             // fields.
             clonedDescriptor.setFields(new ArrayList<>());
+
+            // The fields of map keys, added during the initialization
+            if (this.additionalWritableMapKeyFields != null) {
+                clonedDescriptor.additionalWritableMapKeyFields = new ArrayList<>(this.additionalWritableMapKeyFields);
+            }
 
             // Referencing classes
             clonedDescriptor.referencingClasses = new HashSet<>(referencingClasses);
@@ -2213,8 +2234,19 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
     @Override
     public DescriptorEventManager getEventManager() {
         // Lazy initialize for XML deployment.
+        // PERF: only the creation takes a lock, this method is called for every object that is read or written.
+        DescriptorEventManager manager = eventManager;
+        return manager != null ? manager : createEventManager();
+    }
+
+    /**
+     * Create the event manager, unless another thread has done so. A descriptor that is added to a connected session is
+     * visible to other threads before it is initialized. All of them have to use the same event manager, otherwise one
+     * that is not initialized could replace the initialized one.
+     */
+    private synchronized DescriptorEventManager createEventManager() {
         if (eventManager == null) {
-            setEventManager(new org.eclipse.persistence.descriptors.DescriptorEventManager());
+            setEventManager(new DescriptorEventManager());
         }
         return eventManager;
     }
@@ -4581,9 +4613,13 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
      */
     @Override
     public void setEventManager(DescriptorEventManager eventManager) {
-        this.eventManager = eventManager;
-        if (eventManager != null) {
-            eventManager.setDescriptor(this);
+        // Not a synchronized method, that would change the computed serialVersionUID and break serialized projects.
+        synchronized (this) {
+            if (eventManager != null) {
+                // Before the field is set, as getEventManager() reads it without a lock.
+                eventManager.setDescriptor(this);
+            }
+            this.eventManager = eventManager;
         }
     }
 
@@ -6759,7 +6795,8 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
 
     @Override
     public Map<String, AttributeGroup> getAttributeGroups() {
-        return super.getAttributeGroups();
+        Map<String, AttributeGroup> groups = super.getAttributeGroups();
+        return groups == null ? Collections.emptyMap() : groups;
     }
 
     /**

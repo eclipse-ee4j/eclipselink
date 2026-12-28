@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,6 +24,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -43,6 +45,10 @@ import java.util.Map;
  * @since TopLink 2.5
  */
 public class SelectedFieldsLockingPolicy extends FieldsLockingPolicy {
+    /** The value computed for this class before it declared one, so that already serialized projects can still be read. */
+    @Serial
+    private static final long serialVersionUID = 767297566225596410L;
+
     protected Map<DatabaseTable, List<DatabaseField>> lockFieldsByTable;
     protected List<DatabaseField> lockFields;
 
@@ -111,6 +117,21 @@ public class SelectedFieldsLockingPolicy extends FieldsLockingPolicy {
     @Override
     protected List<DatabaseField> getFieldsToCompare(org.eclipse.persistence.internal.helper.DatabaseTable table, AbstractRecord transRow, AbstractRecord modifyRow) {
         return getLockFields(table);
+    }
+
+    @Override
+    public Object clone() {
+        SelectedFieldsLockingPolicy clone = (SelectedFieldsLockingPolicy) super.clone();
+        // The tables of the fields are set when the descriptor is initialized.
+        clone.lockFields = new ArrayList<>(this.lockFields.size());
+        for (DatabaseField field : this.lockFields) {
+            clone.lockFields.add(field.clone());
+        }
+        clone.lockFieldsByTable = new HashMap<>(4);
+        for (Map.Entry<DatabaseTable, List<DatabaseField>> entry : this.lockFieldsByTable.entrySet()) {
+            clone.lockFieldsByTable.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        }
+        return clone;
     }
 
     /**

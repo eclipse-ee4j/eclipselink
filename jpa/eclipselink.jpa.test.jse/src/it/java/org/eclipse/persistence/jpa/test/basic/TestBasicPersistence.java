@@ -25,6 +25,7 @@ package org.eclipse.persistence.jpa.test.basic;
 
 import java.io.Serializable;
 import java.lang.management.ManagementFactory;
+import java.net.ServerSocket;
 import java.rmi.Remote;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
@@ -38,6 +39,7 @@ import java.util.logging.Logger;
 import javax.management.remote.JMXConnectorServer;
 import javax.management.remote.JMXConnectorServerFactory;
 import javax.management.remote.JMXServiceURL;
+import javax.naming.Context;
 import javax.naming.InitialContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -78,31 +80,22 @@ public class TestBasicPersistence {
     @SQLListener
     List<String> _sql;
 
-    private static final int rmiPort;
     private static final String dsName = "mockDataSource";
     private static final BogusDataSource mockDataSource = new BogusDataSource("tmpDataSourceImp getConnection called");
     private static Registry rmiRegistry = null;
     private static JMXConnectorServer connector = null;
 
-    static {
-        int rmiPortVal = 1099;
-        
-        String rmiPortProp = System.getProperty("rmi.port");
-        if (!(rmiPortProp == null || rmiPortProp.isEmpty())) {
-            try {
-                rmiPortVal = Integer.parseInt(rmiPortProp);
-            } catch (NumberFormatException nfe) {
-                // Use default value.
-            }
-        }
-            
-        rmiPort = rmiPortVal;
-    }
-
     @BeforeClass
     public static void beforeClass() throws Exception {
+        // Use a free port, so that several test runs can share one machine
+        int rmiPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            rmiPort = socket.getLocalPort();
+        }
         rmiRegistry = LocateRegistry.createRegistry(rmiPort);
-        
+        // EclipseLink looks up the data source with the default InitialContext
+        System.setProperty(Context.PROVIDER_URL, "rmi://localhost:" + rmiPort);
+
         // Create and Bind Mock Data Source
         rmiRegistry.bind(dsName, mockDataSource);       
 
@@ -112,6 +105,8 @@ public class TestBasicPersistence {
 
     @AfterClass
     public static void afterClass() throws Exception {
+        System.clearProperty(Context.PROVIDER_URL);
+
         if (rmiRegistry != null) {
             rmiRegistry.unbind(dsName);
         } 

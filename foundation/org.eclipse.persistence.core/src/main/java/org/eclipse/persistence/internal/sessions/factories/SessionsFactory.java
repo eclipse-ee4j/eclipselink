@@ -602,8 +602,8 @@ public class SessionsFactory {
         // XML Schema default is org.eclipse.persistence.internal.security.JCEEncryptor
         login.setEncryptionClassName(loginConfig.getEncryptionClass());
 
-        // Password is encrypted on the model - setEncryptedPassword checks for null
-        login.setEncryptedPassword(loginConfig.getEncryptedPassword());
+        // Keep the stored state. A clear password must not be marked encrypted.
+        login.setStoredPassword(loginConfig.getEncryptedPassword(), !loginConfig.isPasswordStoredInClear());
 
         // External connection pool - XML Schema default is false
         login.setUsesExternalConnectionPooling(loginConfig.getExternalConnectionPooling());
@@ -1107,8 +1107,8 @@ public class SessionsFactory {
         // Encryption class - XML Schema default is org.eclipse.persistence.internal.security.JCEEncryptor
         tm.setEncryptionClassName(namingConfig.getEncryptionClass());
 
-        // Password - XML Schema default is password
-        tm.setEncryptedPassword(namingConfig.getEncryptedPassword());
+        // Keep the stored state. A clear password must not be marked encrypted.
+        tm.setStoredPassword(namingConfig.getEncryptedPassword(), !namingConfig.isPasswordStoredInClear());
 
         // Initial context factory name - XML Schema is weblogic.jndi.WLInitialContextFactory
         tm.setInitialContextFactoryName(namingConfig.getInitialContextFactoryName());

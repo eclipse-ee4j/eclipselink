@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,7 @@ import org.eclipse.persistence.internal.core.descriptors.CoreObjectBuilder;
 import org.eclipse.persistence.internal.core.helper.CoreField;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.HashMap;
 import java.util.List;
@@ -39,7 +41,12 @@ public abstract class CoreDescriptor<
     LIST extends List,
     OBJECT_BUILDER extends CoreObjectBuilder> implements Serializable {
 
-    protected DESCRIPTOR_EVENT_MANAGER eventManager;
+    // The value computed before eventManager was volatile, so that descriptors serialized by earlier versions can be read.
+    @Serial
+    private static final long serialVersionUID = -6660283527339729820L;
+
+    // Volatile, as descriptors create it on demand and read it without a lock.
+    protected volatile DESCRIPTOR_EVENT_MANAGER eventManager;
     protected FIELD field;
     protected INSTANTIATION_POLICY instantiationPolicy;
     protected INHERITANCE_POLICY inheritancePolicy;

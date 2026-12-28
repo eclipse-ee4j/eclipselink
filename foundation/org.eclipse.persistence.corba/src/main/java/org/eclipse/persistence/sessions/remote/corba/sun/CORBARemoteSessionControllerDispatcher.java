@@ -134,6 +134,11 @@ public class CORBARemoteSessionControllerDispatcher extends _CORBARemoteSessionC
      * Return the controller.  All work is dispatched to the controller.
      * This is required to be protocol independent.
      */
+    @Override
+    protected org.eclipse.persistence.sessions.Session remoteEndpointSession() {
+        return controller == null ? null : controller.getSession();
+    }
+
     protected RemoteSessionController getController() {
         return controller;
     }

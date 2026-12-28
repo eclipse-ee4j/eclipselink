@@ -19,6 +19,7 @@ public final class EntityAgentProperties {
     public static final String OPERATION = "eclipselink.entity-agent.operation";
     public static final String INTERNAL_READ = "eclipselink.entity-agent.internal-read";
     public static final String READ_CONTEXT = "eclipselink.entity-agent.read-context";
+    public static final String PROJECTED_AGGREGATES = "eclipselink.entity-agent.projected-aggregates";
     public static final String MAPPING_LOCK = "eclipselink.entity-agent.mapping-lock";
     public static final String REFRESH_RESULTS = "eclipselink.entity-agent.refresh-results";
     public static final String SUPPRESSED_COPY_SOURCE = "eclipselink.entity-agent.suppressed-copy-source";

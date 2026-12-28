@@ -40,7 +40,7 @@ public class ASMFactory {
     private final static ArrayList<String> JAVA_VERSIONS = new ArrayList<>(getVersionMap().keySet());
 
     // Should be changed in case of ASM upgrade
-    public final static int ASM_API_SELECTED = Opcodes.valueInt("ASM9");
+    public final static int ASM_API_SELECTED = Opcodes.ASM_API_SELECTED;
     public final static int JAVA_CLASS_LATEST_VERSION = ASMFactory.getLatestOPCodeVersion();
     public final static String JAVA_LATEST_VERSION = JAVA_VERSIONS.get(JAVA_VERSIONS.size() - 1);
 

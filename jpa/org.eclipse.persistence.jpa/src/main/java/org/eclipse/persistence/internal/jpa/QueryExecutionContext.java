@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -51,6 +52,12 @@ interface QueryExecutionContext {
     void registerQuery(QueryImpl query);
 
     void unregisterQuery(QueryImpl query);
+
+    /**
+     * Called after a cursor of a query has been closed and its connection is no longer used by it.
+     */
+    default void cursorClosed() {
+    }
 
     boolean isEntityAgent();
 

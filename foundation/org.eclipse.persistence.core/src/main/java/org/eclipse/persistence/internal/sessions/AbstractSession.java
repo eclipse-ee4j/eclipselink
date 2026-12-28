@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2014, 2024 IBM Corporation. All rights reserved.
  *
@@ -65,6 +66,8 @@ import org.eclipse.persistence.history.AsOfClause;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.core.sessions.CoreAbstractSession;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
@@ -128,6 +131,8 @@ import org.eclipse.persistence.sessions.coordination.CommandManager;
 import org.eclipse.persistence.sessions.coordination.CommandProcessor;
 import org.eclipse.persistence.sessions.coordination.MetadataRefreshListener;
 import org.eclipse.persistence.sessions.serializers.Serializer;
+import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.io.Serializable;
 import java.io.StringWriter;
@@ -218,7 +223,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
     /**
      * Stores predefined reusable AttributeGroups.
      */
-    protected Map<String, AttributeGroup> attributeGroups;
+    protected volatile Map<String, AttributeGroup> attributeGroups;
 
     /** Stores predefined not yet parsed JPQL queries.*/
     protected boolean jpaQueriesProcessed = false;
@@ -856,7 +861,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             return;
         }
         try {
-            for (Accessor accessor : accessors) {
+            // A listener may acquire further connections.
+            for (Accessor accessor : new ArrayList<>(accessors)) {
                 accessor.commitTransaction(this);
             }
         } catch (RuntimeException exception) {
@@ -876,7 +882,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             return;
         }
         RuntimeException exception = null;
-        for (Accessor accessor : accessors) {
+        // A listener may acquire further connections.
+        for (Accessor accessor : new ArrayList<>(accessors)) {
         try {
                 accessor.rollbackTransaction(this);
             } catch (RuntimeException failure) {
@@ -1870,7 +1877,10 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             if (! query.shouldAllowNativeSQLQuery(getProject().allowNativeSQLQueries())) {
                 // If the session/project says no to SQL queries and the database
                 // query doesn't ask to bypass this decision then throw an exception.
-                throw QueryException.nativeSQLQueriesAreDisabled(query, PersistenceUnitProperties.ALLOW_NATIVE_SQL_QUERIES, QueryHints.ALLOW_NATIVE_SQL_QUERY);
+                QueryException exception = QueryException.nativeSQLQueriesAreDisabled(query, PersistenceUnitProperties.ALLOW_NATIVE_SQL_QUERIES, QueryHints.ALLOW_NATIVE_SQL_QUERY);
+                // Thrown before query execution, so attach the session for SQL logging aware message formatting.
+                exception.setSession(this);
+                throw exception;
             }
         }
 
@@ -2107,10 +2117,20 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                 result = query.getAccessor().executeCall(call, translationRow, this);
             } else {
                 RuntimeException exception = null;
+                Accessor keyAccessor = generatedKeysAccessor(call, query.getAccessors());
                 // Replication or partitioning may require execution on multiple connections.
                 for (Accessor accessor : query.getAccessors()) {
                     Object object = null;
                     try {
+                        if (accessor != keyAccessor && call instanceof DatabaseCall databaseCall
+                                && databaseCall.shouldReturnGeneratedKeys()) {
+                            // The object gets the key from one connection only. The call holds the open statement
+                            // and keys of that connection, so execute a copy.
+                            DatabaseCall copy = (DatabaseCall) databaseCall.clone();
+                            accessor.executeCall(copy, translationRow, this);
+                            ((DatabaseAccessor) accessor).releaseGeneratedKeys(copy, this);
+                            continue;
+                        }
                         object = accessor.executeCall(call, translationRow, this);
                     } catch (RuntimeException failed) {
                         // Catch any exceptions to allow execution on each connections.
@@ -2152,15 +2172,65 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                     }
                 }
                 if (exception != null) {
+                    releaseGeneratedKeys(result);
                     throw exception;
                 }
             }
         } finally {
             if (this.eventManager != null) {
-                this.eventManager.postExecuteCall(call, result);
+                try {
+                    this.eventManager.postExecuteCall(call, result);
+                } catch (RuntimeException | Error failed) {
+                    // The query never reads the generated keys, so close them and release their statement here.
+                    try {
+                        releaseGeneratedKeys(result);
+                    } catch (RuntimeException | Error cleanup) {
+                        if (cleanup != failed) {
+                            failed.addSuppressed(cleanup);
+                        }
+                    }
+                    throw failed;
+                }
             }
         }
         return result;
+    }
+
+    /**
+     * The connection whose generated keys a call returns when it runs on several connections. A read of the new
+     * object goes to the pool of the session's connection policy, so take the key from that pool when the call runs
+     * there, and from the first connection otherwise. Null if the call returns no generated keys.
+     */
+    private Accessor generatedKeysAccessor(Call call, Collection<Accessor> accessors) {
+        if (!(call instanceof DatabaseCall databaseCall) || !databaseCall.shouldReturnGeneratedKeys()) {
+            return null;
+        }
+        String defaultPool = ServerSession.DEFAULT_POOL;
+        if (this instanceof ClientSession client && client.getConnectionPolicy() != null) {
+            defaultPool = client.getConnectionPolicy().getPoolName();
+        } else if (this instanceof ServerSession server) {
+            defaultPool = server.getDefaultConnectionPolicy().getPoolName();
+        }
+        Accessor first = null;
+        for (Accessor accessor : accessors) {
+            if (first == null) {
+                first = accessor;
+            }
+            if (defaultPool != null && accessor.getPool() != null && defaultPool.equals(accessor.getPool().getName())) {
+                return accessor;
+            }
+        }
+        return first;
+    }
+
+    /**
+     * Close the generated keys of an executed call that the query will not read, and release its statement.
+     */
+    private void releaseGeneratedKeys(Object result) {
+        if (result instanceof DatabaseCall databaseCall && databaseCall.shouldReturnGeneratedKeys()
+                && databaseCall.getGeneratedKeysAccessor() != null) {
+            databaseCall.getGeneratedKeysAccessor().releaseGeneratedKeys(databaseCall, this);
+        }
     }
 
     /**
@@ -3148,10 +3218,18 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * Return all predefined attribute groups
      */
     public Map<String, AttributeGroup> getAttributeGroups(){
-        if (this.attributeGroups == null){
-            this.attributeGroups = new HashMap<>(5);
+        Map<String, AttributeGroup> groups = this.attributeGroups;
+        if (groups == null) {
+            synchronized (this) {
+                groups = this.attributeGroups;
+                if (groups == null) {
+                    // Entity graphs are added while other threads look for one.
+                    groups = new ConcurrentHashMap<>(5);
+                    this.attributeGroups = groups;
+                }
+            }
         }
-        return this.attributeGroups;
+        return groups;
     }
 
     /**

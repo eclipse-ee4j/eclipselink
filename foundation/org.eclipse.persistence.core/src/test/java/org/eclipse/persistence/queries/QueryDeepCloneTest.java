@@ -13,6 +13,7 @@ package org.eclipse.persistence.queries;
 
 import java.io.ObjectStreamClass;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
@@ -39,6 +40,63 @@ class QueryDeepCloneTest {
         assertEquals(-5331860851379321384L, ObjectStreamClass.lookup(ReadAllQuery.class).getSerialVersionUID());
         assertEquals(-8874000542696465880L, ObjectStreamClass.lookup(ReportQuery.class).getSerialVersionUID());
         assertEquals(5772248097944633353L, ObjectStreamClass.lookup(JoinedAttributeManager.class).getSerialVersionUID());
+    }
+
+    /** Verify that a copied query does not share its groups with the original. */
+    @Test
+    void cloneCopiesGroups() {
+        ReadAllQuery query = new ReadAllQuery(Object.class);
+        LoadGroup loadGroup = new LoadGroup();
+        loadGroup.addAttribute("child.name");
+        loadGroup.setIsConcurrent(true);
+        query.setLoadGroup(loadGroup);
+        FetchGroup fetchGroup = new FetchGroup();
+        fetchGroup.addAttribute("child.name");
+        query.setFetchGroup(fetchGroup);
+
+        for (Object copied : List.of(query.clone(), query.deepClone(), query.cloneForSharedQuery())) {
+            ReadAllQuery copy = (ReadAllQuery)copied;
+            assertEquals(loadGroup, copy.getLoadGroup());
+            assertTrue(copy.getLoadGroup().isConcurrent());
+            copy.getLoadGroup().addAttribute("child.other");
+            copy.getFetchGroup().addAttribute("child.other");
+            assertFalse(loadGroup.containsAttribute("child.other"));
+            assertFalse(fetchGroup.containsAttribute("child.other"));
+            // The query itself uses the group that it was given.
+            assertSame(loadGroup, query.getLoadGroup());
+        }
+    }
+
+    /** Verify that nested groups which are not loaded are left out of the derived load group. */
+    @Test
+    void derivedLoadGroupWithNestedGroupsNotLoadedCanBeCopied() {
+        FetchGroup base = new AttributeGroup("base", Number.class, true).toFetchGroup();
+        base.setShouldLoad(true);
+        base.addAttribute("name");
+        FetchGroup subclass = new AttributeGroup("subclass", Integer.class, true).toFetchGroup();
+        subclass.addAttribute("other");
+        FetchGroup key = new FetchGroup();
+        key.addAttribute("name");
+
+        FetchGroup fetchGroup = new FetchGroup();
+        fetchGroup.addAttribute("child.name");
+        fetchGroup.addAttribute("typed", List.of(base, subclass));
+        fetchGroup.addAttributeKey("keyed", key);
+        fetchGroup.setShouldLoad(true);
+
+        LoadGroup derived = fetchGroup.toLoadGroupLoadOnly();
+        ReadAllQuery query = new ReadAllQuery(Object.class);
+        query.setLoadGroup(derived);
+        for (LoadGroup group : List.of(derived, ((ReadAllQuery)query.clone()).getLoadGroup())) {
+            assertEquals(Set.of("child", "typed", "keyed"), group.getAttributeNames());
+            assertTrue(group.getItem("child").getGroups().isEmpty());
+            assertTrue(group.getItem("keyed").getKeyGroups().isEmpty());
+            assertEquals(Set.of(Number.class), group.getItem("typed").getGroups().keySet());
+            LoadGroup typed = group.getGroup("typed");
+            assertFalse(typed.hasInheritance());
+            assertSame(typed, group.getItem("typed").getGroup(Integer.class));
+        }
+        assertEquals(derived, derived.clone());
     }
 
     /**

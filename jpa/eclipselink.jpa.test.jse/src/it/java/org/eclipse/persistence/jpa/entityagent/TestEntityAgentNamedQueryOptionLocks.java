@@ -43,14 +43,16 @@ public class TestEntityAgentNamedQueryOptionLocks {
     private EntityManagerFactory emf;
     private boolean supported;
     private boolean postgresql;
+    private boolean mysql;
 
     @Before
     public void seed() {
         try (EntityAgent agent = emf.createEntityAgent()) {
             String product = agent.callWithConnection((Connection connection) -> connection.getMetaData().getDatabaseProductName());
             postgresql = "PostgreSQL".equals(product);
-            supported = postgresql || "H2".equals(product);
-            assumeTrue("Requires the owned H2/PostgreSQL lock-timeout fixture", supported);
+            mysql = "MySQL".equals(product);
+            supported = postgresql || mysql || "H2".equals(product);
+            assumeTrue("Requires the owned H2, MySQL or PostgreSQL lock-timeout fixture", supported);
         }
         TestEntityAgentNamedQueryOptions.seed(emf);
     }
@@ -62,7 +64,8 @@ public class TestEntityAgentNamedQueryOptionLocks {
             contender.getTransaction().begin();
             contender.runWithConnection((Connection connection) -> {
                 try (var statement = connection.createStatement()) {
-                    statement.execute(postgresql ? "SET LOCAL lock_timeout='200ms'" : "SET LOCK_TIMEOUT 200");
+                    statement.execute(postgresql ? "SET LOCAL lock_timeout='200ms'"
+                            : mysql ? "SET SESSION innodb_lock_wait_timeout=1" : "SET LOCK_TIMEOUT 200");
                 }
             });
             Runnable change = () -> contender.runWithConnection((Connection connection) -> {
@@ -75,7 +78,8 @@ public class TestEntityAgentNamedQueryOptionLocks {
                 while (failure != null && !(failure instanceof SQLException)) failure = failure.getCause();
                 assertNotNull("Actual JDBC lock timeout required", failure);
                 SQLException database = (SQLException) failure;
-                assertTrue(postgresql ? "55P03".equals(database.getSQLState()) : database.getErrorCode() == 50200);
+                assertTrue(postgresql ? "55P03".equals(database.getSQLState())
+                        : database.getErrorCode() == (mysql ? 1205 : 50200));
             } else {
                 change.run();
             }

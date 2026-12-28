@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,6 +23,7 @@ import org.eclipse.persistence.testing.models.aggregate.Client;
 import org.eclipse.persistence.testing.models.aggregate.Employee1;
 import org.eclipse.persistence.testing.models.employee.domain.Employee;
 import org.eclipse.persistence.testing.models.employee.relational.EmployeeSystem;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 import org.eclipse.persistence.tools.schemaframework.PopulationManager;
 
 import java.util.Enumeration;
@@ -123,9 +125,6 @@ public abstract class DistributedServersModel extends TestModel {
     public void reset() {
         if (isRegistryStarted()) {
             try {
-                if (requiresRegistry()) {
-                    java.rmi.registry.LocateRegistry.getRegistry(1099);
-                }
                 Enumeration enumtr = getDistributedServers().elements();
                 while (enumtr.hasMoreElements()) {
                     DistributedServer server = (DistributedServer)enumtr.nextElement();
@@ -159,25 +158,12 @@ public abstract class DistributedServersModel extends TestModel {
     @Override
     public void setup() {
         if (!isRegistryStarted()) {
-            try {
-                if (requiresRegistry()) {
-                    java.rmi.registry.LocateRegistry.createRegistry(1099);
-                }
-                setRegistryStarted(true);
-            } catch (Exception exception) {
-                System.out.println(exception);
-                try {
-                    java.rmi.registry.LocateRegistry.getRegistry(1099);
-                    setRegistryStarted(true);
-                } catch (Exception secondTryException) {
-                    System.out.println(secondTryException);
-                }
+            if (requiresRegistry()) {
+                RMITestRegistry.start();
             }
+            setRegistryStarted(true);
         } else {
             try {
-                if (requiresRegistry()) {
-                    java.rmi.registry.LocateRegistry.getRegistry(1099);
-                }
                 setRegistryStarted(true);
                 Enumeration servers = getDistributedServers().elements();
                 while (servers.hasMoreElements()) {

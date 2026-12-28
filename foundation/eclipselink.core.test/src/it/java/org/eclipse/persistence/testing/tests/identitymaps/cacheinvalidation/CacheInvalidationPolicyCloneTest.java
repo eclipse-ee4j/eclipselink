@@ -21,7 +21,7 @@ import org.eclipse.persistence.descriptors.invalidation.TimeToLiveCacheInvalidat
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.testing.framework.TestCase;
 
-import java.util.Calendar;
+import java.time.LocalTime;
 
 /**
  * Test the clone() method of each CacheInvalidationPolicy type
@@ -52,11 +52,13 @@ public class CacheInvalidationPolicyCloneTest extends TestCase {
             assertNotNull("Clone should not be null", policyClone);
             assertNotSame("Clone should not be the same instance", policy, policyClone);
             assertEquals("Clone should be of the same type", policy.getClass(), policyClone.getClass());
-            assertEquals("Clone's expiry time should be the same", policy.getExpiryTime().getTimeInMillis(), policyClone.getExpiryTime().getTimeInMillis());
-            assertEquals("Clone's expiry time should be 01:02:03.004 - hour", 1, policyClone.getExpiryTime().get(Calendar.HOUR_OF_DAY));
-            assertEquals("Clone's expiry time should be 01:02:03.004 - minute", 2, policyClone.getExpiryTime().get(Calendar.MINUTE));
-            assertEquals("Clone's expiry time should be 01:02:03.004 - second", 3, policyClone.getExpiryTime().get(Calendar.SECOND));
-            assertEquals("Clone's expiry time should be 01:02:03.004 - millisecond", 4, policyClone.getExpiryTime().get(Calendar.MILLISECOND));
+            LocalTime expiry = LocalTime.of(1, 2, 3, 4_000_000);
+            assertEquals("Clone's expiry time should be the same", expiry, policy.getExpiryTimeOfDay());
+            assertEquals("Clone's expiry time should be the same", expiry, policyClone.getExpiryTimeOfDay());
+            assertEquals("Clone's expiry time should be 01:02:03.004 - hour", 1, policyClone.getExpiryTimeOfDay().getHour());
+            assertEquals("Clone's expiry time should be 01:02:03.004 - minute", 2, policyClone.getExpiryTimeOfDay().getMinute());
+            assertEquals("Clone's expiry time should be 01:02:03.004 - second", 3, policyClone.getExpiryTimeOfDay().getSecond());
+            assertEquals("Clone's expiry time should be 01:02:03.004 - millisecond", 4, policyClone.getExpiryTimeOfDay().getNano() / 1_000_000);
         } else if (policyClassToTest.equals(NoExpiryCacheInvalidationPolicy.class)) {
             NoExpiryCacheInvalidationPolicy policy = new NoExpiryCacheInvalidationPolicy();
             NoExpiryCacheInvalidationPolicy policyClone = (NoExpiryCacheInvalidationPolicy)policy.clone();

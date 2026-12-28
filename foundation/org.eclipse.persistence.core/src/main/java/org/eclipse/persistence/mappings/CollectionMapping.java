@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -29,6 +30,9 @@
 //       - 500441: Eclipselink core has System.getProperty() calls that are not potentially executed under doPriv()
 //     12/06/2026: Doug Clarke
 //       - #2856: compareObjectsAndWrite identifies elements per map entry, through extractElementIdentity
+//         (with Claude Code (Anthropic) AI assistance)
+//     12/24/2026: Doug Clarke
+//       - #3295: Skip duplicate rows in the batch read of an indexed collection, and keep a target shared by sources
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
@@ -105,6 +109,7 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1050,13 +1055,27 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         Object results = complexResult.getResult();
         Iterator<AbstractRecord> rowsIterator = ((List<AbstractRecord>)complexResult.getData()).iterator();
         ContainerPolicy queryContainerPolicy = batchQuery.getContainerPolicy();
+        // A batch read through a relation table keeps the repeated rows of a target, as the target may belong to more
+        // than one source. Only a to-many join repeats the rows of one entry, so only then are rows that repeat a
+        // source, target and index skipped. A map tells its entries apart by their keys, so it takes every row, even
+        // when two keys point to the same target.
+        Set<List<Object>> sourceTargetPairs = null;
+        if (!this.containerPolicy.isMapPolicy() && batchQuery.hasJoining()
+                && batchQuery.getJoinedAttributeManager().isToManyJoin() && !batchQuery.shouldFilterDuplicates()) {
+            sourceTargetPairs = new HashSet<>();
+        }
+        ObjectBuilder targetBuilder = batchQuery.getDescriptor().getObjectBuilder();
+        DatabaseField listOrderField = this.containerPolicy.isOrderedListPolicy() ? ((OrderedListContainerPolicy)this.containerPolicy).getListOrderField() : null;
         if (this.containerPolicy.shouldAddAll()) {
             // Indexed list mappings require special add that include the row data with the index.
             Map<Object, List[]> referenceObjectsAndRowsByKey = new HashMap();
             for (Object objectsIterator = queryContainerPolicy.iteratorFor(results); queryContainerPolicy.hasNext(objectsIterator);) {
                 Object eachReferenceObject = queryContainerPolicy.next(objectsIterator, session);
-                AbstractRecord row = rowsIterator.next();
+                AbstractRecord row = nextBatchRow(rowsIterator);
                 Object eachReferenceKey = extractKeyFromTargetRow(row, session);
+                if (sourceTargetPairs != null && !sourceTargetPairs.add(sourceTargetPair(eachReferenceKey, row, targetBuilder, listOrderField, session))) {
+                    continue;
+                }
                 List[] objectsAndRows = referenceObjectsAndRowsByKey.computeIfAbsent(eachReferenceKey, k -> new List[]{new ArrayList(), new ArrayList()});
                 objectsAndRows[0].add(eachReferenceObject);
                 objectsAndRows[1].add(row);
@@ -1076,13 +1095,11 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             // Non-indexed list, either normal collection, or a map key.
             for (Object objectsIterator = queryContainerPolicy.iteratorFor(results); queryContainerPolicy.hasNext(objectsIterator);) {
                 Object eachReferenceObject = queryContainerPolicy.next(objectsIterator, session);
-                AbstractRecord row = rowsIterator.next();
-                // Handle duplicate rows in the ComplexQueryResult being replaced with null, as a
-                // result of duplicate filtering being true for constructing the ComplexQueryResult
-                while (row == null && rowsIterator.hasNext()) {
-                    row = rowsIterator.next();
-                }
+                AbstractRecord row = nextBatchRow(rowsIterator);
                 Object eachReferenceKey = extractKeyFromTargetRow(row, session);
+                if (sourceTargetPairs != null && !sourceTargetPairs.add(sourceTargetPair(eachReferenceKey, row, targetBuilder, null, session))) {
+                    continue;
+                }
 
                 Object container = referenceObjectsByKey.get(eachReferenceKey);
                 if ((container == null) || (container == Helper.NULL_VALUE)) {
@@ -1092,6 +1109,29 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                 this.containerPolicy.addInto(eachReferenceObject, container, session, row, batchQuery, parentCacheKey, true);
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the row of the next object of a batch read. Duplicate filtering replaces the rows that repeat an object
+     * with null, as the fetch joins of the targets repeat their rows.
+     */
+    private static AbstractRecord nextBatchRow(Iterator<AbstractRecord> rowsIterator) {
+        AbstractRecord row = rowsIterator.next();
+        while (row == null && rowsIterator.hasNext()) {
+            row = rowsIterator.next();
+        }
+        return row;
+    }
+
+    /**
+     * INTERNAL:
+     * Return what identifies an element of a source's collection in a batch read row: the source key, the target's
+     * primary key, and the index of an indexed list.
+     */
+    private static List<Object> sourceTargetPair(Object sourceKey, AbstractRecord row, ObjectBuilder targetBuilder, DatabaseField listOrderField, AbstractSession session) {
+        Object index = listOrderField == null ? null : row.get(listOrderField);
+        return Arrays.asList(sourceKey, targetBuilder.extractPrimaryKeyFromRow(row, session), index);
     }
 
     /**
@@ -2073,6 +2113,21 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         DataModifyQuery query = new DataModifyQuery();
         query.setSQLString(sqlString);
         setCustomDeleteAllQuery(query);
+    }
+
+    /**
+     * INTERNAL:
+     * The mapping of the map keys belongs to the same descriptor.
+     */
+    @Override
+    public void setDescriptor(ClassDescriptor descriptor) {
+        super.setDescriptor(descriptor);
+        if (this.containerPolicy.isMappedKeyMapPolicy()) {
+            MappedKeyMapContainerPolicy policy = (MappedKeyMapContainerPolicy) this.containerPolicy;
+            if (policy.getKeyMapping() != null) {
+                policy.setDescriptorForKeyMapping(descriptor);
+            }
+        }
     }
 
     /**

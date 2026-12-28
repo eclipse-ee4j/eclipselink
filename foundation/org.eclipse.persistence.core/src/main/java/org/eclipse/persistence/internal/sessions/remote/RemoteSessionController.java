@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -29,6 +29,9 @@ import org.eclipse.persistence.queries.CursorPolicy;
 import org.eclipse.persistence.queries.CursoredStream;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ScrollableCursor;
+import org.eclipse.persistence.sessions.DatasourceLogin;
+import org.eclipse.persistence.sessions.DefaultConnector;
+import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.coordination.CommandManager;
 
 import java.rmi.server.ObjID;
@@ -463,12 +466,33 @@ public class RemoteSessionController {
         Transporter transporter = new Transporter();
 
         try {
-            transporter.setObject(getSession().getDatasourceLogin());
+            transporter.setObject(loginForRemoteClient(getSession().getDatasourceLogin()));
         } catch (RuntimeException exception) {
             transporter.setException(exception);
         }
 
         return transporter;
+    }
+
+    /**
+     * A copy of the login for a remote client. The platform and driver name stay.
+     * The cloned connector drops the server's cached driver. A clear password is
+     * removed. Ciphertext is kept so the client can still connect.
+     * The server login is left unchanged.
+     */
+    static Object loginForRemoteClient(Login source) {
+        if (!(source instanceof DatasourceLogin login)) {
+            return source;
+        }
+        DatasourceLogin copy = login.clone();
+        // The client needs the driver name. The cached JDBC driver belongs to the server.
+        if (copy.getConnector() instanceof DefaultConnector connector) {
+            connector.clearDriverClassAndDriver();
+        }
+        if (login.getExportablePassword() == null) {
+            copy.setStoredPassword(null, false);
+        }
+        return copy;
     }
 
     /**

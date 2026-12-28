@@ -10,6 +10,11 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
+// Contributors:
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
 module eclipselink {
 
     requires transitive java.desktop;
@@ -194,17 +199,6 @@ module eclipselink {
     exports org.eclipse.persistence.jaxb.xmlmodel;
 
     exports org.eclipse.persistence.jaxb.xjc;
-
-    exports commonj.sdo;
-    exports commonj.sdo.helper;
-    exports commonj.sdo.impl;
-
-    exports org.eclipse.persistence.sdo;
-    exports org.eclipse.persistence.sdo.helper;
-    exports org.eclipse.persistence.sdo.helper.delegates;
-    exports org.eclipse.persistence.sdo.helper.jaxb;
-    exports org.eclipse.persistence.sdo.i18n;
-    exports org.eclipse.persistence.sdo.types;
 
     exports org.eclipse.persistence.dbws;
     exports org.eclipse.persistence.dbws.i18n;

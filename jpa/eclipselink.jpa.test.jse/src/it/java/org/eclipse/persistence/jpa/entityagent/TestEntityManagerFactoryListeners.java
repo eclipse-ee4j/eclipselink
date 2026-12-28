@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +22,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -56,12 +58,15 @@ import org.eclipse.persistence.config.CascadePolicy;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.config.ResultSetConcurrency;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorEvent;
 import org.eclipse.persistence.descriptors.DescriptorEventAdapter;
+import org.eclipse.persistence.descriptors.RelationalDescriptor;
 import org.eclipse.persistence.dynamic.DynamicEntity;
 import org.eclipse.persistence.dynamic.DynamicType;
 import org.eclipse.persistence.jpa.dynamic.JPADynamicHelper;
 import org.eclipse.persistence.jpa.dynamic.JPADynamicTypeBuilder;
+import org.eclipse.persistence.internal.jpa.CMP3Policy;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryDelegate;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
@@ -94,6 +99,7 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ScrollableCursor;
+import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
@@ -106,6 +112,7 @@ import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
@@ -1544,6 +1551,72 @@ public class TestEntityManagerFactoryListeners {
         }
     }
 
+    @Test
+    public void descriptorAddedThroughProjectReachesEarlierRegistration() throws Exception {
+        descriptorAddedThroughProject((server, descriptor) -> server.getProject().addDescriptor(descriptor, server));
+    }
+
+    @Test
+    public void descriptorsAddedThroughProjectReachEarlierRegistration() throws Exception {
+        descriptorAddedThroughProject((server, descriptor) -> {
+            Project project = new Project();
+            project.addDescriptor(descriptor);
+            server.getProject().addDescriptors(project, server);
+        });
+    }
+
+    private void descriptorAddedThroughProject(BiConsumer<ServerSession, ClassDescriptor> addition) throws Exception {
+        try (Unit unit = new Unit()) {
+            List<Late> seen = new ArrayList<>();
+            unit.factory.addListener(Late.class, PreInsert.class, entity -> {
+                seen.add(entity);
+                entity.value = "listener:" + entity.value;
+            });
+            ClassDescriptor descriptor = new RelationalDescriptor();
+            descriptor.setJavaClass(Late.class);
+            descriptor.setAlias("EmfListenerLate");
+            descriptor.setCMPPolicy(new CMP3Policy());
+            descriptor.addTableName("EA_EMFL_PLAIN");
+            descriptor.addPrimaryKeyFieldName("ROW_ID");
+            descriptor.addDirectMapping("id", "ROW_ID");
+            descriptor.addDirectMapping("value", "ROW_VALUE");
+
+            addition.accept(unit.server(), descriptor);
+
+            Late managed = new Late(101, "manager");
+            Late detached = new Late(102, "agent");
+            // Only contexts created after the descriptor was added.
+            try (EntityManager manager = unit.factory.createEntityManager();
+                    EntityAgent agent = unit.factory.createEntityAgent()) {
+                manager.getTransaction().begin();
+                try {
+                    manager.persist(managed);
+                    manager.getTransaction().commit();
+                } finally {
+                    rollback(manager);
+                }
+                agent.insert(detached);
+            }
+            assertEquals(List.of(managed, detached), seen);
+            assertEquals("listener:manager", value(101));
+            assertEquals("listener:agent", value(102));
+        }
+    }
+
+    /** Not part of the persistence unit. */
+    public static class Late {
+        public int id;
+        public String value;
+
+        public Late() {
+        }
+
+        private Late(int id, String value) {
+            this.id = id;
+            this.value = value;
+        }
+    }
+
     private static void insertDynamic(EntityManager manager, EntityAgent agent, DynamicEntity entity, boolean useAgent) {
         if (useAgent) {
             agent.insert(entity);
@@ -1657,8 +1730,7 @@ public class TestEntityManagerFactoryListeners {
                     });
                 }
                 for (int execution = 0; execution < 2; execution++) {
-                    // Reuse the concrete query with another cached identity: a template retains its
-                    // original query id, which can suppress a repeat source refresh of the same identity.
+                    // Reuse the concrete query with another cached identity.
                     int selected = execution + (warmQuery ? 1 : 0);
                     PolymorphicFirst managedChild = managedChildren.get(selected);
                     PolymorphicFirst cachedChild = cachedChildren.get(selected);
@@ -1693,7 +1765,7 @@ public class TestEntityManagerFactoryListeners {
                         assertNotSame("Each refresh uses a private concrete execution query", preparedExecution, executed);
                         assertSame("Concrete executions reuse the prepared selection criteria",
                                 preparedExecution.getSelectionCriteria(), executed.getSelectionCriteria());
-                        assertEquals(preparedExecution.getQueryId(), executed.getQueryId());
+                        assertNotEquals("Each refresh has its own query id", preparedExecution.getQueryId(), executed.getQueryId());
                     }
                     assertSame(managedChild, target.related);
                     assertSame(cachedChild, cachedParent.related);

@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/27/2026 - Doug Clarke
+//       - #3186: OXM coverage formerly provided only by the SDO tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.oxm.unmapped;
 
 import junit.framework.Test;
@@ -25,6 +28,7 @@ public class UnmappedTestSuite extends TestCase {
         suite.addTestSuite(UnmappedChildTestCases.class);
         suite.addTestSuite(UnmappedChildWithAnyTestCases.class);
         suite.addTestSuite(UnmappedChildWithAnyCollectionTestCases.class);
+        suite.addTestSuite(UnmappedDelegationTestCases.class);
         return suite;
     }
 

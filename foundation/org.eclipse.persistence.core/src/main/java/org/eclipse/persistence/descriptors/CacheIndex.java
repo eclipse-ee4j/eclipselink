@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -62,7 +63,13 @@ public class CacheIndex implements Cloneable, Serializable {
 
     @Override
     public Object clone() throws CloneNotSupportedException {
-        return super.clone();
+        CacheIndex clone = (CacheIndex) super.clone();
+        // The tables of the fields are set when the descriptor is initialized.
+        clone.fields = new ArrayList<>(this.fields.size());
+        for (DatabaseField field : this.fields) {
+            clone.fields.add(field.clone());
+        }
+        return clone;
     }
 
     /**

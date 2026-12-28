@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -23,6 +23,8 @@ import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.NonSynchronizedProperties;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
+import org.eclipse.persistence.internal.security.JCEEncryptor;
+import org.eclipse.persistence.internal.security.Securable;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedNewInstanceFromClass;
 import org.eclipse.persistence.internal.security.SecurableObjectHolder;
@@ -32,12 +34,14 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.sequencing.Sequence;
 
 import java.io.PrintWriter;
+import java.io.Serial;
 import java.io.Serializable;
 import java.io.StringWriter;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.text.MessageFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -50,6 +54,10 @@ import java.util.Properties;
  * It is extended to support specific datasources such as JDBC, JCA, XML, etc.
  */
 public abstract class DatasourceLogin implements org.eclipse.persistence.sessions.Login, Serializable, Cloneable {
+
+    /** Matches a login serialized by master, which a remote session still sends. */
+    @Serial
+    private static final long serialVersionUID = 6796241752761643256L;
 
     /** Version info */
     private static final String versionStringTemplate = "{0} - {1}";
@@ -314,34 +322,21 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
         Properties result = (Properties) properties.clone();
         Object passwordObject = result.get("password");
         if (passwordObject != null) {
-            // Fix for bug # 2700529
-            // The securable object is initialized on first call of
-            // getSecurableObject. When setting an encrypted password
-            // we don't make this call since it is already encrypted, hence,
-            // we do not initialize the securable object on the holder.
-            //
-            // If neither setPassword or setEncryptedPassword is called
-            // (example, user sets properties via the setProperties method),
-            // when the user tries to connect they  will get a null pointer
-            // exception. So if the holder does not hold
-            // a securable object or the setEncryptedPassword flag is not true,
-            // don't bother trying to decrypt.
-            if (getSecurableObjectHolder().hasSecurableObject() || isEncryptedPasswordSet) {
-                // Bug 4117441 - Secure programming practices, store password in char[]
-                // If isEncryptedPasswordSet is true, or we have a SecurableObject then we stored
-                // the password as a char[], and we need to convert it into a String for the
-                // prepared Properties object.
-                if (passwordObject instanceof char[]) {
-                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword(new String((char[])passwordObject)));
-                } else if (passwordObject instanceof String) {
-                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword((String)passwordObject));
-                } else {
-                    //properties cannot store null
-                    result.remove("password");
+            // A String set by the caller is clear text. A char[] is ciphertext
+            // from encryption, or a value placed in the properties with no
+            // encryptor. Do not decrypt a String. Decrypt a char[] only when an
+            // encryptor was initialized or setEncryptedPassword was used.
+            // A non-empty char[] with neither stays in place: dropping it makes
+            // the JDBC connector connect with no password.
+            if (passwordObject instanceof char[]) {
+                if (getSecurableObjectHolder().hasSecurableObject() || isEncryptedPasswordSet) {
+                    result.put("password", getSecurableObjectHolder().getSecurableObject().decryptPassword(new String((char[]) passwordObject)));
+                } else if (((char[]) passwordObject).length == 0) {
+                    // Bug 236726 - deal with empty string for passwords
+                    result.put("password", "");
                 }
-            } else if ((passwordObject instanceof char[]) && (((char[])passwordObject).length == 0)) {
-                // Bug 236726 - deal with empty string for passwords
-                result.put("password", "");
+            } else if (!(passwordObject instanceof String)) {
+                result.remove("password");
             }
         }
 
@@ -421,21 +416,54 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
         if (password != null) {
             // PERF: Do not encrypt empty string.
             if (password.isEmpty()) {
+                setStoredPasswordEncrypted(false);
                 setProperty("password", "");
             } else {
-                // first call to get will initialize the securable object
-                 // Bug 4117441 - Secure programming practices, store password in char[]
-                String encryptedPassword = getSecurableObjectHolder().getSecurableObject().encryptPassword(password);
-                setProperty("password", encryptedPassword.toCharArray());
+                // The first call initializes the securable object. A missing encryption class must still throw.
+                Securable securable = getSecurableObjectHolder().getSecurableObject();
+                if (securable instanceof JCEEncryptor && !JCEEncryptor.externalAesKeyIsSet()) {
+                    // A String stays clear text. A char[] is not ciphertext unless encryption stored it.
+                    setStoredPasswordEncrypted(false);
+                    setProperty("password", password);
+                } else {
+                    // Bug 4117441 - Secure programming practices, store password in char[]
+                    String encryptedPassword = securable.encryptPassword(password);
+                    setStoredPasswordEncrypted(true);
+                    setProperty("password", encryptedPassword.toCharArray());
+                }
             }
         } else {
             // is null so remove the property
+            setStoredPasswordEncrypted(false);
             removeProperty("password");
         }
     }
 
     /**
-     * Return the password. It will be encrypted.
+     * INTERNAL:
+     * Install a password supplied as a persistence property.
+     * An active encryptor decrypts ciphertext first. The default encryptor without an
+     * external key keeps the value clear, including a hexadecimal password.
+     * {@link #setPassword(String)} then stores that clear value.
+     */
+    public void setPasswordFromPersistenceProperty(String password) {
+        if (password == null) {
+            setPassword(null);
+            return;
+        }
+        Securable securable = getSecurableObjectHolder().getSecurableObject();
+        if (!(securable instanceof JCEEncryptor) || JCEEncryptor.externalAesKeyIsSet()) {
+            password = securable.decryptPassword(password);
+        }
+        setPassword(password);
+    }
+
+    /**
+     * Return the stored password without decrypting it.
+     * A clear string from {@link #setPassword(String)} is returned unchanged.
+     * A char array is returned as stored. It is ciphertext only when encryption or
+     * {@link #setEncryptedPassword(String)} stored it. {@code EISLogin.setPassword}
+     * stores a clear password as a char array.
      */
     @Override
     public String getPassword() {
@@ -454,8 +482,49 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
     }
 
     /**
+     * Password text that deployment output may contain.
+     * Clear text is omitted, including an EIS password stored as a char array.
+     * A char array is returned only when encryption or {@link #setEncryptedPassword(String)} stored it.
+     * The encryptor key at export time is not consulted: a value stored before the key
+     * was set is still clear.
+     */
+    public String getExportablePassword() {
+        Object password = properties.get("password");
+        if (isEncryptedPasswordSet && password instanceof char[]) {
+            return new String((char[]) password);
+        }
+        return null;
+    }
+
+    /**
+     * Records whether the stored char array is ciphertext.
+     * EIS logins store a clear password as a char array and must pass false.
+     */
+    protected void setStoredPasswordEncrypted(boolean encrypted) {
+        isEncryptedPasswordSet = encrypted;
+    }
+
+    /**
      * Set the encrypted password.
      */
+    /**
+     * INTERNAL:
+     * Install a password that was already stored. Does not encrypt it again.
+     * {@code encrypted} is how the value was stored, not whether a key is set now.
+     */
+    public void setStoredPassword(String password, boolean encrypted) {
+        if (encrypted) {
+            setEncryptedPassword(password);
+            return;
+        }
+        setStoredPasswordEncrypted(false);
+        if (password == null) {
+            removeProperty("password");
+        } else {
+            setProperty("password", password);
+        }
+    }
+
     public void setEncryptedPassword(String password) {
         // remember that we set an encrypted password
         // flag will be needed in prepareProperties.
@@ -473,7 +542,27 @@ public abstract class DatasourceLogin implements org.eclipse.persistence.session
      * Sets the encryption class name
      */
     public void setEncryptionClassName(String encryptionClassName) {
-        getSecurableObjectHolder().setEncryptionClassName(encryptionClassName);
+        // A deserialized login must be configured before its provider is resolved.
+        // A provider resolved for another class must not decrypt the next password.
+        // A password already stored by the previous provider is re-encrypted so a
+        // preLogin listener can change only the class name.
+        SecurableObjectHolder previous = securableObjectHolder;
+        if (previous != null && Objects.equals(encryptionClassName, previous.getEncryptionClassName())) {
+            return;
+        }
+        String readable = null;
+        boolean rewriteStoredPassword = false;
+        if (previous != null && previous.hasSecurableObject() && isEncryptedPasswordSet) {
+            Object stored = properties.get("password");
+            if (stored instanceof char[]) {
+                readable = previous.getSecurableObject().decryptPassword(new String((char[]) stored));
+                rewriteStoredPassword = true;
+            }
+        }
+        securableObjectHolder = new SecurableObjectHolder(encryptionClassName);
+        if (rewriteStoredPassword) {
+            setPassword(readable);
+        }
     }
 
     /**

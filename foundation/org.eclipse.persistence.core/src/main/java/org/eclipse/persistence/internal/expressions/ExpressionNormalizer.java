@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -50,6 +51,12 @@ public class ExpressionNormalizer {
     /** Local expression from joins being added to the original expression. */
     protected Expression additionalLocalExpression;
 
+    /** Is an ON clause that is printed in the FROM clause being normalized? */
+    private boolean withinOnClause;
+
+    /** The left side of the join whose ON clause is being normalized. */
+    private Expression onClauseSource;
+
     public ExpressionNormalizer(SQLSelectStatement statement) {
         this.statement = statement;
     }
@@ -80,6 +87,53 @@ public class ExpressionNormalizer {
         if (!this.subSelectExpressions.contains(subSelectExpression)) {
             this.subSelectExpressions.add(subSelectExpression);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Normalize the ON clause of a join.
+     * An ON clause printed in the FROM clause cannot refer to tables that are joined in the WHERE clause.
+     *
+     * @param source the left side of the join
+     */
+    public Expression normalizeOnClause(Expression onClause, Expression source, boolean printedInFromClause) {
+        boolean previousWithinOnClause = this.withinOnClause;
+        Expression previousSource = this.onClauseSource;
+        this.withinOnClause = printedInFromClause;
+        this.onClauseSource = source;
+        try {
+            return onClause.normalize(this);
+        } finally {
+            this.withinOnClause = previousWithinOnClause;
+            this.onClauseSource = previousSource;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Is an ON clause that is printed in the FROM clause being normalized?
+     */
+    public boolean isWithinOnClause() {
+        return withinOnClause;
+    }
+
+    /**
+     * INTERNAL:
+     * Is the expression the left side of the join whose ON clause is being normalized,
+     * or the left side of an outer join that leads to it? Its tables are visible in the ON clause.
+     */
+    public boolean isOnClauseSource(Expression expression) {
+        Expression source = this.onClauseSource;
+        while (source != null && source != expression) {
+            if (!source.isQueryKeyExpression()) {
+                return false;
+            }
+            QueryKeyExpression join = (QueryKeyExpression) source;
+            // An embeddable is in the tables of its owner.
+            boolean sameTables = join.getMapping() != null && join.getMapping().isAggregateObjectMapping();
+            source = join.shouldUseOuterJoin() || sameTables ? join.getBaseExpression() : null;
+        }
+        return source != null;
     }
 
     public Expression getAdditionalExpression() {

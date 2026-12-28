@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -23,6 +24,7 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.queries.ReportQuery;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -391,6 +393,11 @@ public class FieldExpression extends DataExpression {
         if (field != null) {
             newFields.add(field);
             writeField(printer, field, statement);
+            // A paginated projection may select owner keys from both sides of a self join.
+            // Keep their aliases separate from the root key used for pessimistic locking.
+            if (statement.getUseUniqueFieldAliases() && statement.getQuery() instanceof ReportQuery) {
+                printer.printString(" AS " + statement.generatedAlias(getAliasedField()));
+            }
         }
     }
 

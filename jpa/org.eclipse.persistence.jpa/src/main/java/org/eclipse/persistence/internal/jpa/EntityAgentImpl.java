@@ -67,17 +67,24 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
+import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
+import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.jpa.metadata.listeners.PersistenceUnitListenerRegistry;
 import org.eclipse.persistence.internal.jpa.querydef.CommonAbstractCriteriaImpl;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
+import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.CommitManager;
+import org.eclipse.persistence.mappings.AggregateCollectionMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.DatabaseQuery;
@@ -92,17 +99,27 @@ import org.eclipse.persistence.queries.SQLResultSetMapping;
 import org.eclipse.persistence.queries.StoredProcedureCall;
 import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.sessions.CopyGroup;
+import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
+import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.transaction.AbstractTransactionController;
 
 /**
  * Immediate entity operations on an owned client session. No unit of work or
  * persistence context is created, and returned objects are detached copies.
+ * <p>
+ * For a composite persistence unit the owned session is a client session broker. It sends
+ * each query to the client session of the member that maps the entity, and the query then
+ * works with that member session. Agent state kept in a session is therefore kept in all of them.
  */
 public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     static final String OPERATION = EntityAgentProperties.OPERATION;
     private final EntityManagerFactoryDelegate factory;
-    private final ClientSession session;
+    /** The client session, or the client session broker of a composite persistence unit. */
+    private final AbstractSession session;
+    /** The sessions that own connections: the client session itself, or all members of the broker. */
+    private final List<ClientSession> clients;
     private final Map<String, Object> properties = new HashMap<>();
     private final Set<QueryImpl> queries = Collections.newSetFromMap(new IdentityHashMap<>());
     private final AgentTransaction transaction = new AgentTransaction();
@@ -110,6 +127,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private final Set<EntityKey> cacheInvalidations = new LinkedHashSet<>();
     private final Set<EntityKey> cacheRefreshes = new LinkedHashSet<>();
     private final Set<Class<?>> cacheClassInvalidations = new LinkedHashSet<>();
+    private Map<Object, ReportItem> projectedAggregates;
     private boolean refreshingResults;
     private final boolean jta;
     private Object joinedTransaction;
@@ -150,18 +168,34 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         factory.verifyOpen();
         this.jta = factory.getTransactionType() == PersistenceUnitTransactionType.JTA;
         this.properties.putAll(factory.getProperties());
-        if (supplied != null) {
-            supplied.forEach((key, value) -> {
-                if (key instanceof String name && QueryHintsHandler.getSupportedHints().contains(name)) {
-                    properties.put(name, value);
-                }
-            });
+        Map<String, Object> own = copyProperties(supplied);
+        EntityManagerImpl.copyLegacyConnectionProperties(own);
+        AbstractSession shared = factory.getAbstractSession();
+        if (shared.isBroker()) {
+            SessionBroker broker = acquireClientSessionBroker((SessionBroker) shared,
+                    (Map<?, ?>) own.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
+            this.session = broker;
+            this.clients = broker.getSessionsByName().values().stream().map(ClientSession.class::cast).toList();
+        } else {
+            ServerSession server = (ServerSession) shared;
+            // The session gets all supplied properties, as with an entity manager, for example those of a proxy connection.
+            ClientSession client = server.acquireClientSession(EntityManagerImpl.createConnectionPolicy(server, own), own);
+            this.session = client;
+            this.clients = List.of(client);
         }
-        this.session = factory.getServerSession().acquireClientSession(properties);
+        // The first session of a persistence unit adds the name of the tenant id if each tenant has its own table.
+        own.forEach((name, value) -> {
+            if (QueryHintsHandler.getSupportedHints().contains(name) || EntityManagerImpl.CONNECTION_PROPERTIES.contains(name)
+                    || EntityManagerProperties.ORACLE_PROXY_TYPE.equals(name)
+                    || shared.getMultitenantContextProperties().contains(name)) {
+                properties.put(name, value);
+            }
+        });
         try {
             factory.bindEntityListener(session);
+            // The members of a broker use its commit manager.
             session.setCommitManager(new AgentCommitManager(session));
-            session.setProperty(EntityAgentProperties.ENTITY_AGENT, Boolean.TRUE);
+            setSessionProperty(EntityAgentProperties.ENTITY_AGENT, Boolean.TRUE);
             setCacheRetrieveMode(mode(properties.get(QueryHints.CACHE_RETRIEVE_MODE), CacheRetrieveMode.class, CacheRetrieveMode.USE));
             setCacheStoreMode(mode(properties.get(QueryHints.CACHE_STORE_MODE), CacheStoreMode.class, CacheStoreMode.USE));
         } catch (RuntimeException | Error failure) {
@@ -172,6 +206,68 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             throw failure;
         }
+    }
+
+    /** Each member uses the connection properties that the supplied composite unit properties contain for it. */
+    private static SessionBroker acquireClientSessionBroker(SessionBroker shared, Map<?, ?> compositeUnitProperties) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        Map<String, Map<String, Object>> memberProperties = new HashMap<>();
+        shared.getSessionsByName().forEach((name, member) -> {
+            // The agent adds its own state to the properties of the member session, so never pass on the supplied map.
+            Map<String, Object> own = copyProperties(compositeUnitProperties == null ? null : (Map<?, ?>) compositeUnitProperties.get(name));
+            policies.put(name, EntityManagerImpl.createConnectionPolicy((ServerSession) member, own));
+            memberProperties.put(name, own);
+        });
+        return shared.acquireClientSessionBroker(policies, memberProperties);
+    }
+
+    static Map<String, Object> copyProperties(Map<?, ?> supplied) {
+        Map<String, Object> copy = new HashMap<>();
+        if (supplied != null) {
+            supplied.forEach((key, value) -> {
+                if (key instanceof String name) {
+                    copy.put(name, value);
+                }
+            });
+        }
+        return copy;
+    }
+
+    /** Visits the owned session and, for a composite persistence unit, its members. */
+    private void forEachSession(Consumer<AbstractSession> action) {
+        action.accept(session);
+        if (session.isBroker()) {
+            clients.forEach(action);
+        }
+    }
+
+    /** Sets a session property, or removes it if the value is null. */
+    private void setSessionProperty(String name, Object value) {
+        forEachSession(owned -> {
+            if (value == null) {
+                owned.removeProperty(name);
+            } else {
+                owned.setProperty(name, value);
+            }
+        });
+    }
+
+    /** The platform of the database that failed. The broker of a composite unit has none of its own. */
+    private DatabasePlatform platform(DatabaseException failure) {
+        AbstractSession failed = failure.getSession();
+        if (failed != null && !failed.isBroker()) {
+            return failed.getPlatform();
+        }
+        DatabaseQuery query = failure.getQuery();
+        if (session.isBroker() && query != null) {
+            // The failed query has no session any more, so find the member as the broker does.
+            if (query.hasSessionName()) {
+                return session.getSessionForName(query.getSessionName()).getPlatform();
+            }
+            Class<?> type = query.getDescriptor() == null ? query.getReferenceClass() : query.getDescriptor().getJavaClass();
+            return session.getSessionForClass(type).getPlatform();
+        }
+        return session.getPlatform();
     }
 
     private static <E extends Enum<E>> E mode(Object value, Class<E> type, E fallback) {
@@ -252,7 +348,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     }
 
     private int depth() {
-        return session.getTransactionMutex().getDepth();
+        return depth(session);
+    }
+
+    private static int depth(AbstractSession owned) {
+        return owned.getTransactionMutex().getDepth();
     }
 
     @Override
@@ -342,12 +442,12 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                     @Override
                     public void afterCompletion(int status) {
                         Throwable failure = cleanup(null, EntityAgentImpl.this::releaseQueryResources);
-                        failure = cleanup(failure, () -> {
-                            while (depth() > 0) {
-                                session.getTransactionMutex().setActiveThread(Thread.currentThread());
-                                session.getTransactionMutex().release();
+                        failure = cleanup(failure, () -> forEachSession(owned -> {
+                            while (depth(owned) > 0) {
+                                owned.getTransactionMutex().setActiveThread(Thread.currentThread());
+                                owned.getTransactionMutex().release();
                             }
-                        });
+                        }));
                         failure = cleanup(failure, session::releaseJTSConnection);
                         failure = cleanup(failure, () -> session.getCommitManager().reinitialize());
                         session.setSynchronized(false);
@@ -381,48 +481,101 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     }
 
     private void unwind(int target) {
-        while (depth() > target) {
-            int before = depth();
+        Throwable incomplete = null;
+        if (session.isBroker()) {
+            // A failed operation can leave nesting in the member it used. The
+            // broker's transaction accounts for one level in each member.
+            incomplete = unwindClients(null, depth() > 0 ? 1 : 0);
+        }
+        if (!jta && session.isBroker() && depth() > 0 && clients.stream().anyMatch(client -> depth(client) == 0)) {
+            // The transaction did not begin or end in all members, and the broker
+            // cannot roll back the others. Do that here and release its nesting.
+            // With JTA the broker has to do it, because it can own the external transaction.
+            incomplete = unwindClients(incomplete, 0);
+            while (depth() > 0) {
+                session.getTransactionMutex().release();
+            }
+        }
+        incomplete = cleanup(incomplete, () -> unwind(session, target));
+        if (session.isBroker() && depth() == 0) {
+            // The broker stops at a member that cannot be rolled back, for example
+            // because it was already committed. Release the remaining members.
+            incomplete = unwindClients(incomplete, 0);
+        }
+        if (incomplete != null) {
+            rethrow(incomplete);
+        }
+        releaseUncertainConnections(target);
+    }
+
+    private Throwable unwindClients(Throwable failure, int target) {
+        for (ClientSession client : clients) {
+            failure = cleanup(failure, () -> unwind(client, target));
+        }
+        return failure;
+    }
+
+    private void unwind(AbstractSession owned, int target) {
+        while (depth(owned) > target) {
+            int before = depth(owned);
             try {
-                session.rollbackTransaction();
+                owned.rollbackTransaction();
             } catch (RuntimeException | Error failure) {
                 // Session event failures can release logical nesting without rolling
                 // back the physical connection. Keep that cleanup obligation explicit.
                 rollbackCleanupRequired = true;
                 throw failure;
             }
-            if (depth() >= before) {
+            if (depth(owned) >= before) {
                 throw new IllegalStateException("Could not release entity agent transaction nesting");
             }
         }
+    }
+
+    private void releaseUncertainConnections(int target) {
         if (target == 0 && rollbackCleanupRequired) {
-            // Retry only this client's still-owned connections, bypassing a failed
+            // Retry only this agent's still-owned connections, bypassing a failed
             // transaction event. Failed physical rollback discards the accessor.
             Throwable failure = null;
-            for (Accessor accessor : session.getWriteConnections().values()) {
-                try {
-                    accessor.rollbackTransaction(session);
-                } catch (RuntimeException | Error cleanup) {
-                    accessor.setIsValid(false);
-                    if (failure == null) {
-                        failure = cleanup;
-                    } else if (failure != cleanup) {
-                        suppress(failure, cleanup);
-                    }
-                }
+            for (ClientSession client : clients) {
+                failure = releaseUncertainConnections(client, failure);
             }
             if (failure != null) {
-                // Discard an accessor whose physical rollback remains uncertain.
-                // Invalidating alone is insufficient while it is still checked out.
-                for (Accessor accessor : session.getWriteConnections().values()) {
-                    accessor.setIsValid(false);
-                }
-                failure = cleanup(failure, () -> session.getParent().releaseClientSession(session));
-                rollbackCleanupRequired = session.hasWriteConnection();
+                rollbackCleanupRequired = clients.stream().anyMatch(ClientSession::hasWriteConnection);
                 rethrow(failure);
             }
             rollbackCleanupRequired = false;
         }
+    }
+
+    private static Throwable releaseUncertainConnections(ClientSession client, Throwable previous) {
+        Throwable failure = null;
+        for (Accessor accessor : client.getWriteConnections().values()) {
+            try {
+                accessor.rollbackTransaction(client);
+            } catch (RuntimeException | Error cleanup) {
+                accessor.setIsValid(false);
+                if (failure == null) {
+                    failure = cleanup;
+                } else if (failure != cleanup) {
+                    suppress(failure, cleanup);
+                }
+            }
+        }
+        if (failure == null) {
+            return previous;
+        }
+        // Discard an accessor whose physical rollback remains uncertain.
+        // Invalidating alone is insufficient while it is still checked out.
+        for (Accessor accessor : client.getWriteConnections().values()) {
+            accessor.setIsValid(false);
+        }
+        failure = cleanup(failure, () -> client.getParent().releaseClientSession(client));
+        if (previous == null) {
+            return failure;
+        }
+        suppress(previous, failure);
+        return previous;
     }
 
     private <T> T operation(boolean write, Supplier<T> work) {
@@ -430,12 +583,14 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         joinTransaction();
         boolean owned = write && depth() == 0;
         int baseline = depth();
+        boolean committing = false;
         try {
             if (owned) {
                 session.beginTransaction();
             }
             T result = work.get();
             if (owned) {
+                committing = true;
                 session.commitTransaction();
             }
             if (depth() == 0) {
@@ -443,11 +598,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             return result;
         } catch (RuntimeException | Error failure) {
-            if (owned) {
+            if (owned && !committing) {
                 discardCacheChanges();
-            } else if (failure instanceof DatabaseException database
+            } else if (!owned && failure instanceof DatabaseException database
                     && database.getInternalException() instanceof SQLException sql
-                    && (session.getPlatform().isPostgreSQL()
+                    && (platform(database).isPostgreSQL()
                         || sql.getSQLState() != null && sql.getSQLState().startsWith("40"))) {
                 // These failures abort the database transaction. Optimistic row-count
                 // failures and statement-only failures on other platforms remain usable.
@@ -466,6 +621,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 poisoned = true;
                 suppress(failure, cleanup);
             }
+            if (committing) {
+                cleanup(failure, this::invalidateCacheChanges);
+            }
             throw failure;
         } finally {
             session.getCommitManager().reinitialize();
@@ -477,7 +635,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             return new OptimisticLockException(optimistic.getMessage(), optimistic, entity == null ? optimistic.getObject() : entity);
         }
         if (failure instanceof DatabaseException database) {
-            if (insert && session.getPlatform().isUniqueConstraintViolation(database)) {
+            if (insert && platform(database).isUniqueConstraintViolation(database)) {
                 return new EntityExistsException("Entity insert violated a uniqueness constraint", database);
             }
             return new PersistenceException(database);
@@ -650,6 +808,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         Object previous = query.getProperty(EntityAgentProperties.READ_CONTEXT);
         query.setProperty(EntityAgentProperties.ENTITY_AGENT, Boolean.TRUE);
         query.setProperty(EntityAgentProperties.READ_CONTEXT, context);
+        Map<Object, ReportItem> previousAggregates = projectedAggregates;
+        if (query.isReportQuery()) {
+            projectedAggregates = new IdentityHashMap<>();
+            query.setProperty(EntityAgentProperties.PROJECTED_AGGREGATES, projectedAggregates);
+        }
         try (var scope = org.eclipse.persistence.internal.queries.FetchedLockContext.open(query)) {
             if (scope.context() != null) {
                 scope.context().attach(query);
@@ -657,6 +820,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             return read.get();
         } finally {
             context.clear();
+            if (query.isReportQuery()) {
+                projectedAggregates.clear();
+                projectedAggregates = previousAggregates;
+                query.removeProperty(EntityAgentProperties.PROJECTED_AGGREGATES);
+            }
             if (previous == null) {
                 query.removeProperty(EntityAgentProperties.READ_CONTEXT);
             } else {
@@ -748,16 +916,12 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                     Object detached;
                     try {
                         if (internal) {
-                            session.setProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, result);
+                            setSessionProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, result);
                         }
-                        detached = detach(result, group);
+                        detached = detach(result, group, query.getSourceMapping());
                     } finally {
                         if (internal) {
-                            if (previous == null) {
-                                session.removeProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE);
-                            } else {
-                                session.setProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, previous);
-                            }
+                            setSessionProperty(EntityAgentProperties.SUPPRESSED_COPY_SOURCE, previous);
                         }
                     }
                     // Refresh callbacks run on the supplied object while deferred
@@ -790,7 +954,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             boolean pessimistic = lock == LockModeType.PESSIMISTIC_READ || lock == LockModeType.PESSIMISTIC_WRITE
                     || lock == LockModeType.PESSIMISTIC_FORCE_INCREMENT
                     || query instanceof ObjectLevelReadQuery read && read.isLockQuery();
-            if (pessimistic && (timeout || session.getPlatform().isLockTimeoutException(database)
+            if (pessimistic && (timeout || platform(database).isLockTimeoutException(database)
                     || "55P03".equals(state) || sql.getErrorCode() == 50200
                     || state != null && state.startsWith("40"))) {
                 return aborted ? new PessimisticLockException(database) : new LockTimeoutException(database);
@@ -870,6 +1034,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private final class AgentCopyGroup extends CopyGroup {
         private final List<DetachedValueHolder> holders = new ArrayList<>();
         private final List<DetachedReferenceGroup> references = new ArrayList<>();
+        private ReportItem projection;
+        private ClassDescriptor aggregateOwner;
+        private ClassDescriptor aggregate;
 
         private void finish() {
             holders.forEach(holder -> holder.resolver = null);
@@ -880,6 +1047,15 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
         @Override
         public Object createCopy(Object original) {
+            if (original instanceof Record record) {
+                ClassDescriptor descriptor = projection != null && projectedAggregates.get(record) == projection
+                        ? projection.getMapping().getReferenceDescriptor() : aggregate;
+                if (descriptor != null && record.getClass().equals(descriptor.getJavaClass())
+                        && descriptor.getCopyPolicy().getClass() == RecordCopyPolicy.class) {
+                    var policy = (RecordCopyPolicy) descriptor.getCopyPolicy();
+                    return policy.buildDetachedClone(record, session, this::detachRecordComponent);
+                }
+            }
             AgentCopies copies = (AgentCopies) getCopies();
             Object reference = copies.references.remove(copies.key(original));
             if (reference != null) {
@@ -892,17 +1068,84 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
         @Override
         public boolean copyUnfetchedAttribute(DatabaseMapping mapping, Object original, Object copy) {
-            if (!(mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference)
-                    || !reference.usesIndirection()) {
-                return false;
+            // RecordCopyPolicy has already supplied all components to the canonical constructor.
+            if (original instanceof Record) {
+                return true;
             }
-            Object attribute = mapping.getAttributeValueFromObject(original);
+            if (mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference
+                    && reference.usesIndirection()) {
+                Object attribute = detachedAttribute(reference, mapping.getAttributeValueFromObject(original));
+                if (attribute != null) {
+                    mapping.setAttributeValueInObject(copy, attribute);
+                    return true;
+                }
+            }
+            if (mapping.isAggregateObjectMapping()
+                    || (mapping.isAggregateCollectionMapping() && mapping.getReferenceDescriptor().getJavaClass().isRecord())) {
+                // Keep the initialized descriptor and owning entity available to createCopy
+                // while the mapping recursively copies its value through ObjectBuilder.
+                ClassDescriptor previousOwner = aggregateOwner;
+                ClassDescriptor previous = aggregate;
+                if (!mapping.getDescriptor().isAggregateDescriptor()) {
+                    aggregateOwner = mapping.getDescriptor();
+                }
+                aggregate = mapping.getReferenceDescriptor();
+                try {
+                    mapping.buildCopy(copy, original, this);
+                    return true;
+                } finally {
+                    aggregate = previous;
+                    aggregateOwner = previousOwner;
+                }
+            }
+            return false;
+        }
+
+        private Object detachRecordComponent(DatabaseMapping mapping, Object value) {
+            if (mapping.isAggregateObjectMapping()) {
+                return copyAggregate(mapping.getReferenceDescriptor(), value);
+            }
+            if (mapping instanceof CollectionMapping collection) {
+                if (value instanceof org.eclipse.persistence.indirection.IndirectContainer<?> container
+                        && !container.isInstantiated()) {
+                    return detachedAttribute(collection, value);
+                }
+                if (!mapping.isManyToManyMapping() && !mapping.isOneToManyMapping() && !mapping.isAggregateCollectionMapping()) {
+                    return null;
+                }
+                // Use the mapped container type and the same copies as any to-one reference.
+                var policy = collection.getContainerPolicy();
+                Object copy = policy.containerInstance(policy.sizeFor(value));
+                for (Object iterator = policy.iteratorFor(value); policy.hasNext(iterator);) {
+                    Object element = policy.next(iterator, session);
+                    Object key = policy.keyFromIterator(iterator);
+                    Object member = element != null && collection instanceof AggregateCollectionMapping aggregates
+                            ? copyAggregate(aggregates.getReferenceDescriptor(element.getClass(), session), element)
+                            : session.copyInternal(element, this);
+                    policy.addInto(session.copyInternal(key, this), member, copy, session);
+                }
+                return copy;
+            }
+            return session.copyInternal(value, this);
+        }
+
+        private Object copyAggregate(ClassDescriptor descriptor, Object value) {
+            ClassDescriptor previous = aggregate;
+            aggregate = descriptor;
+            try {
+                return descriptor.getObjectBuilder().copyObject(value, this);
+            } finally {
+                aggregate = previous;
+            }
+        }
+
+        private Object detachedAttribute(org.eclipse.persistence.mappings.ForeignReferenceMapping reference, Object attribute) {
             org.eclipse.persistence.indirection.ValueHolderInterface<?> holder =
                     attribute instanceof org.eclipse.persistence.indirection.IndirectContainer container
                             ? container.getValueHolder()
                             : attribute instanceof org.eclipse.persistence.indirection.ValueHolderInterface<?> value ? value : null;
             if (holder == null || holder.isInstantiated()) {
-                return false;
+                return null;
             }
             while (holder instanceof org.eclipse.persistence.internal.indirection.DatabaseValueHolder<?> database
                     && database.getWrappedValueHolder() != null) {
@@ -910,22 +1153,57 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             if (!(holder instanceof org.eclipse.persistence.internal.indirection.DatabaseValueHolder<?> database)
                     || database.getRow() == null) {
-                return false;
+                return null;
             }
             org.eclipse.persistence.indirection.ValueHolderInterface<?> detached;
-            if (mapping.isObjectReferenceMapping() && reference.getReferenceDescriptor().hasFetchGroupManager()) {
+            if (reference.isObjectReferenceMapping() && reference.getReferenceDescriptor().hasFetchGroupManager()) {
                 Object value = detachedReference(reference, database.getRow(), this);
                 detached = new org.eclipse.persistence.indirection.ValueHolder<>(value);
             } else {
-                DetachedValueHolder value = new DetachedValueHolder(mapping.getDescriptor().getJavaClass(),
-                        mapping.getAttributeName(), database.getRow());
+                ClassDescriptor source = reference.getDescriptor();
+                String path = reference.getAttributeName();
+                if ((aggregateOwner != null || projection != null) && source.isAggregateDescriptor()) {
+                    // An embeddable class has no standalone relationship mapping. Keep the owner's
+                    // path so a later fetch resolves the same mapping, even with attribute overrides.
+                    ClassDescriptor owner = aggregateOwner != null ? aggregateOwner : projection.getMapping().getDescriptor();
+                    var expression = projection == null ? null : projection.getAttributeExpression();
+                    while (owner.isAggregateDescriptor() && expression instanceof QueryKeyExpression key
+                            && key.getBaseExpression() instanceof QueryKeyExpression parent) {
+                        Class<?> root = parent.getBuilder().getQueryClass();
+                        if (root == null) {
+                            break;
+                        }
+                        owner = parent.getLeafMapping(null, session.getDescriptor(root), session).getDescriptor();
+                        expression = parent;
+                    }
+                    String nested = pathToMapping(owner, reference);
+                    if (nested != null) {
+                        source = owner;
+                        path = nested;
+                    }
+                }
+                DetachedValueHolder value = new DetachedValueHolder(source.getJavaClass(), path, database.getRow());
                 value.resolver = () -> loadAssociation(reference, value.getRow(), this);
                 holders.add(value);
                 detached = value;
             }
-            mapping.setAttributeValueInObject(copy, reference.getIndirectionPolicy().buildIndirectObject(detached));
-            return true;
+            return reference.getIndirectionPolicy().buildIndirectObject(detached);
         }
+    }
+
+    private static String pathToMapping(ClassDescriptor source, DatabaseMapping mapping) {
+        if (source == mapping.getDescriptor()) {
+            return mapping.getAttributeName();
+        }
+        for (DatabaseMapping nested : source.getMappings()) {
+            if (nested.isAggregateObjectMapping()) {
+                String path = pathToMapping(nested.getReferenceDescriptor(), mapping);
+                if (path != null) {
+                    return nested.getAttributeName() + "." + path;
+                }
+            }
+        }
+        return null;
     }
 
     /** A deferred association retains data only, never an agent, query or session. */
@@ -1005,7 +1283,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             read.dontCheckCache();
             read.setShouldRefreshIdentityMapResult(false);
         }
-        return materialize(query, () -> detach(session.executeQuery(query, row), copies));
+        return materialize(query, () -> detach(session.executeQuery(query, row), copies, query.getSourceMapping()));
     }
 
     private Object detachedReference(org.eclipse.persistence.mappings.ForeignReferenceMapping mapping,
@@ -1111,7 +1389,11 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         }
     }
 
-    private Object detach(Object value, CopyGroup copies) {
+    private Object detach(Object value, AgentCopyGroup copies) {
+        return detach(value, copies, null);
+    }
+
+    private Object detach(Object value, AgentCopyGroup copies, DatabaseMapping source) {
         if (value == null) {
             return null;
         }
@@ -1121,13 +1403,13 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             Collection<Object> result = value instanceof Set<?> ? new LinkedHashSet<>()
                     : value instanceof java.util.Vector<?> ? new java.util.Vector<>(collection.size()) : new ArrayList<>(collection.size());
             for (Object item : collection) {
-                result.add(detach(item, copies));
+                result.add(detach(item, copies, source));
             }
             return result;
         }
         if (value instanceof Map<?, ?> map) {
             Map<Object, Object> result = value instanceof java.util.Hashtable<?, ?> ? new java.util.Hashtable<>() : new LinkedHashMap<>();
-            map.forEach((key, item) -> result.put(detach(key, copies), detach(item, copies)));
+            map.forEach((key, item) -> result.put(detach(key, copies), detach(item, copies, source)));
             return result;
         }
         if (value instanceof Object[] row) {
@@ -1136,6 +1418,20 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 result[i] = detach(result[i], copies);
             }
             return result;
+        }
+        // Deferred element collections use the mapping's initialized descriptor, just like eager copies.
+        if (source instanceof AggregateCollectionMapping aggregates) {
+            return copies.copyAggregate(aggregates.getReferenceDescriptor(value.getClass(), session), value);
+        }
+        ReportItem projected = projectedAggregates == null ? null : projectedAggregates.get(value);
+        if (projected != null) {
+            ReportItem previous = copies.projection;
+            copies.projection = projected;
+            try {
+                return projected.getMapping().getReferenceDescriptor().getObjectBuilder().copyObject(value, copies);
+            } finally {
+                copies.projection = previous;
+            }
         }
         ClassDescriptor descriptor = session.getDescriptor(value);
         if (descriptor == null) {
@@ -1265,8 +1561,10 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         VersionLockingPolicy version = descriptor.getOptimisticLockingPolicy() instanceof VersionLockingPolicy policy ? policy : null;
         Object before = version == null ? null : version.getVersionMapping().getAttributeValueFromObject(entity);
         boolean[] written = {false};
+        // The session that executes the write and records its success.
+        AbstractSession writer = session.getSessionForClass(descriptor.getJavaClass());
         Object previousOperation = session.getProperty(OPERATION);
-        Object previousWriteSucceeded = session.getProperty(EntityAgentProperties.WRITE_SUCCEEDED);
+        Object previousWriteSucceeded = writer.getProperty(EntityAgentProperties.WRITE_SUCCEEDED);
         try {
             operation(true, () -> {
                 ObjectLevelModifyQuery query;
@@ -1296,8 +1594,8 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                     read.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
                     query.setProperty(EntityAgentProperties.ORIGINAL, materialize(read, () -> session.executeQuery(read)));
                 }
-                session.setProperty(OPERATION, operation);
-                session.setProperty(EntityAgentProperties.WRITE_SUCCEEDED, Boolean.FALSE);
+                setSessionProperty(OPERATION, operation);
+                setSessionProperty(EntityAgentProperties.WRITE_SUCCEEDED, Boolean.FALSE);
                 query.dontMaintainCache();
                 query.cascadeOnlyDependentParts();
                 ((AgentCommitManager) session.getCommitManager()).beginOperation();
@@ -1316,21 +1614,13 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 return null;
             });
         } catch (RuntimeException failure) {
-            if (!written[0] && !Boolean.TRUE.equals(session.getProperty(EntityAgentProperties.WRITE_SUCCEEDED)) && version != null) {
+            if (!written[0] && !Boolean.TRUE.equals(writer.getProperty(EntityAgentProperties.WRITE_SUCCEEDED)) && version != null) {
                 version.getVersionMapping().setAttributeValueInObject(entity, before);
             }
             throw translate(failure, entity, operation.equals("INSERT"));
         } finally {
-            if (previousOperation == null) {
-                session.removeProperty(OPERATION);
-            } else {
-                session.setProperty(OPERATION, previousOperation);
-            }
-            if (previousWriteSucceeded == null) {
-                session.removeProperty(EntityAgentProperties.WRITE_SUCCEEDED);
-            } else {
-                session.setProperty(EntityAgentProperties.WRITE_SUCCEEDED, previousWriteSucceeded);
-            }
+            setSessionProperty(OPERATION, previousOperation);
+            setSessionProperty(EntityAgentProperties.WRITE_SUCCEEDED, previousWriteSucceeded);
         }
     }
 
@@ -1382,7 +1672,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             org.eclipse.persistence.descriptors.DescriptorEvent event = new org.eclipse.persistence.descriptors.DescriptorEvent(entity);
             event.setEventCode(org.eclipse.persistence.descriptors.DescriptorEventManager.PostRefreshEvent);
-            event.setSession(session);
+            event.setSession(session.getSessionForClass(descriptor.getJavaClass()));
             descriptor.getEventManager().executeEvent(event);
             return entity;
         });
@@ -1426,7 +1716,18 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             source = database.getWrappedValueHolder();
         }
         if (source instanceof DetachedValueHolder detached) {
-            DatabaseMapping mapping = descriptor(detached.sourceClass).getMappingForAttributeName(detached.attribute);
+            ClassDescriptor sourceDescriptor = descriptor(detached.sourceClass);
+            String path = detached.attribute;
+            int dot;
+            while ((dot = path.indexOf('.')) >= 0) {
+                DatabaseMapping embedded = sourceDescriptor.getObjectBuilder().getMappingForAttributeName(path.substring(0, dot));
+                if (embedded == null || !embedded.isAggregateObjectMapping()) {
+                    throw new IllegalArgumentException("Detached association is not mapped by this persistence unit");
+                }
+                sourceDescriptor = embedded.getReferenceDescriptor();
+                path = path.substring(dot + 1);
+            }
+            DatabaseMapping mapping = sourceDescriptor.getObjectBuilder().getMappingForAttributeName(path);
             if (!(mapping instanceof org.eclipse.persistence.mappings.ForeignReferenceMapping reference)) {
                 throw new IllegalArgumentException("Detached association is not mapped by this persistence unit");
             }
@@ -1533,7 +1834,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     @Override
     public EntityGraph<?> getEntityGraph(String name) {
         verifyOpen();
-        AttributeGroup group = factory.getServerSession().getAttributeGroups().get(name);
+        AttributeGroup group = name == null ? null : factory.getAbstractSession().getAttributeGroups().get(name);
         if (group == null) {
             throw new IllegalArgumentException("No entity graph named " + name);
         }
@@ -1553,15 +1854,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     @Override
     public <T> List<EntityGraph<? super T>> getEntityGraphs(Class<T> type) {
-        ClassDescriptor descriptor = descriptor(type);
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        do {
-            for (AttributeGroup group : descriptor.getAttributeGroups().values()) {
-                result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-            }
-            descriptor = descriptor.hasInheritance() ? descriptor.getInheritancePolicy().getParentDescriptor() : null;
-        } while (descriptor != null);
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor(type), factory.getAbstractSession(), getMetamodel());
     }
 
     @Override
@@ -1573,6 +1866,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     public <C, T> T callWithConnection(ConnectionFunction<C, T> function) {
         verifyOpen();
         Objects.requireNonNull(function);
+        if (session.isBroker()) {
+            throw new PersistenceException("An entity agent of a composite persistence unit has no single connection");
+        }
         return operation(true, () -> {
             Accessor accessor = session.getAccessor();
             accessor.incrementCallCount(session);
@@ -1610,9 +1906,12 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         cacheClassInvalidations.clear();
     }
 
-    private void completeCacheChanges() {
-        var shared = factory.getServerSession();
-        Set<EntityKey> refreshes = new LinkedHashSet<>(cacheRefreshes);
+    /**
+     * Invalidates what the transaction changed. This is also needed after a failed commit,
+     * because a member of a composite persistence unit can already be committed.
+     */
+    private void invalidateCacheChanges() {
+        var shared = factory.getAbstractSession();
         try {
             for (Class<?> type : cacheClassInvalidations) {
                 shared.getIdentityMapAccessor().invalidateClass(type);
@@ -1623,14 +1922,112 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         } finally {
             discardCacheChanges();
         }
-        for (EntityKey key : refreshes) {
+    }
+
+    /** Whether the rows that this agent reads come from the database of the persistence unit, and not from an own login or pool. */
+    private static boolean usesUnitPool(ClientSession client) {
+        return client.getConnectionPolicy().isPooled()
+                && client.getConnectionPolicy().getPoolName().equals(client.getParent().getDefaultConnectionPolicy().getPoolName());
+    }
+
+    /** A connection of an external pool, for example that of a container, can already be back there after a transaction. */
+    private static boolean holdsUnitConnection(ClientSession client) {
+        return usesUnitPool(client) && client.getWriteConnections().values().stream().anyMatch(EntityAgentImpl::isOpen);
+    }
+
+    private static boolean isOpen(Accessor accessor) {
+        return !accessor.usesExternalConnectionPooling() || accessor.getDatasourceConnection() != null;
+    }
+
+    private ClientSession client(Class<?> type) {
+        return session instanceof SessionBroker broker ? (ClientSession) broker.getSessionForClass(type) : clients.get(0);
+    }
+
+    private void completeCacheChanges() {
+        Set<EntityKey> refreshes = new LinkedHashSet<>();
+        for (EntityKey key : cacheRefreshes) {
+            // Without a refresh, the next read of the persistence unit loads the current row.
+            (usesUnitPool(client(key.type())) ? refreshes : cacheInvalidations).add(key);
+        }
+        invalidateCacheChanges();
+        if (refreshes.isEmpty()) {
+            return;
+        }
+        if (clients.stream().anyMatch(EntityAgentImpl::holdsUnitConnection)) {
+            refreshWithOwnConnections(refreshes);
+        } else {
+            refresh(factory.getAbstractSession(), refreshes);
+        }
+    }
+
+    private static void refresh(AbstractSession reader, Set<EntityKey> keys) {
+        for (EntityKey key : keys) {
             ReadObjectQuery refresh = new ReadObjectQuery(key.type());
             refresh.setSelectionId(key.key());
             refresh.retrieveBypassCache();
             refresh.refreshIdentityMapResult();
             refresh.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
-            shared.executeQuery(refresh);
+            reader.executeQuery(refresh);
         }
+    }
+
+    /**
+     * Refreshes the cache with the connections that this agent keeps, because they can be the last ones of their pools.
+     */
+    private void refreshWithOwnConnections(Set<EntityKey> keys) {
+        Map<ClientSession, ClientSession> readers = new LinkedHashMap<>();
+        AbstractSession reader;
+        if (session instanceof SessionBroker broker) {
+            SessionBroker readerBroker = broker.getParent().acquireClientSessionBroker(lazyPolicies(broker), null);
+            broker.getSessionsByName().forEach((name, member) -> {
+                readerBroker.getSessionForName(name).release();
+                ClientSession memberReader = new CacheRefreshSession((ClientSession) member);
+                readerBroker.registerSession(name, (AbstractSession) memberReader);
+                readers.put((ClientSession) member, memberReader);
+            });
+            reader = readerBroker;
+        } else {
+            ClientSession client = clients.get(0);
+            ClientSession clientReader = new CacheRefreshSession(client);
+            readers.put(client, clientReader);
+            reader = clientReader;
+        }
+        // An agent with its own login or pool can use another database.
+        readers.keySet().removeIf(client -> !holdsUnitConnection(client));
+        Throwable failure = null;
+        try {
+            readers.forEach(EntityAgentImpl::moveConnections);
+            refresh(reader, keys);
+        } catch (RuntimeException | Error original) {
+            failure = original;
+        }
+        // The reader does not have a connection any more that was invalid.
+        readers.forEach((client, clientReader) -> moveConnections(clientReader, client));
+        failure = cleanup(failure, reader::release);
+        if (failure != null) {
+            rethrow(failure);
+        }
+    }
+
+    /** The sessions of the new broker are replaced, so they must not take connections. */
+    private static Map<String, ConnectionPolicy> lazyPolicies(SessionBroker broker) {
+        Map<String, ConnectionPolicy> policies = new HashMap<>();
+        broker.getSessionsByName().forEach((name, member) -> {
+            ConnectionPolicy policy = (ConnectionPolicy) ((ClientSession) member).getParent().getDefaultConnectionPolicy().clone();
+            policy.setIsLazy(true);
+            policies.put(name, policy);
+        });
+        return policies;
+    }
+
+    private static void moveConnections(ClientSession from, ClientSession to) {
+        from.getWriteConnections().entrySet().removeIf(connection -> {
+            boolean open = isOpen(connection.getValue());
+            if (open) {
+                to.getWriteConnections().put(connection.getKey(), connection.getValue());
+            }
+            return open;
+        });
     }
 
     private static void suppress(Throwable failure, Throwable cleanup) {
@@ -1757,8 +2154,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 completeCacheChanges();
             } catch (RuntimeException | Error failure) {
                 poisoned |= committing;
-                discardCacheChanges();
+                if (!committing) { discardCacheChanges(); }
                 try { unwind(0); } catch (RuntimeException | Error cleanup) { poisoned = true; suppress(failure, cleanup); }
+                if (committing) { cleanup(failure, EntityAgentImpl.this::invalidateCacheChanges); }
                 if (failure instanceof Error error) { throw error; }
                 throw new RollbackException("Could not commit entity agent transaction", failure);
             } finally {
@@ -1872,7 +2270,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     public Statement createStatement(StatementReference reference) {
         verifyOpen();
         Objects.requireNonNull(reference);
-        DatabaseQuery template = AugmentedQueryReference.executable(reference, factory.getServerSession());
+        DatabaseQuery template = AugmentedQueryReference.executable(reference, factory.getAbstractSession());
         Statement statement;
         if (template == null) {
             statement = createNamedStatement(reference.getName());
@@ -1893,7 +2291,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         verifyOpen();
         Objects.requireNonNull(reference);
         @SuppressWarnings("unchecked") Class<T> type = (Class<T>) reference.getResultType();
-        DatabaseQuery template = AugmentedQueryReference.executable(reference, factory.getServerSession());
+        DatabaseQuery template = AugmentedQueryReference.executable(reference, factory.getAbstractSession());
         TypedQuery<T> query;
         if (template == null) {
             @SuppressWarnings("unchecked")

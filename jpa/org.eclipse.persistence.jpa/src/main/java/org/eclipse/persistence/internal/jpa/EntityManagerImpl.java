@@ -150,6 +150,7 @@ import org.eclipse.persistence.sessions.UnitOfWork;
 import org.eclipse.persistence.sessions.UnitOfWork.CommitOrderType;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.factories.SessionManager;
+import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.Server;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -205,6 +206,9 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     /** Stores a session used for read-only queries. */
     protected AbstractSession readOnlySession;
+
+    /** Read-only sessions that had an open cursor when the connection properties changed, released after their last cursor. */
+    private final List<AbstractSession> replacedReadOnlySessions = new ArrayList<>(0);
 
     /**
      * References the DatabaseSession that this deployment is using.
@@ -293,6 +297,24 @@ public class EntityManagerImpl implements JpaEntityManager {
     abstract static class PropertyProcessor {
         abstract void process(String name, Object value, EntityManagerImpl em);
     }
+    /** Properties used to create connection policies. */
+    static final Set<String> CONNECTION_PROPERTIES = Set.of(
+            EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE,
+            EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY,
+            EntityManagerProperties.JTA_DATASOURCE,
+            EntityManagerProperties.NON_JTA_DATASOURCE,
+            EntityManagerProperties.JDBC_DRIVER,
+            EntityManagerProperties.JDBC_URL,
+            EntityManagerProperties.JDBC_USER,
+            EntityManagerProperties.JDBC_PASSWORD,
+            // The older names are still supported, see connectionProperty.
+            "eclipselink.jdbc.driver",
+            "eclipselink.jdbc.url",
+            "eclipselink.jdbc.user",
+            "eclipselink.jdbc.password",
+            EntityManagerProperties.CONNECTION_POLICY,
+            EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+
     static Map<String, PropertyProcessor> processors = new HashMap<>() {
         {
             put(EntityManagerProperties.JOIN_EXISTING_TRANSACTION, new PropertyProcessor() {
@@ -387,21 +409,17 @@ public class EntityManagerImpl implements JpaEntityManager {
             @Override
             void process(String name, Object value, EntityManagerImpl em) {
                 // Property used to create ConnectionPolicy has changed - already existing ConnectionPolicy should be removed.
-                // A new one will be created when the new active persistence context is created.
-                em.connectionPolicy = null;
+                // A new one will be created when the new active persistence context or read-only session is created.
+                em.resetConnectionPolicies();
                 if (em.hasActivePersistenceContext()) {
                     em.extendedPersistenceContext.log(SessionLog.WARNING, SessionLog.PROPERTIES, "entity_manager_sets_property_while_context_is_active", new Object[]{name});
                 }
             }};
-            put(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.EXCLUSIVE_CONNECTION_IS_LAZY, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.JTA_DATASOURCE, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.NON_JTA_DATASOURCE, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.JDBC_DRIVER, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.JDBC_URL, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.JDBC_USER, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.JDBC_PASSWORD, connectionPolicyPropertyProcessor);
-            put(EntityManagerProperties.CONNECTION_POLICY, connectionPolicyPropertyProcessor);
+            for (String name : CONNECTION_PROPERTIES) {
+                if (!EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES.equals(name)) {
+                    put(name, connectionPolicyPropertyProcessor);
+                }
+            }
 
             put(EntityManagerProperties.ORACLE_PROXY_TYPE, new PropertyProcessor() {
             @Override
@@ -415,16 +433,10 @@ public class EntityManagerImpl implements JpaEntityManager {
             @Override
             void process(String name, Object value, EntityManagerImpl em) {
                 if( em.connectionPolicies != null) {
-                    Map<String, ?> mapOfProperties = (Map<String, ?>) value;
-                    Iterator<String> it = mapOfProperties.keySet().iterator();
-                    while (it.hasNext()) {
-                        String sessionName = it.next();
-                        if (em.connectionPolicies.containsKey(sessionName)) {
-                            // Property used to create ConnectionPolicy has changed - already existing ConnectionPolicy should be removed.
-                            // A new one will be created when the new active persistence context is created.
-                            em.connectionPolicies.put(sessionName, null);
-                        }
-                    }
+                    // Properties used to create ConnectionPolicies have changed - already existing ConnectionPolicies should be removed,
+                    // also those of members that are no longer in the map.
+                    // New ones will be created when the new active persistence context or read-only session is created.
+                    em.resetConnectionPolicies();
                     if (em.hasActivePersistenceContext()) {
                         em.extendedPersistenceContext.log(SessionLog.WARNING, SessionLog.PROPERTIES, "entity_manager_sets_property_while_context_is_active", new Object[]{name});
                     }
@@ -540,7 +552,7 @@ public class EntityManagerImpl implements JpaEntityManager {
     protected void initialize(Map<String, Object> properties) {
         detectTransactionWrapper();
         // Cache default ConnectionPolicy. If ConnectionPolicy property(ies) specified
-        // then connectionPolicy will be set to null and re-created when when active persistence context is created.
+        // then connectionPolicy will be set to null and re-created when active persistence context or read-only session is created.
         if(this.databaseSession.isServerSession()) {
             this.connectionPolicy = ((ServerSession)this.databaseSession).getDefaultConnectionPolicy();
         } else if (this.databaseSession.isBroker()) {
@@ -556,6 +568,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         // UnsupportedOperationException.
         if (properties != null) {
             this.properties = new HashMap<>(properties);
+            copyLegacyConnectionProperties(this.properties);
             if(!properties.isEmpty()) {
                 processProperties();
             }
@@ -1807,17 +1820,72 @@ public class EntityManagerImpl implements JpaEntityManager {
             return this.readOnlySession;
         }
         if (this.databaseSession.isServerSession()) {
+            createConnectionPolicy();
             this.readOnlySession = ((ServerSession)this.databaseSession).acquireClientSession(connectionPolicy, properties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else if(this.databaseSession.isBroker()) {
-            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES));
+            Map memberProperties = properties == null ? null : (Map) properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+            createConnectionPolicies(memberProperties);
+            this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, memberProperties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else {
             // currently this can't happen - the databaseSession is either ServerSession or SessionBroker.
             return this.databaseSession;
         }
+    }
+
+    /**
+     * Release the read-only session, a new one is created when it is needed again.
+     * It is kept while a cursor is still open on one of its connections.
+     */
+    private void releaseReadOnlySession() {
+        if (this.readOnlySession == null) {
+            return;
+        }
+        if (hasOpenCursor(this.readOnlySession)) {
+            return;
+        }
+        AbstractSession session = this.readOnlySession;
+        this.readOnlySession = null;
+        session.release();
+    }
+
+    /**
+     * INTERNAL:
+     * Called after a cursor has been closed. Release the read-only sessions that were only kept for their open cursors:
+     * those that have been replaced, and the current one if the persistence context is used instead of it.
+     */
+    void releaseUnusedReadOnlySessions() {
+        for (AbstractSession session : new ArrayList<>(this.replacedReadOnlySessions)) {
+            if (!hasOpenCursor(session)) {
+                this.replacedReadOnlySessions.remove(session);
+                session.release();
+            }
+        }
+        if (hasActivePersistenceContext()) {
+            releaseReadOnlySession();
+        }
+    }
+
+    private static boolean hasOpenCursor(AbstractSession session) {
+        return getWriteAccessors(session).stream().anyMatch(accessor -> accessor.getCallCount() > 0);
+    }
+
+    /**
+     * Return the connections that the client session, or the members of the client session broker, currently hold.
+     */
+    private static List<Accessor> getWriteAccessors(AbstractSession session) {
+        List<Accessor> accessors = new ArrayList<>();
+        if (session.isBroker()) {
+            for (AbstractSession member : ((SessionBroker)session).getSessionsByName().values()) {
+                accessors.addAll(getWriteAccessors(member));
+            }
+        } else if (session.isClientSession() && ((ClientSession)session).hasWriteConnection()) {
+            accessors.addAll(((ClientSession)session).getWriteConnections().values());
+        }
+        return accessors;
     }
 
     /**
@@ -2213,6 +2281,8 @@ public class EntityManagerImpl implements JpaEntityManager {
                 this.readOnlySession.release();
                 this.readOnlySession = null;
             }
+            this.replacedReadOnlySessions.forEach(AbstractSession::release);
+            this.replacedReadOnlySessions.clear();
         } catch (RuntimeException e) {
             setRollbackOnly();
             throw e;
@@ -2251,6 +2321,10 @@ public class EntityManagerImpl implements JpaEntityManager {
                 failure = PersistenceUnitListenerRegistry.cleanup(failure, readOnlySession::release);
                 readOnlySession = null;
             }
+            for (AbstractSession session : replacedReadOnlySessions) {
+                failure = PersistenceUnitListenerRegistry.cleanup(failure, session::release);
+            }
+            replacedReadOnlySessions.clear();
             if (failure != null) {
                 failure = PersistenceUnitListenerRegistry.cleanup(failure, this::setRollbackOnly);
             }
@@ -2406,6 +2480,10 @@ public class EntityManagerImpl implements JpaEntityManager {
     public RepeatableWriteUnitOfWork getActivePersistenceContext(Object txn) {
         // use local uow as it will be local to this EM and not on the txn
         if (this.extendedPersistenceContext == null || !this.extendedPersistenceContext.isActive()) {
+            if (this.readOnlySession != null && !getWriteAccessors(this.readOnlySession).isEmpty()) {
+                // Don't hold two connections, with a small connection pool the second one may never become available.
+                releaseReadOnlySession();
+            }
             AbstractSession client;
             if(this.databaseSession.isServerSession()) {
                 createConnectionPolicy();
@@ -2460,6 +2538,10 @@ public class EntityManagerImpl implements JpaEntityManager {
      */
     public void setProperties(Map properties) {
         verifyOpenWithSetRollbackOnly();
+        if (hasConnectionProperties(this.properties)) {
+            // The new properties may not contain them, then they are not processed below.
+            resetConnectionPolicies();
+        }
         this.properties = properties;
         if(this.hasActivePersistenceContext()) {
             this.extendedPersistenceContext.getParent().setProperties(properties);
@@ -2491,6 +2573,11 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
 
         properties.put(propertyName, value);
+        String currentName = currentConnectionPropertyName(propertyName);
+        if (!currentName.equals(propertyName)) {
+            properties.put(currentName, value);
+            propertyName = currentName;
+        }
 
         // If there is an extended persistence context update table per tenant descriptors.
         if (hasActivePersistenceContext()) {
@@ -2641,6 +2728,30 @@ public class EntityManagerImpl implements JpaEntityManager {
     }
 
     /**
+     * Return if the properties contain any that are used to create connection policies.
+     */
+    private static boolean hasConnectionProperties(Map<?, ?> properties) {
+        return properties != null && !Collections.disjoint(properties.keySet(), CONNECTION_PROPERTIES);
+    }
+
+    /**
+     * Remove the connection policies and the read-only session that uses them.
+     * They are created again from the current properties when they are needed.
+     */
+    private void resetConnectionPolicies() {
+        this.connectionPolicy = null;
+        if (this.connectionPolicies != null) {
+            this.connectionPolicies.replaceAll((name, policy) -> null);
+        }
+        releaseReadOnlySession();
+        if (this.readOnlySession != null) {
+            // A cursor still uses the session, but it must not be used for new queries.
+            this.replacedReadOnlySessions.add(this.readOnlySession);
+            this.readOnlySession = null;
+        }
+    }
+
+    /**
      * Create connection policy using properties.
      * Default connection policy created if no connection properties specified.
      * Should be called only in case this.databaseSession is a ServerSession.
@@ -2717,10 +2828,10 @@ public class EntityManagerImpl implements JpaEntityManager {
             }
         }
 
-        String user = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_USER, properties, serverSession, false);
-        String password = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_PASSWORD, properties, serverSession, false);
-        String driver = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_DRIVER, properties, serverSession, false);
-        String connectionString = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(EntityManagerProperties.JDBC_URL, properties, serverSession, false);
+        String user = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_USER, "eclipselink.jdbc.user");
+        String password = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_PASSWORD, "eclipselink.jdbc.password");
+        String driver = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_DRIVER, "eclipselink.jdbc.driver");
+        String connectionString = connectionProperty(properties, serverSession, EntityManagerProperties.JDBC_URL, "eclipselink.jdbc.url");
 
         // find the jta datasource
         Object jtaDataSourceObj = EntityManagerFactoryProvider.getConfigPropertyLogDebug(EntityManagerProperties.JTA_DATASOURCE, properties, serverSession, false);
@@ -2803,7 +2914,6 @@ public class EntityManagerImpl implements JpaEntityManager {
             // newValue substitute oldValue by newValue; FALSE - remove
             // oldValue.
             Boolean isNewUserRequired = isPropertyValueToBeUpdated(login.getUserName(), user);
-            // if isNewUserRequired==null then isNewPasswordRequired==null, too:
             // don't create a new ConnectionPolicy if the same user/password passed to both createEMF and createEM
             Boolean isNewPasswordRequired = null;
             // if user name should be removed from properties then password
@@ -2829,7 +2939,8 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (login.getConnector() instanceof JNDIConnector) {
                 oldJNDIConnector = (JNDIConnector) login.getConnector();
             }
-            boolean isNewJNDIConnectorRequired = oldJNDIConnector == null && isJNDIConnectorRequired;
+            // An ignored data source must not replace the connector.
+            boolean isNewJNDIConnectorRequired = oldJNDIConnector == null && (dataSource != null || dataSourceName != null);
             Boolean isNewDriverRequired = null;
             Boolean isNewConnectionStringRequired = null;
             if (isNewDefaultConnectorRequired) {
@@ -2856,6 +2967,12 @@ public class EntityManagerImpl implements JpaEntityManager {
                         }
                     }
                 }
+            }
+
+            // The same user may have a different password at another JDBC URL or data source.
+            if ((Boolean.TRUE.equals(isNewConnectionStringRequired) || Boolean.TRUE.equals(isNewDataSourceRequired))
+                    && isNewUserRequired == null && password != null) {
+                isNewPasswordRequired = !password.isEmpty();
             }
 
             if (isNewUserRequired != null || isNewPasswordRequired != null || isNewDriverRequired != null || isNewConnectionStringRequired != null || isNewDataSourceRequired != null) {
@@ -2886,7 +3003,10 @@ public class EntityManagerImpl implements JpaEntityManager {
                 }
                 if (isNewPasswordRequired != null) {
                     if (isNewPasswordRequired) {
-                        newLogin.setProperty("password", password);
+                        // Same rule as persistence-unit deployment. A String property is
+                        // clear text to prepareProperties, so an encrypted value would be
+                        // sent to JDBC unchanged.
+                        newLogin.setPasswordFromPersistenceProperty(password);
                     } else {
                         newLogin.getProperties().remove("password");
                     }
@@ -2934,6 +3054,49 @@ public class EntityManagerImpl implements JpaEntityManager {
         } else {
             return policy;
         }
+    }
+
+    static void copyLegacyConnectionProperties(Map<String, Object> properties) {
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.user", EntityManagerProperties.JDBC_USER);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.password", EntityManagerProperties.JDBC_PASSWORD);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.driver", EntityManagerProperties.JDBC_DRIVER);
+        copyLegacyConnectionProperty(properties, "eclipselink.jdbc.url", EntityManagerProperties.JDBC_URL);
+    }
+
+    private static void copyLegacyConnectionProperty(Map<String, Object> properties, String legacyName, String name) {
+        if (properties.containsKey(name)) {
+            return;
+        }
+        Object legacy = properties.get(legacyName);
+        if (legacy != null) {
+            properties.put(name, legacy);
+        }
+    }
+
+    private static String currentConnectionPropertyName(String propertyName) {
+        return switch (propertyName) {
+            case "eclipselink.jdbc.user" -> EntityManagerProperties.JDBC_USER;
+            case "eclipselink.jdbc.password" -> EntityManagerProperties.JDBC_PASSWORD;
+            case "eclipselink.jdbc.driver" -> EntityManagerProperties.JDBC_DRIVER;
+            case "eclipselink.jdbc.url" -> EntityManagerProperties.JDBC_URL;
+            default -> propertyName;
+        };
+    }
+
+    /**
+     * The current property name, or the older eclipselink.jdbc name when that is the one in the map.
+     * System properties are not consulted. Deployment already applied those.
+     */
+    private static String connectionProperty(Map properties, ServerSession serverSession, String name, String legacyName) {
+        String value = EntityManagerFactoryProvider.getConfigPropertyAsStringLogDebug(name, properties, serverSession, false);
+        if (value != null || properties == null) {
+            return value;
+        }
+        Object legacy = properties.get(legacyName);
+        if (legacy instanceof String legacyValue) {
+            return legacyValue;
+        }
+        return null;
     }
 
     /**
@@ -3370,7 +3533,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> createEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             return null;
         }
@@ -3381,7 +3544,7 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public EntityGraph<?> getEntityGraph(String graphName) {
-        AttributeGroup group = this.getAbstractSession().getAttributeGroups().get(graphName);
+        AttributeGroup group = graphName == null ? null : this.getAbstractSession().getAttributeGroups().get(graphName);
         if (group == null){
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("no_entity_graph_of_name", new Object[]{graphName}));
         }
@@ -3397,21 +3560,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[]{entityClass.getName()}));
         }
 
-        List<EntityGraph<? super T>> result = new ArrayList<>();
-        for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-            result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-        }
-
-        if (descriptor.hasInheritance()){
-            while(descriptor.getInheritancePolicy().getParentDescriptor() != null){
-                descriptor = descriptor.getInheritancePolicy().getParentDescriptor();
-                for (AttributeGroup group : descriptor.getAttributeGroups().values()){
-                    result.add(new EntityGraphImpl<>(group.clone(), descriptor, getMetamodel()));
-                }
-            }
-        }
-
-        return result;
+        return EntityManagerFactoryImpl.getEntityGraphs(descriptor, getAbstractSession(), getMetamodel());
     }
 
     /**

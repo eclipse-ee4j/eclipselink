@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -550,8 +551,11 @@ public class XMLObjectBuilder extends ObjectBuilder {
                     getMappingsByAttribute().put(mapping.getAttributeName(), mapping);
                 }
             }
-            // Cache mappings that require cloning.
-            if (mapping.isCloningRequired()) {
+            // Cache mappings that require cloning. An inherited EIS mapping checks the copy policy of the parent,
+            // which can differ from this one. A new instance needs the values of all mappings.
+            // The direct mappings of an XMLDescriptor are never cloned.
+            if (mapping.isCloningRequired()
+                    || (this.descriptor.isEISDescriptor() && this.descriptor.getCopyPolicy().buildsNewInstance() && !mapping.isWriteOnly())) {
                 getCloningMappings().add(mapping);
             }
             // Cache eager mappings.

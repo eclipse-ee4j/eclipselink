@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -38,6 +39,7 @@ import org.eclipse.persistence.internal.sessions.cdi.InjectionManager;
 import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.jupiter.api.Test;
 
@@ -512,6 +514,12 @@ class PersistenceUnitListenerRegistryTest {
         @Override
         @SuppressWarnings("rawtypes")
         public TrackedClientSession acquireClientSession(Map properties) {
+            return new TrackedClientSession(this);
+        }
+
+        @Override
+        @SuppressWarnings("rawtypes")
+        public TrackedClientSession acquireClientSession(ConnectionPolicy policy, Map properties) {
             return new TrackedClientSession(this);
         }
 

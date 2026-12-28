@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -52,6 +52,9 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
     @Override
     @SuppressWarnings({"fallthrough"})
     public OutputStream _invoke(String method, InputStream _in, ResponseHandler reply) throws SystemException {
+        org.eclipse.persistence.internal.security.RemoteEndpointTrust.Binding remoteTrust =
+                org.eclipse.persistence.internal.security.RemoteEndpointTrust.enter(serverSession());
+        try {
         try {
             org.omg.CORBA_2_3.portable.InputStream in = (org.omg.CORBA_2_3.portable.InputStream)_in;
             switch (method.length()) {
@@ -80,10 +83,12 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
                 }
             case 14:
                 if (method.equals("processCommand")) {
-                    Transporter arg0 = (Transporter)in.read_value(Transporter.class);
+                    // ValueHandlerImpl creates IIOPInputStream. That stream overrides
+                    // readObject and does not consult an ObjectInputFilter.
+                    Transporter arg0 = (Transporter) in.read_value(Transporter.class);
                     Transporter result = target.processCommand(arg0);
                     org.omg.CORBA_2_3.portable.OutputStream out = (org.omg.CORBA_2_3.portable.OutputStream)reply.createReply();
-                    out.write_value(result, Transporter.class);
+                    out.write_value(Transporter.filterRemote(result), Transporter.class);
                     return out;
                 }
             case 16:
@@ -324,6 +329,16 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
         } catch (Throwable ex) {
             throw new UnknownException(ex);
         }
+        } finally {
+            org.eclipse.persistence.internal.security.RemoteEndpointTrust.exit(remoteTrust);
+        }
+    }
+
+    private org.eclipse.persistence.sessions.Session serverSession() {
+        if (target == null || target.getServerSession() == null) {
+            return null;
+        }
+        return target.getServerSession();
     }
 
     @Override
@@ -356,24 +371,17 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
      */
     public static org.eclipse.persistence.internal.sessions.remote.Transporter readTransporter(org.omg.CORBA.portable.InputStream stream) {
         int length = stream.read_ulong();
+        if (length < 0 || length > Transporter.MAX_REMOTE_FRAME_BYTES) {
+            throw new org.omg.CORBA.MARSHAL("transporter length out of range");
+        }
 
         byte[] bytes = new byte[length];
         stream.read_octet_array(bytes, 0, length);
 
-        java.io.ByteArrayInputStream byteIn = new java.io.ByteArrayInputStream(bytes);
-        org.eclipse.persistence.internal.sessions.remote.Transporter transporter = null;
         if (bytes.length == 0) {
             return null;
         }
-        try {
-            java.io.ObjectInputStream objectIn = new java.io.ObjectInputStream(byteIn);
-            transporter = (org.eclipse.persistence.internal.sessions.remote.Transporter)objectIn.readObject();
-        } catch (Exception exception) {
-            exception.printStackTrace();
-            return null;
-        }
-
-        return transporter;
+        return Transporter.readRemote(bytes);
     }
 
     @Override
@@ -393,18 +401,9 @@ public class _RMIRemoteSessionControllerDispatcher_Tie extends ObjectImpl implem
      * @param transporter org.eclipse.persistence.internal.sessions.remote.Transporter
      */
     public static void writeTransporter(org.eclipse.persistence.internal.sessions.remote.Transporter transporter, org.omg.CORBA.portable.OutputStream stream) {
-        java.io.ByteArrayOutputStream byteOut = new java.io.ByteArrayOutputStream();
-        try {
-            java.io.ObjectOutputStream objectOut = new java.io.ObjectOutputStream(byteOut);
-            objectOut.writeObject(transporter);
-            //        objectOut.writeBoolean(wasOperationSuccessful);
-            //        objectOut.writeObject(query);
-            //        objectOut.writeObject(object);
-            //        objectOut.writeObject(objectDescriptors);
-            objectOut.flush();
-            stream.write_ulong(byteOut.size());
-            stream.write_octet_array(byteOut.toByteArray(), 0, byteOut.size());
-        } catch (java.io.IOException exception) {
-        }
+        byte[] bytes = (byte[]) org.eclipse.persistence.sessions.serializers.JavaSerializer.serializeRemote(
+                org.eclipse.persistence.sessions.serializers.JavaSerializer.instance, transporter, null);
+        stream.write_ulong(bytes.length);
+        stream.write_octet_array(bytes, 0, bytes.length);
     }
 }

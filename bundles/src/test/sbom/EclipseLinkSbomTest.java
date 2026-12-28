@@ -108,14 +108,14 @@ public final class EclipseLinkSbomTest {
                 "META-INF/maven/" + EL + "/eclipselink/pom.properties", pom(EL, "eclipselink", V),
                 "META-INF/maven/" + EL + "/org.eclipse.persistence.core/pom.properties", pom(EL, "org.eclipse.persistence.core", V),
                 "org/eclipse/persistence/Version.class", "x",
-                "commonj/sdo/DataObject.class", "x"));
+                "org/example/embedded/Widget.class", "x"));
         Path bom = write(d, "bom.json", bom(root(EL, "eclipselink"), List.of(), Map.of()));
         Path full = write(d, "bom-full.json", bom(root(EL, "eclipselink"),
-                List.of(component(EL, "org.eclipse.persistence.core", V, null), component(EL, "commonj.sdo", "2.1.1", null)), Map.of()));
-        Result r = runFromSource("jar", "--bom", bom, "--full", full, "--jar", jar, "--claim", "commonj.sdo=" + EL + ":commonj.sdo");
+                List.of(component(EL, "org.eclipse.persistence.core", V, null), component("org.example", "embedded", "1.0", null)), Map.of()));
+        Result r = runFromSource("jar", "--bom", bom, "--full", full, "--jar", jar, "--claim", "org.example.embedded=org.example:embedded");
         expect(r.code == 0, "exit 0, was " + r.code + ": " + r.err);
         JsonObject out = read(bom);
-        expect(names(out).containsAll(List.of("org.eclipse.persistence.core", "commonj.sdo")), "components " + names(out));
+        expect(names(out).containsAll(List.of("org.eclipse.persistence.core", "embedded")), "components " + names(out));
         expect(!names(out).contains("eclipselink"), "the jar's own module is not a component of itself");
     }
 

@@ -120,13 +120,17 @@ import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.rmi.Naming;
 import java.rmi.RemoteException;
+import java.rmi.registry.Registry;
 import java.security.PrivilegedActionException;
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -139,6 +143,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.WeakHashMap;
@@ -366,7 +371,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     // 266912: Criteria API and Metamodel API (See Ch 5 of the JPA 2.0 Specification)
     /** Reference to the Metamodel for this deployment and session.
      * Please use the accessor and not the instance variable directly*/
-    private Metamodel metaModel;
+    private volatile Metamodel metaModel;
+
+    /** The metamodel that is complete and whose types and attributes are in the canonical metamodel classes. */
+    private volatile Metamodel canonicalMetamodel;
 
     protected List<StructConverter> structConverters = null;
     // factoryCount==0; session==null
@@ -375,12 +383,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     // session != null
     public static final String STATE_PREDEPLOYED    = "Predeployed";
 
-    // factoryCount>0; session != null; session stored in SessionManager
+    // factoryCount>0; session != null; session stored in SessionManager unless its metadata has expired
     // for compositeMember factoryCount is always 0; session is never stored in SessionBroker
     // the session has not yet connected for the first time or failed to connect for the first time
     public static final String STATE_HALF_DEPLOYED  = "HalfDeployed";
 
-    // factoryCount>0; session != null; session stored in SessionManager
+    // factoryCount>0; session != null; session stored in SessionManager unless its metadata has expired
     // for compositeMember factoryCount is always 0; session is never stored in SessionBroker
     // the session has connected for the first time
     public static final String STATE_DEPLOYED       = "Deployed";
@@ -430,6 +438,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Persistence and emitted by EclipseLink's own canonical model generator.
      */
     private static final String CANONICAL_MODEL_TYPE_FIELD = "class_";
+
+    /** The settings for the names of the canonical metamodel classes. */
+    private static final List<String> CANONICAL_MODEL_PROPERTIES = List.of(PersistenceUnitProperties.CANONICAL_MODEL_PREFIX,
+            PersistenceUnitProperties.CANONICAL_MODEL_SUFFIX, PersistenceUnitProperties.CANONICAL_MODEL_SUB_PACKAGE);
 
     /*
      * Properties used to generate sessionName if none is provided.
@@ -489,7 +501,53 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * EntityManagerSetupImpl has been refreshed.  This means this EntityManagerSetupImpl
      * will no longer be associated with new EntityManagerFactories
      */
-    protected boolean isMetadataExpired = false;
+    protected volatile boolean isMetadataExpired = false;
+
+    /**
+     * Guards the registration of the session against the expiry of its metadata.
+     * No other lock may be taken while holding it.
+     */
+    private final Object registrationLock = new Object();
+
+    /**
+     * Set if the session was deployed for the first time after a refresh had replaced it, even if that refresh failed.
+     * A newer version may have data in the tables then.
+     */
+    private volatile boolean isDeployedAfterRefresh = false;
+
+    /**
+     * Set if no one has refreshed the metadata to get this version: an old version has refused a factory, and there was
+     * no current one.
+     */
+    private volatile boolean isCreatedAfterRefusal = false;
+
+    /**
+     * All properties that decide what the schema generation does.
+     */
+    private static final List<String> SCHEMA_GENERATION_PROPERTIES = List.of(
+            DDL_GENERATION,
+            PersistenceUnitProperties.DDL_GENERATION_MODE,
+            PersistenceUnitProperties.APP_LOCATION,
+            PersistenceUnitProperties.CREATE_JDBC_DDL_FILE,
+            PersistenceUnitProperties.DROP_JDBC_DDL_FILE,
+            SCHEMA_GENERATION_DATABASE_ACTION,
+            SCHEMA_GENERATION_SCRIPTS_ACTION,
+            SCHEMA_GENERATION_CREATE_SOURCE,
+            SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
+            SCHEMA_GENERATION_DROP_SOURCE,
+            SCHEMA_GENERATION_DROP_SCRIPT_SOURCE,
+            SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET,
+            SCHEMA_GENERATION_SCRIPTS_DROP_TARGET,
+            SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+            SCHEMA_GENERATION_CREATE_DATABASE_SCHEMAS,
+            SCHEMA_VALIDATION_MODE,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CONNECTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_TERMINATE_STATEMENTS);
+
+    /**
+     * The properties of the last schema generation that this version has completed, or null.
+     */
+    private volatile Map<String, Object> completedSchemaGeneration;
 
     /**
      * Used to distinguish the various DDL options.
@@ -671,11 +729,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * @return An EntityManagerFactory to be used by the Container to obtain EntityManagers
      */
     public AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties) {
-        if (this.state != STATE_PREDEPLOYED && this.state != STATE_DEPLOYED && this.state != STATE_HALF_DEPLOYED) {
+        // Read the fields only once for the checks below: another thread that deploys at the same time changes them.
+        String currentState = this.state;
+        MetadataProcessor currentProcessor = this.processor;
+        if (currentState != STATE_PREDEPLOYED && currentState != STATE_DEPLOYED && currentState != STATE_HALF_DEPLOYED) {
             if (mustBeCompositeMember()) {
                 throw new IllegalStateException(EntityManagerSetupException.compositeMemberCannotBeUsedStandalone(this.persistenceUnitInfo.getPersistenceUnitName()));
             }
-            throw new PersistenceException(EntityManagerSetupException.cannotDeployWithoutPredeploy(this.persistenceUnitInfo.getPersistenceUnitName(), this.state, this.persistenceException));
+            throw new PersistenceException(EntityManagerSetupException.cannotDeployWithoutPredeploy(this.persistenceUnitInfo.getPersistenceUnitName(), currentState, this.persistenceException));
         }
         // state is PREDEPLOYED or DEPLOYED
         this.session.log(SessionLog.FINEST, SessionLog.JPA, "deploy_begin", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), this.session.getName(), this.state, this.factoryCount});
@@ -684,7 +745,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
         if (additionalProperties.containsKey(PersistenceUnitProperties.CLASSLOADER)) {
             classLoaderToUse = (ClassLoader) additionalProperties.get(PersistenceUnitProperties.CLASSLOADER);
-        } else if ((this.processor != null) && (this.processor.getProject() != null) && (this.processor.getProject().hasVirtualClasses()) && (this.state == STATE_PREDEPLOYED) && (!(classLoaderToUse instanceof DynamicClassLoader))) {
+        } else if ((currentProcessor != null) && (currentProcessor.getProject() != null) && (currentProcessor.getProject().hasVirtualClasses()) && (this.state == STATE_PREDEPLOYED) && (!(classLoaderToUse instanceof DynamicClassLoader))) {
             classLoaderToUse = new DynamicClassLoader(classLoaderToUse);
         }
 
@@ -788,6 +849,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             // Rethrow the cache PersistenceException, which caused STATE_DEPLOYED_FAILED.
                             throw persistenceException;
                         }
+                        // Not only once: after a failed login another factory with other properties can try again.
+                        verifySchemaGenerationAllowed(deployProperties);
                         this.session.setProperties(deployProperties);
                         this.session.setProperty(PersistenceUnitListener.DEFINITIONS_PROPERTY, persistenceUnitListeners);
                         this.session.setProperty(PersistenceUnitListener.NAME_PROPERTY, persistenceUnitInfo.getPersistenceUnitName());
@@ -886,8 +949,17 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     // This was never tested for before, but in the 4.0 TCK
                     // ee.jakarta.tck.persistence.se.schemaGeneration.annotations.discriminatorColumn.Client now
                     // implicitly tests for this.
+                    //
+                    // An old version must not generate its schema again, a newer one may have stored data since then.
 
-                    writeDDL(deployProperties, classLoaderToUse);
+                    if (!isMetadataExpired || !generatesSchema(deployProperties)) {
+                        writeDDL(deployProperties, classLoaderToUse);
+                    } else if (schemaGenerationProperties(deployProperties).equals(completedSchemaGeneration)) {
+                        session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
+                    } else {
+                        // Skipping could leave the factory without its tables, data or validation.
+                        throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+                    }
                 }
                 // 266912: Initialize the Metamodel, a login should have already occurred.
                 try {
@@ -931,8 +1003,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     private void clearWeaver() {
-        if (this.weaver != null) {
-            this.weaver.clear();
+        // Read it only once: another thread that deploys at the same time sets the field to null.
+        PersistenceWeaver currentWeaver = this.weaver;
+        if (currentWeaver != null) {
+            currentWeaver.clear();
             this.weaver = null;
         }
     }
@@ -1008,16 +1082,87 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Put the given session into the session manager so it can be looked up later
+     * Put the given session into the session manager so it can be looked up later.
+     * A session with expired metadata stays out, its name belongs to the session that replaced it.
      */
     protected void addSessionToGlobalSessionManager() {
-        SessionManager sm = SessionManager.getManager();
-        ConcurrentMap<String,Session> sessions = sm.getSessions();
-        AbstractSession oldSession = (AbstractSession) sessions.get(session.getName());
-        if(oldSession != null) {
+        // The metadata expires under the same lock, see refreshMetadata.
+        synchronized (registrationLock) {
+            SessionManager sm = SessionManager.getManager();
+            ConcurrentMap<String,Session> sessions = sm.getSessions();
+            AbstractSession oldSession = (AbstractSession) sessions.get(session.getName());
+            // A failed refresh puts the session back, even if it has not been deployed yet.
+            if (isMetadataExpired || oldSession == session) {
+                isDeployedAfterRefresh = true;
+                return;
+            }
+            if(oldSession != null) {
+                throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
+            }
+            sm.addSession(session);
+        }
+    }
+
+    /**
+     * A version that a refresh had replaced before its first use must not touch the schema, a newer version may have
+     * stored data already. Skipping the schema generation could leave it without its tables, so it can't be deployed.
+     */
+    private void verifySchemaGenerationAllowed(Map<String, ?> props) {
+        if (isDeployedAfterRefresh && generatesSchema(props)) {
             throw new PersistenceException(EntityManagerSetupException.attemptedRedeployWithoutClose(session.getName()));
         }
-        sm.addSession(session);
+    }
+
+    /**
+     * Return whether schema generation is configured in the given properties. Validation alone only reads the schema.
+     */
+    private boolean generatesSchema(Map<String, ?> props) {
+        if (compositeMemberEmSetupImpls != null) {
+            for (EntityManagerSetupImpl member : compositeMemberEmSetupImpls) {
+                if (member.generatesSchema(member.compositeMemberProperties(props))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (hasConfigProperty(DDL_GENERATION, props)) {
+            return !NONE.equalsIgnoreCase(getConfigPropertyAsString(DDL_GENERATION, props));
+        }
+        String databaseAction = getConfigPropertyAsString(SCHEMA_GENERATION_DATABASE_ACTION, props, SCHEMA_GENERATION_NONE_ACTION);
+        String scriptsAction = getConfigPropertyAsString(SCHEMA_GENERATION_SCRIPTS_ACTION, props, SCHEMA_GENERATION_NONE_ACTION);
+        return !SCHEMA_GENERATION_NONE_ACTION.equalsIgnoreCase(databaseAction) && !SCHEMA_GENERATION_VALIDATE_ACTION.equalsIgnoreCase(databaseAction)
+                || !SCHEMA_GENERATION_NONE_ACTION.equalsIgnoreCase(scriptsAction)
+                // A load script does not need an action.
+                || (!hasConfigProperty(SCHEMA_GENERATION_DATABASE_ACTION, props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
+    }
+
+    /**
+     * Return the values of all schema generation properties, for a composite unit those of its members by name.
+     */
+    private Map<String, Object> schemaGenerationProperties(Map<String, ?> props) {
+        Map<String, Object> values = new HashMap<>();
+        if (compositeMemberEmSetupImpls != null) {
+            for (EntityManagerSetupImpl member : compositeMemberEmSetupImpls) {
+                values.put(member.getPersistenceUnitInfo().getPersistenceUnitName(), member.schemaGenerationProperties(member.compositeMemberProperties(props)));
+            }
+        } else {
+            for (String property : SCHEMA_GENERATION_PROPERTIES) {
+                Object value = getConfigProperty(property, props);
+                // Don't keep a Reader, Writer or Connection. The new object is never equal to another value.
+                // All other values are used as text, so Boolean.FALSE is the same as "false".
+                values.put(property, value instanceof AutoCloseable ? new Object() : Objects.toString(value, null));
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Return the properties of this composite member from those of its composite unit.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, ?> compositeMemberProperties(Map<String, ?> compositeProperties) {
+        Map<?, ?> memberProperties = (Map<?, ?>) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, compositeProperties);
+        return (Map<String, ?>) memberProperties.get(getPersistenceUnitInfo().getPersistenceUnitName());
     }
 
     /**
@@ -1247,7 +1392,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 RMIServerSessionManager manager = null;
                 // Make sure RMI registry is started.
                 try {
-                    java.rmi.registry.LocateRegistry.createRegistry(1099);
+                    java.rmi.registry.LocateRegistry.createRegistry(getRegistryPort(serverName));
                 } catch (Exception exception) {
                     System.out.println("Security violation " + exception);
                 }
@@ -1271,6 +1416,25 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     throw ValidationException.invalidValueForProperty(serverName, PersistenceUnitProperties.REMOTE_SERVER_NAME, exception);
                 }
             }
+        }
+    }
+
+    /**
+     * Returns the port of the RMI registry in the server name, for example 2099 for
+     * {@code rmi://localhost:2099/name}, or the default port 1099 if there is none.
+     * The host can be missing, as in {@link Naming}: {@code rmi://:2099/name} is port 2099 of the local host.
+     */
+    static int getRegistryPort(String serverName) {
+        try {
+            URI uri = new URI(serverName);
+            int port = uri.getPort();
+            String authority = uri.getAuthority();
+            if (port < 0 && uri.getHost() == null && authority != null && authority.startsWith(":")) {
+                port = new URI(null, "localhost" + authority, null, null, null).getPort();
+            }
+            return port > 0 ? port : Registry.REGISTRY_PORT;
+        } catch (URISyntaxException exception) {
+            return Registry.REGISTRY_PORT;
         }
     }
 
@@ -1783,7 +1947,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     }
                 }
             } catch (RuntimeException exception) {
-                this.session.handleException(ValidationException.invalidValueForProperty(entry.getValue(), entry.getKey(), exception));
+                Object value = PersistenceUnitProperties.CONNECTION_POOL_PASSWORD.equals(attribute)
+                        ? "xxxxxx" : entry.getValue();
+                this.session.handleException(ValidationException.invalidValueForProperty(value, entry.getKey(), exception));
             }
         }
     }
@@ -1835,12 +2001,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     public synchronized ClassTransformer predeploy(PersistenceUnitInfo info, Map extendedProperties) {
         ClassLoader classLoaderToUse = null;
+        // Read the state only once for the checks below: deploy is not synchronized and can change it at the same time.
+        String currentState = state;
         // session == null
-        if (state == STATE_DEPLOY_FAILED || state == STATE_UNDEPLOYED) {
-            throw new PersistenceException(EntityManagerSetupException.cannotPredeploy(persistenceUnitInfo.getPersistenceUnitName(), state, persistenceException));
+        if (currentState == STATE_DEPLOY_FAILED || currentState == STATE_UNDEPLOYED) {
+            throw new PersistenceException(EntityManagerSetupException.cannotPredeploy(persistenceUnitInfo.getPersistenceUnitName(), currentState, persistenceException));
         }
         // session != null
-        if (state == STATE_PREDEPLOYED || state == STATE_DEPLOYED || state == STATE_HALF_DEPLOYED) {
+        if (currentState == STATE_PREDEPLOYED || currentState == STATE_DEPLOYED || currentState == STATE_HALF_DEPLOYED) {
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_begin", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});
             factoryCount++;
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_end", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});
@@ -2665,7 +2833,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             login.setUserName(user);
         }
         if (password != null) {
-            login.setPassword(this.securableObjectHolder.getSecurableObject().decryptPassword(password));
+            // A long hex password is clear text when the default encryptor has no key.
+            login.setPasswordFromPersistenceProperty(password);
         }
 
         PersistenceUnitTransactionType transactionType = this.persistenceUnitInfo.getTransactionType();
@@ -2917,7 +3086,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     serverSession.getSequencingControl().setInitialPoolSize(Integer.parseInt(value));
                 }
             }
-        } catch (NumberFormatException exception) {
+        } catch (IllegalArgumentException exception) {
             serverSession.handleException(ValidationException.invalidValueForProperty(value, property, exception));
         }
     }
@@ -3208,6 +3377,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     public boolean isInitial() {
         return state == STATE_INITIAL;
+    }
+
+    boolean isCreatedAfterRefusal() {
+        return isCreatedAfterRefusal;
+    }
+
+    void setIsCreatedAfterRefusal() {
+        isCreatedAfterRefusal = true;
     }
 
     /**
@@ -4249,12 +4426,20 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     public Metamodel getMetamodel(ClassLoader classLoader) {
         preInitializeMetamodel();
-        if (!((MetamodelImpl)metaModel).isInitialized()){
-            ((MetamodelImpl)metaModel).initialize(classLoader);
-            // If the canonical metamodel classes exist, initialize them
-            initializeCanonicalMetamodel(metaModel);
+        Metamodel model = this.metaModel;
+        if (this.canonicalMetamodel != model) {
+            // Waits if another thread is completing the types.
+            ((MetamodelImpl)model).initialize(classLoader);
+            // If the canonical metamodel classes exist, initialize them. This looks up classes in the class loader of the
+            // application, so do not hold a lock. Several threads can do it at the same time, all set the values of the
+            // same metamodel.
+            try {
+                initializeCanonicalMetamodel(model);
+            } finally {
+                this.canonicalMetamodel = model;
+            }
         }
-        return metaModel;
+        return model;
     }
 
     /**
@@ -4268,8 +4453,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
         for (ManagedType manType : model.getManagedTypes()) {
-            Class<?> clazz = getCanonicalMetamodelClass(manType.getJavaType().getName());
-            if (clazz != null) {
+            for (Class<?> clazz : getCanonicalMetamodelClasses(manType.getJavaType().getName(), model, Map.of())) {
                 String fieldName = "";
 
                 // The canonical metamodel holds the managed type itself in "class_", alongside one
@@ -4278,7 +4462,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // declare it. Missing fields are tolerated the same way the attribute loop below
                 // tolerates them, for hand-written or older canonical classes that lack it.
                 try {
-                    PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, true).set(clazz, manType);
+                    Field field = PrivilegedAccessHelper.getDeclaredField(clazz, CANONICAL_MODEL_TYPE_FIELD, true);
+                    if (canHold(field, manType)) {
+                        field.set(clazz, manType);
+                    }
                 } catch (NoSuchFieldException nsfe) {
                     // Canonical class without a class_ field; nothing to populate.
                 } catch (Exception e) {
@@ -4292,12 +4479,15 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                         fieldName = ((Attribute) attribute).getName();
                         // The metamodel class of a non-public class is not public either.
                         Field field = PrivilegedAccessHelper.getDeclaredField(clazz, fieldName, true);
-                        Object previous = field.get(null);
-                        field.set(clazz, attribute);
-                        if (previous instanceof AttributeProxyImpl proxy) {
-                            // A caller may retain the lazy proxy that triggered this deployment.
+                        if (!canHold(field, attribute)) {
+                            continue;
+                        }
+                        if (field.get(null) instanceof AttributeProxyImpl proxy) {
+                            // A caller may retain the lazy proxy that triggered this deployment. Complete it before it is
+                            // replaced: another thread that already finds the attribute in the field may still hold the proxy.
                             proxy.setAttribute((Attribute) attribute);
                         }
+                        field.set(clazz, attribute);
                     } catch (NoSuchFieldException nsfe) {
                         // Ignore fields missing in canonical model (dclarke bug 346106)
                     } catch (Exception e) {
@@ -4311,23 +4501,84 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Return the canonical metamodel class for the given model class, or null if there is none.
+     * Return whether the field of a canonical metamodel class can hold the type or attribute. It cannot if, for example, one
+     * member of a composite persistence unit maps the class as an entity and another one as a mapped superclass. The other
+     * fields and classes are still initialized.
      */
-    private Class<?> getCanonicalMetamodelClass(String modelClassName) {
-        Class<?> clazz = MetadataHelper.getCanonicalMetamodelClass(modelClassName, getSession(), className -> {
-            try {
-                return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
-            } catch (ConversionException exception) {
-                return null;
-            }
-        });
-        if (clazz != null) {
-            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", clazz.getName());
-        } else {
-            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found",
-                    MetadataHelper.getQualifiedCanonicalName(modelClassName, getSession()));
+    private boolean canHold(Field field, Object value) {
+        if (Modifier.isStatic(field.getModifiers()) && field.getType().isInstance(value)) {
+            return true;
         }
-        return clazz;
+        getSession().logThrowable(SessionLog.FINER, SessionLog.METAMODEL,
+                ValidationException.invalidFieldForClass(field.getName(), field.getDeclaringClass()));
+        return false;
+    }
+
+    /**
+     * Return the properties of each session that is not deployed yet. Deployment sets them in the sessions, but the names of
+     * the canonical metamodel classes are needed before.
+     */
+    private Map<AbstractSession, Map<String, Object>> getPropertiesBeforeDeployment(Map factoryProperties) {
+        if (this.state != STATE_PREDEPLOYED) {
+            return Map.of();
+        }
+        Map<AbstractSession, Map<String, Object>> sessionProperties = new HashMap<>();
+        Map properties = mergeMaps(factoryProperties, this.persistenceUnitInfo.getProperties());
+        sessionProperties.put(getSession(), properties);
+        if (isComposite()) {
+            Map memberProperties = (Map) getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, properties);
+            for (EntityManagerSetupImpl member : this.compositeMemberEmSetupImpls) {
+                PersistenceUnitInfo memberInfo = member.getPersistenceUnitInfo();
+                Map configured = memberProperties == null ? null : (Map) memberProperties.get(memberInfo.getPersistenceUnitName());
+                sessionProperties.put(member.getSession(), mergeMaps(configured, memberInfo.getProperties()));
+            }
+        }
+        return sessionProperties;
+    }
+
+    /**
+     * Return the prefix, suffix and package for the canonical metamodel classes of the session. The default for the member of
+     * a session broker is the setting of the broker.
+     *
+     * @param sessionProperties the properties to use instead of those in the sessions
+     */
+    private Map<String, Object> getCanonicalModelProperties(AbstractSession nameSession, Map<AbstractSession, Map<String, Object>> sessionProperties) {
+        Map<String, Object> defaults = sessionProperties.getOrDefault(getSession(), getSession().getProperties());
+        Map<String, Object> properties = sessionProperties.getOrDefault(nameSession, nameSession.getProperties());
+        Map<String, Object> result = new HashMap<>();
+        for (String name : CANONICAL_MODEL_PROPERTIES) {
+            Object value = properties.get(name);
+            result.put(name, value != null ? value : defaults.get(name));
+        }
+        return result;
+    }
+
+    /**
+     * Return the canonical metamodel classes for the given model class. There can be more than one if the class belongs to
+     * several members of a composite persistence unit, because each member has its own names for them.
+     *
+     * @param sessionProperties the properties to use instead of those in the sessions
+     */
+    private Set<Class<?>> getCanonicalMetamodelClasses(String modelClassName, Metamodel model, Map<AbstractSession, Map<String, Object>> sessionProperties) {
+        Set<AbstractSession> sessions = model instanceof MetamodelImpl metamodel ? metamodel.getCanonicalNameSessions(modelClassName) : Set.of(getSession());
+        Set<Class<?>> classes = new LinkedHashSet<>();
+        for (AbstractSession nameSession : sessions) {
+            Class<?> clazz = MetadataHelper.getCanonicalMetamodelClass(modelClassName, nameSession, getCanonicalModelProperties(nameSession, sessionProperties), className -> {
+                try {
+                    return getSession().getDatasourcePlatform().convertObject(className, CoreClassConstants.CLASS);
+                } catch (ConversionException exception) {
+                    return null;
+                }
+            });
+            if (clazz != null && classes.add(clazz)) {
+                getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_found", clazz.getName());
+            }
+        }
+        if (classes.isEmpty()) {
+            getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_canonical_model_class_not_found",
+                    MetadataHelper.getQualifiedCanonicalName(modelClassName, getCanonicalModelProperties(sessions.iterator().next(), sessionProperties)));
+        }
+        return classes;
     }
 
     /**
@@ -4347,6 +4598,19 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     public boolean isCompositeMember() {
         return this.compositeEmSetupImpl != null;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the sessions of the members of this composite persistence unit, in the order in which they are registered in
+     * its session broker.
+     */
+    public List<AbstractSession> getMemberSessions() {
+        List<AbstractSession> sessions = new ArrayList<>(this.compositeMemberEmSetupImpls.size());
+        for (EntityManagerSetupImpl member : this.compositeMemberEmSetupImpls) {
+            sessions.add(member.getSession());
+        }
+        return sessions;
     }
 
     public boolean isComposite() {
@@ -4391,7 +4655,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         updateCompositeMembersProperties(compositeMemberPuInfos, predeployProperties);
         // Don't log these properties - may contain passwords. The properties will be logged by contained persistence units.
         Map compositeMemberMapOfProperties = (Map)getConfigProperty(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, predeployProperties);
-        this.compositeMemberEmSetupImpls = new HashSet<>(compositeMemberPuInfos.size());
+        // The order matters: the broker uses the last member that has a class, see MetadataProcessor.getCompositeMemberProjects().
+        this.compositeMemberEmSetupImpls = new LinkedHashSet<>(compositeMemberPuInfos.size());
         this.processor = new MetadataProcessor();
         if (enableWeaving) {
             this.weaver = new PersistenceWeaver(new HashMap<>());
@@ -4449,6 +4714,13 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             Map compositeMemberProperties = (Map)compositeMemberMapOfProperties.get(compositeMemberEmSetupImpl.getPersistenceUnitInfo().getPersistenceUnitName());
             compositeMemberEmSetupImpl.deploy(realClassLoader, compositeMemberProperties);
             AbstractSession containedSession = compositeMemberEmSetupImpl.getSession();
+            // The names of the canonical metamodel classes can be configured for each member.
+            for (String name : CANONICAL_MODEL_PROPERTIES) {
+                Object value = compositeMemberProperties.get(name);
+                if (value != null) {
+                    containedSession.setProperty(name, value);
+                }
+            }
             ((SessionBroker)session).registerSession(containedSession.getName(), containedSession);
         }
     }
@@ -4489,47 +4761,46 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         if(null == metaModel.getManagedTypes() || metaModel.getManagedTypes().isEmpty()) {
             getSession().log(SessionLog.FINER, SessionLog.METAMODEL, "metamodel_type_collection_empty");
         }
+        Map<AbstractSession, Map<String, Object>> sessionProperties = getPropertiesBeforeDeployment(factory.getProperties());
         for (ManagedType manType : metaModel.getManagedTypes()) {
-            Class<?> clazz = getCanonicalMetamodelClass(((ManagedTypeImpl)manType).getJavaTypeName());
-            if (clazz == null) {
-                continue;
-            }
-            try {
-                Field[] fields = null;
+            for (Class<?> clazz : getCanonicalMetamodelClasses(((ManagedTypeImpl)manType).getJavaTypeName(), metaModel, sessionProperties)) {
+                try {
+                    Field[] fields = null;
 
-                fields = PrivilegedAccessHelper.getDeclaredFields(clazz);
+                    fields = PrivilegedAccessHelper.getDeclaredFields(clazz);
 
-                for(Field attribute : fields) {
-                    if (Attribute.class.isAssignableFrom(attribute.getType())){
-                        attribute.setAccessible(true);
-                        Object assignedAttribute = PrivilegedAccessHelper.getValueFromField(attribute, null);
+                    for(Field attribute : fields) {
+                        if (Attribute.class.isAssignableFrom(attribute.getType())){
+                            attribute.setAccessible(true);
+                            Object assignedAttribute = PrivilegedAccessHelper.getValueFromField(attribute, null);
 
-                        AttributeProxyImpl proxy = null;
-                        if (assignedAttribute == null){
-                            if (SingularAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = SingularAttributeProxyImpl.create(attribute.getType());
-                            } else if (MapAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new MapAttributeProxyImpl();
-                            } else if (SetAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new SetAttributeProxyImpl();
-                            } else if (ListAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new ListAttributeProxyImpl();
-                            } else if (CollectionAttribute.class.isAssignableFrom(attribute.getType())){
-                                proxy = new CollectionAttributeProxyImpl();
+                            AttributeProxyImpl proxy = null;
+                            if (assignedAttribute == null){
+                                if (SingularAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = SingularAttributeProxyImpl.create(attribute.getType());
+                                } else if (MapAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new MapAttributeProxyImpl();
+                                } else if (SetAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new SetAttributeProxyImpl();
+                                } else if (ListAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new ListAttributeProxyImpl();
+                                } else if (CollectionAttribute.class.isAssignableFrom(attribute.getType())){
+                                    proxy = new CollectionAttributeProxyImpl();
+                                }
+                                if (proxy != null){
+                                    attribute.set(null, proxy);
+                                }
+                            } else if (assignedAttribute instanceof AttributeProxyImpl){
+                                proxy = (AttributeProxyImpl)assignedAttribute;
                             }
                             if (proxy != null){
-                                attribute.set(null, proxy);
+                                proxy.addFactory(factory);
                             }
-                        } else if (assignedAttribute instanceof AttributeProxyImpl){
-                            proxy = (AttributeProxyImpl)assignedAttribute;
-                        }
-                        if (proxy != null){
-                            proxy.addFactory(factory);
                         }
                     }
+                } catch (IllegalAccessException pae){
+                    getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
                 }
-            } catch (IllegalAccessException pae){
-                getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
             }
         }
     }
@@ -4697,11 +4968,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             newSetupImpl.predeploy(getPersistenceUnitInfo(), refreshProperties);
         }
         synchronized (EntityManagerFactoryProvider.emSetupImpls) {
-            SessionManager.getManager().getSessions().remove(sessionName, getSession());
-            if (EntityManagerFactoryProvider.emSetupImpls.get(sessionName).equals(this)){
+            synchronized (registrationLock) {
+                SessionManager.getManager().getSessions().remove(sessionName, getSession());
+                setIsMetadataExpired(true);
+            }
+            // There is no current version if its factories have been closed.
+            if (this.equals(EntityManagerFactoryProvider.emSetupImpls.get(sessionName))) {
                 EntityManagerFactoryProvider.emSetupImpls.remove(sessionName);
             }
-            setIsMetadataExpired(true);
             //stop this EntityManagerSetupImpl's session from processing refresh commands. The new session should listen instead.
             getSession().setRefreshMetadataListener(null);
 
@@ -4727,10 +5001,18 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate the DDL per the properties specified.
      */
     private void writeDDL(Map<String, ?> props, ClassLoader classLoader) {
+        boolean generatesSchema = generatesSchema(props);
+        if (generatesSchema) {
+            // It may fail halfway.
+            completedSchemaGeneration = null;
+        }
         DatabaseSessionImpl schemaSession = getDatabaseSession(props);
         try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
                 && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
             writeDDL(props, schemaSession, classLoader);
+        }
+        if (generatesSchema) {
+            completedSchemaGeneration = schemaGenerationProperties(props);
         }
     }
 

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -24,6 +25,8 @@ import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -98,9 +101,15 @@ public abstract class PartitioningPolicy implements java.io.Serializable {
             } else {
                 accessor = client.getWriteConnections().get(poolName);
                 if (accessor == null) {
+                    // Another pool may have failed over to this one, don't acquire a second connection from it.
+                    for (Accessor other : client.getWriteConnections().values()) {
+                        if (other.getPool() != null && poolName.equals(other.getPool().getName())) {
+                            return other;
+                        }
+                    }
                     accessor = acquireAccessor(poolName, client.getParent(), query, returnNullIfDead);
                     // Assign a write connection for the duration of the transaction.
-                    if (client.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
+                    if (accessor != null && (client.isExclusiveIsolatedClientSession() || session.isInTransaction())) {
                         accessor = client.addWriteConnection(poolName, accessor);
                     }
                 }
@@ -111,6 +120,36 @@ public abstract class PartitioningPolicy implements java.io.Serializable {
             throw QueryException.partitioningNotSupported(session, query);
         }
         return accessor;
+    }
+
+    /**
+     * INTERNAL:
+     * Return an accessor from each of the pools, without the dead pools if skipDeadPools is true.
+     * If one of the pools fails, for example because all of its connections stay in use, the accessors
+     * of the other pools are released, unless the session holds them for the duration of the transaction.
+     */
+    protected List<Accessor> getAccessors(Collection<String> poolNames, AbstractSession session, DatabaseQuery query, boolean skipDeadPools) {
+        List<Accessor> accessors = new ArrayList<>(poolNames.size());
+        try {
+            for (String poolName : poolNames) {
+                Accessor accessor = getAccessor(poolName, session, query, skipDeadPools);
+                if (accessor != null) {
+                    accessors.add(accessor);
+                }
+            }
+        } catch (RuntimeException exception) {
+            for (Accessor accessor : accessors) {
+                if (!session.isClientSession() || !((ClientSession)session).getWriteConnections().containsValue(accessor)) {
+                    try {
+                        accessor.getPool().releaseConnection(accessor);
+                    } catch (RuntimeException releaseException) {
+                        exception.addSuppressed(releaseException);
+                    }
+                }
+            }
+            throw exception;
+        }
+        return accessors;
     }
 
     /**

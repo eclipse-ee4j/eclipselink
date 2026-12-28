@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +16,9 @@
 //       - Bug 282553: JPA 2.0 JoinTable support for OneToOne and ManyToOne
 //     14/05/2012-2.4 Guy Pelletier
 //       - 376603: Provide for table per tenant support for multitenant applications
+//     12/24/2026: Doug Clarke
+//       - #3295: Keep the rows of a target shared by sources in a batch read with fetch joins
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -209,6 +213,9 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
             throw new InternalError();
         }
 
+        if (this.relationTable != null) {
+            clone.relationTable = this.relationTable.clone();
+        }
         clone.setTargetKeyFields(cloneFields(getTargetKeyFields()));
         clone.setSourceKeyFields(cloneFields(getSourceKeyFields()));
         clone.setTargetRelationKeyFields(cloneFields(getTargetRelationKeyFields()));
@@ -353,6 +360,13 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
     public void postPrepareNestedBatchQuery(ReadQuery batchQuery, ObjectLevelReadQuery query) {
         ReadAllQuery mappingBatchQuery = (ReadAllQuery)batchQuery;
         mappingBatchQuery.setShouldIncludeData(true);
+        // A target may belong to more than one source, so its rows are not duplicates when the target's fetch joins
+        // repeat them. The mapping skips the rows that repeat a source and target. Only set when the targets are fetch
+        // joined, as setting it creates the query's join manager.
+        ClassDescriptor targetDescriptor = mappingBatchQuery.getDescriptor();
+        if (mappingBatchQuery.hasJoining() || ((targetDescriptor != null) && targetDescriptor.getObjectBuilder().hasJoinedAttributes())) {
+            mappingBatchQuery.setShouldFilterDuplicates(false);
+        }
         Expression linkTable = mappingBatchQuery.getExpressionBuilder().getTable(this.relationTable);
         for (DatabaseField relationField : this.sourceRelationKeyFields) {
             mappingBatchQuery.getAdditionalFields().add(linkTable.getField(relationField));
@@ -665,6 +679,8 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
         statement.normalize(session, null);
         lockRelationTableQuery.setSQLStatement(statement);
         lockRelationTableQuery.setSessionName(session.getName());
+        // A failure of this query leaves the source object partly built, see MySQLPlatform.isLockTimeoutException
+        lockRelationTableQuery.setSourceMapping(mapping);
     }
 
     /**

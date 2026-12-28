@@ -29,6 +29,9 @@
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/11/2026-6.0 Doug Clarke
 //       - Create StAX XMLInputFactory through XMLHelper
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.localization.i18n;
 
 import java.util.ListResourceBundle;
@@ -403,7 +406,7 @@ Total number of cacheKeys to describe: {0}\s
         { "sending_announcement", "Sending service announcement..." },
         { "register_local_connection_in_jndi", "Registering local connection in JNDI under name {0}" },
         { "register_local_connection_in_registry", "Registering local connection in RMIRegistry under name {0}" },
-        { "context_props_for_remote_lookup", "Remote context properties: {0}" },
+        { "context_props_for_remote_lookup", "Looking up remote context" },
         { "looking_up_remote_conn_in_jndi", "Looking up remote connection in JNDI under name {0} at URL {1}" },
         { "looking_up_remote_conn_in_registry", "Looking up remote connection in RMIRegistry at {0}" },
         { "unable_to_look_up_remote_conn_in_jndi", "Unable to look up remote connection in JNDI under name {0} at URL {1}" },
@@ -561,8 +564,6 @@ Total number of cacheKeys to describe: {0}\s
         { "broadcast_processing_remote_command", "{0}: processing message {1} sent by service id {2}: processing remote command {3}." },
         { "broadcast_connection_start_listening", "{0}: Start listening." },
         { "broadcast_connection_stop_listening", "{0}: Stop listening." },
-        { "sdo_type_generation_processing_type", "{0}: Generating Type  [{1}]."},
-        { "sdo_type_generation_processing_type_as", "{0}: Generating Type  [{1}] as [{2}]."},
         { "registered_mbean", "Registered MBean: {0} on server {1}" },
         { "unregistering_mbean", "Unregistering MBean: {0} on server {1}" },
         { "mbean_get_application_name", "The applicationName for the MBean attached to session [{0}] is [{1}]" },

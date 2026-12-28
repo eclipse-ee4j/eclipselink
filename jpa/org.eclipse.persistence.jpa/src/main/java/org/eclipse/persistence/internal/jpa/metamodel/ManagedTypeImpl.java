@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -56,6 +57,7 @@
 package org.eclipse.persistence.internal.jpa.metamodel;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -89,6 +91,7 @@ import org.eclipse.persistence.internal.security.PrivilegedGetDeclaredField;
 import org.eclipse.persistence.internal.security.PrivilegedGetDeclaredMethod;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.mappings.AttributeAccessor;
 import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
@@ -1190,9 +1193,10 @@ public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedT
                                 MappedSuperclassTypeImpl aMappedSuperclass = ((MappedSuperclassTypeImpl)this);
                                 AttributeImpl inheritingTypeMember = aMappedSuperclass.getMemberFromInheritingType(colMapping.getAttributeName());
                                 // 322166: If attribute is defined on this current ManagedType (and not on a superclass) - do not attempt a reflective call on a superclass
-                                if(null != inheritingTypeMember) {
-                                    // Verify we have an attributeAccessor
-                                    aField = ((InstanceVariableAttributeAccessor)inheritingTypeMember.getMapping().getAttributeAccessor()).getAttributeField();
+                                // An accessor set by the application doesn't know the field.
+                                if(null != inheritingTypeMember
+                                        && inheritingTypeMember.getMapping().getAttributeAccessor() instanceof InstanceVariableAttributeAccessor inheritingAccessor) {
+                                    aField = inheritingAccessor.getAttributeField();
                                 }
                             }
                         }
@@ -1211,6 +1215,13 @@ public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedT
                             member = new CollectionAttributeImpl(this, colMapping, true);
                         } else {
                             member = initializePluralAttributeTypeNotFound(this, colMapping, true);
+                        }
+                    } else if(isCustomAccessor(colMapping.getAttributeAccessor())) {
+                        aType = getTypeClassFromAttributeOrMethodLevelAccessor(colMapping);
+                        if(Collection.class.isAssignableFrom(aType) && !List.class.isAssignableFrom(aType)) {
+                            member = new CollectionAttributeImpl(this, colMapping, true);
+                        } else {
+                            member = new ListAttributeImpl(this, colMapping, true);
                         }
                     } else {
                         // handle variations of missing get/set methods - only for Collection vs List
@@ -1331,10 +1342,55 @@ public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedT
 
     /**
      * INTERNAL:
+     * Return if the application has replaced the accessor, for example in a DescriptorCustomizer. Such an accessor
+     * neither has to know the field or the method of the attribute nor its type.
+     */
+    static boolean isCustomAccessor(AttributeAccessor accessor) {
+        return accessor != null && !(accessor instanceof InstanceVariableAttributeAccessor || accessor instanceof MethodAttributeAccessor
+                || accessor instanceof ValuesAccessor);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the get method (property access) or the field of an attribute with a custom accessor, declared by the class
+     * which maps the attribute or by a superclass. Return null if the attribute has neither of them.
+     */
+    Member getMemberOfCustomAccessor(DatabaseMapping mapping) {
+        // Not the class of this type, a subclass can declare another field or method of the same name.
+        ClassDescriptor owner = mapping.getDescriptor();
+        Class<?> javaClass = owner == null || owner.getJavaClass() == null ? getJavaType() : owner.getJavaClass();
+        if (javaClass == null) {
+            return null;
+        }
+        String getMethodName = mapping.getDeclaredGetMethodName();
+        try {
+            return PrivilegedAccessHelper.<Member>callDoPrivilegedWithException(() -> getMethodName == null
+                    ? PrivilegedAccessHelper.getField(javaClass, mapping.getAttributeName(), false)
+                    : PrivilegedAccessHelper.getMethod(javaClass, getMethodName, new Class<?>[0], false));
+        } catch (NoSuchFieldException | NoSuchMethodException e) {
+            return null;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Get the elementType directly from the class using a reflective method call
      * directly on the containing java class associated with this managedType.
      */
     protected Class<?> getTypeClassFromAttributeOrMethodLevelAccessor(DatabaseMapping mapping) {
+        if (isCustomAccessor(mapping.getAttributeAccessor())) {
+            Member member = getMemberOfCustomAccessor(mapping);
+            if (member != null) {
+                return member instanceof Method method ? method.getReturnType() : ((Field) member).getType();
+            }
+            Class<?> type = mapping.getAttributeAccessor().getAttributeClass();
+            return type == null ? MetamodelImpl.DEFAULT_ELEMENT_TYPE_FOR_UNSUPPORTED_MAPPINGS : type;
+        }
+
         /*
          * In this block we have the following scenario:
          * 1) The access type is "method" or "field"
@@ -1411,7 +1467,9 @@ public abstract class ManagedTypeImpl<X> extends TypeImpl<X> implements ManagedT
             // get inheriting subtype member (without handling @override annotations)
             MappedSuperclassTypeImpl aMappedSuperclass = ((MappedSuperclassTypeImpl)this);
             AttributeImpl inheritingTypeMember = aMappedSuperclass.getMemberFromInheritingType(mapping.getAttributeName());
-            aField = ((InstanceVariableAttributeAccessor)inheritingTypeMember.getMapping().getAttributeAccessor()).getAttributeField();
+            if(inheritingTypeMember.getMapping().getAttributeAccessor() instanceof InstanceVariableAttributeAccessor inheritingAccessor) {
+                aField = inheritingAccessor.getAttributeField();
+            }
         }
 
         // 6) get the type from the resulting field (method level access was handled)

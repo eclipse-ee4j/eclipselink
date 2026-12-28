@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -262,6 +263,8 @@ public class InterfacePolicy implements Serializable, Cloneable {
                     ((ReadObjectQuery)concreteQuery).clearSelectionId();
                 }
                 concreteQuery.checkPrepare(query.getSession(), query.getTranslationRow());
+                // All executions share the prepared query, so it must not keep the state of this one.
+                concreteQuery.releaseExecutionState(query);
                 query.getConcreteSubclassQueries().put(javaClass, concreteQuery);
                 concreteQuery = (ObjectLevelReadQuery)concreteQuery.clone();
                 concreteQuery.setTranslationRow(query.getTranslationRow());
@@ -273,7 +276,10 @@ public class InterfacePolicy implements Serializable, Cloneable {
             concreteQuery.setTranslationRow(query.getTranslationRow());
         }
 
-        // Only the private execution clone inherits the active source lifetime.
+        // Only the private execution clone inherits the state of this execution and the active source lifetime.
+        if (shouldPrepare) {
+            concreteQuery.inheritExecutionState(query);
+        }
         concreteQuery.inheritRefreshSource(query);
         return concreteQuery;
     }

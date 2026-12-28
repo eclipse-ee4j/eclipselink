@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2021, 2024 IBM Corporation. All rights reserved.
- * Copyright (c) 2024 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * 
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -897,13 +897,27 @@ public abstract class AbstractSemanticValidator extends AbstractValidator {
         // The path expression resolves to a collection-valued path expression
         CollectionValuedPathExpression collectionValuedPathExpression = getCollectionValuedPathExpression(expression);
 
+        // A bulk statement can have a virtual root even when THIS was written explicitly.
+        // Only an omitted root adds a path to validate here.
         if (collectionValuedPathExpression != null &&
-            collectionValuedPathExpression.hasIdentificationVariable() &&
+            (collectionValuedPathExpression.hasIdentificationVariable() ||
+             collectionValuedPathExpression.hasVirtualIdentificationVariable() &&
+             !Expression.THIS.equalsIgnoreCase(collectionValuedPathExpression.getPath(0))) &&
            !collectionValuedPathExpression.endsWithDot()) {
 
             // A collection_valued_field is designated by the name of an association field in a
             // one-to-many or a many-to-many relationship or by the name of an element collection field
             Object mapping = helper.resolveMapping(expression);
+            // In an unqualified path such as address.contacts IS EMPTY, address is
+            // the first attribute unless it names a declared identification variable.
+            if (mapping == null && expression.getParent() instanceof EmptyCollectionComparisonExpression &&
+                collectionValuedPathExpression.getParentExpression().isGenerateImplicitThisAlias() &&
+                collectionValuedPathExpression.getIdentificationVariable() instanceof IdentificationVariable variable &&
+                !Expression.THIS.equalsIgnoreCase(variable.getText()) &&
+                !isWithinSubquery(expression) && helper.getManagedType(variable) == null) {
+                collectionValuedPathExpression.setVirtualIdentificationVariable(Expression.THIS);
+                mapping = helper.resolveMapping(expression);
+            }
             Object type = helper.getMappingType(mapping);
 
             // Does not resolve to a valid path

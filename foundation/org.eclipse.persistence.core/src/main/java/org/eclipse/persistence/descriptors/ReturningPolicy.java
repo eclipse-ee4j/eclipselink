@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 Payara Services Ltd.
  *
@@ -249,7 +250,15 @@ public class ReturningPolicy implements Serializable, Cloneable {
     @Override
     public Object clone() {
         try {
-            return super.clone();
+            ReturningPolicy clone = (ReturningPolicy) super.clone();
+            // The tables of the fields are set when the descriptor is initialized.
+            clone.infos = new ArrayList<>(this.infos.size());
+            for (Info info : this.infos) {
+                Info clonedInfo = (Info) info.clone();
+                clonedInfo.setField(info.getField().clone());
+                clone.infos.add(clonedInfo);
+            }
+            return clone;
         } catch (Exception exception) {
             throw new InternalError("clone failed");
         }

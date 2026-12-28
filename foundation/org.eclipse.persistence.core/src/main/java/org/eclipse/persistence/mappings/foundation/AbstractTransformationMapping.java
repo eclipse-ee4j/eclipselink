@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -388,9 +389,15 @@ public abstract class AbstractTransformationMapping extends DatabaseMapping {
 
         for (Object[] pair : this.fieldToTransformers) {
             Object[] transformation = new Object[2];
-            transformation[0] = pair[0];
+            transformation[0] = ((DatabaseField)pair[0]).clone();
             transformation[1] = pair[1];
             clone.getFieldToTransformers().add(transformation);
+        }
+
+        // The tables of the fields are set when the mapping is initialized.
+        clone.setFieldTransformations(new ArrayList<>(this.fieldTransformations.size()));
+        for (FieldTransformation transformation : this.fieldTransformations) {
+            clone.getFieldTransformations().add(transformation.clone());
         }
 
         clone.setIndirectionPolicy((IndirectionPolicy)indirectionPolicy.clone());

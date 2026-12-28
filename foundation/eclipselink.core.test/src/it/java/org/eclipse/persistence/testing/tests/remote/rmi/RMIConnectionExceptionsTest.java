@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,7 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.remote.rmi.RMIConnection;
 import org.eclipse.persistence.testing.tests.remote.RMIServerManager;
 import org.eclipse.persistence.testing.tests.remote.RMIServerManagerController;
+import org.eclipse.persistence.testing.tests.remote.RMITestRegistry;
 import org.eclipse.persistence.testing.tests.remote.RemoteConnectionExceptionsTest;
 
 import java.rmi.Naming;
@@ -33,14 +35,14 @@ public void setup() throws Exception {
     Session session = new org.eclipse.persistence.internal.sessions.DatabaseSessionImpl();
     session.setProperty("TransporterGenerator", generator);
     RMIServerManagerController.start(session, getNameToBind(), "org.eclipse.persistence.testing.tests.remote.rmi.RMIRemoteSessionControllerDispatcherForTestingExceptions");
-    RMIServerManager serverManager = (RMIServerManager) Naming.lookup(getNameToBind());
+    RMIServerManager serverManager = (RMIServerManager) Naming.lookup(RMITestRegistry.getUrl(getNameToBind()));
     RMIConnection rmiConnection = new RMIConnection(serverManager.createRemoteSessionController());
     setRemoteConnection(rmiConnection);
 }
 
 @Override
 public void reset() throws Exception {
-    Naming.unbind(getNameToBind());
+    Naming.unbind(RMITestRegistry.getUrl(getNameToBind()));
 }
 
 }

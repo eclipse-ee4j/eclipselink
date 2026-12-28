@@ -976,12 +976,18 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
         }
-        Vector fieldExpressions = reportQuery.getQueryExpressions();
+        // Report queries can start with raw primary key fields as well as expressions.
+        @SuppressWarnings("unchecked")
+        Vector<Object> fieldExpressions = reportQuery.getQueryExpressions();
         int itemOffset = fieldExpressions.size();
         List<ReportItem> items = reportQuery.getItems();
         List<Expression> joinedOrderings = !isSubSelect && !reportQuery.hasHierarchicalExpressions() && !reportQuery.hasUnionExpressions()
                 ? new ArrayList<>() : null;
-        computeFieldExpressions(items, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings);
+        // Add owner keys only to ordinary, non-distinct projections. A native report query
+        // can still acquire DISTINCT while normalizing a to-many join.
+        boolean selectAggregateOwnerFields = !isSubSelect && !reportQuery.hasUnionExpressions()
+                && !reportQuery.hasGroupByExpressions() && reportQuery.getDistinctState() == ObjectLevelReadQuery.DONT_USE_DISTINCT;
+        computeFieldExpressions(items, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings, selectAggregateOwnerFields);
         if (joinedOrderings != null && !joinedOrderings.isEmpty()) {
             selectStatement.setJoinedOrderByExpressions(cloneExpressions(joinedOrderings, clonedExpressions));
         }
@@ -1002,20 +1008,20 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         return selectStatement;
     }
 
-    private void computeFieldExpressions(List<ReportItem> items, Map clonedExpressions, SQLSelectStatement selectStatement, Vector fieldExpressions,
-            List<Expression> joinedOrderings) {
+    private void computeFieldExpressions(List<ReportItem> items, Map<Expression, Expression> clonedExpressions, SQLSelectStatement selectStatement, List<Object> fieldExpressions,
+            List<Expression> joinedOrderings, boolean selectAggregateOwnerFields) {
         for (ReportItem item : items) {
             if (item.isConstructorItem()) {
                 List<ReportItem> reportItems = ((ConstructorReportItem) item).getReportItems();
-                computeFieldExpressions(reportItems, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings);
+                computeFieldExpressions(reportItems, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings, selectAggregateOwnerFields);
             } else {
-                extractStatementFromItem(item, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings);
+                extractStatementFromItem(item, clonedExpressions, selectStatement, fieldExpressions, joinedOrderings, selectAggregateOwnerFields);
             }
         }
     }
 
-    private void extractStatementFromItem(ReportItem item, Map clonedExpressions, SQLSelectStatement selectStatement, Vector fieldExpressions,
-            List<Expression> joinedOrderings){
+    private void extractStatementFromItem(ReportItem item, Map<Expression, Expression> clonedExpressions, SQLSelectStatement selectStatement, List<Object> fieldExpressions,
+            List<Expression> joinedOrderings, boolean selectAggregateOwnerFields) {
         if (item.getAttributeExpression() != null) {
             // this allows us to modify the item expression without modifying the original in case of re-prepare
             Expression attributeExpression = item.getAttributeExpression();
@@ -1064,6 +1070,13 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 fieldExpressions.addAll(item.getJoinedAttributeManager().getJoinedMappingExpressions());
                 if (joinedOrderings != null) {
                     joinedOrderings.addAll(item.getJoinedAttributeManager().buildOrderingsOfJoinedCollections());
+                }
+            } else if (item.getMapping() != null && item.getMapping().isAggregateObjectMapping()
+                    && attributeExpression instanceof QueryKeyExpression aggregate) {
+                boolean addedOwnerFields = item.addAggregateOwnerFields(aggregate, fieldExpressions, selectAggregateOwnerFields);
+                if (addedOwnerFields && selectStatement.hasOrderByExpressions()) {
+                    // An explicitly selected key can also be a collection source key. Qualify ORDER BY in that case.
+                    selectStatement.setRequiresAliases(true);
                 }
             }
         }

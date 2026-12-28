@@ -73,7 +73,10 @@ The minimum number of connections should always be less than or equal to
 the maximum number of connections.
 
 If the maximum number of connections is in use, the next connection
-request will be blocked until a connection is available.
+request will be blocked until a connection is available. If none becomes
+available within the wait timeout of the pool (3 minutes by default, see
+`+ConnectionPool+` method `+setWaitTimeout+`), a `+ConcurrencyException+`
+is thrown.
 
 === How to Configure Connection Pool Size Using Workbench
 

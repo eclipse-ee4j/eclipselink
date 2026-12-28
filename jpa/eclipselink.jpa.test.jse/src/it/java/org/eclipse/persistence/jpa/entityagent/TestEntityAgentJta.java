@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,7 @@
 package org.eclipse.persistence.jpa.entityagent;
 
 import java.sql.Connection;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.persistence.EntityAgent;
@@ -25,6 +27,8 @@ import jakarta.transaction.Status;
 import jakarta.transaction.Synchronization;
 import jakarta.transaction.Transaction;
 
+import org.eclipse.persistence.config.EntityManagerProperties;
+import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.jpa.entityagent.model.AgentJtaRecord;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.junit.After;
@@ -120,6 +124,50 @@ public class TestEntityAgentJta {
             assertEquals(LockModeType.NONE, em.getLockMode(record));
             assertEquals(Status.STATUS_NO_TRANSACTION, fixture.transactions.getStatus());
             assertEquals(0, fixture.activeEnlistments.get());
+        }
+    }
+
+    @Test
+    public void entityManagerIgnoresNonJtaDataSource() throws Exception {
+        try (EntityManager em = fixture.factory.createEntityManager(Map.of(
+                EntityManagerProperties.NON_JTA_DATASOURCE, "jdbc/unknown",
+                EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always))) {
+            fixture.transactions.begin();
+            em.joinTransaction();
+            em.persist(new AgentJtaRecord(32, "ignored"));
+            fixture.transactions.commit();
+            assertEquals("ignored", fixture.observedName(32));
+            em.clear();
+            assertEquals("ignored", em.find(AgentJtaRecord.class, 32L).name);
+        }
+    }
+
+    @Test
+    public void otherJtaDataSource() throws Exception {
+        try (AgentJtaFixture other = new AgentJtaFixture()) {
+            for (String mode : new String[] {ExclusiveConnectionMode.Transactional, ExclusiveConnectionMode.Always}) {
+                long id = mode.equals(ExclusiveConnectionMode.Always) ? 50 : 40;
+                try (EntityAgent agent = fixture.factory.createEntityAgent(Map.of(
+                        EntityManagerProperties.JTA_DATASOURCE, other.jtaDataSource,
+                        EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, mode))) {
+                    agent.insert(new AgentJtaRecord(id, "immediate"));
+                    fixture.transactions.begin();
+                    agent.insert(new AgentJtaRecord(id + 1, "committed"));
+                    assertEquals("immediate", agent.get(AgentJtaRecord.class, id).name);
+                    fixture.transactions.commit();
+                    fixture.transactions.begin();
+                    agent.insert(new AgentJtaRecord(id + 2, "rolled back"));
+                    fixture.transactions.rollback();
+                }
+                assertEquals("immediate", other.observedName(id));
+                assertEquals("committed", other.observedName(id + 1));
+                assertNull(other.observedName(id + 2));
+                assertNull(fixture.observedName(id));
+                assertNull(fixture.observedName(id + 1));
+            }
+            assertEquals(0, other.activeEnlistments.get());
+            assertEquals(other.physicalOpened.get(), other.physicalClosed.get());
+            assertEquals(0, other.illegalLocalTransactionCalls.get());
         }
     }
 
