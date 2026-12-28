@@ -12,20 +12,25 @@
 
 package org.eclipse.persistence.jpa.test.temporal;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
 import java.util.TimeZone;
 
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Converter;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 import jakarta.persistence.Version;
@@ -59,8 +64,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * A later edit of a detached date must not follow the managed instance into the
  * shared cache or the row. An expanded fetch group and a custom record copy
- * policy keep the same value the working copy already has. An embedded date
- * and an always-refresh direct date do too.
+ * policy keep the same value the working copy already has. An embedded date,
+ * an element collection of embeddables, and an always-refresh direct date do too.
  */
 @RunWith(EmfRunner.class)
 public class TestTemporalCopyRegressions {
@@ -72,7 +77,8 @@ public class TestTemporalCopyRegressions {
 
     @Emf(name = "temporal-copy-regressions", createTables = DDLGen.DROP_CREATE,
             classes = { Tracked.class, Deferred.class, PolicyOwner.class, Detail.class, TitleConverter.class,
-                    EmbeddedClass.class, WhenClass.class, EmbeddedRecord.class, WhenRecord.class, AlwaysRefresh.class },
+                    EmbeddedClass.class, WhenClass.class, EmbeddedRecord.class, WhenRecord.class, AlwaysRefresh.class,
+                    CollectionClass.class, CollectionDetail.class, CollectionRecord.class, CollectionStamp.class },
             properties = @Property(name = PersistenceUnitProperties.TEMPORAL_MUTABLE, value = "false"))
     private EntityManagerFactory emf;
 
@@ -115,6 +121,18 @@ public class TestTemporalCopyRegressions {
                 always.stamp = new Date(START);
                 always.calendar = (Calendar) calendar.clone();
                 em.persist(always);
+                CollectionDetail detail = new CollectionDetail();
+                detail.stamp = new Date(START);
+                CollectionClass byClass = new CollectionClass();
+                byClass.id = 1;
+                byClass.label = "class";
+                byClass.stamp.add(detail);
+                em.persist(byClass);
+                CollectionRecord byRecord = new CollectionRecord();
+                byRecord.id = 1;
+                byRecord.label = "record";
+                byRecord.stamp.add(new CollectionStamp(new Date(START)));
+                em.persist(byRecord);
             });
             stored = true;
         }
@@ -184,6 +202,16 @@ public class TestTemporalCopyRegressions {
     @Test
     public void expandAlwaysRefreshLeavesVersionAtOne() {
         expandUnfetched(AlwaysRefresh.class, "TemporalAlways", true);
+    }
+
+    @Test
+    public void expandByClass() {
+        expandCollection(CollectionClass.class, "TemporalCollectionClass");
+    }
+
+    @Test
+    public void expandByRecord() {
+        expandCollection(CollectionRecord.class, "TemporalCollectionRecord");
     }
 
     @Test
@@ -333,6 +361,66 @@ public class TestTemporalCopyRegressions {
         }
     }
 
+    private <T> void expandCollection(Class<T> type, String entityName) {
+        try (EntityManager em = emf.createEntityManager()) {
+            FetchGroup labelOnly = new FetchGroup();
+            labelOnly.addAttribute("label");
+            T partial = em.createQuery("select e from " + entityName + " e where e.id = :id", type)
+                    .setParameter("id", 1)
+                    .setHint(QueryHints.FETCH_GROUP, labelOnly)
+                    .getSingleResult();
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(partial, "stamp"));
+            FetchGroup expanded = new FetchGroup();
+            expanded.addAttribute("label");
+            expanded.addAttribute("stamp");
+            assertSame(partial, em.createQuery("select e from " + entityName + " e where e.id = :id", type)
+                    .setParameter("id", 1)
+                    .setHint(QueryHints.FETCH_GROUP, expanded)
+                    .getSingleResult());
+            assertTrue(emf.getPersistenceUnitUtil().isLoaded(partial, "stamp"));
+            assertEquals(START, collectionDate(partial).getTime());
+            assertEquals(1, collectionVersion(partial));
+            em.getTransaction().begin();
+            try {
+                collectionDate(partial).setTime(LATER);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+            assertEquals("Managed version", 1, collectionVersion(partial));
+            Object cached = emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                    .getIdentityMapAccessor().getFromIdentityMap(1, type);
+            assertNotNull(cached);
+            assertEquals("Shared cache timestamp", START, collectionDate(cached).getTime());
+            assertEquals("Shared cache version", 1, collectionVersion(cached));
+            em.refresh(partial);
+            assertEquals("Managed value timestamp", START, collectionDate(partial).getTime());
+            assertEquals("Managed value version", 1, collectionVersion(partial));
+        }
+        clearCache();
+        try (EntityManager em = emf.createEntityManager()) {
+            T fresh = em.find(type, 1);
+            assertEquals("Database timestamp", START, collectionDate(fresh).getTime());
+            assertEquals("Database version", 1, collectionVersion(fresh));
+        }
+    }
+
+    private static Date collectionDate(Object entity) {
+        if (entity instanceof CollectionClass row) {
+            return row.stamp.get(0).stamp;
+        }
+        return ((CollectionRecord) entity).stamp.get(0).stamp();
+    }
+
+    private static int collectionVersion(Object entity) {
+        if (entity instanceof CollectionClass row) {
+            return row.version;
+        }
+        return ((CollectionRecord) entity).version;
+    }
+
     private static void assertStored(Object entity, String where) {
         assertEquals(where + " timestamp", START, dateOf(entity).getTime());
         assertEquals(where + " calendar", START, calendarOf(entity).getTimeInMillis());
@@ -474,6 +562,42 @@ public class TestTemporalCopyRegressions {
         public String label;
         @Embedded
         public WhenRecord stamp;
+    }
+
+    @Embeddable
+    public static class CollectionDetail {
+        @Temporal(TemporalType.TIMESTAMP)
+        public Date stamp;
+    }
+
+    @Entity(name = "TemporalCollectionClass")
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class CollectionClass {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @ElementCollection(fetch = FetchType.EAGER)
+        @OrderColumn(name = "LIST_POS")
+        public List<CollectionDetail> stamp = new ArrayList<>();
+    }
+
+    @Embeddable
+    public record CollectionStamp(@Temporal(TemporalType.TIMESTAMP) Date stamp) {
+    }
+
+    @Entity(name = "TemporalCollectionRecord")
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class CollectionRecord {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @ElementCollection(fetch = FetchType.EAGER)
+        @OrderColumn(name = "LIST_POS")
+        public List<CollectionStamp> stamp = new ArrayList<>();
     }
 
     @Entity(name = "TemporalAlways")
