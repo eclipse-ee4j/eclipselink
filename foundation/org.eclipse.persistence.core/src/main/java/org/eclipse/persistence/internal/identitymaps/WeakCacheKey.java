@@ -49,6 +49,16 @@ public class WeakCacheKey extends CacheKey {
         return this.reference.get();
     }
 
+    /**
+     * The referent lives in {@link #reference}, not {@link CacheKey}'s object field.
+     * A read gate that only checks that field treats a weak key as empty and lets a reader
+     * see the object before the build finishes.
+     */
+    @Override
+    protected boolean holdsCacheObject() {
+        return getObject() != null;
+    }
+
     @Override
     public void setObject(Object object) {
         this.reference = new WeakReference(object);

@@ -159,12 +159,14 @@ public class WriteLockManager {
             // if the descriptor has indirection for all mappings then wait as there will be no deadlock risks
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
+            boolean abandoned = false;
             while (toWaitOn != null) {// loop until we've tried too many times.
                 // Depth is already zero and the manager will not signal. This is not a read lock
-                // the clone acquired. Fail the acquire so the caller does not clone the hidden
-                // object, and do not spin to the clone retry limit.
+                // the clone acquired. Stop so the caller does not clone the hidden object,
+                // and do not spin to the clone retry limit.
                 if (!toWaitOn.isAcquired() && toWaitOn.abandonedFailedReadGate()) {
-                    throw new ConcurrencyManager.AbandonedReadGateException();
+                    abandoned = true;
+                    break;
                 }
                 for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
                     ((CacheKey)lockedList.next()).releaseReadLock();
@@ -206,7 +208,7 @@ public class WriteLockManager {
                     throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
                 }
             }
-            successful = true;//successfully acquired all locks
+            successful = !abandoned;// an abandoned gate drops the locks already taken
         } catch (InterruptedException exception) {
             throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
         } finally {

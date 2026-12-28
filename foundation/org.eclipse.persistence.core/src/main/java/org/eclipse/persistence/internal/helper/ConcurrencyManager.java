@@ -415,8 +415,8 @@ public class ConcurrencyManager implements Serializable {
                     instanceLock.unlock();
                 }
                 if (readGateBlocks) {
-                    // checkDeferredLock stays on the reader rule. An abandoned gate still hides the
-                    // object until a later writer releases it. acquireReadLock is what refuses the wait.
+                    // An abandoned gate still hides the object until a later writer releases it.
+                    // acquireReadLock refuses that wait. A cache lookup returns before calling this.
                     awaitReadGateClear(false);
                     continue;
                 }
@@ -1243,7 +1243,7 @@ public class ConcurrencyManager implements Serializable {
                 // Isolated acquires never set activeThread, so the decrement above
                 // cannot find the registry entry. The id's owner still can.
                 if (this.depth.get() == 0) {
-                    noteWriteReleased(removed.owner, this);
+                    noteWriteFullyReleased(this);
                 }
                 return true;
             } finally {
@@ -1283,9 +1283,8 @@ public class ConcurrencyManager implements Serializable {
             gateIfEmptied.watchGatedKey(this);
         }
         this.clearFailedReadGateOnRelease = false;
-        Thread owner = this.activeThread;
         this.activeThread = null;
-        noteWriteReleased(owner, this);
+        noteWriteFullyReleased(this);
         if (shouldTrackStack) {
             this.stack = null;
         }
@@ -1380,7 +1379,7 @@ public class ConcurrencyManager implements Serializable {
                     gateIfEmptied.watchGatedKey(this);
                 }
                 this.clearFailedReadGateOnRelease = false;
-                noteWriteReleased(Thread.currentThread(), this);
+                noteWriteFullyReleased(this);
                 boolean stored = gateIfEmptied != null && this.readGate == gateIfEmptied;
                 boolean gateMissing = hide && !stored && !clearFailedGate;
                 if (clearFailedGate || (gateIfEmptied != null && !gateMissing)) {
@@ -1470,6 +1469,35 @@ public class ConcurrencyManager implements Serializable {
                 }
             }
             held.add(key);
+        }
+    }
+
+    /**
+     * Depth is zero, so no thread still owns this key. A partial release only removes the
+     * thread that dropped that depth, and the first owner would keep a finished isolated key.
+     */
+    private static void noteWriteFullyReleased(ConcurrencyManager key) {
+        if (key == null) {
+            return;
+        }
+        synchronized (WRITE_HELD_BY_THREAD) {
+            ArrayList<Thread> threads = new ArrayList<Thread>(WRITE_HELD_BY_THREAD.keySet());
+            for (int t = 0; t < threads.size(); t++) {
+                Thread thread = threads.get(t);
+                ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
+                if (held == null) {
+                    continue;
+                }
+                for (int i = 0; i < held.size(); i++) {
+                    if (held.get(i) == key) {
+                        held.remove(i);
+                        break;
+                    }
+                }
+                if (held.isEmpty()) {
+                    WRITE_HELD_BY_THREAD.remove(thread, held);
+                }
+            }
         }
     }
 

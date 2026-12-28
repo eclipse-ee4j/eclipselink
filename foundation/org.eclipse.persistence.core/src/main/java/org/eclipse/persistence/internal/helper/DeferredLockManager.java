@@ -120,6 +120,24 @@ public class DeferredLockManager {
         return false;
     }
 
+    /**
+     * Drop the newest active entry for this key when it was not tagged with the acquisition id.
+     * An outer release would otherwise call {@code release()} on it a second time.
+     */
+    public boolean removeNewestActiveLock(ConcurrencyManager key) {
+        if (key == null) {
+            return false;
+        }
+        ActiveLockVector locks = activeVector();
+        for (int i = locks.size() - 1; i >= 0; i--) {
+            if (locks.get(i) == key) {
+                locks.removeElementAt(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private ActiveLockVector activeVector() {
         return (ActiveLockVector) this.activeLocks;
     }

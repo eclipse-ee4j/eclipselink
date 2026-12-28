@@ -966,12 +966,16 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                             CacheKey cacheKey = descriptor.getCachePolicy().checkCacheByIndex(selectionCriteria, translationRow, descriptor, session);
                             if (cacheKey != null) {
                                 try {
-                                    if (query.requiresDeferredLocks()) {
-                                        cacheKey.checkDeferredLock();
+                                    if (cacheKey.abandonedFailedReadGate()) {
+                                        cachedObject = null;
                                     } else {
-                                        cacheKey.checkReadLock();
+                                        if (query.requiresDeferredLocks()) {
+                                            cacheKey.checkDeferredLock();
+                                        } else {
+                                            cacheKey.checkReadLock();
+                                        }
+                                        cachedObject = cacheKey.getObject();
                                     }
-                                    cachedObject = cacheKey.getObject();
                                 } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
                                     cachedObject = null;
                                 }

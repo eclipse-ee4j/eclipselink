@@ -959,10 +959,17 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // PERF: Just check the read-lock to avoid acquire if not locked.
             // This is ok if you get the object first, as the object cannot gc and identity is always maintained.
             domainObject = cacheKey.getObject();
-            try {
-                cacheKey.checkDeferredLock();
-            } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
+            // The manager is gone and no writer will open the gate. Do not wait, and do not
+            // return the object that build left behind. checkDeferredLock itself keeps waiting
+            // so a later writer can still clear the same gate.
+            if (cacheKey.abandonedFailedReadGate()) {
                 domainObject = null;
+            } else {
+                try {
+                    cacheKey.checkDeferredLock();
+                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
+                    domainObject = null;
+                }
             }
             // Reslove inheritance issues.
             domainObject = checkForInheritance(domainObject, theClass, descriptor);

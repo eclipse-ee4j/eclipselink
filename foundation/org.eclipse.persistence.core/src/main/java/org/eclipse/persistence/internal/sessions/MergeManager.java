@@ -2023,6 +2023,10 @@ public class MergeManager {
     private boolean removeEmptyPlaceholder(CacheKey key, CacheKey locked, int id, IdentityMap owningMap) {
         locked.getInstanceLock().lock();
         try {
+            if (key.getObject() == null && !key.abandonedFailedReadGate() && locked.getDepth() == 0
+                    && owningMap instanceof FullIdentityMap) {
+                return ((FullIdentityMap) owningMap).removeExactInstance(locked);
+            }
             if (!locked.holdsOpenAcquisition(id) || locked.getDepth() != 1 || key.getObject() != null
                     || key.abandonedFailedReadGate()) {
                 return false;
@@ -2046,6 +2050,9 @@ public class MergeManager {
      */
     private boolean releaseRecordedAcquisition(CacheKey key, CacheKey locked, int id, DeferredLockManager gateIfEmptied) {
         if (key != locked) {
+            if (!locked.holdsOpenAcquisition(id)) {
+                return false;
+            }
             boolean openBefore = locked.holdsOpenAcquisition(id);
             ConcurrencyManager.armReleaseAcquisition(locked, id, gateIfEmptied);
             try {
@@ -2067,7 +2074,8 @@ public class MergeManager {
         if (manager != current && manager != this.managerCreatedByThisMerge) {
             return;
         }
-        if (manager.removeActiveLockById(acquisition.cacheKey, acquisition.acquisitionId)) {
+        if (manager.removeActiveLockById(acquisition.cacheKey, acquisition.acquisitionId)
+                || manager.removeNewestActiveLock(acquisition.cacheKey)) {
             acquisition.activeLockAdds--;
         }
     }
@@ -2449,15 +2457,23 @@ public class MergeManager {
                 boolean active = isActiveLockOf(lockManager, cacheKeyToRemove);
                 int depth = lockManager == null ? 0 : lockManager.getThreadDepth();
                 if (active && depth > 1) {
-                    // Depth above 1 balances one nested acquire and does not drop write locks.
-                    cacheKeyToRemove.releaseDeferredLock();
+                    // Only a transition that incremented manager depth may call releaseDeferredLock.
+                    // A post-transition append is an active lock with no depth increment. Decrementing
+                    // here would consume the enclosing build.
+                    if (unreleasedDepthIncrements(cacheKeyToRemove) > 0) {
+                        cacheKeyToRemove.releaseDeferredLock();
+                    }
                     releaseRecorded(cacheKeyToRemove, true);
                 } else if (active && !this.keepLastHolds && this.baselineDepth == 0
                         && lockManager == this.managerCreatedByThisMerge) {
-                    discardEmptyPlaceholder(cacheKeyToRemove);
-                    // This merge owns the manager. The outermost call drops its active locks.
-                    cacheKeyToRemove.releaseDeferredLock();
-                    releaseRecorded(cacheKeyToRemove, true);
+                    // Release the id first, while an empty placeholder still has depth 1,
+                    // and so an interceptor sees one release(). The outermost deferred release
+                    // then drops only the manager.
+                    releaseRecorded(cacheKeyToRemove, false);
+                    if (ConcurrencyManager.getDeferredLockManager(currentThread) == lockManager
+                            && lockManager.getThreadDepth() > 0) {
+                        cacheKeyToRemove.releaseDeferredLock();
+                    }
                 } else {
                     discardEmptyPlaceholder(cacheKeyToRemove);
                     if (!releaseRecorded(cacheKeyToRemove, false)
@@ -2515,6 +2531,41 @@ public class MergeManager {
         if (waited.failed && waited.managerAtFailure != null && !baselineHoldRemains()) {
             waited.managerAtFailure.finishFailedBuild();
         }
+        try {
+            // A distributed command has no second release. Retire every id on this attempt.
+            // A unit of work keeps a failed wait for its later releaseWriteLocks.
+            if (waited.failed && !(this.session instanceof UnitOfWorkImpl)) {
+                for (int i = 0; i < this.acquisitions.size(); i++) {
+                    MergeLockAcquisition record = this.acquisitions.get(i);
+                    if (record.released) {
+                        continue;
+                    }
+                    record.released = true;
+                    noteReleased(record.cacheKey);
+                    try {
+                        releaseOne(record);
+                    } catch (RuntimeException failure) {
+                        if (exception == null) {
+                            exception = failure;
+                        }
+                    }
+                }
+            }
+            // A successful release leaves an enclosing depth in place. Unwinding here would
+            // consume that depth after releaseDeferredLock already counted the same increment.
+            // A failed distributed command has no second release, so drop what it still holds.
+            if (waited.failed) {
+                // A postMerge read is an active lock this merge did not record. Nested release
+                // leaves it for the outermost flush, and a failed command never reaches that flush.
+                releaseUncountedActiveLocks(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+                retireCreatedManagerAfterFailure();
+            }
+        } catch (RuntimeException failure) {
+            if (exception == null) {
+                exception = failure;
+            }
+        }
+        unlinkEmptiedKeys(keys);
         this.keepLastHolds = false;
         this.acquiredLocks.clear();
         if (firstFailure != null) {
@@ -2524,10 +2575,111 @@ public class MergeManager {
     }
 
     /**
+     * Drop empty placeholders whose write depth is already zero.
+     * Another key's outermost deferred release can clear that depth before this key is released,
+     * so {@link #removeEmptyPlaceholder} never sees depth 1. A cache identity map is left for
+     * the pending-unlink path, which has to take the list lock after every other hold is gone.
+     */
+    private void unlinkEmptiedKeys(List<CacheKey> keys) {
+        for (int i = 0; i < keys.size(); i++) {
+            CacheKey key = keys.get(i);
+            if (key == null || key.getObject() != null || key.abandonedFailedReadGate()) {
+                continue;
+            }
+            CacheKey locked = key.getWrappedCacheKey();
+            IdentityMap owningMap = locked.getOwningMap();
+            if (!(owningMap instanceof FullIdentityMap) || owningMap instanceof CacheIdentityMap) {
+                continue;
+            }
+            locked.getInstanceLock().lock();
+            try {
+                if (key.getObject() != null || key.abandonedFailedReadGate() || locked.getDepth() != 0
+                        || locked.getOwningMap() != owningMap) {
+                    continue;
+                }
+                ((FullIdentityMap) owningMap).removeExactInstance(locked);
+            } finally {
+                locked.getInstanceLock().unlock();
+            }
+        }
+    }
+
+    /**
      * Release recorded acquires of {@code key}. {@code zeroIncrementOnly} is the post-transition
      * append: its active-lock entry did not increment manager depth, and {@link CacheKey#release()}
      * would pop a newer acquire of an outer scope. Returns true when any record matched {@code key}.
      */
+    /**
+     * Depth increments this merge still owes for {@code key}. A post-transition append records zero.
+     */
+    private int unreleasedDepthIncrements(CacheKey key) {
+        int total = 0;
+        for (int i = 0; i < this.acquisitions.size(); i++) {
+            MergeLockAcquisition record = this.acquisitions.get(i);
+            if (!record.released && tracks(record, key)) {
+                total += record.deferredDepthIncrements;
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Drop active locks this merge did not record. {@link #releaseOne} owns recorded ids.
+     * An untagged entry stays: {@link CacheKey#release()} would pop the newest acquire,
+     * which can belong to an outer scope. No read gate is stored. The nested read already
+     * published its object, and hiding it would block the next writer.
+     */
+    private void releaseUncountedActiveLocks(DeferredLockManager manager) {
+        if (manager == null || manager != this.managerCreatedByThisMerge) {
+            return;
+        }
+        if (this.baselineManager != null && manager == this.baselineManager) {
+            return;
+        }
+        Vector<ConcurrencyManager> active = manager.getActiveLocks();
+        for (int i = active.size() - 1; i >= 0; i--) {
+            ConcurrencyManager entry = active.get(i);
+            int acquisitionId = manager.activeAcquisitionId(i);
+            if (acquisitionId == 0 || hasRecordForId(entry, acquisitionId)) {
+                continue;
+            }
+            if (!entry.isAcquired()) {
+                manager.removeActiveLockById(entry, acquisitionId);
+                continue;
+            }
+            try {
+                entry.releaseAcquisition(acquisitionId);
+            } catch (RuntimeException failure) {
+                if (!entry.holdsOpenAcquisition(acquisitionId)) {
+                    manager.removeActiveLockById(entry, acquisitionId);
+                }
+                throw failure;
+            }
+            manager.removeActiveLockById(entry, acquisitionId);
+        }
+    }
+
+    /**
+     * The worker must not keep a manager from a distributed merge that already failed.
+     * Readers stay gated while a cache object remains. The next acquire on this thread starts clean.
+     */
+    private void retireCreatedManagerAfterFailure() {
+        DeferredLockManager created = this.managerCreatedByThisMerge;
+        if (created == null) {
+            return;
+        }
+        Thread currentThread = Thread.currentThread();
+        DeferredLockManager current = ConcurrencyManager.getDeferredLockManager(currentThread);
+        if (current != created) {
+            return;
+        }
+        if (this.baselineManager != null && current == this.baselineManager) {
+            return;
+        }
+        unwindCreatedManager(created);
+        ConcurrencyManager.removeDeferredLockManager(currentThread);
+    }
+
     private boolean releaseRecorded(CacheKey key, boolean zeroIncrementOnly) {
         boolean matched = false;
         RuntimeException failure = null;
