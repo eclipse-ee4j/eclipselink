@@ -407,6 +407,8 @@ public class TestDeleteByCollection {
     /** The table name in the SQL fragment is not in the same case as in the mapping. */
     @Test
     public void testSqlFragment() {
+        // Table names can be case-sensitive on MySQL.
+        assumeNoTemporaryTables(emf);
         assertDelete("DELETE FROM DeletePerson p WHERE SQL('(SELECT COUNT(*) FROM delete_tag x WHERE x.DELETEPERSON_ID = ?)', p.id) > 0",
                 List.of(4, 5, 6), 0, 1, 1, 0);
     }
@@ -696,6 +698,8 @@ public class TestDeleteByCollection {
     /** The collection table refers to a column that isn't the primary key. */
     @Test
     public void testReferenceToOtherColumn() {
+        // The temporary table doesn't have the other column.
+        assumeNoTemporaryTables(emf);
         emf.runInTransaction(em -> {
             for (int i = 1; i <= 3; i++) {
                 DeleteProduct product = new DeleteProduct();
@@ -742,9 +746,9 @@ public class TestDeleteByCollection {
     }
 
     private static List<DatabaseCall> recordDeletes(EntityManagerFactory emf, Consumer<EntityManager> action) {
-        ServerSession server = emf.unwrap(ServerSession.class);
         // The statements are different with temporary tables.
-        assumeFalse(server.getPlatform().shouldAlwaysUseTempStorageForModifyAll());
+        assumeNoTemporaryTables(emf);
+        ServerSession server = emf.unwrap(ServerSession.class);
         List<DatabaseCall> deletes = new ArrayList<>();
         SessionEventAdapter listener = new SessionEventAdapter() {
             @Override
@@ -761,6 +765,11 @@ public class TestDeleteByCollection {
             server.getEventManager().removeListener(listener);
         }
         return deletes;
+    }
+
+    /** Skip the test on databases where a bulk delete always uses a temporary table, such as MySQL. */
+    private static void assumeNoTemporaryTables(EntityManagerFactory emf) {
+        assumeFalse(emf.unwrap(ServerSession.class).getPlatform().shouldAlwaysUseTempStorageForModifyAll());
     }
 
     private void inRolledBackTransaction(Consumer<EntityManager> action) {
