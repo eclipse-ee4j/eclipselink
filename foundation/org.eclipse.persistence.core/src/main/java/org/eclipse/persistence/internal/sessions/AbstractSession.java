@@ -818,7 +818,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                 // connection
                 // else the session will just get a new
                 // connection from the pool
-                accessor.reestablishConnection(this);
+                accessor.replaceDeadConnection(this);
                 accessor.beginTransaction(this);
                 return null;
             } catch (DatabaseException newException) {

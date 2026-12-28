@@ -133,6 +133,9 @@ public class DatabaseAccessor extends DatasourceAccessor {
     protected Statement dynamicStatement;
     protected boolean isDynamicStatementInUse;
 
+    /** The connection of the last communication failure, until it is closed. */
+    private Object failedConnection;
+
     public DatabaseAccessor() {
         super();
         this.lobWriter = null;
@@ -1898,10 +1901,13 @@ public class DatabaseAccessor extends DatasourceAccessor {
             // mean its connection is broken: the owner must still roll it back.
             return null;
         }
+        // Another thread may replace it during the check.
+        Connection connection = getConnection();
         if (session.getLogin().isConnectionHealthValidatedOnError((DatabaseCall)call, this)
-                && (getConnection() != null)
+                && (connection != null)
                 && session.getServerPlatform().wasFailureCommunicationBased(exception, this, session)) {
             setIsValid(false);
+            this.failedConnection = connection;
             setPossibleFailure(false);
             //store exception for later as we must close the statement.
             return DatabaseException.sqlException(exception, call, this, session, true);
@@ -1922,15 +1928,41 @@ public class DatabaseAccessor extends DatasourceAccessor {
         super.reconnect(session);
     }
 
-    /**
-     * Batched statements belong to the transaction that is rolled back, a later one must not execute them.
-     */
     @Override
-    protected void rollbackReplacedConnection(AbstractSession session) {
-        if (!usesExternalTransactionController() && this.activeBatchWritingMechanism != null) {
-            this.activeBatchWritingMechanism.clear();
+    public void replaceDeadConnection(AbstractSession session) throws DatabaseException {
+        closeFailedConnection(session);
+        reestablishConnection(session);
+    }
+
+    /**
+     * Even if the connection is dead, a data source may count it as used until it is closed.
+     * The closed connection is kept until there is a new one: if connecting fails, the next call fails with
+     * a communication failure and connects again. Without any connection it would not.
+     */
+    private synchronized void closeFailedConnection(AbstractSession session) {
+        // Threads that share a database session may have replaced the connection already, or still use it.
+        if (this.failedConnection == null || this.failedConnection != this.datasourceConnection || this.callCount > 0) {
+            return;
         }
-        super.rollbackReplacedConnection(session);
+        this.failedConnection = null;
+        // The connection may still work if only its check failed. So don't let the close commit anything, as Oracle
+        // does, and don't return a connection to the data source that is still customized.
+        if (!usesExternalTransactionController()) {
+            ignoreFailure(session, this::rollbackUnknownTransaction);
+        }
+        if (this.customizer != null && this.customizer.isActive()) {
+            ignoreFailure(session, this.customizer::clear);
+        }
+        ignoreFailure(session, this::closeDatasourceConnection);
+    }
+
+    private void ignoreFailure(AbstractSession session, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException | Error failure) {
+            // Expected if the connection is dead.
+            session.logThrowable(SessionLog.FINEST, SessionLog.CONNECTION, failure);
+        }
     }
 
     /**

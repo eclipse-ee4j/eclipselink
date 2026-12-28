@@ -23,9 +23,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 import javax.sql.DataSource;
 
@@ -46,7 +43,8 @@ import org.eclipse.persistence.internal.databaseaccess.ConnectionCustomizer;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.platform.database.H2Platform;
-import org.eclipse.persistence.queries.DataModifyQuery;
+import org.eclipse.persistence.queries.CursoredStream;
+import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.services.RuntimeServices;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseSession;
@@ -66,12 +64,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-/** A connection that is replaced by a new one has to be closed, without committing its unfinished work. */
+/** A dead connection has to be closed when a call is retried with a new one. */
 public class TestReplacedConnection {
     private static final String INSERT = "insert into REPLACED_ROW values (1)";
     private static final String DELETE = "delete from REPLACED_ROW where ID = 0";
 
-    /** All connections of the data source, which allows only one open connection. */
+    /** All connections of the data source, which allows only one open connection by default. */
     private final List<TestConnection> connections = new ArrayList<>();
     private final List<String> events = new ArrayList<>();
     private String url;
@@ -81,10 +79,9 @@ public class TestReplacedConnection {
     private boolean databaseDown;
     private boolean newConnectionsAreDead;
     private boolean failClose;
+    private boolean failNextCheck;
     private boolean customize;
-    private boolean batchWriting;
-    private boolean bindParameters;
-    private int isolationLevel = Connection.TRANSACTION_READ_COMMITTED;
+    private int maxConnections = 1;
     private int retryAttempts = 2;
 
     @Before
@@ -180,80 +177,6 @@ public class TestReplacedConnection {
         assertEquals(1, openConnections());
     }
 
-    @Test(timeout = 10000)
-    public void openTransactionOfDatabaseSession() throws SQLException {
-        databaseSession(false);
-        session.beginTransaction();
-        session.executeNonSelectingSQL(INSERT);
-        List<String> published = new ArrayList<>();
-        accessor(session).getSequencingCallback(() -> accessor -> published.add("sequence numbers"));
-        reestablish();
-        assertEquals(List.of("rollback", "close"), events);
-        assertEquals(0, rows());
-        assertEquals(1, openConnections());
-        session.commitTransaction();
-        assertEquals(List.of(), published);
-        assertEquals(0, rows());
-        session.beginTransaction();
-        session.executeNonSelectingSQL(INSERT);
-        session.commitTransaction();
-        assertEquals(1, rows());
-    }
-
-    /** Statements that wait in the batch belong to the transaction that is rolled back. */
-    @Test(timeout = 10000)
-    public void batchedStatementsAreDiscarded() throws SQLException {
-        for (boolean bind : new boolean[] {true, false}) {
-            batchWriting = true;
-            bindParameters = bind;
-            databaseSession(false);
-            session.beginTransaction();
-            executeBatched(1);
-            executeBatched(1);
-            reestablish();
-            session.commitTransaction();
-            session.beginTransaction();
-            executeBatched(2);
-            session.commitTransaction();
-            assertEquals(1, rows());
-            session.beginTransaction();
-            session.executeNonSelectingSQL("delete from REPLACED_ROW");
-            session.commitTransaction();
-            session.logout();
-        }
-    }
-
-    /** The new connection isn't in a transaction, so it gets the isolation level of the login. */
-    @Test(timeout = 10000)
-    public void isolationLevelAfterOpenTransaction() throws SQLException {
-        isolationLevel = Connection.TRANSACTION_SERIALIZABLE;
-        databaseSession(false);
-        session.beginTransaction();
-        reestablish();
-        assertEquals(isolationLevel, accessor(session).getConnection().getTransactionIsolation());
-        session.rollbackTransaction();
-    }
-
-    /** A second connection would exceed the maximum of the data source. */
-    @Test(timeout = 30000)
-    public void parallelResets() throws Exception {
-        databaseSession(false);
-        ExecutorService executor = Executors.newFixedThreadPool(4);
-        try {
-            List<Future<?>> resets = new ArrayList<>();
-            for (int i = 0; i < 200; i++) {
-                resets.add(executor.submit(this::reestablish));
-            }
-            for (Future<?> reset : resets) {
-                reset.get();
-            }
-        } finally {
-            executor.shutdownNow();
-        }
-        assertEquals(201, connections.size());
-        assertEquals(1, openConnections());
-    }
-
     /** A listener may wait for another thread that uses the session. */
     @Test(timeout = 10000)
     public void listenerWaitsForOtherThread() {
@@ -266,7 +189,8 @@ public class TestReplacedConnection {
                         () -> session.executeSQL("select ID from REPLACED_ROW").size()).join());
             }
         });
-        reestablish();
+        connection(session).dead = true;
+        assertEquals(0, session.executeSQL("select ID from REPLACED_ROW").size());
         assertEquals(List.of(0), results);
     }
 
@@ -302,65 +226,79 @@ public class TestReplacedConnection {
         assertEquals(3, rows());
     }
 
-    /** The application started the transaction on the JDBC connection, the accessor doesn't know it. */
+    /** The check of the connection may be wrong. Clearing the customizer may commit too, so the rollback comes first. */
     @Test(timeout = 10000)
-    public void unknownTransactionOfDatabaseSession() throws SQLException {
+    public void workingConnectionIsTakenForDead() throws SQLException {
+        customize = true;
         databaseSession(false);
+        insertWithoutSession();
+        events.clear();
+        failQueryAndCheck();
+        assertEquals(List.of("rollback", "clear", "close", "customize"), events);
+        assertEquals(0, rows());
+        assertEquals(1, openConnections());
+    }
+
+    /** The transaction belongs to the external controller. */
+    @Test(timeout = 10000)
+    public void externalController() throws SQLException {
+        databaseSession(true);
+        insertWithoutSession();
+        failQueryAndCheck();
+        assertEquals(List.of("close"), events);
+        assertEquals(1, openConnections());
+    }
+
+    /** The check may be wrong, and the cursor still reads from the connection. */
+    @Test(timeout = 10000)
+    public void connectionIsInUse() throws SQLException {
+        maxConnections = 2;
+        try (var statement = database.createStatement()) {
+            statement.execute("insert into REPLACED_ROW values (1), (2)");
+        }
+        databaseSession(false);
+        DataReadQuery query = new DataReadQuery("select ID from REPLACED_ROW");
+        query.useCursoredStream(1, 1);
+        CursoredStream cursor = (CursoredStream) session.executeQuery(query);
+        TestConnection used = connection(session);
+        failQueryAndCheck();
+        assertEquals(List.of(), events);
+        assertEquals(2, cursor.read(2).size());
+        cursor.close();
+        used.connection.close();
+    }
+
+    /** The replaced connection may still work, and closing it could commit. So a reset leaves it alone. */
+    @Test(timeout = 10000)
+    public void resetDoesNotCloseConnection() throws SQLException {
+        maxConnections = 2;
+        databaseSession(false);
+        insertWithoutSession();
+        TestConnection replaced = connection(session);
+        new RuntimeServices((AbstractSession) session) { }.resetAllConnections();
+        assertEquals(List.of(), events);
+        assertEquals(0, rows());
+        assertEquals(2, openConnections());
+        replaced.connection.close();
+    }
+
+    /** The application starts a transaction on the JDBC connection, the accessor doesn't know it. */
+    private void insertWithoutSession() throws SQLException {
         Connection connection = accessor(session).getConnection();
         connection.setAutoCommit(false);
         try (var statement = connection.createStatement()) {
             statement.execute(INSERT);
         }
-        reestablish();
-        assertEquals(List.of("rollback", "close"), events);
-        assertEquals(0, rows());
-        assertEquals(1, openConnections());
     }
 
-    /** Clearing the customizer may end the database session, for example a proxy session of Oracle. */
-    @Test(timeout = 10000)
-    public void rollbackBeforeCustomizerIsCleared() {
-        customize = true;
-        databaseSession(false);
-        session.beginTransaction();
-        session.executeNonSelectingSQL(INSERT);
-        events.clear();
-        reestablish();
-        assertEquals(List.of("rollback", "clear", "close", "customize"),
-                events.stream().distinct().toList());
-        session.rollbackTransaction();
-    }
-
-    @Test(timeout = 10000)
-    public void transactionOfExternalController() {
-        databaseSession(true);
-        session.beginTransaction();
-        session.executeNonSelectingSQL(DELETE);
-        reestablish();
-        assertEquals(List.of("close"), events);
-        assertEquals(1, openConnections());
-        session.rollbackTransaction();
-    }
-
-    private void reestablish() {
-        new RuntimeServices((AbstractSession) session) { }.resetAllConnections();
-    }
-
-    private void executeBatched(int id) {
-        DataModifyQuery query = new DataModifyQuery("insert into REPLACED_ROW values (#ID)");
-        query.addArgument("ID", Integer.class);
-        query.setIsBatchExecutionSupported(true);
-        session.executeQuery(query, List.of(id));
+    private void failQueryAndCheck() {
+        failNextCheck = true;
+        assertThrows(DatabaseException.class, () -> session.executeSQL("select MISSING from REPLACED_ROW"));
+        assertEquals(2, connections.size());
     }
 
     private void databaseSession(boolean externalController) {
         DatabaseLogin login = login();
-        login.setTransactionIsolation(isolationLevel);
-        if (batchWriting) {
-            login.useBatchWriting();
-            login.useJDBCBatchWriting();
-            login.setShouldBindAllParameters(bindParameters);
-        }
         if (externalController) {
             login.useExternalTransactionController();
         }
@@ -409,7 +347,7 @@ public class TestReplacedConnection {
                     if (databaseDown) {
                         throw new SQLException("database is down", "08001");
                     }
-                    if (openConnections() > 0) {
+                    if (openConnections() >= maxConnections) {
                         throw new SQLException("all connections of the data source are in use");
                     }
                     TestConnection connection = new TestConnection();
@@ -454,6 +392,16 @@ public class TestReplacedConnection {
         public ConnectionCustomizer createConnectionCustomizer(Accessor accessor, AbstractSession session) {
             return customize ? new TestCustomizer(accessor, session) : null;
         }
+
+        @Override
+        public boolean wasFailureCommunicationBased(SQLException exception, Connection connection,
+                AbstractSession sessionForProfile) {
+            if (failNextCheck) {
+                failNextCheck = false;
+                return true;
+            }
+            return super.wasFailureCommunicationBased(exception, connection, sessionForProfile);
+        }
     }
 
     private class TestCustomizer extends ConnectionCustomizer {
@@ -495,7 +443,7 @@ public class TestReplacedConnection {
         }
     }
 
-    /** Commits when it is closed, as Oracle does. */
+    /** Commits when it is closed, as Oracle does. The driver is older than JDBC 4. */
     private class TestConnection implements InvocationHandler {
         private final Connection connection = DriverManager.getConnection(url, "sa", "");
         private final Connection proxy = (Connection) Proxy.newProxyInstance(
@@ -511,6 +459,9 @@ public class TestReplacedConnection {
             if (method.getName().equals("close")) {
                 close();
                 return null;
+            }
+            if (method.getName().equals("isValid")) {
+                throw new AbstractMethodError("driver without isValid");
             }
             if (dead && !method.getName().equals("isClosed")) {
                 throw new SQLException("dead connection", "08006");
@@ -531,7 +482,7 @@ public class TestReplacedConnection {
             }
             returned++;
             events.add("close");
-            if (!connection.getAutoCommit()) {
+            if (!dead && !connection.getAutoCommit()) {
                 connection.commit();
             }
             connection.close();

@@ -689,14 +689,10 @@ public abstract class DatasourceAccessor implements Accessor {
             Object[] args = { getLogin() };
             session.log(SessionLog.FINE, SessionLog.CONNECTION, "reconnecting", args, this);
         }
-        // Threads that share a database session may replace its connection at the same time.
-        // The event is raised without the lock, because a listener may wait for another thread.
-        synchronized (this) {
-            reestablishCustomizer();
-            reconnect(session);
-            this.isInTransaction = false;
-            this.isValid = true;
-        }
+        reestablishCustomizer();
+        reconnect(session);
+        this.isInTransaction = false;
+        this.isValid = true;
         if (session.hasEventManager()) {
             session.getEventManager().postConnect(this);
         }
@@ -711,50 +707,9 @@ public abstract class DatasourceAccessor implements Accessor {
         session.log(SessionLog.FINEST, SessionLog.CONNECTION, "reconnecting_to_external_connection_pool", null, this);
         session.startOperationProfile(SessionProfiler.ConnectionManagement);
         try {
-            closeReplacedConnection(session);
             connectInternal(this.login, session);
         } finally {
             session.endOperationProfile(SessionProfiler.ConnectionManagement);
-        }
-    }
-
-    /**
-     * Close the connection that will be replaced. Even if it is dead, a data source may count it as used until then.
-     */
-    private void closeReplacedConnection(AbstractSession session) {
-        if (this.datasourceConnection == null) {
-            return;
-        }
-        rollbackReplacedConnection(session);
-        try {
-            closeDatasourceConnection();
-        } catch (RuntimeException exception) {
-            // Expected if the connection is dead.
-            session.logThrowable(SessionLog.FINEST, SessionLog.CONNECTION, exception);
-        }
-        // Keep the closed connection until there is a new one: if connecting fails, the next call fails with
-        // a communication failure and connects again. Without any connection it would not.
-    }
-
-    /**
-     * Some databases, for example Oracle, commit when a connection is closed.
-     * A transaction of an external controller is not touched.
-     */
-    protected void rollbackReplacedConnection(AbstractSession session) {
-        if (usesExternalTransactionController()) {
-            return;
-        }
-        try {
-            if (this.isInTransaction) {
-                this.isInTransaction = false;
-                this.sequencingCallback = null;
-                basicRollbackTransaction(session);
-            } else {
-                rollbackUnknownTransaction();
-            }
-        } catch (RuntimeException exception) {
-            // Expected if the connection is dead.
-            session.logThrowable(SessionLog.FINEST, SessionLog.CONNECTION, exception);
         }
     }
 
@@ -1091,8 +1046,6 @@ public void releaseCustomizer(AbstractSession session) {
    protected void reestablishCustomizer() {
        if(customizer != null && customizer.isActive()) {
            if(isValid()) {
-               // Clearing may end the database session, and that may commit.
-               rollbackReplacedConnection((AbstractSession)customizer.getSession());
                // the method eats SQLException in case of a failure.
                customizer.clear();
            } else {

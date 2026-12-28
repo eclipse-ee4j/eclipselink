@@ -1154,7 +1154,7 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
                 // else the session will just get a new
                 // connection from the pool
                 ++retryCount;
-                databaseException.getAccessor().reestablishConnection(this);
+                databaseException.getAccessor().replaceDeadConnection(this);
                 break;
             } catch (DatabaseException ex) {
                 // failed to get connection because of
