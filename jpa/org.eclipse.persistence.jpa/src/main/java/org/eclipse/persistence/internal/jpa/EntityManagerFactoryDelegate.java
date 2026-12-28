@@ -146,8 +146,14 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /** Persistence unit properties from create factory. */
     protected Map<String, Object> properties;
 
-    /** The schema generation properties this factory was created with, set before the session is available. */
+    /**
+     * The schema generation properties that the factory was created with or got from a refresh, without inherited ones.
+     * Set before the session is available, or null as long as the factory has not inherited any.
+     */
     private Map<String, Object> schemaGenerationProperties;
+
+    /** The metadata source that the factory was created with or got from a refresh, not an inherited one. */
+    private Object metadataSource;
 
     /**
      * INTERNAL: The following properties passed to createEMF cached and
@@ -227,6 +233,19 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     }
 
     /**
+     * Create the delegate for a new version of the metadata. It keeps the schema generation properties of the factory,
+     * because the given properties may contain those of another factory.
+     */
+    EntityManagerFactoryDelegate(EntityManagerSetupImpl setupImpl, Map<String, Object> properties, EntityManagerFactoryDelegate oldDelegate, Map<String, Object> refreshProperties) {
+        this(setupImpl, properties, oldDelegate.owner);
+        if (oldDelegate.schemaGenerationProperties != null) {
+            this.schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(
+                    EntityManagerSetupImpl.overrideProperties(oldDelegate.schemaGenerationProperties, refreshProperties));
+            this.metadataSource = refreshProperties.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE, oldDelegate.metadataSource);
+        }
+    }
+
+    /**
      * Create a dynamic persistence unit which does not use the persistence.xml.
      * Instead, all configuration is driven from the provided persistence unit
      * properties and descriptors.
@@ -278,10 +297,19 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     // supportedNonServerSessionProperties; [1] - all the rest.
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
-                    schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(properties);
+                    if (schemaGenerationProperties == null) {
+                        schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(properties);
+                        metadataSource = EntityManagerFactoryProvider.getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE,
+                                setupImpl.mergeWithExistingMap(properties));
+                    }
 
                     // the call to setupImpl.deploy() finishes the session creation
                     AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties);
+
+                    if (metadataSource != null && metadataSource.equals(tempSession.getProperty(PersistenceUnitProperties.METADATA_SOURCE))) {
+                        schemaGenerationProperties = EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties,
+                                setupImpl.getMetadataSourceSchemaGeneration());
+                    }
 
                     // discard all but non server session properties from server
                     // session properties.
@@ -811,9 +839,9 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
      * its schema generation properties are not necessarily those of this one. The properties given to a refresh replace both.
      */
     Map<String, Object> getPropertiesForNewVersion(Map<String, Object> refreshProperties) {
-        Map<String, Object> currentProperties = EntityManagerSetupImpl.addRefreshProperties(getProperties(), refreshProperties);
-        return session == null ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties,
-                EntityManagerSetupImpl.addRefreshProperties(schemaGenerationProperties, refreshProperties));
+        Map<String, Object> currentProperties = EntityManagerSetupImpl.overrideProperties(getProperties(), refreshProperties);
+        return schemaGenerationProperties == null ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties,
+                EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties, refreshProperties));
     }
 
     /**

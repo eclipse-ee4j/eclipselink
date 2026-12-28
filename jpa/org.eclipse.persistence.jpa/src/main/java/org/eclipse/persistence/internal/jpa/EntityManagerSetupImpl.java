@@ -558,6 +558,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     private volatile Map<String, Object> completedSchemaGeneration;
 
     /**
+     * The schema generation properties that the metadata source of this version returned.
+     */
+    private volatile Map<String, Object> metadataSourceSchemaGeneration = Map.of();
+
+    /**
      * Used to distinguish the various DDL options.
      * Verification option is not included, because it does not modify the database content.
      */
@@ -778,7 +783,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                                 Map metadataProperties = this.processor.getMetadataSource().getPropertyOverrides(deployProperties, classLoaderToUse, this.session.getSessionLog());
                                 if (metadataProperties != null && !metadataProperties.isEmpty()) {
                                     translateOldProperties(metadataProperties, this.session);
-                                    deployProperties = mergeMaps(metadataProperties, deployProperties);
+                                    deployProperties = overrideProperties(deployProperties, metadataProperties);
+                                    metadataSourceSchemaGeneration = keepSchemaGenerationProperties(metadataProperties);
                                 }
                             }
                             // listeners and queries require the real classes and are therefore built during deploy using the realClassLoader
@@ -1174,15 +1180,20 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Return the given properties with those of a refresh, which also replace schema generation properties that were not inherited.
+     * Return the given properties with those of a refresh or a metadata source, which also replace schema generation
+     * properties that were not inherited.
      */
     @SuppressWarnings("unchecked")
-    static Map<String, Object> addRefreshProperties(Map<String, Object> properties, Map<String, Object> refreshProperties) {
+    static Map<String, Object> overrideProperties(Map<String, Object> properties, Map<String, Object> overrides) {
         Map<String, Object> newProperties = new HashMap<>(properties);
-        newProperties.putAll(refreshProperties);
+        newProperties.putAll(overrides);
         newProperties.computeIfPresent(REPLACED_SCHEMA_GENERATION, (name, replacedProperties) ->
-                addRefreshProperties((Map<String, Object>) replacedProperties, keepSchemaGenerationProperties(refreshProperties)));
+                overrideProperties((Map<String, Object>) replacedProperties, keepSchemaGenerationProperties(overrides)));
         return newProperties;
+    }
+
+    Map<String, Object> getMetadataSourceSchemaGeneration() {
+        return metadataSourceSchemaGeneration;
     }
 
     /**
