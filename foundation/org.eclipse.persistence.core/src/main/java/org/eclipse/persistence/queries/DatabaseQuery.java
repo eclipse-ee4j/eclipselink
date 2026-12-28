@@ -785,6 +785,16 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
     }
 
     /**
+     * The query of the descriptor reads joined and batched relations with the shared cache, which a detached read must
+     * not use, and with a fetch group it does not mark what it has not read. The application can have changed the query,
+     * so check the query itself too. The joins of a JPQL query are not known before it is prepared.
+     */
+    private boolean needsPreparationForDetachedRead(ObjectLevelReadQuery read) {
+        return getDescriptor().getObjectBuilder().hasJoinedAttributes() || read.hasJoining() || read.hasBatchReadAttributes()
+                || read.isJPQLCallQuery() || read.getFetchGroup() != null || read.getFetchGroupName() != null;
+    }
+
+    /**
      * INTERNAL: Execute the query. If there are objects in the cache return the results of the cache lookup.
      *
      * @param session - the session in which the receiver will be executed.
@@ -843,19 +853,26 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
         if (hasCustomQuery && (getProperty(EntityAgentProperties.OPERATION) != null
                 || Boolean.TRUE.equals(getProperty(EntityAgentProperties.INTERNAL_READ))
                 || Boolean.TRUE.equals(getProperty(EntityAgentProperties.ENTITY_AGENT)))) {
-            queryToExecute = (DatabaseQuery) queryToExecute.clone();
+            if (this instanceof ObjectLevelReadQuery read && read.shouldRetainUnfetchedRelationships()
+                    && queryToExecute instanceof ObjectLevelReadQuery customRead
+                    && needsPreparationForDetachedRead(customRead)) {
+                ObjectLevelReadQuery detachedRead;
+                // The preparation changes the expressions, so the copy must not share them. Other threads can prepare the original.
+                synchronized (customRead) {
+                    detachedRead = customRead.cloneForSharedQuery();
+                }
+                detachedRead.prepareForDetachedRead();
+                // The queries of the joined relations copy it when the query is prepared.
+                if (!read.shouldMaintainCache()) {
+                    detachedRead.dontMaintainCache();
+                }
+                queryToExecute = detachedRead;
+            } else {
+                queryToExecute = (DatabaseQuery) queryToExecute.clone();
+            }
             Map<Object, Object> operationProperties = new HashMap<>(queryToExecute.getProperties());
             operationProperties.putAll(getProperties());
             queryToExecute.setProperties(operationProperties);
-            // The application's own query reads joined relations with the shared cache, which a detached read must not use.
-            if (this instanceof ObjectLevelReadQuery read && read.shouldRetainUnfetchedRelationships()
-                    && queryToExecute instanceof ObjectLevelReadQuery customRead && !customRead.isGeneratedReadQuery()) {
-                customRead.prepareForDetachedRead();
-                // The queries of the joined relations copy it when the query is prepared.
-                if (!read.shouldMaintainCache()) {
-                    customRead.dontMaintainCache();
-                }
-            }
             if ("UPSERT".equals(getProperty(EntityAgentProperties.OPERATION))
                     && queryToExecute.isInsertObjectQuery()
                     && queryToExecute.getQueryMechanism().isExpressionQueryMechanism()) {

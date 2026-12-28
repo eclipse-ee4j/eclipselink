@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,6 +36,7 @@ import jakarta.persistence.InheritanceType;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 import jakarta.persistence.Timeout;
@@ -48,11 +50,17 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
+import org.eclipse.persistence.descriptors.DescriptorQueryManager;
+import org.eclipse.persistence.descriptors.FetchGroupManager;
+import org.eclipse.persistence.exceptions.QueryException;
+import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.FetchGroup;
+import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.queries.SQLCall;
@@ -67,6 +75,8 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * Properties of the persistence unit have the same effect on every entity agent. The first agent of a factory
@@ -350,6 +360,133 @@ public class TestEntityAgentUnitProperties {
                 PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true"), ReferringItem.class, referring -> referring.item);
     }
 
+    /** An application can also change the query that the descriptor has created. */
+    @Test
+    public void joinedRelationWithChangedReadQuery() throws SQLException {
+        changedReadQuery(JoinedItem.class, joined -> joined.item, FilterInPlace.class, true);
+    }
+
+    @Test
+    public void joinedRelationWithChangedCopyOfReadQuery() throws SQLException {
+        changedReadQuery(JoinedItem.class, joined -> joined.item, FilterInCopy.class, true);
+    }
+
+    @Test
+    public void relationJoinedByChangedReadQuery() throws SQLException {
+        changedReadQuery(ReferringItem.class, referring -> referring.item, JoinInPlace.class, false);
+    }
+
+    @Test
+    public void relationJoinedByChangedCopyOfReadQuery() throws SQLException {
+        changedReadQuery(ReferringItem.class, referring -> referring.item, JoinInCopy.class, false);
+    }
+
+    @Test
+    public void relationBatchReadByChangedReadQuery() throws SQLException {
+        changedReadQuery(ReferringItem.class, referring -> referring.item, BatchInPlace.class, false);
+    }
+
+    /** The joins of a JPQL query are not known before it is prepared. */
+    @Test
+    public void relationJoinedByJpqlReadQueryOfEntity() throws SQLException {
+        joinedRelation(Map.of(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyReferringItem", JpqlReadQuery.class.getName()),
+                ReferringItem.class, referring -> referring.item);
+    }
+
+    /** The internal reads of update and upsert must not put a joined relation into the shared cache either. */
+    @Test
+    public void joinedRelationOfWrittenEntity() {
+        createFactory(Map.of());
+        for (boolean upsert : List.of(false, true)) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                agent.getTransaction().begin();
+                Item changed = new Item();
+                changed.id = 1;
+                changed.name = "rolled back";
+                agent.update(changed);
+                JoinedItem joined = new JoinedItem();
+                joined.id = 1;
+                joined.item = changed;
+                if (upsert) {
+                    agent.upsert(joined);
+                } else {
+                    agent.update(joined);
+                }
+                agent.getTransaction().rollback();
+            }
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals("Upsert " + upsert, "unit", em.find(Item.class, 1).name);
+            }
+            emf.getCache().evictAll();
+        }
+    }
+
+    /** An agent does not know that attributes are missing, so it would write null values. */
+    @Test
+    public void fetchGroupOfReadQueryOfEntity() throws SQLException {
+        fetchGroupOfReadQuery(PartialReadQuery.class);
+    }
+
+    @Test
+    public void namedFetchGroupOfReadQueryOfEntity() throws SQLException {
+        fetchGroupOfReadQuery(NamedPartialReadQuery.class);
+    }
+
+    private void fetchGroupOfReadQuery(Class<? extends DescriptorCustomizer> customizer) throws SQLException {
+        assumeTrue("Fetch groups need a woven entity", FetchGroupTracker.class.isAssignableFrom(PartialItem.class));
+        createFactory(Map.of(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + "UnitPropertyPartialItem", customizer.getName()));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                agent.getTransaction().begin();
+                agent.update(agent.find(PartialItem.class, 1));
+                agent.getTransaction().commit();
+            }
+            try (var statement = unitDatabase.createStatement(); var result = statement.executeQuery("SELECT NAME FROM AGENT_UNIT_ITEM")) {
+                result.next();
+                assertEquals("Agent " + i, "unit", result.getString(1));
+            }
+        }
+    }
+
+    /** This query fails, but the agent must not ignore the selection criteria of the application. */
+    @Test
+    public void changedReadQueryOfTablePerClass() {
+        createFactory(Map.of(PersistenceUnitProperties.SESSION_EVENT_LISTENER_CLASS, FilterOfTablePerClass.class.getName()));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                assertThrows("Agent " + i, PersistenceException.class, () -> agent.find(TableParent.class, 1));
+            }
+        }
+    }
+
+    @Test
+    public void redirectedReadQueryOfTablePerClass() {
+        createFactory(Map.of(PersistenceUnitProperties.SESSION_EVENT_LISTENER_CLASS, RedirectorOfTablePerClass.class.getName()));
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                assertNull("Agent " + i, agent.find(TableParent.class, 1));
+            }
+        }
+    }
+
+    private <T> void changedReadQuery(Class<T> type, Function<T, Item> relation, Class<? extends ReadQueryChange> change, boolean filter)
+            throws SQLException {
+        for (String binding : List.of("", "true", "false")) {
+            Map<String, String> properties = new HashMap<>(Map.of(PersistenceUnitProperties.SESSION_EVENT_LISTENER_CLASS, change.getName()));
+            if (!binding.isEmpty()) {
+                properties.put(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, binding);
+            }
+            joinedRelation(properties, type, relation);
+            // The filter applies to entity managers as well.
+            try (EntityAgent agent = emf.createEntityAgent(); EntityManager em = emf.createEntityManager()) {
+                assertEquals("Binding " + binding, filter, em.find(type, 2) == null);
+                assertEquals("Binding " + binding, filter, agent.find(type, 2) == null);
+            }
+            emf.close();
+            emf = null;
+        }
+    }
+
     /** The query that the descriptor creates cannot read a class with a table per subclass and a joined relation. */
     @Test
     public void joinedRelationOfTablePerClass() {
@@ -357,6 +494,10 @@ public class TestEntityAgentUnitProperties {
         for (int i = 1; i <= 2; i++) {
             try (EntityAgent agent = emf.createEntityAgent()) {
                 assertEquals("Agent " + i, "unit", agent.find(TableParent.class, 1).item.name);
+            }
+            // An entity manager fails with this query, which must not have an effect on the next agent.
+            try (EntityManager em = emf.createEntityManager()) {
+                assertThrows(QueryException.class, () -> em.find(TableParent.class, 1));
             }
         }
     }
@@ -539,6 +680,7 @@ public class TestEntityAgentUnitProperties {
                 .managedClass(ReferringItem.class)
                 .managedClass(TableParent.class)
                 .managedClass(TableChild.class)
+                .managedClass(PartialItem.class)
                 .property(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver")
                 .property(PersistenceUnitProperties.JDBC_URL, url(unitName))
                 .property(PersistenceUnitProperties.JDBC_USER, "sa")
@@ -602,10 +744,143 @@ public class TestEntityAgentUnitProperties {
         }
     }
 
+    public static class JpqlReadQuery implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            ReadObjectQuery query = new ReadObjectQuery(ReferringItem.class);
+            query.setJPQLString("select r from UnitPropertyReferringItem r join fetch r.item where r.id = :ID");
+            query.addArgument("ID", Integer.class);
+            descriptor.getQueryManager().setReadObjectQuery(query);
+        }
+    }
+
+    /** Reads only the id. */
+    public static class PartialReadQuery implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            ExpressionBuilder builder = new ExpressionBuilder();
+            ReadObjectQuery query = new ReadObjectQuery(PartialItem.class,
+                    builder.getField("AGENT_UNIT_ITEM.ID").equal(builder.getParameter("AGENT_UNIT_ITEM.ID")));
+            FetchGroup group = new FetchGroup("partial");
+            group.addAttribute("id");
+            setFetchGroup(descriptor, query, group);
+            descriptor.getQueryManager().setReadObjectQuery(query);
+        }
+
+        void setFetchGroup(ClassDescriptor descriptor, ReadObjectQuery query, FetchGroup group) {
+            query.setFetchGroup(group);
+        }
+    }
+
+    public static class NamedPartialReadQuery extends PartialReadQuery {
+        @Override
+        void setFetchGroup(ClassDescriptor descriptor, ReadObjectQuery query, FetchGroup group) {
+            descriptor.setFetchGroupManager(new FetchGroupManager());
+            descriptor.getFetchGroupManager().addFetchGroup(group);
+            query.setFetchGroupName(group.getName());
+        }
+    }
+
+    public static class RedirectorOfTablePerClass extends SessionEventAdapter {
+        @Override
+        public void postLogin(SessionEvent event) {
+            event.getSession().getClassDescriptor(TableParent.class).getQueryManager().getReadObjectQuery()
+                    .setRedirector((query, row, session) -> null);
+        }
+    }
+
+    /** Changes the read query of the descriptor after the login. By default, it does not find the entity with id 2 then. */
+    public abstract static class ReadQueryChange extends SessionEventAdapter {
+        private final Class<?> type;
+        private final boolean copy;
+
+        ReadQueryChange(Class<?> type, boolean copy) {
+            this.type = type;
+            this.copy = copy;
+        }
+
+        @Override
+        public void postLogin(SessionEvent event) {
+            DescriptorQueryManager manager = event.getSession().getClassDescriptor(type).getQueryManager();
+            ReadObjectQuery query = manager.getReadObjectQuery();
+            if (copy) {
+                query = (ReadObjectQuery) query.clone();
+            }
+            change(query);
+            if (copy) {
+                manager.setReadObjectQuery(query);
+            }
+        }
+
+        void change(ReadObjectQuery query) {
+            Expression criteria = query.getSelectionCriteria();
+            query.setSelectionCriteria(criteria.and(criteria.getBuilder().get("id").notEqual(2)));
+        }
+    }
+
+    public static class FilterInPlace extends ReadQueryChange {
+        public FilterInPlace() {
+            super(JoinedItem.class, false);
+        }
+    }
+
+    public static class FilterOfTablePerClass extends ReadQueryChange {
+        public FilterOfTablePerClass() {
+            super(TableParent.class, false);
+        }
+    }
+
+    public static class FilterInCopy extends ReadQueryChange {
+        public FilterInCopy() {
+            super(JoinedItem.class, true);
+        }
+    }
+
+    public static class JoinInPlace extends ReadQueryChange {
+        public JoinInPlace() {
+            super(ReferringItem.class, false);
+        }
+
+        @Override
+        void change(ReadObjectQuery query) {
+            query.addJoinedAttribute("item");
+        }
+    }
+
+    public static class JoinInCopy extends ReadQueryChange {
+        public JoinInCopy() {
+            super(ReferringItem.class, true);
+        }
+
+        @Override
+        void change(ReadObjectQuery query) {
+            query.addJoinedAttribute("item");
+        }
+    }
+
+    public static class BatchInPlace extends ReadQueryChange {
+        public BatchInPlace() {
+            super(ReferringItem.class, false);
+        }
+
+        @Override
+        void change(ReadObjectQuery query) {
+            query.addBatchReadAttribute("item");
+        }
+    }
+
     @Entity(name = "UnitPropertyItem")
     @Table(name = "AGENT_UNIT_ITEM")
     @PinnedPartitioning(name = "unit-policy", connectionPool = "default")
     public static class Item {
+        @Id
+        public int id;
+        public String name;
+    }
+
+    @Entity(name = "UnitPropertyPartialItem")
+    @Table(name = "AGENT_UNIT_ITEM")
+    public static class PartialItem {
         @Id
         public int id;
         public String name;

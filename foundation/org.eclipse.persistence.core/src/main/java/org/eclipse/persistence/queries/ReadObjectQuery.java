@@ -329,9 +329,7 @@ public class ReadObjectQuery extends ObjectLevelReadQuery {
                     // By default all descriptors have a custom ("static") read-object query.
                     // This allows the read-object query and SQL to be prepare once.
                     && this.descriptor.getQueryManager().hasReadObjectQuery()
-                    // The generated query reads joined relations with the shared cache, which a detached read must not use.
-                    && !(this.shouldRetainUnfetchedRelationships && this.descriptor.getObjectBuilder().hasJoinedAttributes()
-                            && getReadQuery().isGeneratedReadQuery())) {
+                    && !(this.shouldRetainUnfetchedRelationships && isReadQueryOfJoinedTablePerClass())) {
                 // If the query require special SQL generation or execution do not use the static read object query.
                 // PERF: the read-object query should always be static to ensure no regeneration of SQL.
                 if ((!hasJoining() || !this.joinedAttributeManager.hasJoinedAttributeExpressions())
@@ -357,6 +355,18 @@ public class ReadObjectQuery extends ObjectLevelReadQuery {
             }
         }
         return useCustomQuery;
+    }
+
+    /**
+     * The query that the descriptor creates cannot read a class with tables per subclass and joined relations.
+     * With other selection criteria or a redirector it is a query of the application, which must not be ignored.
+     */
+    private boolean isReadQueryOfJoinedTablePerClass() {
+        return this.descriptor.hasTablePerClassPolicy()
+                && !this.descriptor.getTablePerClassPolicy().getChildDescriptors().isEmpty()
+                && this.descriptor.getObjectBuilder().hasJoinedAttributes()
+                && getReadQuery().getRedirector() == null
+                && getReadQuery().getSelectionCriteria() == this.descriptor.getObjectBuilder().getPrimaryKeyExpression();
     }
 
     /**

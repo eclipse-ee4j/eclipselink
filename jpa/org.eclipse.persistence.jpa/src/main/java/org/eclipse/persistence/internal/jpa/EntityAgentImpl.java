@@ -1604,6 +1604,8 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                     read.setSelectionId(entityKey(descriptor, entity));
                     read.dontMaintainCache();
                     read.dontCheckCache();
+                    // Otherwise joined relations are read with the shared cache.
+                    read.prepareForDetachedRead();
                     read.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
                     Object existing = materialize(read, () -> session.executeQuery(read));
                     query = existing == null ? new InsertObjectQuery(entity) : new UpdateObjectQuery(entity);
@@ -1622,6 +1624,8 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                     read.setShouldUseDefaultFetchGroup(false);
                     read.dontMaintainCache();
                     read.dontCheckCache();
+                    // Otherwise joined relations are read with the shared cache.
+                    read.prepareForDetachedRead();
                     read.setProperty(EntityAgentProperties.INTERNAL_READ, Boolean.TRUE);
                     query.setProperty(EntityAgentProperties.ORIGINAL, materialize(read, () -> session.executeQuery(read)));
                 }
