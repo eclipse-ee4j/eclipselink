@@ -61,6 +61,7 @@ import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.internal.queries.FetchedLockContext;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.QueryByExampleMechanism;
+import org.eclipse.persistence.internal.queries.ResultRow;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -1519,10 +1520,12 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                         Object obj = i.next();
 
                         if (obj != null) {
-                            // If it is a report query the result could be an array of objects. Must
-                            // also deal with null results.
-                            if (obj instanceof Object[]) {
-                                for (Object o : (Object[]) obj) {
+                            // If it is a report query the result could be an array of objects, or a JPA tuple.
+                            // Must also deal with null results.
+                            Object[] row = obj instanceof ResultRow resultRow ? resultRow.toArray()
+                                    : obj instanceof Object[] array ? array : null;
+                            if (row != null) {
+                                for (Object o : row) {
                                     if (o != null && unitOfWork.isObjectRegistered(o)) {
                                         unitOfWork.forceUpdateToVersionField(o, forceUpdateToVersionField);
                                     }

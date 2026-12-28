@@ -15,6 +15,8 @@ import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.StoredProcedureQuery;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TupleElement;
@@ -26,13 +28,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -45,6 +51,7 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -61,20 +68,35 @@ public class TestTupleResultClass {
     @Emf(name = "tuple-result-class", createTables = DDLGen.DROP_CREATE,
             classes = {TupleItem.class, TupleItem.Special.class,
                     TupleItem.Part.class, TupleItem.Note.class, TupleItem.Place.class, TupleItem.Place.Key.class,
-                    TupleItem.Part.Size.class, TupleItem.Part.PriceConverter.class})
+                    TupleItem.Part.Size.class, TupleItem.Part.PriceConverter.class, TupleItem.Single.class,
+                    TupleItem.Dependent.class, TupleItem.PartDetail.class, TupleItem.Detail.class,
+                    TupleItem.Pair.class, TupleItem.Embedded1.class, TupleItem.Embedded1.Key.class,
+                    TupleItem.PartLabel.class, TupleItem.PlaceDetail.class})
     private EntityManagerFactory emf;
 
     @Before
     public void seed() {
         emf.runInTransaction(em -> {
-            for (String entity : List.of("Note", "Part", "Place", "TupleItem")) {
+            for (String entity : List.of("Pair", "Dependent", "Single", "PartDetail", "PartLabel", "Detail", "Embedded1",
+                    "Note", "Part", "PlaceDetail", "Place", "TupleItem")) {
                 em.createStatement("delete from " + entity).execute();
             }
             TupleItem first = new TupleItem(1, "first");
             em.persist(first);
             em.persist(new TupleItem.Note(first, 7));
-            em.persist(new TupleItem.Part("a", 3, "part"));
-            em.persist(new TupleItem.Place(new TupleItem.Place.Key(4, 5)));
+            var part = new TupleItem.Part("a", 3, "part");
+            em.persist(part);
+            em.persist(new TupleItem.PartDetail(part));
+            em.persist(new TupleItem.PartLabel("a", 3, part));
+            em.persist(new TupleItem.Detail(first));
+            em.persist(new TupleItem.Pair(part, first));
+            var single = new TupleItem.Single(8);
+            em.persist(single);
+            em.persist(new TupleItem.Dependent(single));
+            em.persist(new TupleItem.Embedded1(9));
+            var place = new TupleItem.Place(new TupleItem.Place.Key(4, 5));
+            em.persist(place);
+            em.persist(new TupleItem.PlaceDetail(place));
             em.persist(new TupleItem.Special(2, "second"));
         });
         emf.getCache().evictAll();
@@ -196,6 +218,7 @@ public class TestTupleResultClass {
                     .setParameter("value", "bound").getSingleResult();
             assertEquals(List.of("kind", "dto", "bound"), aliases(row));
             assertEquals(TupleItem.Special.class, row.get("kind"));
+            assertEquals(Class.class, types(row).get(0));
             assertEquals(new TupleItem.Row(2, "second"), row.get("dto"));
             assertEquals("bound", row.get("bound"));
         });
@@ -245,6 +268,33 @@ public class TestTupleResultClass {
     }
 
     @Test
+    public void nativeEntityQueryKeepsLabels() {
+        for (int i = 0; i < 2; i++) {
+            withHandlers(handler -> {
+                Tuple row = handler.createNamedQuery("TupleItem.nativeLabels", Tuple.class).getResultList().get(0);
+                assertEquals("first", row.get("name"));
+                assertEquals("x", row.get("extra", String.class).trim());
+                assertEquals("y", row.get("a.key", String.class).trim());
+                assertEquals("first", ((TupleItem) handler.createNamedQuery("TupleItem.nativeLabels").getResultList().get(0)).getName());
+            });
+        }
+    }
+
+    @Test
+    public void otherResultClassesOfNativeEntityQuery() {
+        withHandlers(handler -> {
+            Tuple names = handler.createNamedQuery("TupleItem.nativeNames", Tuple.class).getSingleResult();
+            assertEquals("first", names.get(1));
+            assertEquals("second", names.get(2));
+            // these still use the fields of the entity
+            assertEquals(new TupleItem.Names(1, "first", "second"),
+                    handler.createNamedQuery("TupleItem.nativeNames", TupleItem.Names.class).getSingleResult());
+            assertEquals(LocalDate.of(2026, 12, 28),
+                    handler.createNamedQuery("Single.native", Object[].class).getSingleResult()[1]);
+        });
+    }
+
+    @Test
     public void nativeQueryWithRepeatedLabels() {
         withHandlers(handler -> {
             Tuple row = handler.createNativeQuery("SELECT A.NAME, B.NAME FROM TUPLE_ITEM A, TUPLE_ITEM B"
@@ -271,6 +321,7 @@ public class TestTupleResultClass {
         withHandlers(handler -> {
             Tuple row = handler.createQuery("select true as flag, 5L as big, 1.5f as single, 1.5 as real, 2bd as exact,"
                     + " current_timestamp as moment, current_date as day, current_time as clock, i.id * 1.5 as product,"
+                    + " {d '2026-01-02'} as jdbcDay, {ts '2026-01-02 03:04:05.0'} as jdbcMoment,"
                     + " avg(i.id) as mean, count(i) as total from TupleItem i where i.id = 1 group by i.id", Tuple.class)
                     .getSingleResult();
             for (TupleElement<?> element : row.getElements()) {
@@ -280,6 +331,15 @@ public class TestTupleResultClass {
             }
             assertEquals(Boolean.TRUE, row.get("flag", Boolean.class));
             assertEquals(Long.valueOf(5), row.get("big", Long.class));
+            assertEquals(Date.valueOf("2026-01-02"), row.get("jdbcDay"));
+
+            Tuple note = handler.createQuery("select key(n) as line from TupleItem i join i.notesByLine n", Tuple.class)
+                    .getSingleResult();
+            assertEquals(7, note.get("line"));
+            assertEquals(List.of(Integer.class), types(note));
+            // other result classes keep the type int of the attribute
+            assertEquals(Integer.valueOf(7), handler.createQuery("select key(n) from TupleItem i join i.notesByLine n", int.class)
+                    .getSingleResult());
         });
     }
 
@@ -325,6 +385,108 @@ public class TestTupleResultClass {
             Tuple place = handler.createQuery("select id(p) as key1 from Place p", Tuple.class).getSingleResult();
             assertEquals(new TupleItem.Place.Key(4, 5), place.get("key1"));
         });
+    }
+
+    @Test
+    public void keyIsTheIdentifierOfTheEntity() {
+        withHandlers(handler -> {
+            for (String entity : List.of("Single", "Dependent", "PartDetail", "PartLabel", "Detail", "Embedded1", "Part",
+                    "Place", "PlaceDetail", "Note")) {
+                Tuple row = handler.createQuery("select id(e) as key1, e as entity from " + entity + " e", Tuple.class).getSingleResult();
+                Object key = row.get("key1");
+                assertEquals(entity, emf.getPersistenceUnitUtil().getIdentifier(row.get("entity")), key);
+                assertEquals(entity, key.getClass(), types(row).get(0));
+                Tuple missing = handler.createQuery("select i.name as name, id(e) as key1 from TupleItem i left join " + entity
+                        + " e on i.id > 9 where i.id = 1", Tuple.class).getSingleResult();
+                assertArrayEquals(entity, new Object[] {"first", null}, missing.toArray());
+            }
+            Tuple simple = handler.createQuery("select id(i) as key1, id(p) as key2 from TupleItem i"
+                    + " left join TupleItem p on p.id > 9 where i.id = 1", Tuple.class).getSingleResult();
+            assertArrayEquals(new Object[] {1, null}, simple.toArray());
+            assertEquals(List.of(Integer.class, Integer.class), types(simple));
+            assertEquals(new TupleItem.Single.Key(8),
+                    handler.createQuery("select id(s) from Single s", Tuple.class).getSingleResult().get(0));
+        });
+    }
+
+    @Test
+    public void incompleteKeyIsRefused() {
+        withHandlers(handler -> {
+            String jpql = "select id(p) from Pair p";
+            var failure = assertThrows(IllegalArgumentException.class, () -> handler.createQuery(jpql, Tuple.class));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("Pair"));
+            // ID only selects the first one of the two entities
+            assertEquals(TupleItem.Part.class, handler.createQuery(jpql, TupleItem.Part.class).getSingleResult().getClass());
+        });
+    }
+
+    @Test
+    public void distinctKeepsThePositionOfAMissingKey() {
+        withHandlers(handler -> {
+            List<Tuple> rows = handler.createQuery("select distinct id(p) as left1, id(q) as right1 from TupleItem i"
+                    + " left join Part p on p.position = i.id + 2 left join Part q on q.position = i.id + 1", Tuple.class).getResultList();
+            var key = new TupleItem.Part.Key("a", 3);
+            assertEquals(2, rows.size());
+            assertEquals(Set.of(Arrays.asList(key, null), Arrays.asList(null, key)),
+                    Set.of(Arrays.asList(rows.get(0).toArray()), Arrays.asList(rows.get(1).toArray())));
+            // equal rows are still one
+            assertEquals(1, handler.createQuery("select distinct id(p) as key1 from TupleItem i"
+                    + " left join Part p on p.position = 99", Tuple.class).getResultList().size());
+        });
+    }
+
+    @Test
+    public void distinctKeepsKeysOfEntitiesWithEmptyAttributes() {
+        emf.runInTransaction(em -> {
+            var place = new TupleItem.Place(new TupleItem.Place.Key(4, 6));
+            em.persist(place);
+            em.persist(new TupleItem.PlaceDetail(place));
+        });
+        withHandlers(handler -> {
+            List<Tuple> rows = handler.createQuery("select distinct id(d) as key1 from PlaceDetail d", Tuple.class).getResultList();
+            assertEquals(2, rows.size());
+            assertEquals(Set.of(new TupleItem.Place.Key(4, 5), new TupleItem.Place.Key(4, 6)),
+                    Set.of(rows.get(0).get("key1"), rows.get(1).get("key1")));
+        });
+    }
+
+    @Test
+    public void lockModeAppliesToEntities() {
+        for (Supplier<EntityHandler> handlers : List.<Supplier<EntityHandler>>of(emf::createEntityManager, emf::createEntityAgent)) {
+            for (LockModeType mode : List.of(LockModeType.OPTIMISTIC_FORCE_INCREMENT, LockModeType.PESSIMISTIC_FORCE_INCREMENT)) {
+                int expected = version() + 1;
+                try (EntityHandler handler = handlers.get()) {
+                    handler.getTransaction().begin();
+                    assertNotNull(lockedPart(handler, mode));
+                    handler.getTransaction().commit();
+                    if (handler instanceof EntityAgent) {
+                        // the entity is selected twice, an agent increments the version for each, also in an array
+                        expected++;
+                    }
+                }
+                assertEquals(mode.name(), expected, version());
+            }
+            try (EntityHandler handler = handlers.get()) {
+                handler.getTransaction().begin();
+                assertNotNull(lockedPart(handler, LockModeType.OPTIMISTIC));
+                emf.runInTransaction(em -> em.createQuery("select p from Part p", TupleItem.Part.class).getSingleResult()
+                        .setName(handler.getClass().getSimpleName()));
+                assertThrows(PersistenceException.class, () -> handler.getTransaction().commit());
+            }
+        }
+    }
+
+    private static Object lockedPart(EntityHandler handler, LockModeType mode) {
+        // an embeddable can't be locked, and an entity can occur twice
+        Tuple row = handler.createQuery("select p as part, p.size as dimensions, id(p) as key1, p as again from Part p",
+                Tuple.class).setLockMode(mode).getSingleResult();
+        assertSame(row.get("part"), row.get("again"));
+        assertEquals(new TupleItem.Part.Size(2, 3), row.get("dimensions"));
+        return row.get("part");
+    }
+
+    private int version() {
+        return emf.callInTransaction(em -> em.createQuery("select p.version from Part p", Integer.class).getSingleResult());
     }
 
     @Test

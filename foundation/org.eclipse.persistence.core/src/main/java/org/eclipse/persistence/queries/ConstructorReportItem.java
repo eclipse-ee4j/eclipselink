@@ -29,6 +29,7 @@ import org.eclipse.persistence.internal.security.PrivilegedInvokeConstructor;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.Serial;
 import java.lang.reflect.Constructor;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -54,6 +55,10 @@ import java.util.Map;
  * @since TopLink Essentials 1.0
  */
 public class ConstructorReportItem extends ReportItem  {
+
+    /** The computed value of the released classes. */
+    @Serial
+    private static final long serialVersionUID = -897900355437999056L;
 
     /**
      * String prefix of {@link #toString()} output.

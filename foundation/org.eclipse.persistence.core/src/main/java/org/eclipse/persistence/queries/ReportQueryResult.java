@@ -188,6 +188,10 @@ public class ReportQueryResult implements Serializable, Map {
     @SuppressWarnings("unchecked")
     private Object processConstructorItem(ReportQuery query, AbstractRecord row, Vector toManyData, ConstructorReportItem constructorItem) {
         if (constructorItem.isMissing(row)) {
+            if (this.key != null) {
+                // Another item can have the same value, so the position of the missing one matters
+                this.key.append("null_");
+            }
             return null;
         }
         // For constructor items need to process each constructor argument.
@@ -211,7 +215,8 @@ public class ReportQueryResult implements Serializable, Map {
             }
 
             Object preparer = query.getProperty(CONSTRUCTOR_ARGUMENT_PREPARER);
-            if (preparer instanceof UnaryOperator<?> operator) {
+            // An item without a constructor packages the row, the query owner visits its values as those of an array
+            if (itemConstructor != null && preparer instanceof UnaryOperator<?> operator) {
                 result = ((UnaryOperator<Object>) operator).apply(result);
             }
 

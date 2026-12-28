@@ -39,6 +39,7 @@ import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.foundation.AbstractColumnMapping;
 import org.eclipse.persistence.queries.UpdateObjectQuery;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
@@ -57,6 +58,10 @@ import java.util.Set;
  * @since TopLink 10.1.3
  */
 public class CMPPolicy implements java.io.Serializable, Cloneable {
+
+    /** The computed value of the released classes. */
+    @Serial
+    private static final long serialVersionUID = -5144456784452866079L;
 
     protected Boolean forceUpdate;
     protected Boolean updateAllFields;
@@ -469,6 +474,14 @@ public class CMPPolicy implements java.io.Serializable, Cloneable {
         }
 
         Class<?> pkClass = getPKClass();
+        List<DatabaseMapping> keyMappings = builder.getPrimaryKeyMappings();
+        if (pkClass != null && !keyMappings.isEmpty() && keyMappings.get(0) instanceof ObjectReferenceMapping parent
+                && keyMappings.stream().allMatch(mapping -> mapping == parent)
+                && parent.getReferenceDescriptor().getCMPPolicy().getPKClass() == pkClass) {
+            // The id is the parent entity, which has the same id class. Its attributes aren't the ones of this entity.
+            return parent.getReferenceDescriptor().getCMPPolicy().createPrimaryKeyInstance(
+                    parent.getRealAttributeValueFromObject(object, session), session);
+        }
         boolean isRecord = pkClass != null && pkClass.isRecord();
         Object keyInstance = isRecord ? null : getPKClassInstance();
         Map<String, Object> recordValues = isRecord ? new LinkedHashMap<>() : null;
@@ -514,20 +527,27 @@ public class CMPPolicy implements java.io.Serializable, Cloneable {
 
     /**
      * INTERNAL:
-     * Create an instance of the Id class from the object values of its attributes. The value of a derived id
-     * attribute is the key of the referenced entity.
+     * Create an instance of the Id class or value from the object values of the id attributes. The value of a derived
+     * id attribute is the key of the referenced entity.
      *
-     * @param values the values by primary key field
+     * @param attributeValues the values by the name of the id attribute, the id class can have the fields of a parent
+     * @param fieldValues the values by primary key field, for attributes with another name in the id class
      */
-    public Object createPrimaryKeyInstance(Map<DatabaseField, Object> values) {
+    public Object createPrimaryKeyInstance(Map<String, Object> attributeValues, Map<DatabaseField, Object> fieldValues) {
+        KeyElementAccessor[] accessors = getKeyClassFields();
+        if (accessors.length == 1 && accessors[0] instanceof KeyIsElementAccessor) {
+            return fieldValues.get(accessors[0].getDatabaseField());
+        }
         Class<?> pkClass = getPKClass();
         boolean isRecord = pkClass.isRecord();
         Object keyInstance = isRecord ? null : getPKClassInstance();
         Map<String, Object> recordValues = new LinkedHashMap<>();
-        for (KeyElementAccessor accessor : getKeyClassFields()) {
-            Object value = values.get(accessor.getDatabaseField());
+        for (KeyElementAccessor accessor : accessors) {
+            String name = accessor.getAttributeName();
+            Object value = attributeValues.containsKey(name) ? attributeValues.get(name)
+                    : fieldValues.get(accessor.getDatabaseField());
             if (isRecord) {
-                recordValues.put(accessor.getAttributeName(), value);
+                recordValues.put(name, value);
             } else {
                 accessor.setValue(keyInstance, value);
             }

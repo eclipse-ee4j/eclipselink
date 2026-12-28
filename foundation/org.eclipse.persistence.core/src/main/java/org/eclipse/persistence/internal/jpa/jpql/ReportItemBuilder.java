@@ -808,12 +808,12 @@ final class ReportItemBuilder extends JPQLFunctionsAbstractBuilder {
         if (expression.getStateFieldPathExpressions().size() > 1) {
             //if multiple @Id attributes exists
             multipleSelects = true;
-            // The arguments of a constructor expression are not items of the query
-            if (query.getItems().size() > index) {
-                String variable = ((IdentificationVariable) expression.getExpression()).getVariableName();
-                query.getItems().get(index).setCompositeKey(
-                        queryContext.getDeclaration(variable).getDescriptor(), query.getItems().size() - index);
-            }
+        }
+        // The arguments of a constructor expression are not items of the query
+        if (query.getItems().size() > index) {
+            String variable = ((IdentificationVariable) expression.getExpression()).getVariableName();
+            query.getItems().get(index).setKey(
+                    queryContext.getDeclaration(variable).getDescriptor(), query.getItems().size() - index);
         }
     }
 

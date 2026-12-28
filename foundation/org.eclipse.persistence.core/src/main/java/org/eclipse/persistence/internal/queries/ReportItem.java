@@ -51,10 +51,10 @@ public class ReportItem implements Cloneable, java.io.Serializable {
     /** The result variable of a JPQL select item, null if there is none. The name is never null, it may be generated. */
     private String alias;
 
-    /** The number of items which the JPQL ID function added for a composite key, set at the first one of them. */
+    /** The number of items which the JPQL ID function added for a key, set at the first one of them. */
     private int keyItemCount;
 
-    /** The entity of the composite key, set together with the number of its items. */
+    /** The entity of the key, set together with the number of its items. */
     private ClassDescriptor keyDescriptor;
 
     /** Mapping which relates field to attribute, used to convert value and determine reference descriptor */
@@ -199,18 +199,18 @@ public class ReportItem implements Cloneable, java.io.Serializable {
         this.alias = alias;
     }
 
-    /** INTERNAL: Return how many items, starting with this one, are the composite key of a JPQL ID function, or 0. */
+    /** INTERNAL: Return how many items, starting with this one, are the key of a JPQL ID function, or 0. */
     public int getKeyItemCount() {
         return keyItemCount;
     }
 
-    /** INTERNAL: Return the entity of the composite key which starts with this item. */
+    /** INTERNAL: Return the entity of the key which starts with this item, null if there is none. */
     public ClassDescriptor getKeyDescriptor() {
         return keyDescriptor;
     }
 
-    /** INTERNAL: Mark this item as the first one of the composite key which a JPQL ID function selects. */
-    public void setCompositeKey(ClassDescriptor keyDescriptor, int keyItemCount) {
+    /** INTERNAL: Mark this item as the first one of the key which a JPQL ID function selects. */
+    public void setKey(ClassDescriptor keyDescriptor, int keyItemCount) {
         this.keyDescriptor = keyDescriptor;
         this.keyItemCount = keyItemCount;
     }
