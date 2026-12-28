@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
@@ -132,8 +133,7 @@ public class ForeignKeyReferences {
             // Physical names as reported by the database: a distinct table
             // whose name differs only in case is not the table itself.
             return foreignKeyTable != null && foreignKeyTable.equals(primaryKeyTable)
-                    && (foreignKeySchema == null || primaryKeySchema == null
-                            || foreignKeySchema.equals(primaryKeySchema));
+                    && Objects.equals(foreignKeySchema, primaryKeySchema);
         }
 
         /**
@@ -240,7 +240,13 @@ public class ForeignKeyReferences {
             // take the physical name.
             boolean schemaDelimited = isDelimitedName(platform.truncationMetaDataSchema(table));
             String mdSchema = stripDelimiters(platform.truncationMetaDataSchema(table));
-            String schemaKey = stripDelimiters(platform.truncationSchemaKey(table, connectionCatalog));
+            String schemaKey = platform.truncationSchemaKey(table, connectionCatalog);
+            if (table.getQualifier() != null && !table.getQualifier().isEmpty()) {
+                if (mdSchema == null) {
+                    mdCatalog = stripDelimiters(mdCatalog);
+                }
+                schemaKey = stripDelimiters(schemaKey);
+            }
             ResolvedTable resolved = resolveTable(metaData, mdCatalog, mdSchema, connectionSchema,
                     physicalName, delimited, schemaDelimited, platform);
             resolvedByMetaData.add(resolved != null);
@@ -260,7 +266,9 @@ public class ForeignKeyReferences {
                 }
             }
             String key = knownTableKey(schemaKey, physicalName);
-            knownTables.put(key, platform.getTruncationTableName(table));
+            if (knownTables.put(key, platform.getTruncationTableName(table)) != null) {
+                return new ForeignKeyReferences(knownTables, Collections.emptyMap(), false);
+            }
             resolvedKeys.add(key);
             mdCatalogs.add(mdCatalog);
             mdSchemas.add(mdSchema);
@@ -305,7 +313,8 @@ public class ForeignKeyReferences {
         resolveSelfReferenceNullability(metaData, connectionCatalog, platform, exportedKeys);
         ForeignKeyReferences references = new ForeignKeyReferences(knownTables, exportedKeys, true);
         boolean complete = references.isMetadataComplete(metaData, platform, mdCatalogs, mdSchemas, resolvedNames)
-                && (exportedKeys.values().stream().allMatch(List::isEmpty) || platform.hasCompleteTruncationVisibility(metaData));
+                && (knownTables.values().stream().noneMatch(name -> platform.isReferencedForTruncation(name, references))
+                    || platform.hasCompleteTruncationVisibility(metaData));
         return complete ? references : new ForeignKeyReferences(knownTables, exportedKeys, false);
     }
 
@@ -321,6 +330,8 @@ public class ForeignKeyReferences {
                 while (keys.next()) {
                     String pkSchema = platform.truncationSchemaKeyFromMetaData(
                             keys.getString("PKTABLE_CAT"), keys.getString("PKTABLE_SCHEM"));
+                    String fkSchema = platform.truncationSchemaKeyFromMetaData(
+                            keys.getString("FKTABLE_CAT"), keys.getString("FKTABLE_SCHEM"));
                     String parentKey = resolveKnownKey(pkSchema, keys.getString("PKTABLE_NAME"));
                     if (parentKey == null) {
                         continue;
@@ -329,8 +340,9 @@ public class ForeignKeyReferences {
                     boolean found = false;
                     if (exported != null) {
                         for (ForeignKey foreignKey : exported) {
-                            if (foreignKey.getForeignKeyTable() != null
-                                    && foreignKey.getForeignKeyTable().equalsIgnoreCase(keys.getString("FKTABLE_NAME"))
+                            if (Objects.equals(fkSchema, foreignKey.getForeignKeySchema())
+                                    && foreignKey.getForeignKeyTable() != null
+                                    && foreignKey.getForeignKeyTable().equals(keys.getString("FKTABLE_NAME"))
                                     && foreignKey.getForeignKeyColumn() != null
                                     && foreignKey.getForeignKeyColumn().equalsIgnoreCase(keys.getString("FKCOLUMN_NAME"))
                                     && sameName(foreignKey.getForeignKeyName(), keys.getString("FK_NAME"))) {
@@ -356,9 +368,7 @@ public class ForeignKeyReferences {
     // keeps a case-only namesake out. Only when the table could not be
     // resolved does a case-insensitive comparison apply, as a last resort.
     private static boolean samePhysicalSchema(String first, String second, boolean resolvedByMetaData) {
-        String firstStripped = stripDelimiters(first);
-        String secondStripped = stripDelimiters(second);
-        return resolvedByMetaData ? firstStripped.equals(secondStripped) : firstStripped.equalsIgnoreCase(secondStripped);
+        return resolvedByMetaData ? first.equals(second) : first.equalsIgnoreCase(second);
     }
 
     /** A table as the database reports it in {@link DatabaseMetaData#getTables}. */
@@ -932,8 +942,8 @@ public class ForeignKeyReferences {
      * and folding either part would merge them.
      */
     private static String knownTableKey(String schema, String physicalName) {
-        String schemaPart = schema == null ? "" : stripDelimiters(schema);
-        String namePart = physicalName == null ? "" : stripDelimiters(physicalName);
+        String schemaPart = schema == null ? "" : schema;
+        String namePart = physicalName == null ? "" : physicalName;
         return schemaPart + '\0' + namePart;
     }
 

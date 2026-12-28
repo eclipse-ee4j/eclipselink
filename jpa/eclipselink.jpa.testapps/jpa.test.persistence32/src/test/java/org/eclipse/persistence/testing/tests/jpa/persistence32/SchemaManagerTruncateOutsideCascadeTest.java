@@ -31,10 +31,11 @@ import static org.eclipse.persistence.testing.tests.jpa.persistence32.TruncateSc
 public class SchemaManagerTruncateOutsideCascadeTest extends AbstractSchemaManager {
 
     public static Test suite() {
-        return suite(
+        var suite = suite(
                 "SchemaManagerTruncateOutsideCascadeTest",
-                new SchemaManagerTruncateOutsideCascadeTest("testTruncateRejectedByOutsideCascade")
-        );
+                new SchemaManagerTruncateOutsideCascadeTest("testTruncateRejectedByOutsideCascade"));
+        suite.addTest(new SchemaManagerTruncateOutsideCascadeTest("testLiteralBracketsInOutsideTableName"));
+        return suite;
     }
 
     public SchemaManagerTruncateOutsideCascadeTest() {
@@ -54,12 +55,30 @@ public class SchemaManagerTruncateOutsideCascadeTest extends AbstractSchemaManag
         super.setUp();
         // The schema of this test is created by plain DDL, not by schema generation.
         TruncateSchemaSupport.dropAndCreate(emf);
-        TruncateSchemaSupport.createOutsideCascadeReference(emf);
+    }
+
+    public void testLiteralBracketsInOutsideTableName() {
+        var platform = emf.getDatabaseSession().getPlatform();
+        String outside = platform.getStartDelimiter() + "[" + TruncateSchemaSupport.CHILD + "]" + platform.getEndDelimiter();
+        var fixture = new TruncateSchemaSupport.Fixture();
+        try {
+            fixture.createTable(emf, outside, " (ID INTEGER PRIMARY KEY, PARENT_ID INTEGER,"
+                    + " FOREIGN KEY (PARENT_ID) REFERENCES " + PARENT + " (ID) ON DELETE CASCADE)");
+            TruncateSchemaSupport.execute(emf, "INSERT INTO " + outside + " (ID, PARENT_ID) VALUES (1, 1)");
+            assertOutsideCascadeRejected(outside);
+        } finally {
+            fixture.close(emf);
+        }
     }
 
     public void testTruncateRejectedByOutsideCascade() {
+        TruncateSchemaSupport.createOutsideCascadeReference(emf);
+        assertOutsideCascadeRejected(OUTSIDE);
+    }
+
+    private void assertOutsideCascadeRejected(String outside) {
         long parentBefore = TruncateSchemaSupport.count(emf, PARENT);
-        long outsideBefore = TruncateSchemaSupport.count(emf, OUTSIDE);
+        long outsideBefore = TruncateSchemaSupport.count(emf, outside);
         List<String> foreignKeysBeforeTruncate = TruncateSchemaSupport.foreignKeys(emf);
         assertTrue("Parent table shall start populated", parentBefore > 0);
         assertEquals("Outside table shall start with its referencing row", 1L, outsideBefore);
@@ -77,7 +96,7 @@ public class SchemaManagerTruncateOutsideCascadeTest extends AbstractSchemaManag
         assertEquals("Parent rows shall survive the rejected truncate()",
                      parentBefore, TruncateSchemaSupport.count(emf, PARENT));
         assertEquals("Outside rows shall survive the rejected truncate()",
-                     outsideBefore, TruncateSchemaSupport.count(emf, OUTSIDE));
+                     outsideBefore, TruncateSchemaSupport.count(emf, outside));
         assertEquals("Foreign key constraints shall not be modified by the rejected truncate()",
                      foreignKeysBeforeTruncate,
                      TruncateSchemaSupport.foreignKeys(emf));

@@ -1029,7 +1029,8 @@ public class MySQLPlatform extends DatabasePlatform {
 
     @Override
     public String truncationSchemaKeyFromMetaData(String catalog, String schema) {
-        return catalog != null && !catalog.isEmpty() ? catalog : schema;
+        // Connector/J databaseTerm=SCHEMA reports the constant "def" as catalog.
+        return schema != null && !schema.isEmpty() ? schema : catalog;
     }
 
     @Override

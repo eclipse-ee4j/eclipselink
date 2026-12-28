@@ -38,6 +38,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
@@ -49,6 +50,8 @@ import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.server.ConnectionPool;
+import org.eclipse.persistence.sessions.server.ServerSession;
 
 /**
  * <b>Purpose</b>: This class is responsible for creating the tables defined in the project.
@@ -375,18 +378,42 @@ public class TableCreator {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
         List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
-        for (TableDefinition table : tableCreator.getTableDefinitions()) {
-            // The sequence table may be schema-qualified while the mapped
-            // table is compared by its full name: a bare comparison would
-            // miss it and clear the sequence counters.
-            if (!isSequenceTable(table, sequenceTableName, identifierFold(session))) {
-                tables.add(table);
+        AbstractSession abstractSession = (AbstractSession) session;
+        // The server's original accessor may have been retired when the pool shrank.
+        ConnectionPool pool = session instanceof ServerSession server ? server.getReadConnectionPool() : null;
+        Accessor connection = pool == null ? abstractSession.getAccessor() : pool.acquireConnection();
+        ForeignKeyReferences references;
+        try {
+            DatabaseAccessor accessor = connection instanceof DatabaseAccessor jdbc ? jdbc : null;
+            if (accessor != null) {
+                accessor.incrementCallCount(abstractSession);
+            }
+            try {
+                IdentifierFold fold = accessor == null ? IdentifierFold.AS_WRITTEN : identifierFold(accessor);
+                for (TableDefinition table : tableCreator.getTableDefinitions()) {
+                    if (!isSequenceTable(table, sequenceTableName, fold)) {
+                        tables.add(table);
+                    }
+                }
+                if (tables.isEmpty()) {
+                    return;
+                }
+                references = accessor == null ? ForeignKeyReferences.empty()
+                        : ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(),
+                                accessor.getSchema(), tables, session.getPlatform());
+            } catch (SQLException ex) {
+                throw DatabaseException.sqlException(ex, accessor, abstractSession, false);
+            } finally {
+                if (accessor != null) {
+                    accessor.decrementCallCount();
+                }
+            }
+        } finally {
+            if (pool != null) {
+                pool.releaseConnection(connection);
             }
         }
-        if (tables.isEmpty()) {
-            return;
-        }
-        session.getPlatform().truncateTables(tables, readForeignKeyReferences(session, tables), (AbstractSession) session);
+        session.getPlatform().truncateTables(tables, references, abstractSession);
     }
 
     /**
@@ -426,12 +453,7 @@ public class TableCreator {
      * The folding rule of undelimited identifiers on the connection, read
      * while the accessor holds a connection.
      */
-    private static IdentifierFold identifierFold(DatabaseSession session) {
-        if (!(((AbstractSession) session).getAccessor() instanceof DatabaseAccessor)) {
-            return IdentifierFold.AS_WRITTEN;
-        }
-        DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
-        accessor.incrementCallCount((AbstractSession) session);
+    private static IdentifierFold identifierFold(DatabaseAccessor accessor) {
         try {
             java.sql.DatabaseMetaData metaData = accessor.getConnectionMetaData();
             if (metaData.storesUpperCaseIdentifiers()) {
@@ -443,8 +465,6 @@ public class TableCreator {
             return IdentifierFold.AS_WRITTEN;
         } catch (SQLException ex) {
             return IdentifierFold.AS_WRITTEN;
-        } finally {
-            accessor.decrementCallCount();
         }
     }
 
@@ -516,29 +536,6 @@ public class TableCreator {
         }
         String end = String.valueOf(identifier.charAt(identifier.length() - 1));
         return identifier.substring(1, identifier.length() - 1).replace(end + end, end);
-    }
-
-    // Read the foreign key constraints of the tables from the database. They
-    // decide the order and the statement of the truncation, so they must be
-    // the real ones, not the ones the mapping would generate.
-    private static ForeignKeyReferences readForeignKeyReferences(DatabaseSession session, List<TableDefinition> tables) {
-        if (!(((AbstractSession) session).getAccessor() instanceof DatabaseAccessor)) {
-            // No JDBC metadata to read: treat the tables as if no constraint referenced them.
-            return ForeignKeyReferences.empty();
-        }
-        DatabaseAccessor accessor = (DatabaseAccessor) ((AbstractSession) session).getAccessor();
-        // The metadata read needs a connection: with external connection
-        // pooling the accessor holds none until the call count is raised,
-        // exactly as for getTableInfo() and getColumnInfo().
-        accessor.incrementCallCount((AbstractSession) session);
-        try {
-            return ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(),
-                    accessor.getSchema(), tables, session.getPlatform());
-        } catch (SQLException ex) {
-            throw DatabaseException.sqlException(ex, accessor, (AbstractSession) session, false);
-        } finally {
-            accessor.decrementCallCount();
-        }
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

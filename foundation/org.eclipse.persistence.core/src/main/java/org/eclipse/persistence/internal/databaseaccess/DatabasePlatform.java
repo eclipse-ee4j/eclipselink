@@ -3752,7 +3752,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     // because a foreign key references it: another table on the platforms that
     // reject truncating a referenced table, itself only on the platforms that
     // reject truncating a self referencing table.
-    private boolean isReferencedForTruncation(String tableName, ForeignKeyReferences foreignKeys) {
+    public boolean isReferencedForTruncation(String tableName, ForeignKeyReferences foreignKeys) {
         return foreignKeys.isReferencedByOtherTable(tableName)
                 || (!supportsTruncateSelfReference() && foreignKeys.isReferencedIncludingSelf(tableName));
     }
