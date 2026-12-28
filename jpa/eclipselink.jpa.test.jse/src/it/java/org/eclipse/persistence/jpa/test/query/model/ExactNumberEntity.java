@@ -41,21 +41,13 @@ public class ExactNumberEntity {
     @Column(name = "DECIMAL_VALUE", precision = 15, scale = 2)
     private BigDecimal decimalValue;
 
-    @Column(name = "NUMBER_VALUE", precision = 20, scale = 2)
-    private Number numberValue;
-
     public ExactNumberEntity() {
     }
 
-    public ExactNumberEntity(int id, long largeValue, BigDecimal decimalValue, Number numberValue) {
+    public ExactNumberEntity(int id, long largeValue, BigDecimal decimalValue) {
         this.id = id;
         this.largeValue = largeValue;
         this.decimalValue = decimalValue;
-        this.numberValue = numberValue;
-    }
-
-    public Number getNumberValue() {
-        return numberValue;
     }
 
     public record Numbers(Number large, Number decimal) {

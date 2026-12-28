@@ -12,9 +12,13 @@
 package org.eclipse.persistence.jpa.test.query;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Parameter;
+import jakarta.persistence.ParameterMode;
+import jakarta.persistence.StoredProcedureQuery;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -31,9 +35,10 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assume.assumeTrue;
 
 /**
- * Values read or written as {@link Number} must be exact, also where a double can't hold them.
+ * Query results of type {@link Number} must be exact, also where a double can't hold them.
  */
 @RunWith(EmfRunner.class)
 public class TestExactNumber {
@@ -51,7 +56,7 @@ public class TestExactNumber {
 
     @Before
     public void insert() {
-        emf.runInTransaction(em -> em.persist(new ExactNumberEntity(1, LARGE, TENTH, LARGE)));
+        emf.runInTransaction(em -> em.persist(new ExactNumberEntity(1, LARGE, TENTH)));
     }
 
     @After
@@ -87,26 +92,59 @@ public class TestExactNumber {
     }
 
     @Test
-    public void testNumberAttribute() {
-        // the value in the database, read without a conversion to Number
+    public void testConstructorExpressionWithNumbers() {
+        // the type of a function result is not known, so the parameter type of the constructor is used
         try (EntityManager em = emf.createEntityManager()) {
-            Object stored = em.createNativeQuery(
-                    "SELECT NUMBER_VALUE FROM EXACT_NUMBER", BigDecimal.class).getSingleResult();
-            assertEquals(0, LARGE_DECIMAL.compareTo((BigDecimal) stored));
-
-            Number read = em.find(ExactNumberEntity.class, 1).getNumberValue();
-            assertEquals(LARGE_DECIMAL, read);
+            assertEquals(new ExactNumberEntity.Numbers(LARGE_DECIMAL, TENTH), em.createQuery(
+                    "SELECT NEW " + ExactNumberEntity.class.getName() + "$Numbers(FUNCTION('ABS', e.largeValue), FUNCTION('ABS', e.decimalValue))"
+                            + " FROM ExactNumberEntity e")
+                    .getSingleResult());
         }
     }
 
     @Test
+    public void testStoredFunctionWithNumberResult() {
+        String database = emf.callInTransaction(em -> em.callWithConnection(
+                (Connection connection) -> connection.getMetaData().getDatabaseProductName()));
+        assumeTrue("The function is an H2 alias of a Java method", "H2".equals(database));
+
+        execute("CREATE ALIAS EXACT_NUMBER_ABS FOR \"java.lang.Math.abs(long)\"");
+        try (EntityManager em = emf.createEntityManager();
+             StoredProcedureQuery query = em.createStoredProcedureQuery("EXACT_NUMBER_ABS")) {
+            Parameter<Number> result = query.registerResultParameter(Number.class);
+            query.registerParameter(1, Long.class, ParameterMode.IN);
+            query.setParameter(1, -LARGE);
+            query.execute();
+            assertEquals(LARGE_DECIMAL, query.getOutputParameterValue(result));
+        } finally {
+            execute("DROP ALIAS EXACT_NUMBER_ABS");
+        }
+    }
+
+    @Test
+    public void testExactlyRepresentableDoubleId() {
+        BigDecimal id = new BigDecimal("1000000000000000.125");
+        assertEquals(id, new BigDecimal(id.doubleValue()));
+        assertOneInstancePerRow(new NumberDoubleIdEntity(id), id);
+    }
+
+    @Test
     public void testNumberIdInDoubleColumn() {
-        assertOneInstancePerRow(new NumberDoubleIdEntity(TENTH), TENTH);
+        // the first three are stored rounded, a double holds the others exactly
+        for (String value : new String[] {"0.1", "0.30000000000000004", "123456789012345.67",
+                "0.5", "-1000000000000000.125", "1152921504606846976"}) {
+            BigDecimal id = new BigDecimal(value);
+            assertOneInstancePerRow(new NumberDoubleIdEntity(id), id);
+        }
     }
 
     @Test
     public void testNumberIdInDecimalColumnWithScale() {
         assertOneInstancePerRow(new NumberDecimalIdEntity(1), 1);
+    }
+
+    private void execute(String sql) {
+        emf.runInTransaction(em -> em.createNativeQuery(sql).executeUpdate());
     }
 
     /**

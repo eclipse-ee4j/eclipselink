@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
+import org.eclipse.persistence.oxm.platform.SAXPlatform;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -217,62 +218,60 @@ public class ConversionManagerTest {
     }
 
     /**
-     * Values that a double can't hold must not change when they are converted to Number.
+     * Values that a double can't hold must not change in query results and in XML and JSON.
      */
     @Test
-    public void testConvertToNumberKeepsExactValue() {
+    public void testNumberOfResultKeepsExactValue() {
+        ConversionManager xml = new SAXPlatform().getConversionManager();
         BigDecimal large = new BigDecimal("9007199254740993");
 
-        Assert.assertEquals(large, cm.convertObject(9007199254740993L, Number.class));
-        Assert.assertEquals(large, cm.convertObject(new AtomicLong(9007199254740993L), Number.class));
-        Assert.assertEquals(large, cm.convertObject(new BigInteger("9007199254740993"), Number.class));
-        Assert.assertEquals(BigDecimal.valueOf(Long.MIN_VALUE), cm.convertObject(Long.MIN_VALUE, Number.class));
-
-        for (String value : new String[] {"0.1", "-0.1", "1234567890123456789.012345678", "9007199254740993"}) {
-            Assert.assertEquals(new BigDecimal(value), cm.convertObject(new BigDecimal(value), Number.class));
+        for (Object value : new Object[] {9007199254740993L, new AtomicLong(9007199254740993L), new BigInteger("9007199254740993"), large}) {
+            Assert.assertEquals(large, cm.convertResult(value, Number.class));
+            Assert.assertEquals(large, xml.convertObject(value, Number.class));
         }
-        BigDecimal outsideOfDouble = new BigDecimal("1E+400");
-        Assert.assertEquals(0, outsideOfDouble.compareTo((BigDecimal) cm.convertObject(outsideOfDouble, Number.class)));
-    }
-
-    /**
-     * Equal decimal values are equal numbers, whatever the scale of the column is.
-     */
-    @Test
-    public void testConvertBigDecimalToNumberIgnoresScale() {
-        for (String[] value : new String[][] {{"10.00", "10"}, {"1E+2", "100"}, {"0.50", "0.5"}, {"0.10", "0.1"}, {"0.00", "0"}}) {
-            Assert.assertEquals(new BigDecimal(value[1]), cm.convertObject(new BigDecimal(value[0]), Number.class));
+        // the scale of the column does not matter, and the zeros of a huge exponent are not written out
+        for (String[] value : new String[][] {{"0.10", "0.1"}, {"10.00", "10"}, {"1E+2", "100"}, {"0.00", "0"}, {"1E+1000000000", "1E+1000000000"}}) {
+            Assert.assertEquals(new BigDecimal(value[1]), cm.convertResult(new BigDecimal(value[0]), Number.class));
+            Assert.assertEquals(new BigDecimal(value[1]), xml.convertObject(new BigDecimal(value[0]), Number.class));
         }
     }
 
     /**
-     * Number is still read as BigDecimal, whatever the type of the value is.
+     * Everything else is converted as before.
      */
     @Test
-    public void testConvertToNumberReturnsBigDecimal() {
-        BigDecimal two = new BigDecimal("2");
-
-        for (Object value : new Object[] {(byte) 2, (short) 2, 2, 2L, 2f, 2d, BigInteger.TWO, "2"}) {
-            Assert.assertEquals(value.getClass().getName(), two, cm.convertObject(value, Number.class));
+    public void testOtherResultsAreConvertedAsBefore() {
+        for (Object value : new Object[] {(byte) 2, 2, 0.1f, 0.1d, "0.10", true}) {
+            Assert.assertEquals(cm.convertObject(value, Number.class), cm.convertResult(value, Number.class));
         }
-        Assert.assertThrows(ConversionException.class, () -> cm.convertObject(Double.NaN, Number.class));
+        Assert.assertEquals("2", cm.convertResult(2L, String.class));
+        Assert.assertNull(cm.convertResult(null, Number.class));
     }
 
     /**
-     * A floating point value is the same number as its decimal text. A large value without a fraction stays exact.
+     * Attributes and ids of type Number were always stored after a conversion through double. Existing rows must still be found.
      */
     @Test
-    public void testConvertFloatingPointToNumber() {
-        for (Object value : new Object[] {0.1d, new BigDecimal("0.10")}) {
-            Assert.assertEquals(new BigDecimal("0.1"), cm.convertObject(value, Number.class));
+    public void testNumberOfEntityIsConvertedThroughDouble() {
+        for (Object value : new Object[] {9007199254740993L, new BigDecimal("0.1"), 0.1d}) {
+            Assert.assertEquals(new BigDecimal(((Number) value).doubleValue()), cm.convertObject(value, Number.class));
         }
-        Assert.assertEquals(new BigDecimal("0.00001"), cm.convertObject(1e-5d, Number.class));
-        // the value that a database compares a REAL column with, 0.1 would not find the row
-        Assert.assertEquals(new BigDecimal("0.10000000149011612"), cm.convertObject(0.1f, Number.class));
+    }
 
-        long large = 1L << 60;
-        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject(large, Number.class));
-        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject((double) large, Number.class));
-        Assert.assertEquals(BigDecimal.valueOf(large), cm.convertObject((float) large, Number.class));
+    /**
+     * An application can still decide how the results of its queries are converted.
+     */
+    @Test
+    public void testOwnConversionManagerIsUsedForResults() {
+        ConversionManager own = new ConversionManager() {
+            @Override
+            protected BigDecimal convertObjectToNumber(Object sourceObject) {
+                return BigDecimal.TEN;
+            }
+        };
+        Assert.assertEquals(BigDecimal.TEN, own.convertResult(9007199254740993L, Number.class));
+        Assert.assertEquals(BigDecimal.TEN, own.convertResult(new BigDecimal("0.1"), Number.class));
+        Assert.assertEquals(BigDecimal.TEN, own.convertResult(new BigDecimal("1E+400"), Number.class));
+        Assert.assertEquals(0, new BigDecimal("1E+400").compareTo((BigDecimal) cm.convertResult(new BigDecimal("1E+400"), Number.class)));
     }
 }

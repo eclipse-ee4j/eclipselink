@@ -21,7 +21,7 @@ import jakarta.persistence.Table;
 public class NumberDoubleIdEntity {
 
     @Id
-    @Column(name = "ID", columnDefinition = "DOUBLE PRECISION")
+    @Column(name = "ID", columnDefinition = "DOUBLE PRECISION NOT NULL")
     private Number id;
 
     public NumberDoubleIdEntity() {

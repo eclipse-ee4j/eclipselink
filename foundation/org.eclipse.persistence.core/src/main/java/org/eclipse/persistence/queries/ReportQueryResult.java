@@ -217,7 +217,7 @@ public class ReportQueryResult implements Serializable, Map {
                 targetType = actualParamTypes[argumentIndex];
             }
 
-            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertObject(result, targetType);
+            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(result, targetType);
         }
         try {
             Constructor<?> constructor = constructorItem.getConstructor();

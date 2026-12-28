@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,7 +29,9 @@ public abstract class XMLPlatform<XML_UNMARSHALLER extends XMLUnmarshaller> exte
         // Lazy init for serialization.
         if (conversionManager == null) {
             //Clone the default to allow customers to easily override the conversion manager
-            conversionManager = (XMLConversionManager)XMLConversionManager.getDefaultXMLManager().clone();
+            XMLConversionManager xmlConversionManager = (XMLConversionManager)XMLConversionManager.getDefaultXMLManager().clone();
+            xmlConversionManager.setExactNumber(true);
+            conversionManager = xmlConversionManager;
         }
         return conversionManager;
     }

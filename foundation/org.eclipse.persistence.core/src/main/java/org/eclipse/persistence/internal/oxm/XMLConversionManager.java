@@ -65,6 +65,12 @@ import java.util.UUID;
  */
 
 public class XMLConversionManager extends ConversionManager implements org.eclipse.persistence.internal.oxm.ConversionManager, TimeZoneHolder {
+
+    // the value of earlier versions
+    private static final long serialVersionUID = -4083810064829006696L;
+
+    private boolean exactNumber;
+
     protected static final String GMT_ID = "GMT";
     protected static final String GMT_SUFFIX = "Z";
 
@@ -104,6 +110,15 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
             }
         }
         return datatypeFactory;
+    }
+
+    /**
+     * INTERNAL:
+     * Set if BigDecimal, BigInteger and long values stay exact when they are converted to Number.
+     * Only for MOXy, not for entities: their stored values were converted through double.
+     */
+    public void setExactNumber(boolean exactNumber) {
+        this.exactNumber = exactNumber;
     }
 
     public static XMLConversionManager getDefaultXMLManager() {
@@ -685,7 +700,8 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
               return super.convertObjectToNumber(sourceString.substring(1));
           }
       }
-      return super.convertObjectToNumber(sourceObject);
+      BigDecimal exact = exactNumber ? toExactNumber(sourceObject) : null;
+      return exact != null ? exact : super.convertObjectToNumber(sourceObject);
   }
 
    /**
