@@ -19,14 +19,11 @@ import org.eclipse.persistence.asm.internal.platform.ow2.OW2Provider;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.System.Logger.Level;
 
 /**
  * Creates the bytecode visitors, readers and writers. They use the ASM library.
  */
 public class ASMFactory {
-
-    private final static System.Logger LOG = System.getLogger("org.eclipse.persistence.asm");
 
     public final static String ASM_SERVICE_OW2 = "ow2";
 
@@ -41,14 +38,13 @@ public class ASMFactory {
         ASMProvider provider = null;
         try {
             provider = createProvider();
-        } catch (IllegalStateException e) {
+        } catch (NoClassDefFoundError e) {
             // thrown again when the provider is used, because an error in a static initializer hides the reason
         }
         PROVIDER = provider;
         if (provider != null) {
             JAVA_CLASS_LATEST_VERSION = provider.getLatestClassVersion();
             JAVA_LATEST_VERSION = provider.getLatestJavaVersion();
-            LOG.log(Level.TRACE, "OW2 ASM implementation is used.");
         } else {
             JAVA_CLASS_LATEST_VERSION = Runtime.version().feature() + 44;
             JAVA_LATEST_VERSION = String.valueOf(Runtime.version().feature());
@@ -151,13 +147,23 @@ public class ASMFactory {
         return PROVIDER != null ? PROVIDER : createProvider();
     }
 
+    /**
+     * @throws NoClassDefFoundError if there is no bytecode library. It is not an exception, because some callers
+     * catch those and go on without the metadata or the class.
+     */
     private static ASMProvider createProvider() {
         try {
-            Class.forName("org.objectweb.asm.ClassVisitor");
+            Module asm = Class.forName("org.objectweb.asm.ClassVisitor").getModule();
+            if (!ASMFactory.class.getModule().canRead(asm)) {
+                throw new ClassNotFoundException("org.objectweb.asm.ClassVisitor is in " + asm + ", which is not read by "
+                        + ASMFactory.class.getModule());
+            }
             return new OW2Provider();
         } catch (ClassNotFoundException | LinkageError e) {
-            throw new IllegalStateException("No bytecode library is available."
-                    + " EclipseLink needs ASM on the class path or as a resolved module.", e);
+            NoClassDefFoundError error = new NoClassDefFoundError("No bytecode library is available."
+                    + " EclipseLink needs ASM on the class path or as a resolved module.");
+            error.initCause(e);
+            throw error;
         }
     }
 }

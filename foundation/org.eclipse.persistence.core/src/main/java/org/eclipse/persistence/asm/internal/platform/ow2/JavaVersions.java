@@ -32,9 +32,15 @@ import java.util.regex.Pattern;
  */
 public final class JavaVersions {
 
-    private static final System.Logger LOG = System.getLogger("org.eclipse.persistence.asm");
-
     private JavaVersions() {
+    }
+
+    /**
+     * Only created for a message: it starts the logging of the JDK, and the weaving agent runs before an application
+     * can configure that.
+     */
+    private static System.Logger log() {
+        return System.getLogger("org.eclipse.persistence.asm");
     }
 
     /**
@@ -68,9 +74,9 @@ public final class JavaVersions {
                 });
             } catch (Throwable t) {
                 // ie SecurityException
-                LOG.log(Level.WARNING, "Cannot read 'java.specification.version' property.", t);
-                if (LOG.isLoggable(Level.DEBUG)) {
-                    LOG.log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", v);
+                log().log(Level.WARNING, "Cannot read 'java.specification.version' property.", t);
+                if (log().isLoggable(Level.DEBUG)) {
+                    log().log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", v);
                 }
             }
         }
@@ -78,17 +84,17 @@ public final class JavaVersions {
         if (version == null) {
             // current JDK is either too new
             if (latest.compareTo(v) < 0) {
-                LOG.log(Level.WARNING, "Java SE ''{0}'' is not fully supported yet. Report this error to the EclipseLink open source project.", v);
-                if (LOG.isLoggable(Level.DEBUG)) {
-                    LOG.log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", latest);
+                log().log(Level.WARNING, "Java SE ''{0}'' is not fully supported yet. Report this error to the EclipseLink open source project.", v);
+                if (log().isLoggable(Level.DEBUG)) {
+                    log().log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", latest);
                 }
                 version = versionMap.get(latest);
             } else {
                 // or too old
                 String key = oldest;
-                LOG.log(Level.WARNING, "Java SE ''{0}'' is too old.", v);
-                if (LOG.isLoggable(Level.DEBUG)) {
-                    LOG.log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", key);
+                log().log(Level.WARNING, "Java SE ''{0}'' is too old.", v);
+                if (log().isLoggable(Level.DEBUG)) {
+                    log().log(Level.DEBUG, "Generating bytecode for Java SE ''{0}''.", key);
                 }
                 version = versionMap.get(key);
             }
@@ -106,7 +112,7 @@ public final class JavaVersions {
                 }
             }
         } catch (IllegalAccessException ex) {
-            LOG.log(Level.ERROR, "Error Java versions map from Opcodes.class fields.", ex);
+            log().log(Level.ERROR, "Error Java versions map from Opcodes.class fields.", ex);
             throw new RuntimeException(ex);
         }
         return versionMap;

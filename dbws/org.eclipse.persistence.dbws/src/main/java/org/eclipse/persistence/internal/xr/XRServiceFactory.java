@@ -1,5 +1,4 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -50,7 +49,6 @@ import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.stream.StreamSource;
 
-import org.eclipse.persistence.asm.ASMFactory;
 import org.eclipse.persistence.dbws.DBWSException;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 //EclipseLink imports
@@ -284,11 +282,6 @@ public class XRServiceFactory  {
             if (inStream != null) {
                 break;
             }
-        }
-
-        if (inStream != null) {
-            // fails if there is no bytecode library, that must not be mistaken for a legacy project below
-            ASMFactory.getAsmService();
         }
 
         try {

@@ -25,6 +25,7 @@ import static com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyO
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 
 /**
  * Guards {@code org.eclipse.persistence.asm}, the layer between EclipseLink and the library which reads and writes
@@ -76,6 +77,14 @@ class ArchAsmUnitTest {
     void theFactoryUsesOnlyTheProviderOfInternalPackages() {
         noClasses().that().belongToAnyOf(ASMFactory.class)
                 .should().dependOnClassesThat(resideInAPackage(INTERNAL).and(doNot(belongToAnyOf(OW2Provider.class))))
+                .check(core);
+    }
+
+    /** The weaving agent uses the layer, and a logger would start the logging of the JDK before the application can configure it. */
+    @Test
+    void layerKeepsNoLogger() {
+        noFields().that().areDeclaredInClassesThat().resideInAPackage(LAYER)
+                .should().haveRawType(System.Logger.class)
                 .check(core);
     }
 }

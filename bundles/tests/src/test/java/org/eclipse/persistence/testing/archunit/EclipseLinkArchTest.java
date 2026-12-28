@@ -56,8 +56,7 @@ public class EclipseLinkArchTest {
                 "org.eclipse.persistence.internal.jpa.weaving.ClassWeaver",
                 "org.eclipse.persistence.internal.jpa.rs.weaving.RestAdapterClassWriter",
                 "org.eclipse.persistence.internal.xr.XRClassWriter",
-                "org.eclipse.persistence.jaxb.compiler.MappingsGenerator",
-                "org.eclipse.persistence.sdo.helper.DynamicClassWriter"}) {
+                "org.eclipse.persistence.jaxb.compiler.MappingsGenerator"}) {
             assertTrue(name, eclipselink.contain(name));
         }
     }

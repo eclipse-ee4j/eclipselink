@@ -45,7 +45,7 @@ class MissingAsmTest {
 
     private static void assertFails(Method method, Object... args) {
         Throwable cause = assertThrows(InvocationTargetException.class, () -> method.invoke(null, args)).getCause();
-        assertInstanceOf(IllegalStateException.class, cause);
+        assertInstanceOf(NoClassDefFoundError.class, cause);
         assertTrue(cause.getMessage().contains("No bytecode library is available"), cause.getMessage());
     }
 
