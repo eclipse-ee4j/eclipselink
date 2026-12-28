@@ -24,15 +24,20 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
 import org.eclipse.persistence.oxm.NamespaceResolver;
+import org.eclipse.persistence.oxm.XMLField;
+import org.eclipse.persistence.oxm.record.DOMRecord;
 import org.eclipse.persistence.oxm.record.XMLRecord;
 import org.eclipse.persistence.queries.ReadObjectQuery;
+import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.sessions.DataRecord;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 import javax.xml.XMLConstants;
+import javax.xml.namespace.QName;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,7 +58,7 @@ public class XMLObjectBuilderEmbeddedTypeTest {
 
     public static class Parent {
         String base;
-        String kind = "mapped";
+        String kind;
         Parent nested;
     }
 
@@ -95,8 +100,88 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
         addClassIndicators(parent, "t:parent", "t:child");
 
-        assertEquals("t:child", assertReadBack(parent)
-                .getAttributeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI, "type"));
+        assertEquals("t:child", xsiType(assertReadBack(parent), "urn:test"));
+    }
+
+    @Test
+    public void qNameInXsiType() {
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+
+        assertEquals("t:child", xsiType(assertReadBack(parent), "urn:test"));
+    }
+
+    @Test
+    public void qNameWithUnknownNamespace() {
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        // The namespace resolver uses the prefix t for another namespace
+        addClassIndicators(parent, new QName("urn:other", "parent"), new QName("urn:other", "child", "t"));
+
+        assertEquals("ns0:child", xsiType(assertReadBack(parent), "urn:other"));
+    }
+
+    @Test
+    public void qNameWithoutNamespace() {
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        addClassIndicators(parent, new QName("parent"), new QName("child"));
+
+        assertEquals("child", xsiType(assertReadBack(parent), null));
+    }
+
+    @Test
+    public void qNameInOtherAttribute() {
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@kind");
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+
+        assertEquals("t:child", assertReadBack(parent).getAttribute("kind"));
+    }
+
+    @Test
+    public void qNameInTypedField() {
+        EISDescriptor parent = parent();
+        XMLField field = new XMLField("kind/text()");
+        field.setSchemaType(Constants.QNAME_QNAME);
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+
+        assertEquals("t:child", assertReadBack(parent).getLastChild().getTextContent());
+    }
+
+    @Test
+    public void defaultNamespaceInXsiType() {
+        EISDescriptor parent = parent();
+        parent.getNamespaceResolver().setDefaultNamespaceURI("urn:default");
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        addClassIndicators(parent, "parent", "child");
+
+        // The element is not in the default namespace, so the type needs a prefix
+        assertEquals("ns0:child", xsiType(assertReadBack(parent), "urn:default"));
+    }
+
+    @Test
+    public void mappedXsiTypeStays() {
+        assertEquals("t:child", xsiType(assertReadBack(parentWithMappedXsiType(), "t:parent", "t:child"), "urn:test"));
+        // The owner may declare this prefix, the embedded object can't know that
+        assertEquals("other:child", xsiType(assertReadBack(parentWithMappedXsiType(), "other:parent", "other:child"), "urn:test"));
+    }
+
+    @Test
+    public void mappedXsiTypeWithDeclaredPrefix() {
+        EISDescriptor parent = parentWithMappedXsiType();
+        // This attribute declares the prefix in the same element
+        addDirectMapping(parent, "kind", "@t:kind");
+
+        assertEquals("t:child", xsiType(assertReadBack(parent, "t:parent", "t:child"), "urn:test"));
+    }
+
+    @Test
+    public void typeReplacesMappedXsiType() {
+        assertEquals("t:child", xsiType(assertReadBack(parentWithMappedXsiType(), "t:child", "t:parent"), "urn:test"));
+        assertEquals("t:child", xsiType(assertReadBack(parentWithMappedXsiType(), "xsi:parent", "xsi:child"), "urn:test"));
     }
 
     @Test
@@ -132,6 +217,10 @@ public class XMLObjectBuilderEmbeddedTypeTest {
      * @return the written element of the single embedded object, which is a child
      */
     private static Element assertReadBack(EISDescriptor parent) {
+        return assertReadBack(parent, "mapped", "mapped");
+    }
+
+    private static Element assertReadBack(EISDescriptor parent, String parentKind, String childKind) {
         EISDescriptor owner = owner();
         EISPlatform platform = new EISPlatform();
         platform.setConversionManager(new XMLConversionManager());
@@ -146,11 +235,22 @@ public class XMLObjectBuilderEmbeddedTypeTest {
 
         Owner original = new Owner();
         original.id = "1";
-        original.part = newChild("part");
-        original.part.nested = newParent("nested");
-        original.parts.add(newParent("first"));
-        original.parts.add(newChild("second"));
-        AbstractRecord row = owner.getObjectBuilder().buildRow(original, session, WriteType.INSERT);
+        original.part = newChild("part", childKind);
+        original.part.nested = newParent("nested", parentKind);
+        original.parts.add(newParent("first", parentKind));
+        original.parts.add(newChild("second", childKind));
+        UpdateObjectQuery update = new UpdateObjectQuery(original);
+        update.setDescriptor(owner);
+        update.setSession(session);
+        assertReadBack(owner, owner.getObjectBuilder().buildRowForUpdate(update), session);
+        return assertReadBack(owner, owner.getObjectBuilder().buildRow(original, session, WriteType.INSERT), session);
+    }
+
+    private static Element assertReadBack(EISDescriptor owner, AbstractRecord written, DatabaseSessionImpl session) {
+        // Only the text is stored, so a prefix without a declaration would be lost
+        DOMRecord row = new DOMRecord();
+        row.transformFromXML(((XMLRecord) written).transformToXML());
+        row.setSession(session);
 
         ReadObjectQuery query = new ReadObjectQuery(Owner.class);
         query.setSession(session);
@@ -162,7 +262,26 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         assertParent("first", read.parts.get(0));
         assertChild("second", read.parts.get(1));
 
-        return (Element) ((Element) ((XMLRecord) row).getDOM()).getElementsByTagName("part").item(0);
+        return (Element) row.getDocument().getElementsByTagName("part").item(0);
+    }
+
+    /**
+     * Checks the namespace of all types in the document and returns the type of the element.
+     */
+    private static String xsiType(Element element, String namespace) {
+        for (String name : new String[] {"part", "nested", "item"}) {
+            NodeList elements = element.getOwnerDocument().getElementsByTagName(name);
+            for (int i = 0; i < elements.getLength(); i++) {
+                String type = xsiType((Element) elements.item(i));
+                String prefix = type.contains(":") ? type.substring(0, type.indexOf(':')) : null;
+                assertEquals(namespace, elements.item(i).lookupNamespaceURI(prefix), type);
+            }
+        }
+        return xsiType(element);
+    }
+
+    private static String xsiType(Element element) {
+        return element.getAttributeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI, "type");
     }
 
     private static void assertParent(String base, Parent read) {
@@ -176,15 +295,17 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         assertEquals("text", ((Child) read).text);
     }
 
-    private static Parent newParent(String base) {
+    private static Parent newParent(String base, String kind) {
         Parent parent = new Parent();
         parent.base = base;
+        parent.kind = kind;
         return parent;
     }
 
-    private static Child newChild(String base) {
+    private static Child newChild(String base, String kind) {
         Child child = new Child();
         child.base = base;
+        child.kind = kind;
         child.text = "text";
         return child;
     }
@@ -211,6 +332,14 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         return descriptor;
     }
 
+    private static EISDescriptor parentWithMappedXsiType() {
+        EISDescriptor descriptor = parent();
+        addDirectMapping(descriptor, "kind", "@xsi:type");
+        descriptor.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        addClassIndicators(descriptor, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+        return descriptor;
+    }
+
     private static EISDescriptor child() {
         EISDescriptor descriptor = descriptor(Child.class);
         descriptor.descriptorIsAggregate();
@@ -230,7 +359,7 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         return descriptor;
     }
 
-    private static void addClassIndicators(EISDescriptor parent, String parentType, String childType) {
+    private static void addClassIndicators(EISDescriptor parent, Object parentType, Object childType) {
         InheritancePolicy inheritance = parent.getInheritancePolicy();
         inheritance.addClassIndicator(Parent.class, parentType);
         inheritance.addClassIndicator(Child.class, childType);

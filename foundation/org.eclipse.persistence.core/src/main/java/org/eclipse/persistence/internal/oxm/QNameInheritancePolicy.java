@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -27,7 +28,9 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.oxm.NamespaceResolver;
 import org.eclipse.persistence.oxm.XMLDescriptor;
 import org.eclipse.persistence.oxm.XMLField;
+import org.eclipse.persistence.oxm.record.DOMRecord;
 import org.eclipse.persistence.oxm.record.XMLRecord;
+import org.w3c.dom.Element;
 
 import javax.xml.namespace.QName;
 import java.util.HashMap;
@@ -316,6 +319,14 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         CoreField field = getClassIndicatorField();
         Object value = getClassIndicatorValue();
 
+        if (databaseRow instanceof DOMRecord record && record.getDOM() instanceof Element element
+                && !getDescriptor().isXMLDescriptor()
+                && (value instanceof QName || (usesXsiType && value instanceof String))) {
+            // The marshaller declares the prefixes of an XMLDescriptor, but not those of an EIS object
+            putTypeName(record, element, value);
+            return;
+        }
+
         if(usesXsiType){
             boolean namespaceAware = ((XMLRecord)databaseRow).isNamespaceAware() || ((XMLRecord)databaseRow).hasCustomNamespaceMapper();
             if(value instanceof String){
@@ -333,5 +344,95 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         }
 
         databaseRow.put(field, value);
+    }
+
+    /**
+     * Write the type as a prefixed name and declare its prefix in the element of the object.
+     * The element isn't part of the document yet, so it is unknown what the parent elements declare.
+     */
+    private void putTypeName(DOMRecord record, Element element, Object type) {
+        XMLField field = (XMLField) getClassIndicatorField();
+        if (field.getSchemaType() != null) {
+            // The name is already a string
+            XMLField stringField = new XMLField(field.getName());
+            stringField.setNamespaceResolver(field.getNamespaceResolver());
+            stringField.initialize();
+            field = stringField;
+        }
+
+        String prefix;
+        String localName;
+        String uri;
+        if (type instanceof QName name) {
+            uri = name.getNamespaceURI();
+            localName = name.getLocalPart();
+            prefix = uri.isEmpty() ? uri : name.getPrefix();
+        } else {
+            String name = (String) type;
+            prefix = prefixOf(name);
+            localName = name.substring(name.indexOf(Constants.COLON) + 1);
+            uri = resolvePrefix(prefix);
+            if (uri == null) {
+                if (!prefix.isEmpty()) {
+                    // Unknown prefix, it can't be declared
+                    record.put(field, name);
+                    return;
+                }
+                uri = Constants.EMPTY_STRING;
+            }
+        }
+
+        // A mapping may have written the same type with another prefix
+        if (record.get(field) instanceof String mapped
+                && mapped.substring(mapped.indexOf(Constants.COLON) + 1).equals(localName)
+                && declarePrefix(element, prefixOf(mapped), uri)) {
+            return;
+        }
+
+        if (!declarePrefix(element, prefix, uri)) {
+            prefix = namespaceResolver == null ? null : namespaceResolver.resolveNamespaceURI(uri);
+            for (int i = 0; prefix == null || prefix.isEmpty() || !declarePrefix(element, prefix, uri); i++) {
+                prefix = "ns" + i;
+            }
+        }
+        record.put(field, prefix.isEmpty() ? localName : prefix + Constants.COLON + localName);
+    }
+
+    /**
+     * Declare the prefix in the element, if this is necessary.
+     *
+     * @return false if the prefix can't be used for this namespace
+     */
+    private boolean declarePrefix(Element element, String prefix, String uri) {
+        if (prefix.isEmpty() || uri.isEmpty()) {
+            // An unprefixed name is in the default namespace, which is the one of an unprefixed element
+            return prefix.isEmpty() && (uri.isEmpty() || (element.getPrefix() == null && uri.equals(element.getNamespaceURI())));
+        }
+        String declaration = javax.xml.XMLConstants.XMLNS_ATTRIBUTE + Constants.COLON + prefix;
+        if (element.hasAttribute(declaration)) {
+            return uri.equals(element.getAttribute(declaration));
+        }
+        String knownUri = resolvePrefix(prefix);
+        if ((knownUri != null && !knownUri.equals(uri)) || (prefix.equals(element.getPrefix()) && !uri.equals(element.getNamespaceURI()))) {
+            return false;
+        }
+        element.setAttributeNS(javax.xml.XMLConstants.XMLNS_ATTRIBUTE_NS_URI, declaration, uri);
+        return true;
+    }
+
+    /**
+     * Return the namespace of the prefix, also if only a parent descriptor knows it.
+     */
+    private String resolvePrefix(String prefix) {
+        String uri = namespaceResolver == null ? null : namespaceResolver.resolveNamespacePrefix(prefix);
+        if (uri == null && isChildDescriptor() && getParentDescriptor().getInheritancePolicy() instanceof QNameInheritancePolicy parentPolicy) {
+            return parentPolicy.resolvePrefix(prefix);
+        }
+        return uri;
+    }
+
+    private static String prefixOf(String name) {
+        int index = name.indexOf(Constants.COLON);
+        return index == -1 ? Constants.EMPTY_STRING : name.substring(0, index);
     }
 }
