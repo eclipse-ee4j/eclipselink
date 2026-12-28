@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -313,7 +314,11 @@ public class AttributeGroup extends CoreAttributeGroup<AttributeItem, ClassDescr
         cloneMap.put(this,clone);
         if (this.allsubclasses != null){
             for (CoreAttributeGroup group : this.allsubclasses.values()){
-                clone.getSubClassGroups().put(group.getType(), ((AttributeGroup)group).toLoadGroup(cloneMap, loadOnly));
+                LoadGroup loadGroup = ((AttributeGroup)group).toLoadGroup(cloneMap, loadOnly);
+                // null if the group of the subclass is not loaded
+                if (loadGroup != null) {
+                    clone.getSubClassGroups().put(group.getType(), loadGroup);
+                }
             }
         }
         if (this.superClassGroup != null){
@@ -322,7 +327,11 @@ public class AttributeGroup extends CoreAttributeGroup<AttributeItem, ClassDescr
         if (this.subClasses != null){
             clone.subClasses = new HashSet<>();
             for (CoreAttributeGroup group : this.subClasses){
-                clone.subClasses.add(((AttributeGroup)group).toLoadGroup(cloneMap, loadOnly));
+                LoadGroup loadGroup = ((AttributeGroup)group).toLoadGroup(cloneMap, loadOnly);
+                // null if the group of the subclass is not loaded
+                if (loadGroup != null) {
+                    clone.subClasses.add(loadGroup);
+                }
             }
         }
         // all attributes and nested groups should be cloned, too

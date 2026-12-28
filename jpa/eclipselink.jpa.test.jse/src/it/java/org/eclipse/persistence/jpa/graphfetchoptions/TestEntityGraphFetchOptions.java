@@ -587,6 +587,35 @@ public class TestEntityGraphFetchOptions {
         }
     }
 
+    /** The nested group was created before the call of setShouldLoad and is not loaded. */
+    @Test
+    public void entityAgentLoadsRelationshipWithoutItsNestedFetchGroup() {
+        FetchGroup group = new FetchGroup();
+        group.addAttribute("many.label");
+        group.setShouldLoad(true);
+        assertFalse(group.getGroup("many").shouldLoad());
+        try (EntityAgent agent = fixture.createEntityAgent()) {
+            GraphFetchRoot root = agent.createQuery(SELECT_ONE, GraphFetchRoot.class)
+                    .setHint(QueryHints.FETCH_GROUP, group).getSingleResult();
+            assertLoaded(fixture, root, "many");
+            assertEquals("child-1", root.getMany().getLabel());
+        }
+    }
+
+    @Test
+    public void entityAgentLoadsMapWithKeySubgraph() {
+        EntityGraph<GraphFetchRoot> graph = emptyGraph(fixture);
+        graph.addKeySubgraph("keyed", GraphFetchChild.class).addAttributeNodes("label");
+        try (EntityAgent agent = fixture.createEntityAgent()) {
+            GraphFetchRoot root = agent.createQuery(SELECT_ONE, GraphFetchRoot.class)
+                    .setHint(QueryHints.JPA_FETCH_GRAPH, graph).getSingleResult();
+            assertLoaded(fixture, root, "keyed");
+            Map.Entry<GraphFetchChild, GraphFetchChild> entry = root.getKeyed().entrySet().iterator().next();
+            assertEquals("child-2", entry.getKey().getLabel());
+            assertEquals("child-1", entry.getValue().getLabel());
+        }
+    }
+
     @Test
     public void isLoadedDoesNotExecuteQueriesForSuppressedAgentAssociations() {
         try (EntityAgent agent = fixture.createEntityAgent()) {
