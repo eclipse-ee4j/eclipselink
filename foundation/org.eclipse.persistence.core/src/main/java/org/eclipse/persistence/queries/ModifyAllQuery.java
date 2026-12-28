@@ -268,7 +268,9 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                     } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
                         if (field != null && foreignKeys.contains(field)) {
-                            navigates[0] = true;
+                            // An uncached collection can use a directly mapped owner ID as its source key.
+                            DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
+                            navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
                         }
                     }
                 }

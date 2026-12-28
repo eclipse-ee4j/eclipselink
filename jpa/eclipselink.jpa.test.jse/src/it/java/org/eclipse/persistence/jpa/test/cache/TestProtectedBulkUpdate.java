@@ -90,6 +90,15 @@ public class TestProtectedBulkUpdate {
 
     @Test
     public void byOwnerIdLeavesTheOtherRowCached() {
+        checkOwnerIdPredicate("i.id");
+    }
+
+    @Test
+    public void byOwnerIdColumnLeavesTheOtherRowCached() {
+        checkOwnerIdPredicate("COLUMN('ID', i)");
+    }
+
+    private void checkOwnerIdPredicate(String idExpression) {
         seedRelatedItems();
         relationshipEmf.getCache().evictAll();
         try (EntityManager em = relationshipEmf.createEntityManager()) {
@@ -97,7 +106,7 @@ public class TestProtectedBulkUpdate {
             Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
         }
         relationshipEmf.runInTransaction(em -> {
-            int updated = em.createQuery("UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE i.id = :id")
+            int updated = em.createQuery("UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE " + idExpression + " = :id")
                     .setParameter("id", 1L)
                     .executeUpdate();
             Assert.assertEquals(1, updated);

@@ -474,7 +474,9 @@ public class TestSerializedColumnFilter {
             doc.parts.add(new Payload(false));
             db.persist(doc);
             db.read(em -> {
-                Payload read = em.find(ListDocument.class, 1).parts.get(0);
+                List<Payload> parts = em.find(ListDocument.class, 1).parts;
+                assertEquals(1, parts.size());
+                Payload read = parts.get(0);
                 assertEquals("ok", read.label);
                 assertNull(read.detail);
             });
@@ -526,8 +528,6 @@ public class TestSerializedColumnFilter {
             item.bytes[0] = 7;
             db.insertExisting(item);
             db.read(em -> assertArrayEquals(item.bytes, em.find(RegisteredDocument.class, 1).item.bytes));
-        } finally {
-            JavaSerializer.unregisterRemoteDataClass(Registered.class);
         }
     }
 

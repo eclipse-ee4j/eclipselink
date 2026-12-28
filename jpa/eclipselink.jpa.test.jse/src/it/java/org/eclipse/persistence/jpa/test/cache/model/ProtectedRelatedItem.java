@@ -12,9 +12,14 @@
 
 package org.eclipse.persistence.jpa.test.cache.model;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
 
 import org.eclipse.persistence.annotations.Cache;
 import org.eclipse.persistence.annotations.CacheIsolationType;
@@ -27,6 +32,9 @@ public class ProtectedRelatedItem {
     private String label;
     @ManyToOne
     private IsolatedDepartment department;
+    @OneToMany
+    @JoinColumn(name = "OWNER_ID")
+    private List<IsolatedDepartment> departments = new ArrayList<>();
 
     public long getId() {
         return id;
