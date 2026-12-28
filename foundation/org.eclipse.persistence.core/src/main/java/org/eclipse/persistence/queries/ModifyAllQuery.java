@@ -265,7 +265,7 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
                             navigates[0] = true;
                         }
-                    } else if (each.isFieldExpression()) {
+                    } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
                         if (field != null && foreignKeys.contains(field)) {
                             navigates[0] = true;
@@ -279,7 +279,9 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                 }
             });
         } catch (RuntimeException notQueryableInMemory) {
-            return false;
+            // A relationship already found must not fall through to in-memory conform.
+            // A walk that fails before that cannot be conformed either.
+            return true;
         }
         return navigates[0];
     }

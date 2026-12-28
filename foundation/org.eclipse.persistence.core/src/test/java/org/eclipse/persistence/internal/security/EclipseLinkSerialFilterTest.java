@@ -1129,6 +1129,27 @@ class EclipseLinkSerialFilterTest {
     }
 
     @Test
+    void unregisterRemoteDataClassRejectsTheColumnAndKeepsTheCommand() {
+        JavaSerializer.registerRemoteCommandClass(FilterTypes.ApplicationCommand.class);
+        JavaSerializer.registerRemoteDataClass(FilterTypes.ColumnValue.class);
+        try {
+            DatabaseSessionImpl session = newSession();
+            SerializedObjectConverter column = new SerializedObjectConverter();
+            Object bytes = JavaSerializer.instance.serialize(new FilterTypes.ColumnValue(), session);
+            assertInstanceOf(FilterTypes.ColumnValue.class, column.convertDataValueToObjectValue(bytes, session));
+            JavaSerializer.unregisterRemoteDataClass(FilterTypes.ColumnValue.class);
+            rejected(() -> column.convertDataValueToObjectValue(bytes, session));
+
+            FilterTypes.ApplicationCommand.called = false;
+            byte[] commandBytes = (byte[]) JavaSerializer.instance.serialize(new FilterTypes.ApplicationCommand(), session);
+            new RemoteCommandManager(session).processCommandFromRemoteConnection(commandBytes);
+            assertTrue(FilterTypes.ApplicationCommand.called);
+        } finally {
+            JavaSerializer.unregisterRemoteDataClass(FilterTypes.ColumnValue.class);
+        }
+    }
+
+    @Test
     void columnWriteRejectsSubclassOfRegisteredDataClass() {
         JavaSerializer.registerRemoteDataClass(FilterTypes.Money.class);
         DatabaseSessionImpl session = newSession();

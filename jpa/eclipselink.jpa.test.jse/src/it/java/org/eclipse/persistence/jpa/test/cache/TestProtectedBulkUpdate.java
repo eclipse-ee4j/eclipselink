@@ -89,6 +89,34 @@ public class TestProtectedBulkUpdate {
     }
 
     @Test
+    public void byOwnerIdLeavesTheOtherRowCached() {
+        seedRelatedItems();
+        relationshipEmf.getCache().evictAll();
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        relationshipEmf.runInTransaction(em -> {
+            int updated = em.createQuery("UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE i.id = :id")
+                    .setParameter("id", 1L)
+                    .executeUpdate();
+            Assert.assertEquals(1, updated);
+        });
+        String cached;
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            cached = em.find(ProtectedRelatedItem.class, 1L).getLabel();
+        }
+        IdentityMapAccessor cache = relationshipEmf.unwrap(JpaEntityManagerFactory.class)
+                .getServerSession().getIdentityMapAccessor();
+        Assert.assertTrue("An id predicate invalidated the untouched second row",
+                cache.isValid(2L, ProtectedRelatedItem.class));
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        Assert.assertEquals("Before explicit eviction", "after", cached);
+    }
+
+    @Test
     public void byDepartmentId() {
         updateThroughDepartment("i.department.id = :value", false);
     }
@@ -98,11 +126,7 @@ public class TestProtectedBulkUpdate {
         updateThroughDepartment("i.department = :value", true);
     }
 
-    /**
-     * The protected item is already "after" in the cache when executeUpdate returns,
-     * and the database row is "after" as well. Evicting first would hide a stale cache.
-     */
-    private void updateThroughDepartment(String predicate, boolean useEntity) {
+    private void seedRelatedItems() {
         relationshipEmf.runInTransaction(em -> {
             em.createQuery("DELETE FROM ProtectedRelatedItem").executeUpdate();
             em.createQuery("DELETE FROM IsolatedDepartment").executeUpdate();
@@ -117,6 +141,14 @@ public class TestProtectedBulkUpdate {
                 em.persist(item);
             }
         });
+    }
+
+    /**
+     * The protected item is already "after" in the cache when executeUpdate returns,
+     * and the database row is "after" as well. Evicting first would hide a stale cache.
+     */
+    private void updateThroughDepartment(String predicate, boolean useEntity) {
+        seedRelatedItems();
         relationshipEmf.getCache().evictAll();
         try (EntityManager em = relationshipEmf.createEntityManager()) {
             Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());

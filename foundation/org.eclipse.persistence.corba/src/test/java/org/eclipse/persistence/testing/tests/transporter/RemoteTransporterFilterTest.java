@@ -238,13 +238,15 @@ public class RemoteTransporterFilterTest {
         org.omg.CORBA_2_3.portable.OutputStream old =
                 (org.omg.CORBA_2_3.portable.OutputStream) orb.create_output_stream();
         old.write_value(request, Transporter.class);
-        int tag = old.create_input_stream().read_ulong();
+        ValueHeader expected = new ValueHeader(old.create_input_stream());
 
         _RMIRemoteSessionController_Stub stub = new _RMIRemoteSessionController_Stub();
         Capture capture = new Capture();
         stub._set_delegate(capture);
         assertThrows(Sent.class, () -> stub.processCommand(request));
-        assertEquals("The same operation changed its message format", tag, capture.word);
+        assertEquals("The same operation changed its message format", expected.tag, capture.tag);
+        assertEquals("The same operation changed its repository id", expected.repositoryId, capture.repositoryId);
+        assertTrue(capture.repositoryId.contains("Transporter"));
     }
 
     @Test
@@ -678,16 +680,30 @@ public class RemoteTransporterFilterTest {
         }
     }
 
+    /**
+     * The valuetype tag and the repository id written immediately after it.
+     */
+    private static final class ValueHeader {
+        private final int tag;
+        private final String repositoryId;
+
+        private ValueHeader(InputStream in) {
+            tag = in.read_ulong();
+            repositoryId = in.read_string();
+        }
+    }
+
     private static final class Sent extends RuntimeException {
         private static final long serialVersionUID = 1L;
     }
 
     /**
      * Implements just the remote request path, without connecting to a listener.
-     * Only the first word of the request is read. It is never used as an array length.
+     * The tag and the repository id are read. Neither is used as an array length.
      */
     private static final class Capture extends Delegate {
-        private int word;
+        private int tag;
+        private String repositoryId;
 
         @Override
         public boolean is_local(org.omg.CORBA.Object self) {
@@ -702,7 +718,9 @@ public class RemoteTransporterFilterTest {
 
         @Override
         public InputStream invoke(org.omg.CORBA.Object self, OutputStream out) {
-            word = out.create_input_stream().read_ulong();
+            ValueHeader header = new ValueHeader(out.create_input_stream());
+            tag = header.tag;
+            repositoryId = header.repositoryId;
             throw new Sent();
         }
 
