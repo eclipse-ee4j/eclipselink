@@ -348,12 +348,23 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         Object value = getClassIndicatorValue();
 
         if (!getDescriptor().isXMLDescriptor() && getDescriptor().isAggregateDescriptor()) {
-            value = getMappedClassIndicatorValue(databaseRow, value);
+            String name = getMappedTypeName(databaseRow);
+            if (name != null) {
+                if (value != null) {
+                    value = getMappedClassIndicatorValue(databaseRow, name, value);
+                } else if (usesXsiType && !prefixOf(name).isEmpty()) {
+                    value = name;
+                }
+                if (value == null) {
+                    // The mapped value stays as it is
+                    return;
+                }
+            }
         }
 
         if (databaseRow instanceof DOMRecord record && record.getDOM() instanceof Element element
                 && !getDescriptor().isXMLDescriptor()
-                && (value instanceof QName || (usesXsiType && value instanceof String))) {
+                && ((value instanceof QName && !isExpandedNameOfRoot()) || (usesXsiType && value instanceof String))) {
             // The marshaller declares the prefixes of an XMLDescriptor, but not those of an EIS object
             putTypeName(record, element, value);
             return;
@@ -379,24 +390,113 @@ public class QNameInheritancePolicy extends InheritancePolicy {
     }
 
     /**
-     * Return the value which a mapping has written into the class indicator field, if it is another type of the
-     * same class or if the class has no type. Otherwise, return the type of the class.
+     * Return true if the type of a root object is written as {namespace}name. The schema type of the field, for example
+     * string, converts this to a QName again.
      */
-    private Object getMappedClassIndicatorValue(AbstractRecord databaseRow, Object type) {
-        Object mapped = databaseRow.get(getClassIndicatorField());
-        Class<?> javaClass = getDescriptor().getJavaClass();
-        if (mapped != null && (type == null || getClassIndicatorMapping().get(mapped) == javaClass)) {
-            return mapped;
+    private boolean isExpandedNameOfRoot() {
+        XMLField field = (XMLField) getClassIndicatorField();
+        return !getDescriptor().isAggregateDescriptor() && !usesXsiType && field.getType() == QName.class
+                && field.getLeafElementType() == null && !field.isTypedTextField() && !field.isUnionField()
+                && field.getSchemaType() != null && !isQNameField();
+    }
+
+    /**
+     * Return true if the schema type of the class indicator field is QName. Such a field resolves the prefix and
+     * ignores spaces around the name. A union field doesn't.
+     */
+    private boolean isQNameField() {
+        XMLField field = (XMLField) getClassIndicatorField();
+        return !field.isUnionField() && Constants.QNAME_QNAME.equals(field.getSchemaType());
+    }
+
+    /**
+     * Return the text which a mapping has written into the class indicator field, or null if there is none.
+     */
+    private String getMappedTypeName(AbstractRecord databaseRow) {
+        if (databaseRow.get(getTypeNameField()) instanceof String name) {
+            // The type of a root object replaces a name with spaces
+            return getDescriptor().isAggregateDescriptor() && isQNameField() ? name.trim() : name;
         }
-        if (mapped instanceof String name && type instanceof QName) {
-            for (String uri : getNamespaceURIs(prefixOf(name))) {
-                QName mappedType = new QName(uri, localNameOf(name), prefixOf(name));
-                if (getClassIndicatorMapping().get(mappedType) == javaClass) {
-                    return mappedType;
+        return null;
+    }
+
+    /**
+     * Return the type which a mapping has written into the class indicator field, if it is another type of the
+     * same class. Otherwise, return the type of the class. Return null if the mapped value must not be changed.
+     */
+    private Object getMappedClassIndicatorValue(AbstractRecord databaseRow, String name, Object type) {
+        Class<?> javaClass = getDescriptor().getJavaClass();
+        Object mapped = databaseRow.get(getClassIndicatorField());
+        if (getClassIndicatorMapping().get(mapped) == javaClass) {
+            if (!(mapped instanceof QName)) {
+                return mapped;
+            } else if (prefixOf(name).isEmpty() || name.startsWith("{")) {
+                // The name has no prefix which must be declared
+                return null;
+            }
+        }
+        if (mapped instanceof QName && !isQNameField() && getClassIndicatorMapping().get(name) == javaClass) {
+            // The type is a string, which the field has converted
+            return null;
+        }
+
+        String prefix = prefixOf(name);
+        String localName = localNameOf(name);
+        List<String> uris = getNamespaceURIs(prefix);
+        if (prefix.isEmpty()) {
+            // Only the name in xsi:type can be in the default namespace
+            uris.add(usesXsiType ? uris.size() : 0, Constants.EMPTY_STRING);
+        }
+        for (String uri : uris) {
+            if (getClassIndicatorMapping().get(new XPathQName(uri, localName, true)) == javaClass) {
+                return new QName(uri, localName, prefix);
+            }
+        }
+
+        if (prefix.isEmpty() ? usesXsiType && uris.size() == 1 : uris.isEmpty()) {
+            // The owner may declare this prefix, so only the local name can be compared
+            QName found = null;
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) getClassIndicatorMapping()).entrySet()) {
+                QName typeName = entry.getValue() == javaClass ? toQName(entry.getKey()) : null;
+                if (typeName != null && typeName.getLocalPart().equals(localName)) {
+                    if (found != null && !found.equals(typeName)) {
+                        // Only the owner knows which type it is
+                        return null;
+                    }
+                    found = typeName;
                 }
+            }
+            if (found != null) {
+                return prefix.isEmpty() ? found : new QName(found.getNamespaceURI(), localName, prefix);
             }
         }
         return type;
+    }
+
+    /**
+     * Return the qualified name of a class indicator, or null if it is none.
+     */
+    private QName toQName(Object indicator) {
+        if (indicator instanceof QName name) {
+            return name;
+        }
+        if (usesXsiType && indicator instanceof String name) {
+            String uri = resolveIndicatorPrefix(prefixOf(name));
+            return uri == null ? null : new QName(uri, localNameOf(name), prefixOf(name));
+        }
+        return null;
+    }
+
+    /**
+     * Return the class indicator field without its types, which must not be used to convert a prefixed name.
+     */
+    private XMLField getTypeNameField() {
+        XMLField indicatorField = (XMLField) getClassIndicatorField();
+        XMLField field = new XMLField(indicatorField.getName());
+        field.setNamespaceResolver(indicatorField.getNamespaceResolver());
+        field.setIsCDATA(indicatorField.isCDATA());
+        field.initialize();
+        return field;
     }
 
     /**
@@ -404,12 +504,7 @@ public class QNameInheritancePolicy extends InheritancePolicy {
      * The element isn't part of the document yet, so it is unknown what the parent elements declare.
      */
     private void putTypeName(DOMRecord record, Element element, Object type) {
-        // The name is already a string, so the types of the class indicator field must not be used to convert it
-        XMLField indicatorField = (XMLField) getClassIndicatorField();
-        XMLField field = new XMLField(indicatorField.getName());
-        field.setNamespaceResolver(indicatorField.getNamespaceResolver());
-        field.setIsCDATA(indicatorField.isCDATA());
-        field.initialize();
+        XMLField field = getTypeNameField();
 
         String prefix;
         String localName;
@@ -431,8 +526,8 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         }
 
         // A mapping may have written the same type with another prefix
-        if (record.get(field) instanceof String mapped
-                && localNameOf(mapped).equals(localName)) {
+        String mapped = getMappedTypeName(record);
+        if (mapped != null && localNameOf(mapped).equals(localName)) {
             String mappedPrefix = prefixOf(mapped);
             List<String> uris = getNamespaceURIs(mappedPrefix);
             if ((mappedPrefix.isEmpty() || uris.isEmpty() || uris.contains(uri)) && declarePrefix(element, mappedPrefix, uri)) {
@@ -446,7 +541,32 @@ public class QNameInheritancePolicy extends InheritancePolicy {
                 prefix = "ns" + i;
             }
         }
-        record.put(field, prefix.isEmpty() ? localName : prefix + Constants.COLON + localName);
+        String name = prefix.isEmpty() ? localName : prefix + Constants.COLON + localName;
+        if (type instanceof QName && ((XMLField) getClassIndicatorField()).isTypedTextField()) {
+            putTypedTypeName(record, name, prefix, uri);
+        } else {
+            record.put(field, name);
+        }
+    }
+
+    /**
+     * Write the prefixed name into a typed text field, which also gets the schema type of a QName.
+     */
+    private void putTypedTypeName(DOMRecord record, String name, String prefix, String uri) {
+        XMLField field = (XMLField) getClassIndicatorField().clone();
+        // A mapping can use the same field, so the clone needs its own XPath fragments for the leaf type
+        field.setName(field.getName());
+        NamespaceResolver resolver = field.getNamespaceResolver() == null
+                ? new NamespaceResolver() : new NamespaceResolver(field.getNamespaceResolver());
+        if (!prefix.isEmpty()) {
+            // The prefixes generated for the schema type must be different
+            resolver.put(prefix, uri);
+        }
+        field.setNamespaceResolver(resolver);
+        // The name has its prefix already, so it is written like a string
+        field.setLeafElementType(Constants.STRING_QNAME);
+        field.initialize();
+        record.put(field, new QName(name));
     }
 
     /**

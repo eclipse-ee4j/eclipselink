@@ -26,6 +26,7 @@ import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
 import org.eclipse.persistence.oxm.NamespaceResolver;
 import org.eclipse.persistence.oxm.XMLField;
+import org.eclipse.persistence.oxm.XMLUnionField;
 import org.eclipse.persistence.oxm.record.DOMRecord;
 import org.eclipse.persistence.oxm.record.XMLRecord;
 import org.eclipse.persistence.queries.ReadObjectQuery;
@@ -44,9 +45,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The type of an embedded EIS object with inheritance in XML format is written, so that the object can be read back.
@@ -62,6 +65,7 @@ public class XMLObjectBuilderEmbeddedTypeTest {
     public static class Parent {
         String base;
         String kind;
+        QName qName;
         Parent nested;
     }
 
@@ -398,13 +402,303 @@ public class XMLObjectBuilderEmbeddedTypeTest {
     }
 
     @Test
-    public void mappedValueOfClassWithoutTypeStays() {
+    public void otherQNameOfSameClassStays() {
+        for (String xpath : new String[] {"@kind", "kind/text()", "@xsi:type"}) {
+            for (QName schemaType : new QName[] {null, Constants.QNAME_QNAME}) {
+                XMLField field = new XMLField(xpath);
+                field.setSchemaType(schemaType);
+                assertOtherTypeStays(field, new QName("old"), "old", null);
+                assertOtherTypeStays(field, new QName("urn:test", "old", "t"), "t:old", "urn:test");
+                // The same type with another prefix, which only the parent or only the owner knows
+                assertOtherTypeStays(field, new QName("urn:test", "old", "t"), "alt:old", "urn:test");
+                assertOtherTypeStays(field, new QName("urn:test", "old", "t"), "unknown:old", "urn:test");
+            }
+        }
+        assertOtherTypeStays(new XMLField("@xsi:type"), "t:old", "alt:old", "urn:test");
+        assertOtherTypeStays(new XMLField("@xsi:type"), "t:old", "unknown:old", "urn:test");
+    }
+
+    private static void assertOtherTypeStays(XMLField field, Object otherType, String mapped, String namespace) {
+        Element part = writeOtherType(field, Child.class, otherType, mapped);
+        assertEquals(mapped, field.getXPath().equals("@xsi:type") ? xsiType(part) : kind(part));
+        int index = mapped.indexOf(':');
+        assertEquals(namespace, part.lookupNamespaceURI(index == -1 ? null : mapped.substring(0, index)));
+    }
+
+    @Test
+    public void typeOfOtherClassIsReplaced() {
+        for (String xpath : new String[] {"@kind", "kind/text()"}) {
+            for (String mapped : List.of("t:old", "alt:old", "unknown:old")) {
+                assertEquals("child", kind(writeOtherType(new XMLField(xpath), Parent.class, new QName("urn:test", "old"), mapped)));
+            }
+            assertEquals("child", kind(writeOtherType(new XMLField(xpath), Parent.class, new QName("old"), "old")));
+            // The prefix is known, but for another namespace
+            assertEquals("child", kind(writeOtherType(new XMLField(xpath), Child.class, new QName("urn:other", "old"), "t:old")));
+        }
+    }
+
+    @Test
+    public void otherTypeWithoutPrefixInXsiType() {
+        // The owner may have this default namespace
+        Element part = writeOtherType(new XMLField("@xsi:type"), Child.class, new QName("urn:test", "old", "t"), "old");
+        assertEquals("t:old", xsiType(part));
+    }
+
+    @Test
+    public void ambiguousTypeStays() {
         EISDescriptor parent = parent();
+        addDirectMapping(parent, "kind", "@kind");
         parent.getInheritancePolicy().setClassIndicatorFieldName("@kind");
+        parent.getInheritancePolicy().addClassIndicator(Child.class, new QName("urn:other", "child"));
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+        EISDescriptor child = child();
+        DatabaseSessionImpl session = session(parent, child);
+
+        // Only the owner knows which type of the child this is
+        Element part = (Element) writeType(child, "<part kind='unknown:child'/>", session).getDOM();
+        assertEquals("unknown:child", part.getAttribute("kind"));
+        assertFalse(part.hasAttribute("xmlns:unknown"));
+    }
+
+    @Test
+    public void mappedQNameStays() {
+        QName old = new QName("urn:test", "old");
+        for (String xpath : new String[] {"@kind", "kind/text()"}) {
+            XMLField typed = new XMLField(xpath);
+            typed.setIsTypedTextField(true);
+            assertMappedQName(typed, old, "t:old");
+            XMLField string = new XMLField(xpath);
+            string.setSchemaType(Constants.STRING_QNAME);
+            assertMappedQName(string, old, "{urn:test}old");
+            XMLField qName = new XMLField(xpath);
+            qName.setSchemaType(Constants.QNAME_QNAME);
+            assertMappedQName(qName, old, "t:old");
+        }
+    }
+
+    private static void assertMappedQName(XMLField field, QName type, String text) {
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        parent.getInheritancePolicy().addClassIndicator(Child.class, type);
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+        EISDescriptor child = child();
+        DatabaseSessionImpl session = session(owner(), parent, child);
+        // A mapping with the same XPath can use the same field
+        EISDirectMapping mapping = new EISDirectMapping();
+        mapping.setAttributeName("qName");
+        mapping.setField(parent.getInheritancePolicy().getClassIndicatorField());
+        for (int i = 0; i < 2; i++) {
+            // The first object has no value, so the type is written
+            for (QName value : new QName[] {null, type}) {
+                DOMRecord row = new DOMRecord("part");
+                row.setSession(session);
+                row.put(mapping.getField(), value);
+                child.getInheritancePolicy().addClassIndicatorFieldToRow(row);
+                if (value != null) {
+                    assertEquals(text, kind((Element) row.getDOM()));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void spacesAroundMappedQNameStay() {
+        XMLField field = new XMLField("kind/text()");
+        field.setSchemaType(Constants.QNAME_QNAME);
+        for (Object[] types : new Object[][] {{new QName("old"), " old "}, {new QName("urn:test", "old"), " t:old "}}) {
+            assertEquals(types[1], kind(writeOtherType(field, Child.class, types[0], (String) types[1])));
+        }
+    }
+
+    @Test
+    public void qNameOfRootObjectInFieldWithSchemaType() {
+        EISDescriptor parent = descriptor(Parent.class);
+        parent.setPrimaryKeyFieldName("@id");
+        addDirectMapping(parent, "base", "@id");
+        XMLField field = new XMLField("@kind");
+        field.setSchemaType(Constants.STRING_QNAME);
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+        DatabaseSessionImpl session = session(parent);
+
+        // Older versions can only read this form
+        DOMRecord row = writeType(parent, "<Parent/>", session);
+        assertEquals("{urn:test}parent", ((Element) row.getDOM()).getAttribute("kind"));
+        assertSame(Parent.class, parent.getInheritancePolicy().classFromRow(row, session));
+    }
+
+    @Test
+    public void unionField() {
+        // A union field without schema types
+        for (String xpath : new String[] {"@kind", "kind/text()"}) {
+            assertEquals("old", kind(writeOtherType(new XMLUnionField(xpath), Child.class, "old", "old")));
+            XMLUnionField field = new XMLUnionField(xpath);
+            field.addSchemaType(Constants.QNAME_QNAME);
+            // This field does not ignore spaces
+            assertEquals("child", kind(writeOtherType(field, Child.class, new QName("old"), " old ")));
+        }
+        assertEquals("t:child", rootType(new XMLUnionField("@kind"), new QName("urn:test", "child")));
+    }
+
+    @Test
+    public void mappedStringTypeStays() {
+        XMLField string = new XMLField("@kind");
+        string.setSchemaType(Constants.STRING_QNAME);
+        assertEquals("t:old", kind(writeOtherType(string, Child.class, "t:old", "t:old")));
+        XMLField typed = new XMLField("kind/text()");
+        typed.setIsTypedTextField(true);
+        assertEquals("t:old", kind(writeOtherType(typed, Child.class, "t:old", "t:old")));
+    }
+
+    @Test
+    public void spacesAreNoPartOfQNameOnly() {
+        // The type of the class replaces a name which cannot be read
+        assertEquals("child", kind(writeOtherType(new XMLField("@kind"), Child.class, new QName("urn:test", "old"), " t:old ")));
+    }
+
+    @Test
+    public void typeOfRootObject() {
+        QName type = new QName("urn:test", "child", "t");
+        assertEquals("t:child", rootType(new XMLField("@kind"), type));
+        XMLField qName = new XMLField("@kind");
+        qName.setSchemaType(Constants.QNAME_QNAME);
+        assertEquals("t:child", rootType(qName, type));
+        XMLField typed = new XMLField("@kind");
+        typed.setSchemaType(Constants.STRING_QNAME);
+        typed.setIsTypedTextField(true);
+        assertEquals("t:child", rootType(typed, type));
+        XMLField xsiType = new XMLField("@xsi:type");
+        xsiType.setSchemaType(Constants.STRING_QNAME);
+        assertEquals("t:child", rootType(xsiType, type));
+    }
+
+    @Test
+    public void spacesInTypeOfRootObjectAreReplaced() {
+        EISDescriptor parent = descriptor(Parent.class);
+        parent.setPrimaryKeyFieldName("@id");
+        addDirectMapping(parent, "base", "@id");
+        XMLField field = new XMLField("@kind");
+        field.setSchemaType(Constants.QNAME_QNAME);
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        parent.getInheritancePolicy().addClassIndicator(Parent.class, new QName("parent"));
+
+        assertEquals("parent", kind((Element) writeType(parent, "<Parent kind=' parent '/>", session(parent)).getDOM()));
+    }
+
+    @Test
+    public void mappedQNameInDefaultNamespaceOfElementStays() {
+        EISDescriptor parent = parent();
+        XMLField field = new XMLField("@kind");
+        field.setSchemaType(Constants.QNAME_QNAME);
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        parent.getInheritancePolicy().addClassIndicator(Child.class, new QName("urn:default", "old"));
+        addClassIndicators(parent, new QName("urn:default", "parent"), new QName("urn:default", "child"));
+        EISDescriptor child = child();
+
+        DOMRecord row = writeType(child, "<part xmlns='urn:default' kind='old'/>", session(parent, child));
+        assertEquals("old", kind((Element) row.getDOM()));
+    }
+
+    @Test
+    public void unprefixedXsiTypeOfOtherNamespaceIsReplaced() {
+        EISDescriptor parent = parent();
+        parent.getNamespaceResolver().setDefaultNamespaceURI("urn:default");
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
+        parent.getInheritancePolicy().addClassIndicator(Child.class, new QName("urn:test", "old"));
+        addClassIndicators(parent, new QName("urn:test", "parent"), new QName("urn:test", "child"));
+        EISDescriptor child = child();
+
+        // The default namespace is known, and it is another one
+        DOMRecord row = writeType(child, "<part xmlns:xsi='" + XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI
+                + "' xsi:type='old'/>", session(parent, child));
+        assertEquals("t:child", xsiType((Element) row.getDOM()));
+    }
+
+    private static String rootType(XMLField field, QName type) {
+        EISDescriptor parent = descriptor(Parent.class);
+        parent.setPrimaryKeyFieldName("@id");
+        addDirectMapping(parent, "base", "@id");
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        parent.getInheritancePolicy().addClassIndicator(Parent.class, type);
+        DOMRecord row = new DOMRecord("Parent");
+        row.setSession(session(parent));
+        parent.getInheritancePolicy().addClassIndicatorFieldToRow(row);
+        Element element = (Element) row.getDOM();
+        assertEquals("urn:test", element.getAttribute("xmlns:t"));
+        return field.getXPath().equals("@kind") ? element.getAttribute("kind") : xsiType(element);
+    }
+
+    /**
+     * Writes an embedded child whose mapping supplies the value of the class indicator field.
+     */
+    private static Element writeOtherType(XMLField field, Class<?> otherClass, Object otherType, String mapped) {
+        EISDescriptor parent = parent();
+        parent.getNamespaceResolver().put("alt", "urn:test");
+        addDirectMapping(parent, "kind", field.getXPath());
+        parent.getInheritancePolicy().setClassIndicatorField(field);
+        parent.getInheritancePolicy().addClassIndicator(otherClass, otherType);
+        addClassIndicators(parent, new QName("parent"), new QName("child"));
+        return assertReadBack(parent, "parent", mapped);
+    }
+
+    private static String kind(Element part) {
+        NodeList kinds = part.getElementsByTagName("kind");
+        // The nested object comes first
+        return kinds.getLength() == 0 ? part.getAttribute("kind") : kinds.item(kinds.getLength() - 1).getTextContent();
+    }
+
+    @Test
+    public void typedTextOfRootObject() {
+        for (QName type : List.of(new QName("child"), new QName("urn:test", "child"), new QName("urn:other", "child"),
+                new QName("urn:other", "child", "xsd"), new QName("urn:other", "child", "o"))) {
+            EISDescriptor parent = descriptor(Parent.class);
+            parent.setPrimaryKeyFieldName("@id");
+            addDirectMapping(parent, "base", "@id");
+            XMLField field = new XMLField("kind/text()");
+            field.setIsTypedTextField(true);
+            parent.getInheritancePolicy().setClassIndicatorField(field);
+            addClassIndicators(parent, new QName("parent"), type);
+            EISDescriptor child = descriptor(Child.class);
+            child.getInheritancePolicy().setParentClass(Parent.class);
+            addDirectMapping(child, "text", "text/text()");
+            DatabaseSessionImpl session = session(parent, child);
+            Child object = newChild("1", null);
+
+            DOMRecord row = parse(((XMLRecord) child.getObjectBuilder().buildRow(object, session, WriteType.INSERT)).transformToXML(), session);
+            Element kind = (Element) ((Element) row.getDOM()).getElementsByTagName("kind").item(0);
+            String schemaType = xsiType(kind);
+            assertEquals("QName", schemaType.substring(schemaType.indexOf(':') + 1));
+            assertEquals(XMLConstants.W3C_XML_SCHEMA_NS_URI, kind.lookupNamespaceURI(schemaType.substring(0, schemaType.indexOf(':'))));
+            String name = kind.getTextContent();
+            assertEquals(type.getNamespaceURI(), name.contains(":") ? kind.lookupNamespaceURI(name.substring(0, name.indexOf(':'))) : "");
+            assertInstanceOf(QName.class, row.get(parent.getInheritancePolicy().getClassIndicatorField()));
+            assertSame(Child.class, parent.getInheritancePolicy().classFromRow(row, session));
+        }
+    }
+
+    @Test
+    public void mappedValueOfClassWithoutTypeStays() {
+        for (QName schemaType : new QName[] {null, Constants.QNAME_QNAME}) {
+            EISDescriptor parent = parent();
+            XMLField field = new XMLField("@kind");
+            field.setSchemaType(schemaType);
+            parent.getInheritancePolicy().setClassIndicatorField(field);
+            parent.getInheritancePolicy().addClassIndicator(Child.class, "child");
+            DatabaseSessionImpl session = session(parent, child());
+
+            for (String kind : List.of("other", "unknown:other")) {
+                Element part = (Element) writeType(parent, "<part kind='" + kind + "'/>", session).getDOM();
+                assertEquals(kind, part.getAttribute("kind"));
+            }
+        }
+        EISDescriptor parent = parent();
+        parent.getInheritancePolicy().setClassIndicatorFieldName("@xsi:type");
         parent.getInheritancePolicy().addClassIndicator(Child.class, "child");
         DatabaseSessionImpl session = session(parent, child());
-
-        assertEquals("other", ((Element) writeType(parent, "<part kind='other'/>", session).getDOM()).getAttribute("kind"));
+        Element part = (Element) writeType(parent, "<part xmlns:xsi='" + XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI
+                + "' xsi:type='t:other'/>", session).getDOM();
+        assertEquals("t:other", xsiType(part));
+        assertEquals("urn:test", part.lookupNamespaceURI("t"));
     }
 
     @Test
@@ -567,8 +861,10 @@ public class XMLObjectBuilderEmbeddedTypeTest {
         UpdateObjectQuery update = new UpdateObjectQuery(original);
         update.setDescriptor(owner);
         update.setSession(session);
-        assertReadBack(owner, owner.getObjectBuilder().buildRowForUpdate(update), session);
-        return assertReadBack(owner, owner.getObjectBuilder().buildRow(original, session, WriteType.INSERT), session);
+        Element updated = assertReadBack(owner, owner.getObjectBuilder().buildRowForUpdate(update), session);
+        Element inserted = assertReadBack(owner, owner.getObjectBuilder().buildRow(original, session, WriteType.INSERT), session);
+        assertTrue(updated.isEqualNode(inserted));
+        return inserted;
     }
 
     private static DatabaseSessionImpl session(EISDescriptor... descriptors) {
