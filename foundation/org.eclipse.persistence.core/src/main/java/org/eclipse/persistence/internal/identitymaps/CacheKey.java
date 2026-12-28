@@ -474,6 +474,15 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      */
     @Override
     public void release() {
+        release(null);
+    }
+
+    /**
+     * Isolated and armed releases stay on this key. {@code gateIfEmptied} is stored when the
+     * write depth hits zero and the build is still hidden.
+     */
+    @Override
+    public void release(DeferredLockManager gateIfEmptied) {
         // An interceptor calls this from its own release(). Retire the armed id, once, so the callback
         // still runs and a newer acquire on this key is left alone.
         if (releaseArmedAcquisition()) {
@@ -483,7 +492,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
             releaseIsolatedWriteDepth();
             return;
         }
-        super.release();
+        super.release(gateIfEmptied);
     }
 
     /**

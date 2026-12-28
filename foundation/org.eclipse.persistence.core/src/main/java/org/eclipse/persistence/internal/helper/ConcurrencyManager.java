@@ -84,6 +84,11 @@ public class ConcurrencyManager implements Serializable {
     private volatile DeferredLockManager readGate;
     /** Gate to publish if the decrement running under {@code instanceLock} clears the depth. */
     private transient DeferredLockManager readGateIfThisDecrementEmpties;
+    /**
+     * This thread acquired a key whose failed build still had a read gate.
+     * Cleared when that writer's depth returns to zero, together with the gate.
+     */
+    private transient boolean clearFailedReadGateOnRelease;
     protected Exception stack;
 
     // Extended logging info fields
@@ -209,8 +214,20 @@ public class ConcurrencyManager implements Serializable {
             this.lockedByMergeManager = forMerge;
             this.depth.incrementAndGet();
             insertNewestIdHoldingLock();
+            rememberFailedReadGatePass(currentThread);
         } finally {
             instanceLock.unlock();
+        }
+    }
+
+    /**
+     * A later writer passed a failed build's gate. Readers stay out until this depth returns to zero.
+     * The build's own manager is not that later writer.
+     */
+    private void rememberFailedReadGatePass(Thread caller) {
+        DeferredLockManager gate = this.readGate;
+        if (gate != null && gate.writerMayPassFailedBuild() && getDeferredLockManager(caller) != gate) {
+            this.clearFailedReadGateOnRelease = true;
         }
     }
 
@@ -377,24 +394,79 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Check the lock state, if locked, acquire and release a deferred lock.
-     * This optimizes out the normal deferred-lock check if not locked.
+     * Check the lock state. A read gate uses the reader rule until the build is visible
+     * or the cache object is gone. That wait must not call {@link #acquire()}, which
+     * would take the writer pass and hand the hidden object back. A writer with no
+     * read gate still uses the deferred acquire and release.
      */
     public void checkDeferredLock() throws ConcurrencyException {
-        // A free key can still be hidden by the read gate. That takes the same
-        // deferred acquire and release an active writer already uses.
-        instanceLock.lock();
-        boolean blocked;
+        boolean nested = Boolean.TRUE.equals(CHECK_DEFERRED_LOCK.get());
+        CHECK_DEFERRED_LOCK.set(Boolean.TRUE);
         try {
-            blocked = readBlocked(Thread.currentThread()) || this.activeThread != null;
+            while (true) {
+                instanceLock.lock();
+                boolean readGateBlocks;
+                boolean writerHolds;
+                try {
+                    Thread caller = Thread.currentThread();
+                    readGateBlocks = readBlocked(caller);
+                    writerHolds = this.activeThread != null && this.activeThread != caller;
+                } finally {
+                    instanceLock.unlock();
+                }
+                if (readGateBlocks) {
+                    awaitReadGateClear();
+                    continue;
+                }
+                if (!writerHolds) {
+                    return;
+                }
+                acquireDeferredLock();
+                releaseDeferredLock();
+                return;
+            }
+        } finally {
+            if (!nested) {
+                CHECK_DEFERRED_LOCK.remove();
+            }
+        }
+    }
+
+    /**
+     * Wait until {@link #readBlocked(Thread)} is false. Does not take the write lock.
+     * Caller does not hold {@code instanceLock}. A gate with no other writer is not a deadlock.
+     */
+    private void awaitReadGateClear() throws ConcurrencyException {
+        instanceLock.lock();
+        try {
+            final Thread currentThread = Thread.currentThread();
+            final long whileStartTimeMillis = System.currentTimeMillis();
+            DeferredLockManager lockManager = getDeferredLockManager(currentThread);
+            ReadLockManager readLockManager = getReadLockManager(currentThread);
+            boolean waiting = readBlocked(currentThread);
+            if (waiting) {
+                putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
+            }
+            try {
+                while (readBlocked(Thread.currentThread())) {
+                    try {
+                        instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
+                        if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
+                            ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                        }
+                    } catch (InterruptedException exception) {
+                        releaseAllLocksAcquiredByThread(lockManager);
+                        throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
+                    }
+                }
+            } finally {
+                if (waiting) {
+                    removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+                }
+            }
         } finally {
             instanceLock.unlock();
         }
-        if (!blocked) {
-            return;
-        }
-        acquireDeferredLock();
-        releaseDeferredLock();
     }
 
     /**
@@ -598,10 +670,14 @@ public class ConcurrencyManager implements Serializable {
 
     /**
      * Readers stay out while a failed build's object is still cached. A later writer may take the key.
+     * {@link #checkDeferredLock()} stays on the reader rule and does not use that writer pass.
      */
     private boolean writeBlockedByReadGate(Thread caller) {
         if (!readBlocked(caller)) {
             return false;
+        }
+        if (Boolean.TRUE.equals(CHECK_DEFERRED_LOCK.get())) {
+            return true;
         }
         DeferredLockManager gate = this.readGate;
         return gate == null || !gate.writerMayPassFailedBuild();
@@ -889,6 +965,14 @@ public class ConcurrencyManager implements Serializable {
      * if no threads are waiting it will do nothing.
      */
     public void release() throws ConcurrencyException {
+        release((DeferredLockManager) null);
+    }
+
+    /**
+     * Decrement one write hold. When this decrement clears the depth, {@code gateIfEmptied}
+     * is stored before waiters are signaled. A null gate is the plain release.
+     */
+    public void release(DeferredLockManager gateIfEmptied) throws ConcurrencyException {
         if (releaseArmedAcquisition()) {
             return;
         }
@@ -899,12 +983,12 @@ public class ConcurrencyManager implements Serializable {
                     throw ConcurrencyException.signalAttemptedBeforeWait();
                 }
                 if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
-                    onWriteLockDecrement();
+                    onWriteLockDecrement(gateIfEmptied);
                     return;
                 }
                 OpenAcquisition removed = this.openAcquisitionIds.remove(0);
                 try {
-                    onWriteLockDecrement();
+                    onWriteLockDecrement(gateIfEmptied);
                 } catch (RuntimeException | Error failure) {
                     restoreOpenId(removed, 0);
                     throw failure;
@@ -1048,19 +1132,37 @@ public class ConcurrencyManager implements Serializable {
             throw ConcurrencyException.signalAttemptedBeforeWait();
         }
         DeferredLockManager gateIfEmptied = this.readGateIfThisDecrementEmpties;
-        if (this.depth.get() == 1 && gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()) {
+        boolean lastHold = this.depth.get() == 1;
+        if (lastHold && gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()) {
             this.readGate = gateIfEmptied;
             gateIfEmptied.watchGatedKey(this);
         }
+        // The writer that passed a failed gate publishes on its own last release.
+        // A release that is itself storing a gate keeps that gate.
+        boolean clearFailedGate = lastHold && this.clearFailedReadGateOnRelease && gateIfEmptied == null;
         this.depth.decrementAndGet();
-        if (this.depth.get() == 0) {
-            Thread owner = this.activeThread;
-            this.activeThread = null;
-            noteWriteReleased(owner, this);
-            if (shouldTrackStack) {
-                this.stack = null;
-            }
-            this.lockedByMergeManager = false;
+        if (this.depth.get() != 0) {
+            return;
+        }
+        if (clearFailedGate) {
+            this.readGate = null;
+        } else if (gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()
+                && holdsCacheObject() && this.readGate == null) {
+            this.readGate = gateIfEmptied;
+            gateIfEmptied.watchGatedKey(this);
+        }
+        this.clearFailedReadGateOnRelease = false;
+        Thread owner = this.activeThread;
+        this.activeThread = null;
+        noteWriteReleased(owner, this);
+        if (shouldTrackStack) {
+            this.stack = null;
+        }
+        this.lockedByMergeManager = false;
+        // Readers stay out while the object is present and the gate was not stored.
+        boolean gateMissing = gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()
+                && holdsCacheObject() && this.readGate == null && !clearFailedGate;
+        if (!gateMissing) {
             instanceLockCondition.signalAll();
         }
     }
@@ -1144,6 +1246,8 @@ public class ConcurrencyManager implements Serializable {
 
     /** Set when a deferred-release wait treated another waiter as finished so both can return. */
     private static final ThreadLocal<Boolean> RELEASE_WAIT_CYCLE = new ThreadLocal<Boolean>();
+    /** {@link #checkDeferredLock()} is on this thread and must not take the writer pass. */
+    private static final ThreadLocal<Boolean> CHECK_DEFERRED_LOCK = new ThreadLocal<Boolean>();
 
     static void noteReleaseWaitCycle() {
         RELEASE_WAIT_CYCLE.set(Boolean.TRUE);

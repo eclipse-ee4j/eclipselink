@@ -834,14 +834,19 @@ public class LockOwnershipRegressionTest {
             assertFalse(manager.isThreadComplete());
             assertFalse(manager.isBuildVisibleToReaders());
             assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+            assertTrue(onWorker(() -> built.acquireNoWait()));
+            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+            onWorker(() -> {
+                built.release();
+                return null;
+            });
             assertTrue(onWorker(() -> {
-                if (!built.acquireNoWait()) {
+                if (!built.acquireReadLockNoWait()) {
                     return false;
                 }
-                built.release();
+                built.releaseReadLock();
                 return true;
             }));
-            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
         } finally {
             releaseBlocked.countDown();
             merger.interrupt();
@@ -865,6 +870,7 @@ public class LockOwnershipRegressionTest {
         int id = key.newestOpenAcquisitionId();
         DeferredLockManager manager = new DeferredLockManager();
         assertTrue(key.releaseAcquisition(id, manager));
+        manager.finishFailedBuild();
         long previousMax = ConcurrencyUtil.SINGLETON.getMaxAllowedSleepTime();
         long previousAcquire = ConcurrencyUtil.SINGLETON.getAcquireWaitTime();
         boolean previousAllow = ConcurrencyUtil.SINGLETON.isAllowConcurrencyExceptionToBeFiredUp();
@@ -901,9 +907,16 @@ public class LockOwnershipRegressionTest {
             }
             assertFalse(read.isDone());
             assertFalse(deferred.isDone());
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(2000L);
+            Thread.sleep(150L);
+            assertFalse(read.isDone());
+            assertFalse(deferred.isDone());
+            long startedAt = System.nanoTime();
             manager.setIsThreadComplete(true);
-            assertTrue(read.get(2, TimeUnit.SECONDS));
-            assertTrue(deferred.get(2, TimeUnit.SECONDS));
+            assertTrue(read.get(400, TimeUnit.MILLISECONDS));
+            assertTrue(deferred.get(400, TimeUnit.MILLISECONDS));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertTrue("completion did not wake the readers inside one acquire wait", elapsedMs < 2000L);
         } finally {
             manager.setIsThreadComplete(true);
             ConcurrencyUtil.SINGLETON.setMaxAllowedSleepTime(previousMax);
@@ -912,6 +925,270 @@ public class LockOwnershipRegressionTest {
             ConcurrencyUtil.SINGLETON.setAllowInterruptedExceptionFired(previousInterrupt);
             readers.shutdownNow();
             readers.awaitTermination(2, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test public void failedUntaggedReleaseKeepsTheReadGate() throws Exception {
+        CacheKey blocked = new CacheKey(96L);
+        blocked.setObject(new Value());
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch releaseBlocked = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            blocked.acquire();
+            held.countDown();
+            try {
+                releaseBlocked.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (blocked.isAcquired() && blocked.getActiveThread() == Thread.currentThread()) {
+                    blocked.release();
+                }
+            }
+        }, "untagged-release-holder");
+        holder.setDaemon(true);
+        holder.start();
+        assertTrue(held.await(5, TimeUnit.SECONDS));
+        CacheKey built = new CacheKey(95L);
+        built.setObject(new Value());
+        AtomicReference<DeferredLockManager> managerRef = new AtomicReference<DeferredLockManager>();
+        AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        Thread merger = new Thread(() -> {
+            try {
+                built.acquire();
+                DeferredLockManager manager = new DeferredLockManager();
+                built.putDeferredLock(Thread.currentThread(), manager);
+                managerRef.set(manager);
+                built.transitionToDeferredLock();
+                int tail = manager.getActiveLocks().size() - 1;
+                if (tail < 0 || manager.activeAcquisitionId(tail) != 0) {
+                    throw new AssertionError("the active lock must be untagged");
+                }
+                manager.addDeferredLock(blocked);
+                built.releaseDeferredLock();
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+            }
+        }, "untagged-release-merger");
+        merger.setDaemon(true);
+        ExecutorService readers = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "untagged-reader");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            merger.start();
+            assertTrue(inWaitingSet(merger, 5, TimeUnit.SECONDS));
+            assertTrue(blocked.isAcquired());
+            merger.interrupt();
+            merger.join(5000);
+            assertFalse(merger.isAlive());
+            DeferredLockManager manager = managerRef.get();
+            assertNotNull(manager);
+            assertNotNull(built.getObject());
+            assertEquals(0, built.getDepth());
+            assertFalse(manager.isBuildVisibleToReaders());
+            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+            Future<Boolean> deferred = readers.submit(() -> {
+                built.checkDeferredLock();
+                return true;
+            });
+            try {
+                deferred.get(250, TimeUnit.MILLISECONDS);
+                fail("checkDeferredLock returned while the untagged release still hid the object");
+            } catch (TimeoutException expected) {
+                // The writer pass must not satisfy this check.
+            }
+            assertFalse(deferred.isDone());
+            assertTrue(onWorker(() -> built.acquireNoWait()));
+            assertFalse(onWorker(() -> built.acquireReadLockNoWait()));
+            onWorker(() -> {
+                built.release();
+                return null;
+            });
+            assertTrue(onWorker(() -> {
+                if (!built.acquireReadLockNoWait()) {
+                    return false;
+                }
+                built.releaseReadLock();
+                return true;
+            }));
+        } finally {
+            releaseBlocked.countDown();
+            merger.interrupt();
+            holder.interrupt();
+            merger.join(2000);
+            holder.join(2000);
+            ConcurrencyManager.removeDeferredLockManager(merger);
+            readers.shutdownNow();
+            readers.awaitTermination(2, TimeUnit.SECONDS);
+            if (built.isAcquired()) {
+                built.release();
+            }
+        }
+        if (failure.get() != null && !causedByInterrupt(failure.get())) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    @Test public void allowDeferredLockWalkDoesNotWakeAParkedReader() throws Exception {
+        CacheKey gated = new CacheKey(111L);
+        gated.setObject(new Value());
+        gated.acquire();
+        int id = gated.newestOpenAcquisitionId();
+        DeferredLockManager manager = new DeferredLockManager();
+        assertTrue(gated.releaseAcquisition(id, manager));
+        CacheKey dependency = new CacheKey(112L);
+        dependency.setObject(new Value());
+        CountDownLatch dependencyHeld = new CountDownLatch(1);
+        CountDownLatch releaseDependency = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            dependency.acquire();
+            dependencyHeld.countDown();
+            try {
+                releaseDependency.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (dependency.isAcquired() && dependency.getActiveThread() == Thread.currentThread()) {
+                    dependency.release();
+                }
+            }
+        }, "walk-dependency-holder");
+        holder.setDaemon(true);
+        holder.start();
+        assertTrue(dependencyHeld.await(5, TimeUnit.SECONDS));
+        long previousAcquire = ConcurrencyUtil.SINGLETON.getAcquireWaitTime();
+        ExecutorService readers = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "walk-reader");
+            thread.setDaemon(true);
+            return thread;
+        });
+        CountDownLatch enteredWalk = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        Thread builder = new Thread(() -> {
+            try {
+                if (!enteredWalk.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("reader was not parked");
+                }
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(dependency), null, true);
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+            }
+        }, "walk-builder");
+        builder.setDaemon(true);
+        builder.start();
+        try {
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(2000L);
+            Future<Boolean> read = readers.submit(() -> {
+                gated.checkReadLock();
+                return true;
+            });
+            Thread.sleep(100L);
+            assertFalse(read.isDone());
+            enteredWalk.countDown();
+            assertTrue(inWaitingSet(builder, 5, TimeUnit.SECONDS));
+            Thread.sleep(300L);
+            assertFalse("allowDeferredLockWalk woke a parked reader", read.isDone());
+            long startedAt = System.nanoTime();
+            releaseDependency.countDown();
+            assertTrue(read.get(400, TimeUnit.MILLISECONDS));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertTrue("finishing the build did not wake the reader inside one acquire wait", elapsedMs < 2000L);
+            builder.join(2000);
+        } finally {
+            enteredWalk.countDown();
+            releaseDependency.countDown();
+            builder.interrupt();
+            holder.interrupt();
+            builder.join(2000);
+            holder.join(2000);
+            ConcurrencyUtil.SINGLETON.setAcquireWaitTime(previousAcquire);
+            readers.shutdownNow();
+            readers.awaitTermination(2, TimeUnit.SECONDS);
+            ConcurrencyManager.removeDeferredLockManager(builder);
+        }
+        if (failure.get() != null && !causedByInterrupt(failure.get())) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    @Test public void releasedAcquisitionIdDoesNotCompleteTheWaiter() throws Exception {
+        CacheKey held = new CacheKey(121L);
+        CacheKey ownedByWaiter = new CacheKey(122L);
+        AtomicBoolean waiterReturned = new AtomicBoolean(false);
+        AtomicBoolean ownerReturned = new AtomicBoolean(false);
+        AtomicInteger releasedId = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        CountDownLatch ownerHeld = new CountDownLatch(1);
+        CountDownLatch idReleased = new CountDownLatch(1);
+        Thread owner = new Thread(() -> {
+            try {
+                held.acquireDeferredLock();
+                held.acquireDeferredLock();
+                releasedId.set(held.newestOpenAcquisitionId());
+                ownerHeld.countDown();
+                assertTrue(idReleased.await(5, TimeUnit.SECONDS));
+                ownedByWaiter.acquireDeferredLock();
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(ownedByWaiter), Collections.emptyList(), false);
+                ownerReturned.set(true);
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+            }
+        }, "released-id-owner");
+        Thread waiter = new Thread(() -> {
+            try {
+                ownedByWaiter.acquireDeferredLock();
+                assertTrue(ownerHeld.await(5, TimeUnit.SECONDS));
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(held), Collections.emptyList(), false);
+                waiterReturned.set(true);
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+            }
+        }, "released-id-waiter");
+        owner.setDaemon(true);
+        waiter.setDaemon(true);
+        try {
+            owner.start();
+            waiter.start();
+            assertTrue(ownerHeld.await(5, TimeUnit.SECONDS));
+            assertTrue(inWaitingSet(waiter, 5, TimeUnit.SECONDS));
+            int id = releasedId.get();
+            assertTrue(id != 0);
+            assertTrue(held.releaseAcquisition(id));
+            assertEquals(1, held.getDepth());
+            assertSame(owner, held.getActiveThread());
+            assertFalse(held.holdsOpenAcquisition(id));
+            idReleased.countDown();
+            assertTrue(inWaitingSet(owner, 5, TimeUnit.SECONDS));
+            Thread.sleep(400L);
+            assertFalse("a released acquisition id completed the waiter", waiterReturned.get());
+            assertFalse(ownerReturned.get());
+            assertEquals(1, held.getDepth());
+            assertSame(owner, held.getActiveThread());
+            assertFalse(held.holdsOpenAcquisition(id));
+        } finally {
+            idReleased.countDown();
+            waiter.interrupt();
+            owner.interrupt();
+            waiter.join(2000);
+            owner.join(2000);
+            releaseIfOwned(held);
+            releaseIfOwned(ownedByWaiter);
+            ConcurrencyManager.removeDeferredLockManager(waiter);
+            ConcurrencyManager.removeDeferredLockManager(owner);
+        }
+        if (failure.get() != null && !causedByInterrupt(failure.get())) {
+            throw new AssertionError(failure.get());
         }
     }
 

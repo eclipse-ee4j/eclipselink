@@ -14,6 +14,7 @@
 //     Gordon Yorke - Interceptor feature https://bugs.eclipse.org/bugs/show_bug.cgi?id=219683
 package org.eclipse.persistence.sessions.interceptors;
 
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.identitymaps.AbstractIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMap;
@@ -220,6 +221,14 @@ public class CacheKeyInterceptor extends CacheKey{
         @Override
         public void release() {
             wrappedKey.release();
+        }
+
+        /**
+         * Release the lock on the cache key object, storing {@code gateIfEmptied} when the depth hits zero.
+         */
+        @Override
+        public void release(DeferredLockManager gateIfEmptied) {
+            wrappedKey.release(gateIfEmptied);
         }
 
         /**

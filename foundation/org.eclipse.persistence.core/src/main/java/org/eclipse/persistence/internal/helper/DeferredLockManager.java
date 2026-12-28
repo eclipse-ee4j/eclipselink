@@ -207,7 +207,7 @@ public class DeferredLockManager {
                 if (acquisitionId != 0) {
                     manager.releaseAcquisition(acquisitionId, gate);
                 } else {
-                    manager.release();
+                    manager.release(gate);
                 }
             } catch (RuntimeException | Error failure) {
                 // Depth already dropped and the id is gone. Drop the entry so a retry cannot release the next hold.
