@@ -20,7 +20,9 @@ import jakarta.persistence.EntityManagerFactory;
 
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
+import org.eclipse.persistence.jpa.test.cache.model.IsolatedDepartment;
 import org.eclipse.persistence.jpa.test.cache.model.ProtectedBulkOwner;
+import org.eclipse.persistence.jpa.test.cache.model.ProtectedRelatedItem;
 import org.eclipse.persistence.jpa.test.cache.model.SharedBulkOwner;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -36,6 +38,10 @@ import org.junit.runner.RunWith;
 public class TestProtectedBulkUpdate {
     @Emf(createTables = DDLGen.DROP_CREATE, classes = {ProtectedBulkOwner.class, SharedBulkOwner.class})
     private EntityManagerFactory emf;
+
+    @Emf(name = "protected-bulk-relationship", createTables = DDLGen.DROP_CREATE,
+            classes = {IsolatedDepartment.class, ProtectedRelatedItem.class})
+    private EntityManagerFactory relationshipEmf;
 
     @Before
     public void warmSharedCache() {
@@ -80,6 +86,102 @@ public class TestProtectedBulkUpdate {
     @Test
     public void reusedSharedWriterLeavesTheRefilledRowValid() {
         reusedWriterLeavesTheRefilledRowValid(SharedBulkOwner.class);
+    }
+
+    @Test
+    public void byOwnerIdLeavesTheOtherRowCached() {
+        checkOwnerIdPredicate("i.id");
+    }
+
+    @Test
+    public void byOwnerIdColumnLeavesTheOtherRowCached() {
+        checkOwnerIdPredicate("COLUMN('ID', i)");
+    }
+
+    private void checkOwnerIdPredicate(String idExpression) {
+        seedRelatedItems();
+        relationshipEmf.getCache().evictAll();
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        relationshipEmf.runInTransaction(em -> {
+            int updated = em.createQuery("UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE " + idExpression + " = :id")
+                    .setParameter("id", 1L)
+                    .executeUpdate();
+            Assert.assertEquals(1, updated);
+        });
+        String cached;
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            cached = em.find(ProtectedRelatedItem.class, 1L).getLabel();
+        }
+        IdentityMapAccessor cache = relationshipEmf.unwrap(JpaEntityManagerFactory.class)
+                .getServerSession().getIdentityMapAccessor();
+        Assert.assertTrue("An id predicate invalidated the untouched second row",
+                cache.isValid(2L, ProtectedRelatedItem.class));
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        Assert.assertEquals("Before explicit eviction", "after", cached);
+    }
+
+    @Test
+    public void byDepartmentId() {
+        updateThroughDepartment("i.department.id = :value", false);
+    }
+
+    @Test
+    public void byDepartment() {
+        updateThroughDepartment("i.department = :value", true);
+    }
+
+    private void seedRelatedItems() {
+        relationshipEmf.runInTransaction(em -> {
+            em.createQuery("DELETE FROM ProtectedRelatedItem").executeUpdate();
+            em.createQuery("DELETE FROM IsolatedDepartment").executeUpdate();
+            for (long id = 1L; id <= 2L; id++) {
+                IsolatedDepartment department = new IsolatedDepartment();
+                department.setId(id);
+                em.persist(department);
+                ProtectedRelatedItem item = new ProtectedRelatedItem();
+                item.setId(id);
+                item.setLabel("before");
+                item.setDepartment(department);
+                em.persist(item);
+            }
+        });
+    }
+
+    /**
+     * The protected item is already "after" in the cache when executeUpdate returns,
+     * and the database row is "after" as well. Evicting first would hide a stale cache.
+     */
+    private void updateThroughDepartment(String predicate, boolean useEntity) {
+        seedRelatedItems();
+        relationshipEmf.getCache().evictAll();
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+        }
+        relationshipEmf.runInTransaction(em -> {
+            Object value = useEntity ? em.find(IsolatedDepartment.class, 1L) : Long.valueOf(1L);
+            int updated = em.createQuery("UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE " + predicate)
+                    .setParameter("value", value)
+                    .executeUpdate();
+            Assert.assertEquals(1, updated);
+        });
+        String cached;
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            cached = em.find(ProtectedRelatedItem.class, 1L).getLabel();
+        }
+        relationshipEmf.getCache().evict(ProtectedRelatedItem.class, 1L);
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("After explicit eviction", "after", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+            relationshipEmf.getCache().evict(ProtectedRelatedItem.class, 2L);
+        }
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        Assert.assertEquals("Before explicit eviction", "after", cached);
     }
 
     @Test

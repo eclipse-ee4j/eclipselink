@@ -16,16 +16,24 @@
 //       - 277039: JPA 2.0 Cache Usage Settings
 package org.eclipse.persistence.queries;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
+import org.eclipse.persistence.internal.expressions.FieldExpression;
+import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.queries.DatabaseQueryMechanism;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.DatabaseMapping;
+
+import java.util.Set;
 
 /**
  * PUBLIC:
@@ -216,7 +224,84 @@ public abstract class ModifyAllQuery extends ModifyQuery {
             // no rows modified in the db - nothing to invalidate
             return;
         }
+        if (selectionCriteriaUsesUncachedRelationship()) {
+            // The protected shared copy does not store that relationship, so in-memory
+            // conform sees a null reference and would leave the updated owner cached.
+            getSession().getIdentityMapAccessor().invalidateObjects(null, getReferenceClass(), getTranslationRow(), true);
+            return;
+        }
         getSession().getIdentityMapAccessor().invalidateObjects(getSelectionCriteria(), getReferenceClass(), getTranslationRow(), true);
+    }
+
+    /**
+     * True when this predicate navigates a relationship the protected cache does not keep on the entity.
+     * Those foreign keys live on the cache key, not on the cached instance.
+     */
+    private boolean selectionCriteriaUsesUncachedRelationship() {
+        Expression selectionCriteria = getSelectionCriteria();
+        if (selectionCriteria == null || getSession() == null) {
+            return false;
+        }
+        ClassDescriptor descriptor = getSession().getDescriptor(getReferenceClass());
+        if (descriptor == null || !descriptor.isProtectedIsolation()) {
+            return false;
+        }
+        ExpressionBuilder builder = selectionCriteria.getBuilder();
+        if (builder != null && builder.getSession() == null) {
+            builder.setSession(getSession().getRootSession(null));
+            builder.setQueryClass(descriptor.getJavaClass());
+        }
+        final boolean[] navigates = { false };
+        final Set<DatabaseField> foreignKeys = descriptor.getForeignKeyValuesForCaching();
+        try {
+            selectionCriteria.iterateOn(new ExpressionIterator<Void>() {
+                @Override
+                public void iterate(Expression each) {
+                    if (navigates[0]) {
+                        return;
+                    }
+                    if (each.isQueryKeyExpression()) {
+                        DatabaseMapping mapping = mappingFor((QueryKeyExpression) each, descriptor);
+                        if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
+                            navigates[0] = true;
+                        }
+                    } else if (each.isFieldExpression() && foreignKeys != null) {
+                        DatabaseField field = ((FieldExpression) each).getField();
+                        if (field != null && foreignKeys.contains(field)) {
+                            // An uncached collection can use a directly mapped owner ID as its source key.
+                            DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
+                            navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
+                        }
+                    }
+                }
+
+                @Override
+                public boolean shouldIterateOverSubSelects() {
+                    return true;
+                }
+            });
+        } catch (RuntimeException notQueryableInMemory) {
+            // A relationship already found must not fall through to in-memory conform.
+            // A walk that fails before that cannot be conformed either.
+            return true;
+        }
+        return navigates[0];
+    }
+
+    private static DatabaseMapping mappingFor(QueryKeyExpression key, ClassDescriptor descriptor) {
+        DatabaseMapping mapping = null;
+        try {
+            mapping = key.getMapping();
+        } catch (RuntimeException unavailable) {
+            mapping = null;
+        }
+        if (mapping == null) {
+            Expression base = key.getBaseExpression();
+            if (base != null && base.isExpressionBuilder()) {
+                mapping = descriptor.getObjectBuilder().getMappingForAttributeName(key.getName());
+            }
+        }
+        return mapping;
     }
 
     /**
