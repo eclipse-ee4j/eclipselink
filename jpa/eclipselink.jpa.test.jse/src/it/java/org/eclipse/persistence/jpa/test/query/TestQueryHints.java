@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2017, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2017, 2024 IBM Corporation. All rights reserved.
  *
@@ -316,28 +317,22 @@ public class TestQueryHints implements PUPropertiesProvider {
 
             /*
              * Third create a NamedQuery and return the result list with hint (false value)
-             * This test is based on bug in EL normalization part as some queries are not correctly translated
-             * in case of PrintInnerJoinInWhereClause == false
-             * Generated SQL query incorrectly doesn't return any value.
-             * Some fix in this part should lead into crash there.
              */
             Query query3 = em.createNamedQuery("QueryOrder.findAllOrdersWithEmptyOrderLinesHintFalse", QueryOrder.class);
             List<QueryOrder> result3 = query3.getResultList();
-            assertEquals(0, result3.size());
+            assertEquals(1, result3.size());
+            assertEquals(2L, result3.get(0).getOrderKey());
 
             /*
              * Fourth create a Query based on JPQL and return the result list with hint (false value)
-             * This test is based on bug in EL normalization part as some queries are not correctly translated
-             * in case of PrintInnerJoinInWhereClause == false
-             * Generated SQL query incorrectly doesn't return any value.
-             * Some fix in this part should lead into crash there.
              */
             //JPQL Query test
             String jpql = "SELECT o FROM QueryOrder o WHERE o.queryOrderLines IS EMPTY";
             Query query4 = em.createQuery(jpql, QueryOrder.class);
             query4.setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, "false");
             List<QueryOrder> result4 = query4.getResultList();
-            assertEquals(0, result4.size());
+            assertEquals(1, result4.size());
+            assertEquals(2L, result4.get(0).getOrderKey());
 
 
         } finally {
