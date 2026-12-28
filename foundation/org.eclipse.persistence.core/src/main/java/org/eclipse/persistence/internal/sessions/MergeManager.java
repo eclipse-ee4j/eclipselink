@@ -433,11 +433,13 @@ public class MergeManager {
      * write until that build is thread-complete.
      */
     public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
+        boolean failedDeferredWait = false;
+        DeferredLockManager managerAtFailure = null;
         if (this.isTransitionedToDeferredLocks) {
             ArrayList<ConcurrencyManager> dependencies = new ArrayList<ConcurrencyManager>();
             if (defersReleaseUntilBuildCompletes(dependencies)) {
-                // getCacheKeyFromTargetSessionForMerge already waited on these keys.
-                // A second wait uses the short deadlock timer and aborts the commit.
+                // An interrupt or the short deadlock timer already gave up on these keys.
+                // A spin that saw the object, or that left it null without a deadlock, is still waited below.
                 for (int i = dependencies.size() - 1; i >= 0; i--) {
                     if (mergeWaitWasAttempted(dependencies.get(i))) {
                         dependencies.remove(i);
@@ -470,6 +472,8 @@ public class MergeManager {
                         return firstFailure;
                     }
                     this.keepLastHolds = true;
+                    failedDeferredWait = true;
+                    managerAtFailure = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
                 }
             }
         }
@@ -510,9 +514,27 @@ public class MergeManager {
                 firstFailure = failure;
             }
         }
+        // Removal does not finish the build. With no baseline hold left, the command has
+        // nowhere to complete the gate later, so close it after the locks are retired.
+        // A baseline id that is still open leaves the manager incomplete.
+        if (failedDeferredWait && managerAtFailure != null && !managerAtFailure.isThreadComplete()
+                && !baselineHoldRemains()) {
+            managerAtFailure.setIsThreadComplete(true);
+        }
         this.keepLastHolds = false;
         clearTracking();
         return firstFailure;
+    }
+
+    private boolean baselineHoldRemains() {
+        Thread current = Thread.currentThread();
+        for (int i = 0; i < this.baselineActiveLocks.size(); i++) {
+            ConcurrencyManager entry = this.baselineActiveLocks.get(i);
+            if (entry != null && entry.isAcquired() && entry.getActiveThread() == current) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

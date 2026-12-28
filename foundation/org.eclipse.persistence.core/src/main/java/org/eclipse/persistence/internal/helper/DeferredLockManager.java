@@ -50,6 +50,8 @@ public class DeferredLockManager {
      * One assignment so a reader cannot see one list from this wait and the other from the next.
      */
     private volatile NestedWaitScope nestedWaitScope;
+    /** Keys whose readers wait until this build is thread-complete. */
+    private final ArrayList<ConcurrencyManager> gatedKeys = new ArrayList<ConcurrencyManager>(1);
 
     public static boolean SHOULD_USE_DEFERRED_LOCKS = true;
 
@@ -229,6 +231,34 @@ public class DeferredLockManager {
      */
     public void setIsThreadComplete(boolean isThreadComplete) {
         this.isThreadComplete = isThreadComplete;
+        if (isThreadComplete) {
+            signalGatedKeys();
+        }
+    }
+
+    /**
+     * {@code key} hid its readers behind this build. Completing the build signals that key.
+     */
+    void watchGatedKey(ConcurrencyManager key) {
+        if (key == null) {
+            return;
+        }
+        synchronized (this.gatedKeys) {
+            if (!this.gatedKeys.contains(key)) {
+                this.gatedKeys.add(key);
+            }
+        }
+    }
+
+    private void signalGatedKeys() {
+        ConcurrencyManager[] snapshot;
+        synchronized (this.gatedKeys) {
+            snapshot = this.gatedKeys.toArray(new ConcurrencyManager[this.gatedKeys.size()]);
+            this.gatedKeys.clear();
+        }
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i].signalReadGate();
+        }
     }
 
     /**
@@ -373,8 +403,9 @@ public class DeferredLockManager {
     }
 
     /**
-     * The published nested wait names a key {@code thread} owned when the wait started,
-     * or that {@code thread} holds now.
+     * The published nested wait names {@code thread} only while that thread is the active
+     * owner of an acquisition that is still open. Moving the same open id names the new
+     * thread. After the id is gone, the original thread is not the owner.
      */
     boolean nestedWaitNamesKeyOwnedBy(Thread thread) {
         ArrayList<NestedWaitPartner> waiting = partners();
@@ -383,11 +414,63 @@ public class DeferredLockManager {
         }
         for (int i = 0; i < waiting.size(); i++) {
             NestedWaitPartner partner = waiting.get(i);
-            if (partner.ownerAtStart == thread) {
+            ConcurrencyManager named = partner.key;
+            if (named == null) {
+                continue;
+            }
+            if (partner.acquisitionId != 0) {
+                if (named.holdsOpenAcquisition(partner.acquisitionId) && named.getActiveThread() == thread) {
+                    return true;
+                }
+                continue;
+            }
+            if (named.isAcquired() && named.getActiveThread() == thread) {
                 return true;
             }
-            ConcurrencyManager named = partner.key;
-            if (named != null && named.isAcquired() && named.getActiveThread() == thread) {
+        }
+        return false;
+    }
+
+    /**
+     * {@code other} is in this wait's chain, and the chain from {@code other} names a key {@code self} owns.
+     */
+    boolean mutualWaitWith(Thread self, Thread other) {
+        if (self == null || other == null || self == other) {
+            return false;
+        }
+        Map<Thread, Thread> seen = new IdentityHashMap<Thread, Thread>();
+        seen.put(self, self);
+        if (!waitChainNamesKeyOwnedBy(other, self, seen)) {
+            return false;
+        }
+        Map<Thread, Thread> reached = new IdentityHashMap<Thread, Thread>();
+        ArrayList<NestedWaitPartner> waiting = partners();
+        if (waiting == null) {
+            return false;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            if (reachesThread(ownerOf(waiting.get(i)), other, reached)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean reachesThread(Thread from, Thread target, Map<Thread, Thread> seen) {
+        if (from == null || seen.containsKey(from)) {
+            return false;
+        }
+        if (from == target) {
+            return true;
+        }
+        seen.put(from, target);
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(from);
+        if (manager == null || !manager.isInsideDeferredRelease(from)) {
+            return false;
+        }
+        Thread[] next = manager.threadsThisWaitIsBlockedOn();
+        for (int i = 0; i < next.length; i++) {
+            if (reachesThread(next[i], target, seen)) {
                 return true;
             }
         }

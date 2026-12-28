@@ -173,8 +173,13 @@ public class ConcurrencyManager implements Serializable {
                 try {
                     this.numberOfWritersWaiting.incrementAndGet();
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
-                    // Run a method that will fire up an exception if we having been sleeping for too long
-                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                    // A key hidden only by an incomplete gate is not a deadlock.
+                    // Recheck after the wait so a gate that just opened is not reported stuck.
+                    boolean othersHold = (this.activeThread != null && this.activeThread != Thread.currentThread())
+                            || this.numberOfReaders.get() > 0;
+                    if (othersHold) {
+                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                    }
                 } catch (InterruptedException exception) {
                     // If the thread is interrupted we want to make sure we release all of the locks the thread was owning
                     releaseAllLocksAcquiredByThread(lockManager);
@@ -375,8 +380,16 @@ public class ConcurrencyManager implements Serializable {
      * This optimizes out the normal deferred-lock check if not locked.
      */
     public void checkDeferredLock() throws ConcurrencyException {
-        // If it is not locked, then just return.
-        if (this.activeThread == null) {
+        // A free key can still be hidden by the read gate. That takes the same
+        // deferred acquire and release an active writer already uses.
+        instanceLock.lock();
+        boolean blocked;
+        try {
+            blocked = readBlocked(Thread.currentThread()) || this.activeThread != null;
+        } finally {
+            instanceLock.unlock();
+        }
+        if (!blocked) {
             return;
         }
         acquireDeferredLock();
@@ -425,7 +438,12 @@ public class ConcurrencyManager implements Serializable {
                     || ((this.activeThread != null) && (this.activeThread != Thread.currentThread()))) {
                 try {
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
-                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                    // A reader blocked only by the gate waits for the build, not for a writer.
+                    // Recheck before the deadlock timer. A gate that is still incomplete, or that
+                    // just opened, must not throw.
+                    if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
+                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                    }
                 } catch (InterruptedException exception) {
                     releaseAllLocksAcquiredByThread(lockManager);
                     if (currentThreadWillEnterTheWhileWait) {
@@ -552,6 +570,7 @@ public class ConcurrencyManager implements Serializable {
     public void gateReadsUntilComplete(DeferredLockManager manager) {
         if (manager != null && !manager.isThreadComplete()) {
             this.readGate = manager;
+            manager.watchGatedKey(this);
         }
     }
 
@@ -711,7 +730,8 @@ public class ConcurrencyManager implements Serializable {
 
     /**
      * True when each nested wait is blocked on a key the other thread owns.
-     * An outermost manager is already thread-complete and does not count.
+     * The other wait may sit behind a chain of builders. An outermost manager is
+     * already thread-complete and does not count. Co-membership in the waiting set is not enough.
      */
     private static boolean waitsNameEachOthersKeys(Thread left, Thread right) {
         if (left == null || right == null || left == right) {
@@ -728,7 +748,7 @@ public class ConcurrencyManager implements Serializable {
         if (!isWaitingToReleaseDeferred(left) || !isWaitingToReleaseDeferred(right)) {
             return false;
         }
-        return leftManager.namesKeyOwnedBy(right) && rightManager.namesKeyOwnedBy(left);
+        return leftManager.mutualWaitWith(left, right);
     }
 
     static boolean isWaitingToReleaseDeferred(Thread thread) {
@@ -1009,6 +1029,7 @@ public class ConcurrencyManager implements Serializable {
         DeferredLockManager gateIfEmptied = this.readGateIfThisDecrementEmpties;
         if (this.depth.get() == 1 && gateIfEmptied != null && !gateIfEmptied.isThreadComplete()) {
             this.readGate = gateIfEmptied;
+            gateIfEmptied.watchGatedKey(this);
         }
         this.depth.decrementAndGet();
         if (this.depth.get() == 0) {
@@ -1520,12 +1541,25 @@ public class ConcurrencyManager implements Serializable {
      * Remove the deferred lock manager for the thread
      */
     public static DeferredLockManager removeDeferredLockManager(Thread thread) {
-        DeferredLockManager removed = getDeferredLockManagers().remove(thread);
-        // A read gate must not outlive the manager that owned the build.
-        if (removed != null) {
-            removed.setIsThreadComplete(true);
+        // Do not mark the manager complete. A failed wait stores the read gate on this
+        // object, and completing it here would publish the unfinished key. The build
+        // sets the flag when it really finishes.
+        return getDeferredLockManagers().remove(thread);
+    }
+
+    /**
+     * Wake readers parked on this key. Called when the gate's build becomes thread-complete.
+     */
+    void signalReadGate() {
+        instanceLock.lock();
+        try {
+            if (this.readGate != null && this.readGate.isThreadComplete()) {
+                this.readGate = null;
+            }
+            instanceLockCondition.signalAll();
+        } finally {
+            instanceLock.unlock();
         }
-        return removed;
     }
 
     /**
