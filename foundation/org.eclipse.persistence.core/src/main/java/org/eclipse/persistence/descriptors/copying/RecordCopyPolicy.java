@@ -91,6 +91,15 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     /** Whether nothing in the records can change, null if not known yet. */
     private transient volatile Boolean immutable;
 
+    /**
+     * The backup clone currently being built on this thread. A subclass that
+     * delegates to {@link #buildClone} keeps backup semantics for that one call.
+     */
+    private static final ThreadLocal<BackupRequest> BACKUP = new ThreadLocal<>();
+
+    private record BackupRequest(RecordCopyPolicy policy, Object source, Session session) {
+    }
+
     public RecordCopyPolicy() {
         super();
     }
@@ -103,7 +112,10 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     @Override
     public Object buildClone(Object domainObject, Session session) throws DescriptorException {
-        return cloneRecord((Record) domainObject, session, false, false);
+        BackupRequest request = getClass() == RecordCopyPolicy.class ? null : BACKUP.get();
+        boolean backup = request != null && request.policy == this
+                && request.source == domainObject && request.session == session;
+        return cloneRecord((Record) domainObject, session, false, backup);
     }
 
     /**
@@ -123,22 +135,21 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      */
     @Override
     public Object buildBackupClone(Object object, Session session) throws DescriptorException {
-        // A subclass that overrides buildClone is choosing its own copy, including converted values.
-        // The stock policy still shares a non-mutable Date or Calendar with the working record.
-        if (buildCloneIsOverridden()) {
-            return buildClone(object, session);
-        }
-        return cloneRecord((Record) object, session, false, true);
-    }
-
-    private boolean buildCloneIsOverridden() {
         if (getClass() == RecordCopyPolicy.class) {
-            return false;
+            return cloneRecord((Record) object, session, false, true);
         }
+        // Preserve the application's buildClone override. If it delegates to super,
+        // only that copy of this record should use backup semantics.
+        BackupRequest previous = BACKUP.get();
+        BACKUP.set(new BackupRequest(this, object, session));
         try {
-            return getClass().getMethod("buildClone", Object.class, Session.class).getDeclaringClass() != RecordCopyPolicy.class;
-        } catch (NoSuchMethodException missing) {
-            return false;
+            return buildClone(object, session);
+        } finally {
+            if (previous == null) {
+                BACKUP.remove();
+            } else {
+                BACKUP.set(previous);
+            }
         }
     }
 

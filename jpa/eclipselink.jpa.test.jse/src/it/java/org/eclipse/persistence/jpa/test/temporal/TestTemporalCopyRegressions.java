@@ -17,6 +17,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Column;
@@ -33,6 +34,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
+import jakarta.persistence.TypedQuery;
 import jakarta.persistence.Version;
 
 import org.eclipse.persistence.annotations.Cache;
@@ -64,8 +66,9 @@ import static org.junit.Assert.assertTrue;
 /**
  * A later edit of a detached date must not follow the managed instance into the
  * shared cache or the row. An expanded fetch group and a custom record copy
- * policy keep the same value the working copy already has. An embedded date,
- * an element collection of embeddables, and an always-refresh direct date do too.
+ * policy keep the same value the working copy already has. A policy that only
+ * delegates {@code buildClone} does too. An embedded date, an element collection
+ * of embeddables, and an always-refresh direct date do too.
  */
 @RunWith(EmfRunner.class)
 public class TestTemporalCopyRegressions {
@@ -78,6 +81,7 @@ public class TestTemporalCopyRegressions {
     @Emf(name = "temporal-copy-regressions", createTables = DDLGen.DROP_CREATE,
             classes = { Tracked.class, Deferred.class, PolicyOwner.class, Detail.class, TitleConverter.class,
                     EmbeddedClass.class, WhenClass.class, EmbeddedRecord.class, WhenRecord.class, AlwaysRefresh.class,
+                    DelegatingRecord.class, DelegatingStamp.class,
                     CollectionClass.class, CollectionDetail.class, CollectionRecord.class, CollectionStamp.class },
             properties = @Property(name = PersistenceUnitProperties.TEMPORAL_MUTABLE, value = "false"))
     private EntityManagerFactory emf;
@@ -115,6 +119,13 @@ public class TestTemporalCopyRegressions {
                 embeddedRecord.label = "record";
                 embeddedRecord.stamp = new WhenRecord(new Date(START), (Calendar) calendar.clone());
                 em.persist(embeddedRecord);
+                for (int id = 1; id <= 3; id++) {
+                    DelegatingRecord delegating = new DelegatingRecord();
+                    delegating.id = id;
+                    delegating.label = "delegating";
+                    delegating.stamp = new DelegatingStamp(new Date(START));
+                    em.persist(delegating);
+                }
                 AlwaysRefresh always = new AlwaysRefresh();
                 always.id = 1;
                 always.label = "always";
@@ -212,6 +223,21 @@ public class TestTemporalCopyRegressions {
     @Test
     public void expandByRecord() {
         expandCollection(CollectionRecord.class, "TemporalCollectionRecord");
+    }
+
+    @Test
+    public void findDelegatingRecordLeavesVersionAtOne() {
+        delegatingRecord(3, false, false);
+    }
+
+    @Test
+    public void expandDelegatingRecordLeavesVersionAtOne() {
+        delegatingRecord(1, true, false);
+    }
+
+    @Test
+    public void refreshDelegatingRecordLeavesVersionAtOne() {
+        delegatingRecord(2, true, true);
     }
 
     @Test
@@ -358,6 +384,61 @@ public class TestTemporalCopyRegressions {
         clearCache();
         try (EntityManager em = emf.createEntityManager()) {
             assertStored(em.find(type, 1), "Database");
+        }
+    }
+
+    private void delegatingRecord(int id, boolean fetchGroup, boolean refresh) {
+        try (EntityManager em = emf.createEntityManager()) {
+            int copies = DelegatingPolicy.COPIES.get();
+            DelegatingRecord item;
+            if (!fetchGroup) {
+                item = em.find(DelegatingRecord.class, id);
+            } else {
+                FetchGroup labelOnly = new FetchGroup();
+                labelOnly.addAttribute("label");
+                item = em.createQuery("select e from TemporalDelegatingRecord e where e.id = :id", DelegatingRecord.class)
+                        .setParameter("id", id)
+                        .setHint(QueryHints.FETCH_GROUP, labelOnly)
+                        .getSingleResult();
+                assertFalse(emf.getPersistenceUnitUtil().isLoaded(item, "stamp"));
+                FetchGroup expanded = new FetchGroup();
+                expanded.addAttribute("label");
+                expanded.addAttribute("stamp");
+                TypedQuery<DelegatingRecord> query = em.createQuery(
+                        "select e from TemporalDelegatingRecord e where e.id = :id", DelegatingRecord.class)
+                        .setParameter("id", id)
+                        .setHint(QueryHints.FETCH_GROUP, expanded);
+                if (refresh) {
+                    query.setHint(QueryHints.REFRESH, "true");
+                }
+                assertSame(item, query.getSingleResult());
+                assertTrue(emf.getPersistenceUnitUtil().isLoaded(item, "stamp"));
+            }
+            assertTrue(DelegatingPolicy.COPIES.get() > copies);
+            assertEquals(START, item.stamp.stamp().getTime());
+            assertEquals(1, item.version);
+            em.getTransaction().begin();
+            try {
+                item.stamp.stamp().setTime(LATER);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+            assertEquals("Managed version", 1, item.version);
+            Object cached = emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                    .getIdentityMapAccessor().getFromIdentityMap(id, DelegatingRecord.class);
+            assertNotNull(cached);
+            DelegatingRecord cachedRecord = (DelegatingRecord) cached;
+            assertEquals("Shared cache timestamp", START, cachedRecord.stamp.stamp().getTime());
+            assertEquals("Shared cache version", 1, cachedRecord.version);
+        }
+        clearCache();
+        try (EntityManager em = emf.createEntityManager()) {
+            DelegatingRecord fresh = em.find(DelegatingRecord.class, id);
+            assertEquals("Database timestamp", START, fresh.stamp.stamp().getTime());
+            assertEquals("Database version", 1, fresh.version);
         }
     }
 
@@ -562,6 +643,33 @@ public class TestTemporalCopyRegressions {
         public String label;
         @Embedded
         public WhenRecord stamp;
+    }
+
+    @Embeddable
+    @CopyPolicy(DelegatingPolicy.class)
+    public record DelegatingStamp(@Temporal(TemporalType.TIMESTAMP) Date stamp) {
+    }
+
+    public static class DelegatingPolicy extends RecordCopyPolicy {
+        private static final AtomicInteger COPIES = new AtomicInteger();
+
+        @Override
+        public Object buildClone(Object object, Session session) {
+            COPIES.incrementAndGet();
+            return super.buildClone(object, session);
+        }
+    }
+
+    @Entity(name = "TemporalDelegatingRecord")
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class DelegatingRecord {
+        @Id
+        public int id;
+        @Version
+        public int version;
+        public String label;
+        @Embedded
+        public DelegatingStamp stamp;
     }
 
     @Embeddable
