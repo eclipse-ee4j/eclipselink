@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -212,6 +213,9 @@ public class RelationTableMechanism  implements Cloneable, java.io.Serializable 
             throw new InternalError();
         }
 
+        if (this.relationTable != null) {
+            clone.relationTable = this.relationTable.clone();
+        }
         clone.setTargetKeyFields(cloneFields(getTargetKeyFields()));
         clone.setSourceKeyFields(cloneFields(getSourceKeyFields()));
         clone.setTargetRelationKeyFields(cloneFields(getTargetRelationKeyFields()));

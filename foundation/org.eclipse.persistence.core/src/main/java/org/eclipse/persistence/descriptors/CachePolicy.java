@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -323,7 +324,14 @@ public class CachePolicy implements Cloneable, Serializable {
     @Override
     public CachePolicy clone() {
         try {
-            return (CachePolicy)super.clone();
+            CachePolicy clone = (CachePolicy)super.clone();
+            if (this.cacheIndexes != null) {
+                clone.cacheIndexes = new HashMap<>();
+                for (CacheIndex index : this.cacheIndexes.values()) {
+                    clone.addCacheIndex((CacheIndex)index.clone());
+                }
+            }
+            return clone;
         } catch (CloneNotSupportedException cnse) {
             throw new InternalError(cnse.getMessage());
         }
