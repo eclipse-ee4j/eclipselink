@@ -281,8 +281,9 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
         }
 
         Map cloneObjectCollection = (Map)newCollection;
-        Object cloneIter = containerPolicy.iteratorFor(cloneObjectCollection);
-        while (containerPolicy.hasNext(cloneIter)) {//Compare them with the objects from the clone
+        // The attribute can be set to null.
+        Object cloneIter = cloneObjectCollection == null ? null : containerPolicy.iteratorFor(cloneObjectCollection);
+        while (cloneIter != null && containerPolicy.hasNext(cloneIter)) {//Compare them with the objects from the clone
             Map.Entry wrappedFirstObject = (Map.Entry)containerPolicy.nextEntry(cloneIter, session);
             Object firstValue = wrappedFirstObject.getValue();
             Object firstKey = wrappedFirstObject.getKey();

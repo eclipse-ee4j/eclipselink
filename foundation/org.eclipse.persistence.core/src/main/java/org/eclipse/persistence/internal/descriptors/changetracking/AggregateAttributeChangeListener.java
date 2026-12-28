@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,8 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 
 import java.beans.PropertyChangeEvent;
+import java.io.Serial;
+import java.util.Map;
 
 /**
  * <p>
@@ -29,6 +32,8 @@ import java.beans.PropertyChangeEvent;
  * ChangeRecords for the changed attributes.
  */
 public class AggregateAttributeChangeListener extends AttributeChangeListener {
+    @Serial
+    private static final long serialVersionUID = 4446996577070499378L;
 
     //Used when the current ChangeListener is within an Aggregate.
     protected AttributeChangeListener parentListener;
@@ -68,5 +73,39 @@ public class AggregateAttributeChangeListener extends AttributeChangeListener {
      */
     public void setParentListener(AttributeChangeListener listener){
         this.parentListener = listener;
+    }
+
+    /**
+     * INTERNAL:
+     * Set the object and the attribute that the aggregate is in.
+     */
+    public void setParent(AttributeChangeListener listener, String attributeName) {
+        this.parentListener = listener;
+        this.parentAttributeName = attributeName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the aggregate is in this attribute. The same aggregate can be set in another object, or in another
+     * attribute.
+     */
+    public boolean isIn(AttributeChangeListener listener, String attributeName) {
+        return this.parentListener == listener && this.parentAttributeName.equals(attributeName);
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the aggregate is in another object, or in another attribute.
+     */
+    public boolean isElsewhere(AttributeChangeListener listener, String attributeName) {
+        return this.parentListener != null && !isIn(listener, attributeName);
+    }
+
+    /**
+     * INTERNAL:
+     * Let the parent keep the collections that the database has for its attribute, because the aggregate leaves it.
+     */
+    public void keepOriginalCollectionsInParent(Map<String, Object> collections) {
+        this.parentListener.setOriginalCollections(this.parentAttributeName, collections);
     }
 }

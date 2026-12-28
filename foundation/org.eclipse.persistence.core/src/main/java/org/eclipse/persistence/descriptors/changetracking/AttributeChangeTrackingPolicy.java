@@ -21,7 +21,9 @@ import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttr
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.ChangeRecord;
+import org.eclipse.persistence.internal.sessions.DirectCollectionChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -32,7 +34,6 @@ import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.FetchGroup;
 
 import java.beans.PropertyChangeListener;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -84,15 +85,7 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
                 if (changes.getUOWChangeSet() != changeSet) {
                     changes = changeSet.mergeObjectChanges(changes, (org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet)changes.getUOWChangeSet());
                 }
-                // check for deferred changes
-                if (changes.hasDeferredAttributes()){
-                    //need to calculate the changes for these attributes.
-                    for (Iterator<String> iterator = changes.getDeferredSet().iterator(); iterator.hasNext();){
-                        DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForAttributeName(iterator.next());
-                        mapping.calculateDeferredChanges((ChangeRecord)changes.getChangesForAttributeNamed(mapping.getAttributeName()), session);
-                    }
-                    changes.getDeferredSet().clear();
-                }
+                calculateDeferredChanges(changes, descriptor, session);
             } else {
                 changes = descriptor.getObjectBuilder().createObjectChangeSet(clone, changeSet, isNew, session);
             }
@@ -121,6 +114,29 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
         }
 
         return changes;
+    }
+
+    /**
+     * Calculate the changes of replaced collections, also of those in embeddables.
+     */
+    private static void calculateDeferredChanges(ObjectChangeSet changes, ClassDescriptor descriptor, AbstractSession session) {
+        if (changes.hasDeferredAttributes()) {
+            for (String attributeName : changes.getDeferredSet()) {
+                DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForAttributeName(attributeName);
+                mapping.calculateDeferredChanges((ChangeRecord)changes.getChangesForAttributeNamed(attributeName), session);
+                // A record without changes, merged after a flush, would remove values from an ordered list in the shared cache.
+                if (changes.isAggregate() && changes.getChangesForAttributeNamed(attributeName) instanceof DirectCollectionChangeRecord record && !record.hasChanges()) {
+                    changes.removeChange(attributeName);
+                }
+            }
+            changes.getDeferredSet().clear();
+        }
+        for (org.eclipse.persistence.sessions.changesets.ChangeRecord record : changes.getChanges()) {
+            if (record instanceof AggregateChangeRecord aggregateRecord
+                    && aggregateRecord.getChangedObject() instanceof ObjectChangeSet aggregateChanges) {
+                calculateDeferredChanges(aggregateChanges, aggregateChanges.getDescriptor(), session);
+            }
+        }
     }
 
     /**
@@ -172,14 +188,14 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
         ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null
                 : new AggregateAttributeChangeListener(descriptor, uow, parentListener, mappingAttribute, aggregate));
 
+        setChangeListenerOnCollections(aggregate, uow, descriptor);
+
         // set change trackers for nested aggregates
-        Iterator<DatabaseMapping> i = descriptor.getMappings().iterator();
-        while (i.hasNext()){
-            DatabaseMapping mapping = i.next();
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
             if (mapping.isAggregateObjectMapping()){
                 AggregateObjectMapping aggregateMapping = (AggregateObjectMapping)mapping;
                 Object nestedAggregate = aggregateMapping.getAttributeValueFromObject(aggregate);
-                if (nestedAggregate != null && nestedAggregate instanceof ChangeTracker){
+                if (nestedAggregate instanceof ChangeTracker){
                     descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, aggregateMapping.getReferenceDescriptor(), aggregateMapping.getAttributeName());
                 } else if (nestedAggregate instanceof Record) {
                     // The collections of the record report their changes.

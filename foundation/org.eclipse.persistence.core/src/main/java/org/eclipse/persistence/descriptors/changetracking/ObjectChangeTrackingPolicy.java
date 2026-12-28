@@ -20,6 +20,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateObjectChangeListener;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -27,6 +28,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
+import java.io.Serial;
 import java.util.List;
 
 /**
@@ -39,6 +41,8 @@ import java.util.List;
  * @see ChangeTracker
  */
 public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
+    @Serial
+    private static final long serialVersionUID = 120005444375018499L;
 
     /**
      * INTERNAL:
@@ -122,12 +126,46 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
         }
         ObjectChangeListener listener = new AggregateObjectChangeListener(parentListener, mappingAttribute);
         ((ChangeTracker) aggregate)._persistence_setPropertyChangeListener(listener);
+        setChangeListenerOnCollections(aggregate, uow, descriptor);
         // Inner aggregates may have been cloned before this aggregate had a listener.
         FetchGroupManager groups = descriptor.getFetchGroupManager();
         for (DatabaseMapping mapping : descriptor.getObjectBuilder().getRelationshipMappings()) {
             if (mapping.isAggregateObjectMapping() && (groups == null || groups.isAttributeFetched(aggregate, mapping.getAttributeName()))) {
                 mapping.setChangeListener(aggregate, listener, uow);
             }
+        }
+    }
+
+    /**
+     * Let the collections of an aggregate report their changes to its listener. They were cloned before the aggregate
+     * had one.
+     */
+    static void setChangeListenerOnCollections(Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor) {
+        PropertyChangeListener listener = ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener();
+        if (listener == null) {
+            return;
+        }
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        boolean isPartialObject = (fetchGroupManager != null) && fetchGroupManager.isPartialObject(aggregate);
+        // The mapping can replace a collection by one that reports changes. With property access that raises an event.
+        ((ObjectChangeListener)listener).ignoreEvents();
+        try {
+            for (DatabaseMapping mapping : descriptor.getMappings()) {
+                if (mapping.isCollectionMapping()
+                        && (!isPartialObject || fetchGroupManager.isAttributeFetched(aggregate, mapping.getAttributeName()))) {
+                    // The mapping skips collections that are not instantiated, but they can change, too.
+                    if (mapping.getAttributeValueFromObject(aggregate) instanceof CollectionChangeTracker collection) {
+                        if (AttributeChangeListener.isTrackedByEntity(collection, uow)) {
+                            continue;
+                        }
+                        collection.setTrackedAttributeName(mapping.getAttributeName());
+                        collection._persistence_setPropertyChangeListener(listener);
+                    }
+                    mapping.setChangeListener(aggregate, listener, uow);
+                }
+            }
+        } finally {
+            ((ObjectChangeListener)listener).processEvents();
         }
     }
 

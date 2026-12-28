@@ -118,6 +118,10 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
         Object localChangeSet = mergeToChangeSet.getUOWCloneForObjectChangeSet(this.changedObject);
         if (localChangeSet == null) {
             mergeToChangeSet.addObjectChangeSetForIdentity((ObjectChangeSet)this.changedObject, mergeFromChangeSet.getUOWCloneForObjectChangeSet(this.changedObject));
+            // The change set of the aggregate can refer to other objects, for example in a collection.
+            if (this.changedObject != null) {
+                ((ObjectChangeSet)this.changedObject).updateReferences(mergeToChangeSet, mergeFromChangeSet);
+            }
         }
     }
 

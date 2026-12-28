@@ -28,6 +28,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorEventManager;
 import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -52,6 +53,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.ChangeRecord;
+import org.eclipse.persistence.internal.sessions.DeferrableChangeRecord;
 import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
@@ -72,6 +74,7 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 import java.io.Serial;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -1125,6 +1128,144 @@ public abstract class AggregateMapping extends DatabaseMapping {
     }
 
     /**
+     * Return the change listener of an aggregate, or null.
+     */
+    private static AggregateAttributeChangeListener getAggregateListener(Object aggregate) {
+        return aggregate instanceof ChangeTracker tracker
+                && tracker._persistence_getPropertyChangeListener() instanceof AggregateAttributeChangeListener listener ? listener : null;
+    }
+
+    /**
+     * Return the collections that the database has for this attribute, by attribute name. The value of a nested aggregate
+     * is a map again, but a record is returned itself. A collection or a nested aggregate that has no changes and is also
+     * in the replacement is returned itself, too. All other collections are copies, they can change and be set again.
+     *
+     * @param replacement the value that replaces the aggregate, or null if the aggregate can be used elsewhere
+     */
+    private Map<String, Object> getOriginalCollections(Object aggregate, Object replacement, UnitOfWorkImpl uow) {
+        Map<String, Object> collections = new HashMap<>();
+        AggregateAttributeChangeListener listener = getAggregateListener(aggregate);
+        ObjectChangeSet changes = listener == null ? null : listener.getObjectChangeSet();
+        for (DatabaseMapping mapping : getReferenceDescriptor(aggregate, uow).getMappings()) {
+            String attributeName = mapping.getAttributeName();
+            if (mapping.isCollectionMapping() && !mapping.isAggregateCollectionMapping()) {
+                Object collection = mapping.getAttributeValueFromObject(aggregate);
+                if (changes != null && changes.getChangesForAttributeNamed(attributeName) instanceof DeferrableChangeRecord record) {
+                    if (record.isDeferred() || record.getOriginalCollection() != null) {
+                        collection = record.getOriginalCollection();
+                    } else {
+                        collection = record.getOldValue(mapping.getContainerPolicy().cloneFor(collection), uow);
+                    }
+                } else if (replacement == null || collection != mapping.getAttributeValueFromObject(replacement)) {
+                    collection = mapping.getContainerPolicy().cloneFor(collection);
+                }
+                collections.put(attributeName, collection);
+            } else if (mapping.isAggregateObjectMapping()) {
+                Object nested = mapping.getAttributeValueFromObject(aggregate);
+                Object nestedReplacement = replacement == null ? null : mapping.getAttributeValueFromObject(replacement);
+                Map<String, Object> nestedCollections = listener == null ? null : listener.getOriginalCollections(attributeName);
+                if (nestedCollections != null) {
+                    collections.put(attributeName, nestedCollections);
+                } else if (nested instanceof Record) {
+                    boolean isChanged = changes != null && changes.getChangesForAttributeNamed(attributeName) != null;
+                    collections.put(attributeName, isChanged ? changes.getChangesForAttributeNamed(attributeName).getOldValue() : nested);
+                } else if (nested instanceof ChangeTracker) {
+                    AggregateAttributeChangeListener nestedListener = getAggregateListener(nested);
+                    boolean isUnchanged = nested == nestedReplacement && nestedListener != null && nestedListener.getObjectChangeSet() == null;
+                    collections.put(attributeName, isUnchanged ? nested : ((AggregateMapping)mapping).getOriginalCollections(nested, nestedReplacement, uow));
+                }
+            }
+        }
+        return collections;
+    }
+
+    /**
+     * The collections of a new aggregate can still change, and they often do not report it. So their changes are
+     * calculated on commit, as for a collection that is replaced itself.
+     *
+     * @param originals the collections that the database has, see getOriginalCollections
+     */
+    private static void trackCollectionsOfNewValue(Object newValue, Map<String, Object> originals, ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        AggregateAttributeChangeListener listener = getAggregateListener(newValue);
+        if (!originals.isEmpty()) {
+            // The records contain only the differences. For a new object, another server would start with empty collections.
+            changes.setIsNew(false);
+        }
+        for (DatabaseMapping mapping : changes.getDescriptor().getMappings()) {
+            String attributeName = mapping.getAttributeName();
+            if (mapping.isCollectionMapping() && !mapping.isAggregateCollectionMapping()) {
+                Object collection = mapping.getAttributeValueFromObject(newValue);
+                Object original = originals.get(attributeName);
+                // The comparison with the previous value does not know what is in the database.
+                changes.removeChange(attributeName);
+                if (collection != original) {
+                    mapping.updateChangeRecord(newValue, collection, original, changes, uow);
+                } else if (collection instanceof CollectionChangeTracker tracker && !AttributeChangeListener.isTrackedByEntity(tracker, uow)) {
+                    // The others are compared on commit. They can still report their changes to another object.
+                    tracker.setTrackedAttributeName(attributeName);
+                    tracker._persistence_setPropertyChangeListener(listener);
+                }
+            } else if (mapping.isAggregateObjectMapping()) {
+                trackNestedValue((AggregateMapping)mapping, newValue, originals.get(attributeName), changes, uow);
+            }
+        }
+    }
+
+    /**
+     * A record does not track its changes. Compare it with the one that the database has.
+     */
+    private static void compareRecord(AggregateMapping mapping, Object newValue, Object nested, Object original, ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        changes.removeChange(mapping.getAttributeName());
+        // The existing change sets have the differences to the previous value. Another object with the same record can use them.
+        forgetChangeSets(mapping, nested, (UnitOfWorkChangeSet)changes.getUOWChangeSet(), uow);
+        Object previous = changes.getDescriptor().getObjectBuilder().buildNewInstance();
+        if (original != null) {
+            mapping.setAttributeValueInObject(previous, original);
+        }
+        changes.addChange(mapping.compareForChange(newValue, previous, changes, uow));
+    }
+
+    /**
+     * Let the next comparison create new change sets for an aggregate and its nested aggregates.
+     */
+    private static void forgetChangeSets(AggregateMapping mapping, Object aggregate, UnitOfWorkChangeSet changes, UnitOfWorkImpl uow) {
+        if (aggregate != null) {
+            changes.getCloneToObjectChangeSet().remove(aggregate);
+            for (DatabaseMapping nested : mapping.getReferenceDescriptor(aggregate, uow).getMappings()) {
+                if (nested.isAggregateObjectMapping()) {
+                    forgetChangeSets((AggregateMapping)nested, nested.getAttributeValueFromObject(aggregate), changes, uow);
+                }
+            }
+        }
+    }
+
+    /**
+     * Track the collections of an aggregate in a new aggregate.
+     */
+    @SuppressWarnings("unchecked")
+    private static void trackNestedValue(AggregateMapping mapping, Object newValue, Object original, ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        String attributeName = mapping.getAttributeName();
+        AggregateAttributeChangeListener listener = getAggregateListener(newValue);
+        Object nested = mapping.getAttributeValueFromObject(newValue);
+        if (nested instanceof Record || original instanceof Record) {
+            compareRecord(mapping, newValue, nested, original, changes, uow);
+        } else if (nested == null) {
+            if (original != null) {
+                listener.setOriginalCollections(attributeName, (Map<String, Object>)original);
+            }
+        } else if (nested instanceof ChangeTracker) {
+            if (nested != original) {
+                if (changes.getChangesForAttributeNamed(attributeName) == null) {
+                    mapping.updateChangeRecord(newValue, nested, null, changes, uow);
+                }
+                AggregateChangeRecord record = (AggregateChangeRecord)changes.getChangesForAttributeNamed(attributeName);
+                trackCollectionsOfNewValue(nested, original == null ? Map.of() : (Map<String, Object>)original, (ObjectChangeSet)record.getChangedObject(), uow);
+            }
+            getAggregateListener(nested).setParent(listener, attributeName);
+        }
+    }
+
+    /**
      * INTERNAL:
      * Either create a new change record or update the change record with the new value.
      * This is used by attribute change tracking.
@@ -1151,17 +1292,34 @@ public abstract class AggregateMapping extends DatabaseMapping {
             changeRecord.setRecordReplaced(getReferenceDescriptor().getJavaClass().isRecord());
             // event was fired on the parent to the aggregate, the attribute value changed.
             ClassDescriptor referenceDescriptor = getReferenceDescriptor(newValue, uow);
+            boolean isTracked = referenceDescriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy();
+            AttributeChangeListener parentListener = isTracked ? (AttributeChangeListener)((ChangeTracker)sourceClone)._persistence_getPropertyChangeListener() : null;
+            // The previous value can be in another object by now, then the collections were kept for this one.
+            Map<String, Object> originals = isTracked ? parentListener.getOriginalCollections(getAttributeName()) : null;
+            boolean wasMoved = originals != null;
+            if (isTracked) {
+                if (originals == null && oldValue != null && (newValue == null || oldValue.getClass() == newValue.getClass())) {
+                    originals = getOriginalCollections(oldValue, newValue, uow);
+                }
+                AggregateAttributeChangeListener oldListener = getAggregateListener(oldValue);
+                if (oldListener != null && oldListener.isIn(parentListener, getAttributeName())) {
+                    //need to detach listener
+                    oldListener.setParentListener(null);
+                }
+                parentListener.setOriginalCollections(getAttributeName(), newValue == null ? originals : null);
+            }
             if ( newValue == null ) { // attribute set to null
                 changeRecord.setChangedObject(null);
-                if (referenceDescriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()){
-                    if(((ChangeTracker)oldValue)._persistence_getPropertyChangeListener() != null) {
-                        //need to detach listener
-                        ((AggregateAttributeChangeListener)((ChangeTracker)oldValue)._persistence_getPropertyChangeListener()).setParentListener(null);
-                    }
-                }
                 return;
             }else{ // attribute set to new aggregate
                 UnitOfWorkChangeSet uowChangeSet = (UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet();
+                AggregateAttributeChangeListener newListener = isTracked ? getAggregateListener(newValue) : null;
+                if (newListener != null) {
+                    if (newListener.isElsewhere(parentListener, getAttributeName())) {
+                        newListener.keepOriginalCollectionsInParent(getOriginalCollections(newValue, null, uow));
+                    }
+                    newListener.clearOriginalCollections();
+                }
                 Object previousValue = oldValue;
                 Map<String, Object> previousChanges = newValue instanceof Record ? RecordChanges.getChangedAttributes((ObjectChangeSet)changeRecord.getChangedObject()) : null;
                 //force comparison change detection to build changeset.
@@ -1170,25 +1328,25 @@ public abstract class AggregateMapping extends DatabaseMapping {
                     aggregateChangeSet.clear(true); // old differences must be thrown away because difference is between old value and new value
                 }
                 //make sure the listener is initialized
-                if (referenceDescriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()){
-                    if(oldValue != null && ((ChangeTracker)oldValue)._persistence_getPropertyChangeListener() != null) {
-                        //need to detach listener
-                        ((AggregateAttributeChangeListener)((ChangeTracker)oldValue)._persistence_getPropertyChangeListener()).setParentListener(null);
-                    }
+                if (isTracked) {
                     //need to attach new listener.
-                    AggregateAttributeChangeListener newListener = (AggregateAttributeChangeListener)((ChangeTracker)newValue)._persistence_getPropertyChangeListener();
                     if (newListener == null){
-                        newListener = new AggregateAttributeChangeListener(referenceDescriptor, uow, ((AttributeChangeListener)((ChangeTracker)sourceClone)._persistence_getPropertyChangeListener()), this.getAttributeName(), newValue);
+                        newListener = new AggregateAttributeChangeListener(referenceDescriptor, uow, parentListener, this.getAttributeName(), newValue);
                         ((ChangeTracker)newValue)._persistence_setPropertyChangeListener(newListener);
                     }
-                    newListener.setParentListener((AttributeChangeListener)((ChangeTracker)sourceClone)._persistence_getPropertyChangeListener());
-                    if (changeRecord.getChangedObject() != null && changeRecord.getChangedObject().hasChanges()) {
+                    newListener.setParent(parentListener, getAttributeName());
+                    if (wasMoved) {
+                        // The previous value is in another object and can have changed there, so write all values.
+                        oldValue = null;
+                        changeRecord.setOldValue(null);
+                    } else if (changeRecord.getChangedObject() != null && changeRecord.getChangedObject().hasChanges()) {
                         // the oldValue has been already changed - get the original oldValue.
                         oldValue = changeRecord.getOldValue();
                     }
                     if (oldValue != null) {
-                        if(referenceDescriptor != getReferenceDescriptor(oldValue, uow)) {
+                        if(oldValue == newValue || referenceDescriptor != getReferenceDescriptor(oldValue, uow)) {
                             // oldValue and newValue belong to different types - have to start from scratch.
+                            // The same if the original value is set again, it can have changed in the meantime.
                             oldValue = null;
                         }
                     }
@@ -1216,6 +1374,9 @@ public abstract class AggregateMapping extends DatabaseMapping {
                     RecordChanges.addPreviousChanges(newValue, previousValue, previousChanges, (ObjectChangeSet)changeRecord.getChangedObject(), uow);
                 }
                 referenceDescriptor.getObjectChangePolicy().setChangeSetOnListener((ObjectChangeSet)changeRecord.getChangedObject(), newValue);
+                if (isTracked) {
+                    trackCollectionsOfNewValue(newValue, originals == null ? Map.of() : originals, (ObjectChangeSet)changeRecord.getChangedObject(), uow);
+                }
             }
         } else if (changeRecord.isRecordReplaced()) {
             if (changeRecord.getChangedObject() instanceof ObjectChangeSet current && current.getUnitOfWorkClone() == sourceClone) {

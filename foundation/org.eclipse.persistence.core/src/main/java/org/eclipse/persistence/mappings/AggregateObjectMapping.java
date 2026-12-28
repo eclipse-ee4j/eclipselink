@@ -1080,16 +1080,42 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      * <p>
-     * Record embeddables and class embeddables that contain or are contained in one. Other aggregates historically use
-     * {@link DatabaseMapping}'s no-op for this overload; walking them discovers
-     * orphanRemoval / private-owned targets that lack cascade PERSIST.
-     * Records still need the walk so a transient child of a record relationship
-     * without cascade persist is reported on flush.
+     * Records, and class embeddables that contain one or are contained in one, are walked like entities, so a new
+     * object in a relationship without cascade persist is reported. Other embeddables have never reported such an
+     * object, applications rely on it. Only their relationships with cascade persist are walked.
      */
     @Override
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
         if (object instanceof Record || containsRecord(this)) {
             cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        } else {
+            discoverNewObjectsInCascadedMappings(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        }
+    }
+
+    /**
+     * Discover new objects only in the relationships of the aggregate, and of its nested aggregates, that cascade persist.
+     */
+    private void discoverNewObjectsInCascadedMappings(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
+        Object aggregate = getAttributeValueFromObject(object);
+        if (aggregate == null) {
+            return;
+        }
+        ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
+        if (descriptor.getObjectBuilder().isSimple()) {
+            return;
+        }
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        boolean isPartialObject = (fetchGroupManager != null) && fetchGroupManager.isPartialObject(aggregate);
+        for (DatabaseMapping mapping : descriptor.getObjectBuilder().getRelationshipMappings()) {
+            if (isPartialObject && !fetchGroupManager.isAttributeFetched(aggregate, mapping.getAttributeName())) {
+                continue;
+            }
+            if (mapping instanceof AggregateObjectMapping nestedMapping) {
+                nestedMapping.discoverNewObjectsInCascadedMappings(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+            } else if (mapping instanceof ForeignReferenceMapping relationship && relationship.isCascadePersist()) {
+                mapping.cascadeDiscoverAndPersistUnregisteredNewObjects(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+            }
         }
     }
 
