@@ -11,11 +11,16 @@
  */
 package org.eclipse.persistence.testing.tests.junit.failover;
 
+import java.io.ObjectStreamClass;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
+import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.DefaultConnector;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPool;
@@ -23,6 +28,7 @@ import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -97,15 +103,122 @@ public class NonPooledConnectionWaitTest extends FailoverBase<ServerSession> {
     public void changedMaximumEndsWait() throws Exception {
         for (int maximum : new int[] {2, ServerSession.NO_MAX}) {
             ServerSession session = session(15000);
-            session.setMaxNumberOfNonPooledConnections(1);
-            session.setNumberOfNonPooledConnectionsUsed(0);
             ClientSession used = acquire(session);
-            CompletableFuture<ClientSession> waiting = CompletableFuture.supplyAsync(() -> acquire(session));
-            assertThrows(TimeoutException.class, () -> waiting.get(WAIT, TimeUnit.MILLISECONDS));
+            Request waiting = new Request(session);
             session.setMaxNumberOfNonPooledConnections(maximum);
-            waiting.get(5, TimeUnit.SECONDS).release();
+            waiting.result.get(5, TimeUnit.SECONDS).release();
+            assertEquals(1, session.getNumberOfNonPooledConnectionsUsed());
+
+            // Nothing is lost if the maximum is restored.
+            session.setMaxNumberOfNonPooledConnections(1);
             used.release();
+            assertAllAvailable(session);
         }
+    }
+
+    /** One change may be enough for several threads. */
+    @Test(timeout = 20000)
+    public void changedMaximumWakesAllThreads() throws Exception {
+        for (int maximum : new int[] {3, ServerSession.NO_MAX}) {
+            ServerSession session = session(0);
+            session.setMaxNumberOfNonPooledConnections(1);
+            ClientSession used = acquire(session);
+            Request first = new Request(session);
+            Request second = new Request(session);
+            session.setMaxNumberOfNonPooledConnections(maximum);
+            // Release them only after both threads have one, a release wakes the next thread.
+            ClientSession one = first.result.get(5, TimeUnit.SECONDS);
+            ClientSession other = second.result.get(5, TimeUnit.SECONDS);
+            one.release();
+            other.release();
+            used.release();
+            assertEquals(0, session.getNumberOfNonPooledConnectionsUsed());
+        }
+    }
+
+    /** Connections count without a maximum, too. A new maximum below their number applies until enough are released. */
+    @Test(timeout = 20000)
+    public void maximumBelowConnectionsInUse() {
+        ServerSession session = session(WAIT);
+        session.setMaxNumberOfNonPooledConnections(ServerSession.NO_MAX);
+        ClientSession first = acquire(session);
+        ClientSession second = acquire(session);
+        session.setMaxNumberOfNonPooledConnections(1);
+        assertThrows(ConcurrencyException.class, () -> acquire(session));
+        first.release();
+        assertThrows(ConcurrencyException.class, () -> acquire(session));
+        second.release();
+        assertAllAvailable(session);
+    }
+
+    @Test(timeout = 20000)
+    public void releaseWithoutMaximum() {
+        ServerSession session = session(WAIT);
+        ClientSession used = acquire(session);
+        session.setMaxNumberOfNonPooledConnections(ServerSession.NO_MAX);
+        used.release();
+        session.setMaxNumberOfNonPooledConnections(1);
+        assertAllAvailable(session);
+    }
+
+    @Test(timeout = 20000)
+    public void failedLoginWithoutMaximum() {
+        ServerSession session = session(WAIT);
+        session.setMaxNumberOfNonPooledConnections(ServerSession.NO_MAX);
+        DatabaseLogin login = (DatabaseLogin) session.getDatasourceLogin().clone();
+        login.setConnector(new DefaultConnector("no.such.Driver", "jdbc:none:", ""));
+        assertThrows(DatabaseException.class, () -> session.acquireClientSession(login));
+        session.setMaxNumberOfNonPooledConnections(1);
+        assertAllAvailable(session);
+    }
+
+    @Test(timeout = 20000)
+    public void interruptedWait() {
+        ServerSession session = session(15000);
+        ClientSession used = acquire(session);
+        Request waiting = new Request(session);
+        waiting.thread.interrupt();
+        assertEquals(ConcurrencyException.WAIT_FAILURE_SERVER, waiting.failure().getErrorCode());
+        assertEquals(1, session.getNumberOfNonPooledConnectionsUsed());
+        used.release();
+        assertAllAvailable(session);
+    }
+
+    /** A new timeout is for later requests only. */
+    @Test(timeout = 20000)
+    public void changedTimeoutDoesNotChangeWait() {
+        for (int changed : new int[] {0, 15000}) {
+            ServerSession session = session(WAIT);
+            ClientSession used = acquire(session);
+            Request waiting = new Request(session);
+            session.setNonPooledConnectionWaitTimeout(changed);
+            ConcurrencyException timeout = waiting.failure();
+            assertEquals(ConcurrencyException.WAIT_TIMEOUT_NON_POOLED_CONNECTION, timeout.getErrorCode());
+            assertTrue(timeout.getMessage(), timeout.getMessage().contains(WAIT + " ms"));
+            used.release();
+            assertAllAvailable(session);
+        }
+    }
+
+    /** Only later requests use the new timeout, also if a lower maximum wakes the waiting thread. */
+    @Test(timeout = 20000)
+    public void changedTimeoutDoesNotEndWaitForever() throws Exception {
+        ServerSession session = session(0);
+        session.setMaxNumberOfNonPooledConnections(2);
+        ClientSession first = acquire(session);
+        ClientSession second = acquire(session);
+        Request waiting = new Request(session);
+        session.setNonPooledConnectionWaitTimeout(WAIT);
+        session.setMaxNumberOfNonPooledConnections(1);
+        assertThrows(ConcurrencyException.class, () -> acquire(session));
+        assertThrows(TimeoutException.class, () -> waiting.result.get(1, TimeUnit.SECONDS));
+
+        // One connection is still in use.
+        first.release();
+        assertThrows(TimeoutException.class, () -> waiting.result.get(WAIT, TimeUnit.MILLISECONDS));
+        second.release();
+        waiting.result.get(5, TimeUnit.SECONDS).release();
+        assertAllAvailable(session);
     }
 
     @Test
@@ -115,6 +228,12 @@ public class NonPooledConnectionWaitTest extends FailoverBase<ServerSession> {
         assertEquals(ConnectionPool.WAIT_TIMEOUT, new ServerSession().getNonPooledConnectionWaitTimeout());
         assertThrows(IllegalArgumentException.class, () -> session.setNonPooledConnectionWaitTimeout(-1));
         assertEquals(ConnectionPool.WAIT_TIMEOUT, session.getNonPooledConnectionWaitTimeout());
+    }
+
+    @Test
+    public void exceptionsOfEarlierVersionsCanBeRead() {
+        // A client may use another version than the server.
+        assertEquals(-1670745508506774296L, ObjectStreamClass.lookup(ConcurrencyException.class).getSerialVersionUID());
     }
 
     private void assertWaitsUntilRelease(int waitTimeout) throws Exception {
@@ -136,5 +255,39 @@ public class NonPooledConnectionWaitTest extends FailoverBase<ServerSession> {
     /** A session with its own login gets its connection at once. */
     private static ClientSession acquire(ServerSession session) {
         return session.acquireClientSession(session.getDatasourceLogin());
+    }
+
+    private static void assertAllAvailable(ServerSession session) {
+        assertEquals(0, session.getNumberOfNonPooledConnectionsUsed());
+        session.setNonPooledConnectionWaitTimeout(WAIT);
+        acquire(session).release();
+        assertEquals(0, session.getNumberOfNonPooledConnectionsUsed());
+    }
+
+    /** A request in an own thread, which already waits when the constructor returns. */
+    private static class Request {
+        final CompletableFuture<ClientSession> result = new CompletableFuture<>();
+        final Thread thread;
+
+        Request(ServerSession session) {
+            thread = new Thread(() -> {
+                try {
+                    result.complete(acquire(session));
+                } catch (Throwable failure) {
+                    result.completeExceptionally(failure);
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+            while (thread.getState() != Thread.State.WAITING && thread.getState() != Thread.State.TIMED_WAITING) {
+                assertFalse("did not wait", result.isDone());
+                Thread.onSpinWait();
+            }
+        }
+
+        ConcurrencyException failure() {
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+            return (ConcurrencyException) failure.getCause();
+        }
     }
 }

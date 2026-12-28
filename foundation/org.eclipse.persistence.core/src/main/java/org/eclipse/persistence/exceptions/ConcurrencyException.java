@@ -15,12 +15,19 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.exceptions;
 
+import java.io.Serial;
+
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 
 /**
  * <P><B>Purpose</B>: Concurrency deadlock or interupts will raise this exception.
  */
 public class ConcurrencyException extends EclipseLinkException {
+
+    // The value computed for the class up to 6.0.0-M1. New error codes don't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = -1670745508506774296L;
+
     public final static int WAIT_WAS_INTERRUPTED = 2001;
     public final static int WAIT_FAILURE_SERVER = 2002;
     public final static int WAIT_FAILURE_CLIENT = 2003;
