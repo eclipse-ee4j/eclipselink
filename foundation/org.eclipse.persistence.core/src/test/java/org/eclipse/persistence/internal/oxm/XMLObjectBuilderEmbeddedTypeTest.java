@@ -58,6 +58,7 @@ public class XMLObjectBuilderEmbeddedTypeTest {
 
     public static class Owner {
         String id;
+        String note = "note";
         Parent part;
         List<Parent> parts = new ArrayList<>();
     }
@@ -438,6 +439,23 @@ public class XMLObjectBuilderEmbeddedTypeTest {
     }
 
     @Test
+    public void mappedTypeWithPrefixOfOwner() {
+        for (String mapped : List.of("alt:old", "alt:child")) {
+            EISDescriptor owner = owner();
+            owner.getNamespaceResolver().put("alt", "urn:test");
+            // This attribute declares the prefix in the element of the owner
+            addDirectMapping(owner, "note", "@alt:note");
+            EISDescriptor parent = parentWithMappedXsiType();
+            parent.getInheritancePolicy().addClassIndicator(Child.class, new QName("urn:test", "old"));
+            parent.getInheritancePolicy().addClassIndicator(Child.class, new QName("urn:test", "child"));
+
+            Element part = assertReadBack(owner, parent, child(), "alt:parent", mapped);
+            assertEquals("urn:test", part.getOwnerDocument().getDocumentElement().lookupNamespaceURI("alt"));
+            assertEquals(mapped, xsiType(part, "urn:test"));
+        }
+    }
+
+    @Test
     public void otherTypeWithoutPrefixInXsiType() {
         // The owner may have this default namespace
         Element part = writeOtherType(new XMLField("@xsi:type"), Child.class, new QName("urn:test", "old", "t"), "old");
@@ -671,7 +689,8 @@ public class XMLObjectBuilderEmbeddedTypeTest {
             assertEquals(XMLConstants.W3C_XML_SCHEMA_NS_URI, kind.lookupNamespaceURI(schemaType.substring(0, schemaType.indexOf(':'))));
             String name = kind.getTextContent();
             assertEquals(type.getNamespaceURI(), name.contains(":") ? kind.lookupNamespaceURI(name.substring(0, name.indexOf(':'))) : "");
-            assertInstanceOf(QName.class, row.get(parent.getInheritancePolicy().getClassIndicatorField()));
+            // The value is still a QName, but its prefix is not resolved
+            assertEquals(new QName(name), row.get(parent.getInheritancePolicy().getClassIndicatorField()));
             assertSame(Child.class, parent.getInheritancePolicy().classFromRow(row, session));
         }
     }
@@ -848,7 +867,10 @@ public class XMLObjectBuilderEmbeddedTypeTest {
     }
 
     private static Element assertReadBack(EISDescriptor parent, EISDescriptor child, String parentKind, String childKind) {
-        EISDescriptor owner = owner();
+        return assertReadBack(owner(), parent, child, parentKind, childKind);
+    }
+
+    private static Element assertReadBack(EISDescriptor owner, EISDescriptor parent, EISDescriptor child, String parentKind, String childKind) {
         DatabaseSessionImpl session = session(owner, parent, child);
         assertInstanceOf(XMLObjectBuilder.class, parent.getObjectBuilder());
 
