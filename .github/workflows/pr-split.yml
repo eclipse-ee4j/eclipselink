@@ -17,8 +17,9 @@
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
-# Runs on every pull request to master, alongside maven.yml and Jenkins (which it does not affect),
-# and can also be started by hand. The last job fails unless the build and all required test jobs passed.
+# Runs on every pull request to master, and can also be started by hand.
+# It does not affect Jenkins. maven.yml still runs this suite, and the OWASP check,
+# on a push to master. The last job fails unless the build and all required test jobs passed.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
