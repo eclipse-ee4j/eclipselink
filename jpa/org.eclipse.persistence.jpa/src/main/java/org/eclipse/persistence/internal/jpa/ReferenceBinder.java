@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,7 +24,12 @@ final class ReferenceBinder {
 
     static void bind(Query query, Reference reference) {
         if (reference.getHints() != null) {
-            reference.getHints().forEach(query::setHint);
+            reference.getHints().forEach((name, value) -> {
+                // The value of a hint which is declared several times is an array.
+                for (Object single : value instanceof Object[] values ? values : new Object[] {value}) {
+                    query.setHint(name, single);
+                }
+            });
         }
         List<Object> arguments = reference.getArguments();
         if (arguments == null) {

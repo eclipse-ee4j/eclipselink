@@ -442,6 +442,24 @@ public class TestProcessor40 extends ProcessorTestBase {
         Assert.assertEquals("jakarta.persistence.StatementReference", getFieldTypes(result, "org.named.StatementReference_").get("_deleteReference_"));
     }
 
+    /** Only the statement has a field, the query has no result class. */
+    @Test
+    public void testNamedStatementAndQueryWithoutResultClass() throws Exception {
+        TestFO entity = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                @NamedQuery(name = "item.delete", query = "DELETE FROM Item")
+                @NamedStatement(name = "item-delete", statement = "DELETE FROM Item i WHERE i.id = 1")
+                public class Item { @Id int id; }
+                """);
+        Result result = runProject("namedStatementAndQueryWithoutResultClass", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Map<String, String> types = getFieldTypes(result, "org.named.Item_");
+        Assert.assertEquals("jakarta.persistence.StatementReference", types.get("_item_delete_"));
+        Assert.assertEquals("java.lang.String", types.get("QUERY_ITEM_DELETE"));
+    }
+
     @Test
     public void testNamedDeclarationsClash() throws Exception {
         TestFO entity = new TestFO("org.named.Clash", """
@@ -455,6 +473,8 @@ public class TestProcessor40 extends ProcessorTestBase {
                 @NamedStatement(name = "delete-all", statement = "DELETE FROM Clash")
                 @SqlResultSetMapping(name = "CONSTANT", entities = @EntityResult(entityClass = Clash.class))
                 @NamedStatement(name = "OTHER", statement = "DELETE FROM Clash")
+                @NamedQuery(name = "find.all", query = "SELECT c FROM Clash c", resultClass = Clash.class)
+                @NamedNativeStatement(name = "find-all", statement = "DELETE FROM CLASH")
                 public class Clash { @Id int id; int _attribute; int _constant; int _other_; }
                 """);
         Result result = runProject("namedDeclarationsClash", getFullJavacOptions(), List.of(entity), PXML32, OXML32);
@@ -467,6 +487,7 @@ public class TestProcessor40 extends ProcessorTestBase {
                         + " have the same field [_OTHER_]",
                 "The named entity graph [same] and the result set mapping [same] in the class [org.named.Clash] have the same field [_same]",
                 "The result set mapping [attribute] and the attribute [_attribute] in the class [org.named.Clash] have the same field [_attribute]",
+                "The named statement [find-all] and the named query [find.all] in the class [org.named.Clash] have the same field [_find_all_]",
                 "The named statement [delete-all] and the named statement [delete.all] in the class [org.named.Clash] have the same field [_delete_all_]")) {
             Assert.assertTrue(messages, messages.contains(message));
         }

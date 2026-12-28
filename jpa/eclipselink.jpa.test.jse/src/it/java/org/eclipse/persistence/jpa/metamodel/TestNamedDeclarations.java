@@ -13,23 +13,33 @@ package org.eclipse.persistence.jpa.metamodel;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
+import jakarta.persistence.PessimisticLockScope;
+import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Reference;
 import jakarta.persistence.StatementReference;
+import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 import jakarta.persistence.ValidationMode;
+import jakarta.persistence.metamodel.Attribute;
+import jakarta.persistence.metamodel.MapAttribute;
+import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.sql.ResultSetMapping;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
@@ -171,6 +181,82 @@ public class TestNamedDeclarations {
     }
 
     @Test
+    public void referencesHaveOptionsOfTheirAnnotations() {
+        TypedQueryReference<Item> options = Item_._nd_options_;
+        TypedQueryReference<Item> hints = Item_._nd_hints_;
+        TypedQueryReference<String> nativeOptions = Item_._nd_nativeOptions_;
+        assertFalse(isDeployed());
+        verifyOptions(options, hints, nativeOptions);
+        assertTrue(isDeployed());
+        verifyOptions(Item_._nd_options_, Item_._nd_hints_, Item_._nd_nativeOptions_);
+    }
+
+    private static void verifyOptions(TypedQueryReference<Item> options, TypedQueryReference<Item> hints, TypedQueryReference<String> nativeOptions) {
+        assertEquals("nd.parent", options.getEntityGraphName());
+        assertEquals(Set.of(LockModeType.PESSIMISTIC_READ, PessimisticLockScope.EXTENDED, QueryFlushMode.NO_FLUSH), options.getOptions());
+        assertEquals(Map.of(), options.getHints());
+        assertEquals("NdItem", hints.getEntityGraphName());
+        assertEquals(Map.of("jakarta.persistence.fetchgraph", "nd.parent", "eclipselink.flush", "false"), hints.getHints());
+        assertEquals(Set.of(QueryFlushMode.FLUSH), hints.getOptions());
+        assertEquals(Map.of(), nativeOptions.getHints());
+        assertNull(nativeOptions.getEntityGraphName());
+        assertEquals(Set.of(QueryFlushMode.NO_FLUSH), nativeOptions.getOptions());
+        // These have the defaults.
+        assertNull(Item_._nd_typed_.getEntityGraphName());
+        assertEquals(Set.of(), Item_._nd_typed_.getOptions());
+    }
+
+    /** A hint overrides the entity graph and the flush mode of the annotation, also if the query is created with the reference. */
+    @Test
+    public void referenceCreatesTheNamedQuery() {
+        for (TypedQueryReference<Item> reference : List.of(Item_._nd_hints_, Item_._nd_options_)) {
+            try (EntityManager manager = factory.createEntityManager(); EntityAgent agent = factory.createEntityAgent()) {
+                verifySameQuery(manager.createNamedQuery(reference.getName(), Item.class), manager.createQuery(reference));
+                verifySameQuery(agent.createNamedQuery(reference.getName(), Item.class), agent.createQuery(reference));
+                verifySameQuery(manager.createNamedQuery(reference.getName(), Item.class), manager.createQuery(reference));
+                TypedQueryReference<Item> augmented = factory.getCriteriaBuilder().augment(reference, criteria -> { });
+                verifySameQuery(manager.createNamedQuery(reference.getName(), Item.class), manager.createQuery(augmented));
+                verifySameQuery(agent.createNamedQuery(reference.getName(), Item.class), agent.createQuery(augmented));
+            }
+        }
+    }
+
+    /** The entity graph of the query does not belong to the other result type. */
+    @Test
+    public void augmentedReferenceWithOtherResultType() {
+        TypedQueryReference<String> names = factory.getCriteriaBuilder().augment(Item_._nd_graph_, String.class,
+                criteria -> criteria.select(criteria.getRoots().iterator().next().get("name")));
+        inTransaction(manager -> assertEquals(List.of("first", "second"), manager.createQuery(names).getResultList()));
+        try (EntityAgent agent = factory.createEntityAgent()) {
+            // The rows are not committed.
+            assertEquals(List.of(), agent.createQuery(names).getResultList());
+        }
+    }
+
+    private static void verifySameQuery(TypedQuery<Item> expected, TypedQuery<Item> actual) {
+        assertEquals(expected.getHints().toString(), actual.getHints().toString());
+        assertEquals(expected.getLockMode(), actual.getLockMode());
+        assertEquals(expected.getLockScope(), actual.getLockScope());
+        assertEquals(expected.getQueryFlushMode(), actual.getQueryFlushMode());
+        assertEquals(expected.getOptions(), actual.getOptions());
+    }
+
+    /** The query without a result class has no field, but its name leads to the one of the statement. */
+    @Test
+    public void statementIsNotReplacedByQuery() {
+        for (StatementReference statement : List.of(Item_._nd_delete_, Item_._nd_remove_)) {
+            inTransaction(manager -> {
+                assertEquals(1, manager.createStatement(statement).execute());
+                assertEquals(List.of("first"), manager.createQuery(Item_._nd_nativeSingle_).getResultList());
+            });
+        }
+        assertEquals("nd-delete", Item_._nd_delete_.getName());
+        assertEquals("nd-remove", Item_._nd_remove_.getName());
+        inTransaction(manager -> assertEquals(1, manager.createStatement(Item_._nd_delete_).execute()));
+        inTransaction(manager -> assertEquals(1, manager.createStatement(Item_._nd_remove_).execute()));
+    }
+
+    @Test
     public void queriesAndStatementsAreExecuted() {
         inTransaction(manager -> {
             assertEquals("second", manager.createQuery(Item_._nd_typed_).setParameter("name", "second").getSingleResult().name);
@@ -219,7 +305,7 @@ public class TestNamedDeclarations {
         ResultSetMapping<Item> fields = Item_._nd_fields;
         assertFalse(isDeployed());
         inTransaction(manager -> {
-            String sql = "SELECT ID AS I, NAME AS N, WIDTH AS W FROM JPA_ND_ITEM ORDER BY ID";
+            String sql = "SELECT ID AS I, NAME AS N, PARENT_ID AS P, WIDTH AS W FROM JPA_ND_ITEM ORDER BY ID";
             List<Item> items = manager.createNativeQuery(sql, fields).getResultList();
             assertEquals("second", items.get(1).name);
             assertEquals(20, items.get(1).size.getWidth());
@@ -283,13 +369,57 @@ public class TestNamedDeclarations {
         assertEquals(Item.class, Base_._nd_inherited_.getResultType());
     }
 
+    /** Only a validation of the mapping file would report the query. */
+    @Test
+    public void queryWithoutNameInXml() throws Exception {
+        factory.close();
+        clearFields();
+        factory = configure("named-declarations-unnamed").managedClass(Base.class).managedClass(Item.class).managedClass(Other.class)
+                .managedClass(Size.class).mappingFile("META-INF/named-declarations-unnamed-query-orm.xml").createEntityManagerFactory();
+        assertAllFieldsAreSet();
+        factory.createEntityManager().close();
+        assertAllFieldsAreSet();
+    }
+
     @Test
     public void graphCanNotBeModified() {
         EntityGraph<Item> placeholder = Item_._nd_parent;
-        assertThrows(IllegalStateException.class, () -> placeholder.addAttributeNode("name"));
+        verifyImmutable(placeholder);
+        assertFalse(isDeployed());
         factory.createEntityManager().close();
-        assertThrows(IllegalStateException.class, () -> Item_._nd_parent.addAttributeNode("name"));
+        verifyImmutable(placeholder);
+        verifyImmutable(Item_._nd_parent);
         assertEquals(1, Item_._nd_parent.getAttributeNodes().size());
+    }
+
+    private static void verifyImmutable(EntityGraph<Item> graph) {
+        // The exception does not depend on the attribute, which a placeholder can't check.
+        for (SingularAttribute<Item, Item> parent : Arrays.asList(Item_.parent, null)) {
+            assertThrows(IllegalStateException.class, () -> graph.addAttributeNode(parent));
+            assertThrows(IllegalStateException.class, () -> graph.addAttributeNodes(parent));
+            assertThrows(IllegalStateException.class, () -> graph.addSubgraph(parent));
+            assertThrows(IllegalStateException.class, () -> graph.addTreatedSubgraph(parent, Item.class));
+            assertThrows(IllegalStateException.class, () -> graph.removeAttributeNode(parent));
+        }
+        for (String name : List.of("parent", "unknown")) {
+            assertThrows(IllegalStateException.class, () -> graph.addAttributeNode(name));
+            assertThrows(IllegalStateException.class, () -> graph.addAttributeNodes(name));
+            assertThrows(IllegalStateException.class, () -> graph.addSubgraph(name));
+            assertThrows(IllegalStateException.class, () -> graph.addSubgraph(name, Item.class));
+            assertThrows(IllegalStateException.class, () -> graph.addKeySubgraph(name));
+            assertThrows(IllegalStateException.class, () -> graph.addKeySubgraph(name, Item.class));
+            assertThrows(IllegalStateException.class, () -> graph.addElementSubgraph(name));
+            assertThrows(IllegalStateException.class, () -> graph.addElementSubgraph(name, Item.class));
+            assertThrows(IllegalStateException.class, () -> graph.removeAttributeNode(name));
+        }
+        PluralAttribute<Item, List<Item>, Item> list = null;
+        MapAttribute<Item, Item, Item> map = null;
+        assertThrows(IllegalStateException.class, () -> graph.addElementSubgraph(list));
+        assertThrows(IllegalStateException.class, () -> graph.addTreatedElementSubgraph(list, Item.class));
+        assertThrows(IllegalStateException.class, () -> graph.addMapKeySubgraph(map));
+        assertThrows(IllegalStateException.class, () -> graph.addTreatedMapKeySubgraph(map, Item.class));
+        assertThrows(IllegalStateException.class, () -> graph.addTreatedSubgraph(Item.class));
+        assertThrows(IllegalStateException.class, () -> graph.removeAttributeNodes(Attribute.PersistentAttributeType.BASIC));
     }
 
     /** The metamodel classes belong to all the factories of the entities. */

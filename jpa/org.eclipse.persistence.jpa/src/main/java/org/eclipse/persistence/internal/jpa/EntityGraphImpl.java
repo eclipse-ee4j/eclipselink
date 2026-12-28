@@ -179,6 +179,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public void removeAttributeNode(Attribute<? super X, ?> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         removeAttributeNodeImpl(attribute.getName());
     }
@@ -264,6 +265,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <T> Subgraph<T> addSubgraph(Attribute<? super X, T> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         Class<T> type = attribute.getJavaType();
         if (attribute.isCollection()) {
@@ -290,6 +292,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <Y> Subgraph<Y> addTreatedSubgraph(Attribute<? super X, ? super Y> attribute, Class<Y> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addSubgraph(attribute.getName(), type);
     }
@@ -375,24 +378,28 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <E> Subgraph<E> addElementSubgraph(PluralAttribute<? super X, ?, E> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         return addElementSubgraph(attribute.getName(), attribute.getBindableJavaType());
     }
 
     @Override
     public <E> Subgraph<E> addTreatedElementSubgraph(PluralAttribute<? super X, ?, ? super E> attribute, Class<E> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addElementSubgraph(attribute.getName(), type);
     }
 
     @Override
     public <K> Subgraph<K> addMapKeySubgraph(MapAttribute<? super X, K, ?> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         return addKeySubgraph(attribute.getName(), attribute.getKeyJavaType());
     }
 
     @Override
     public <K> Subgraph<K> addTreatedMapKeySubgraph(MapAttribute<? super X, ? super K, ?> attribute, Class<K> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addKeySubgraph(attribute.getName(), type);
     }

@@ -2303,6 +2303,10 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             executable.initializeFromDatabaseQuery();
             query = type == null ? executable : executable.ofType(type);
         }
+        if (reference instanceof NamedDeclarations.DeclaredReference) {
+            ReferenceBinder.bind(query, reference);
+            return query;
+        }
         if (reference.getEntityGraphName() != null) {
             @SuppressWarnings("unchecked")
             EntityGraph<T> graph = type == null ? (EntityGraph<T>) getEntityGraph(reference.getEntityGraphName())

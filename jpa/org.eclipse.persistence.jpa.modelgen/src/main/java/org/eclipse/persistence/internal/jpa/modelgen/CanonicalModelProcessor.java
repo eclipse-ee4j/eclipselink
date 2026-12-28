@@ -81,9 +81,7 @@ import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMeta
 import org.eclipse.persistence.internal.jpa.metadata.queries.ColumnResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.ConstructorResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
-import org.eclipse.persistence.internal.jpa.metadata.queries.NamedNativeStatementMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
-import org.eclipse.persistence.internal.jpa.metadata.queries.NamedStatementMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnitReader;
@@ -94,9 +92,6 @@ import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.server.ServerSession;
-
-import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_NATIVE_STATEMENT;
-import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_STATEMENT;
 
 /**
  * The main APT processor to generate the JPA 2.0 Canonical model.
@@ -931,7 +926,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         for (NamedQueryMetadata query : sort(project.getNamedQueries(accessor), NamedQueryMetadata::getName)) {
             String name = query.getName();
             String field = "_" + toJavaIdentifier(name) + "_";
-            if (isStatement(query)) {
+            if (query.isStatement()) {
                 // The specification defines no constant for the name of a statement.
                 addField(attributes, importType("jakarta.persistence.StatementReference", imports), field,
                         "named statement [" + name + "]", fields, element);
@@ -942,12 +937,6 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             }
         }
         return attributes;
-    }
-
-    private static boolean isStatement(NamedQueryMetadata query) {
-        String annotation = query.getAnnotation() == null ? null : query.getAnnotation().getName();
-        return query instanceof NamedStatementMetadata || query instanceof NamedNativeStatementMetadata
-                || JPA_NAMED_STATEMENT.equals(annotation) || JPA_NAMED_NATIVE_STATEMENT.equals(annotation);
     }
 
     private Collection<String> processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,

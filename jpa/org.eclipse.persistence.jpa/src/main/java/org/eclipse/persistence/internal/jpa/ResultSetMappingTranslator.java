@@ -31,18 +31,18 @@ import jakarta.persistence.sql.ResultSetMapping;
 import jakarta.persistence.sql.TupleMapping;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.ConstructorResult;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -85,19 +85,44 @@ public final class ResultSetMappingTranslator {
         return translated;
     }
 
-    /**
-     * Reconstruct the public typed form from the initialized annotation/XML metadata.
-     *
-     * @param session null if the persistence unit is not deployed yet
-     */
+    /** Reconstruct the public typed form from the initialized annotation/XML metadata. */
     static ResultSetMapping<?> toJakartaMapping(SQLResultSetMapping mapping, AbstractSession session) {
+        return toJakartaMapping(mapping, (entity, path) -> getAttributeType(session.getDescriptor(entity), path));
+    }
+
+    /**
+     * Reconstruct the public typed form from the annotation/XML metadata.
+     *
+     * @param attributeTypes returns the type of the attribute of an entity, which a path leads to
+     */
+    static ResultSetMapping<?> toJakartaMapping(SQLResultSetMapping mapping, BiFunction<Class<?>, List<String>, Class<?>> attributeTypes) {
         MappingElement<?>[] elements = mapping.getResults().stream()
-                .map(result -> toMappingElement(result, session)).toArray(MappingElement<?>[]::new);
+                .map(result -> toMappingElement(result, attributeTypes)).toArray(MappingElement<?>[]::new);
         return elements.length == 1 ? (ResultSetMapping<?>) elements[0] : ResultSetMapping.compound(elements);
     }
 
+    static Class<?> getAttributeType(ClassDescriptor descriptor, List<String> path) {
+        if (descriptor == null) {
+            throw new IllegalArgumentException("Result mapping of a class which is not an entity: " + String.join(".", path));
+        }
+        DatabaseMapping attribute = null;
+        for (String name : path) {
+            if (attribute != null) {
+                descriptor = attribute.getReferenceDescriptor();
+                if (descriptor == null) {
+                    throw new IllegalArgumentException("Result mapping path has no nested descriptor: " + attribute.getAttributeName());
+                }
+            }
+            attribute = descriptor.getMappingForAttributeName(name);
+            if (attribute == null) {
+                throw new IllegalArgumentException("Unknown result mapping attribute: " + name);
+            }
+        }
+        return attribute instanceof ForeignReferenceMapping reference ? reference.getReferenceClass() : attribute.getAttributeClassification();
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static MappingElement<?> toMappingElement(SQLResult result, AbstractSession session) {
+    private static MappingElement<?> toMappingElement(SQLResult result, BiFunction<Class<?>, List<String>, Class<?>> attributeTypes) {
         if (result instanceof ColumnResult column) {
             Class<?> type = column.getColumn().getType();
             if (type == null) {
@@ -108,20 +133,19 @@ public final class ResultSetMappingTranslator {
         if (result instanceof ConstructorResult constructor) {
             MappingElement<?>[] arguments = Stream.concat(constructor.getColumnResults().stream(),
                             constructor.getEntityResults().stream())
-                    .map(argument -> toMappingElement(argument, session)).toArray(MappingElement<?>[]::new);
+                    .map(argument -> toMappingElement(argument, attributeTypes)).toArray(MappingElement<?>[]::new);
             return ResultSetMapping.constructor(constructor.getTargetClass(), arguments);
         }
         if (result instanceof EntityResult entity) {
             Class<?> type = entity.getEntityClass();
-            ClassDescriptor descriptor = session == null ? null : session.getDescriptor(type);
             List<MemberMapping<?>> fields = new ArrayList<>();
             for (Object value : entity.getFieldResults().values()) {
                 FieldResult field = (FieldResult) value;
                 if (field.getFieldResults() == null) {
-                    fields.add(toMemberMapping(type, descriptor, field, 0));
+                    fields.add(toMemberMapping(type, type, field, 0, attributeTypes));
                 } else {
                     for (FieldResult component : field.getFieldResults()) {
-                        fields.add(toMemberMapping(type, descriptor, component, 0));
+                        fields.add(toMemberMapping(type, type, component, 0, attributeTypes));
                     }
                 }
             }
@@ -134,51 +158,15 @@ public final class ResultSetMappingTranslator {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static MemberMapping<?> toMemberMapping(Class<?> owner, ClassDescriptor descriptor, FieldResult field, int index) {
-        String[] path = field.getMultipleFieldIdentifiers();
-        boolean isLast = index == path.length - 1;
-        Class<?> type;
-        ClassDescriptor embedded = null;
-        if (descriptor == null) {
-            type = getMemberType(owner, path[index]);
-        } else {
-            DatabaseMapping attribute = descriptor.getMappingForAttributeName(path[index]);
-            if (attribute == null) {
-                throw new IllegalArgumentException("Unknown result mapping attribute: " + path[index]);
-            }
-            type = attribute.getAttributeClassification();
-            if (!isLast) {
-                embedded = attribute.getReferenceDescriptor();
-                if (embedded == null) {
-                    throw new IllegalArgumentException("Result mapping path has no nested descriptor: " + path[index]);
-                }
-                type = embedded.getJavaClass();
-            }
+    private static MemberMapping<?> toMemberMapping(Class<?> entity, Class<?> owner, FieldResult field, int index,
+            BiFunction<Class<?>, List<String>, Class<?>> attributeTypes) {
+        List<String> path = List.of(field.getMultipleFieldIdentifiers());
+        Class<?> type = attributeTypes.apply(entity, path.subList(0, index + 1));
+        if (index == path.size() - 1) {
+            return new FieldMapping(owner, type == null ? Object.class : type, path.get(index), field.getColumn().getName());
         }
-        if (isLast) {
-            return new FieldMapping(owner, type == null ? Object.class : type, path[index], field.getColumn().getName());
-        }
-        return new EmbeddedMapping(owner, type, path[index],
-                new MemberMapping[] {toMemberMapping(type, embedded, field, index + 1)});
-    }
-
-    /** Return the type of a persistent attribute, without the mapping which does not know it before the deployment. */
-    private static Class<?> getMemberType(Class<?> owner, String name) {
-        String property = Character.toUpperCase(name.charAt(0)) + name.substring(1);
-        for (Class<?> current = owner; current != null && current != Object.class; current = current.getSuperclass()) {
-            for (Field field : current.getDeclaredFields()) {
-                if (field.getName().equals(name)) {
-                    return field.getType();
-                }
-            }
-            for (Method method : current.getDeclaredMethods()) {
-                if (method.getParameterCount() == 0 && !method.isBridge()
-                        && (method.getName().equals("get" + property) || method.getName().equals("is" + property))) {
-                    return method.getReturnType();
-                }
-            }
-        }
-        throw new IllegalArgumentException("Unknown result mapping attribute: " + name);
+        return new EmbeddedMapping(owner, type, path.get(index),
+                new MemberMapping[] {toMemberMapping(entity, type, field, index + 1, attributeTypes)});
     }
 
     static boolean mappingRequiresTransaction(SQLResultSetMapping mapping) {

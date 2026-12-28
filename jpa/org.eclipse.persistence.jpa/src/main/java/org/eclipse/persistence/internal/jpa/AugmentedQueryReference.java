@@ -73,7 +73,8 @@ public final class AugmentedQueryReference {
 
     public static <T> TypedQueryReference<T> create(TypedQueryReference<?> original, Class<T> resultType,
             DatabaseQuery query, AbstractSession owner) {
-        return new Typed<>(null, resultType, original, owner, copy(query));
+        return original instanceof NamedDeclarations.DeclaredReference ? new DeclaredTyped<>(resultType, original, owner, copy(query))
+                : new Typed<>(null, resultType, original, owner, copy(query));
     }
 
     public static StatementReference create(StatementReference original, DatabaseQuery query, AbstractSession owner) {
@@ -98,7 +99,7 @@ public final class AugmentedQueryReference {
         DatabaseQuery template();
     }
 
-    private static final class Typed<T> extends TypedQueryReferenceImpl<T> implements Owned {
+    private static class Typed<T> extends TypedQueryReferenceImpl<T> implements Owned {
         private final AbstractSession owner;
         private final DatabaseQuery template;
 
@@ -113,6 +114,14 @@ public final class AugmentedQueryReference {
         public AbstractSession owner() { return owner; }
         @Override
         public DatabaseQuery template() { return template; }
+    }
+
+    /** The query is a copy of the declared one, so it already has the options. */
+    private static final class DeclaredTyped<T> extends Typed<T> implements NamedDeclarations.DeclaredReference {
+
+        DeclaredTyped(Class<? extends T> type, TypedQueryReference<?> source, AbstractSession owner, DatabaseQuery template) {
+            super(null, type, source, owner, template);
+        }
     }
 
     private static final class StatementRef implements StatementReference, Owned {

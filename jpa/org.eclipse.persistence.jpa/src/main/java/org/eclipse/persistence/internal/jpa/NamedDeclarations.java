@@ -13,28 +13,38 @@ package org.eclipse.persistence.internal.jpa;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.persistence.EntityGraph;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PessimisticLockScope;
+import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.StatementReference;
+import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.sql.ResultSetMapping;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappingAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.AttributeGroup;
@@ -44,8 +54,8 @@ import org.eclipse.persistence.queries.SQLResultSetMapping;
 
 /**
  * INTERNAL:
- * The names of the queries, statements, entity graphs and result set mappings which the managed classes of
- * a persistence unit declare. Sets the fields for them in the canonical metamodel classes: {@code _n_} for a query
+ * The queries, statements, entity graphs and result set mappings which the managed classes of a persistence unit
+ * declare, with everything the references have to know. Sets the fields for them in the canonical metamodel classes: {@code _n_} for a query
  * or a statement, {@code _n} for an entity graph or a result set mapping.
  * <p>
  * A metamodel class is shared by all the factories using the managed class, so the references are not bound to
@@ -61,9 +71,13 @@ final class NamedDeclarations {
      */
     private static final Object LOCK = new Object();
 
-    private final Map<String, Set<String>> queries = new HashMap<>();
-    private final Map<String, Set<String>> graphs = new HashMap<>();
+    // By class name and field. A field has the type of its element, so different kinds of elements do not share a map.
+    private final Map<String, Map<String, QueryDeclaration>> queries = new HashMap<>();
+    private final Map<String, Map<String, QueryDeclaration>> statements = new HashMap<>();
+    private final Map<String, Map<String, String>> graphs = new HashMap<>();
     private final Map<String, Map<String, SQLResultSetMapping>> mappings = new HashMap<>();
+    // Names of the attribute types used by the result set mappings, by entity name and path.
+    private final Map<String, String> attributeTypes = new HashMap<>();
 
     private NamedDeclarations() {
     }
@@ -75,18 +89,66 @@ final class NamedDeclarations {
 
     private void add(MetadataProject project, ClassAccessor accessor) {
         String className = ((MetadataClass) accessor.getAccessibleObject()).getName();
-        project.getNamedQueries(accessor).stream().map(NamedQueryMetadata::getName).forEach(name -> add(queries, className, name));
+        // The generator reports two names with the same field. A query without a result class does not need a field.
+        // The name can be missing in a mapping file, which is not validated.
+        project.getNamedQueries(accessor).stream().filter(query -> query.getName() != null)
+                .sorted(Comparator.comparing(NamedDeclarations::isUntyped).thenComparing(NamedQueryMetadata::getName))
+                .forEach(query -> add(query.isStatement() ? statements : queries, className, getReferenceField(query.getName()), new QueryDeclaration(query)));
         project.getNamedEntityGraphs(accessor).stream().map(NamedEntityGraphMetadata::getName)
                 // An unnamed graph has the name of the entity.
                 .map(name -> name == null || name.isEmpty() ? ((EntityAccessor) accessor).getEntityName() : name)
-                .forEach(name -> add(graphs, className, name));
+                .sorted().forEach(name -> add(graphs, className, getField(name), name));
         // A copy, the project converts the names of the classes in its own ones when it is deployed.
-        project.getNamedSQLResultSetMappings(accessor).forEach(mapping ->
-                mappings.computeIfAbsent(className, key -> new TreeMap<>()).put(mapping.getName(), mapping.process()));
+        project.getNamedSQLResultSetMappings(accessor).stream().sorted(Comparator.comparing(SQLResultSetMappingMetadata::getName)).forEach(mapping -> {
+            add(mappings, className, getField(mapping.getName()), mapping.process());
+            Stream.concat(mapping.getEntityResults().stream(), mapping.getConstructorResults().stream()
+                    .flatMap(constructor -> constructor.getEntityResults().stream())).forEach(result -> addAttributeTypes(project, result));
+        });
     }
 
-    private static void add(Map<String, Set<String>> declarations, String className, String name) {
-        declarations.computeIfAbsent(className, key -> new TreeSet<>()).add(name);
+    private static boolean isUntyped(NamedQueryMetadata query) {
+        return query.getResultClass() == null || query.getResultClass().isVoid();
+    }
+
+    /** What a reference has to know about its declaration. It is not the metadata, which is only used until the deployment. */
+    private record QueryDeclaration(String name, String resultClass, Map<String, Object> hints, Set<TypedQuery.Option> options, String entityGraph) {
+
+        QueryDeclaration(NamedQueryMetadata query) {
+            this(query.getName(), isUntyped(query) ? null : query.getResultClass().getName(), query.getDeclaredHints(), getOptions(query),
+                    query.getEntityGraph() == null || query.getEntityGraph().isEmpty() ? null : query.getEntityGraph());
+        }
+    }
+
+    private static <T> void add(Map<String, Map<String, T>> declarations, String className, String field, T declaration) {
+        declarations.computeIfAbsent(className, key -> new HashMap<>()).putIfAbsent(field, declaration);
+    }
+
+    private void addAttributeTypes(MetadataProject project, EntityResultMetadata result) {
+        EntityAccessor entity = project.getEntityAccessor(result.getEntityClass().getName());
+        if (entity != null) {
+            result.getFieldResults().forEach(field -> addAttributeTypes(entity, field.getName().split("\\.")));
+        }
+    }
+
+    private void addAttributeTypes(EntityAccessor entity, String[] path) {
+        MetadataDescriptor descriptor = entity.getDescriptor();
+        String key = entity.getJavaClassName();
+        for (String name : path) {
+            MappingAccessor attribute = descriptor == null ? null : getAttribute(descriptor, name);
+            if (attribute == null) {
+                return;
+            }
+            key += "." + name;
+            attributeTypes.put(key, attribute.getReferenceClassName());
+            // A path leads through a relationship to the parts of a composite foreign key.
+            boolean isNested = attribute.isEmbedded() || attribute.isEmbeddedId() || attribute.isOneToOne() || attribute.isManyToOne();
+            descriptor = isNested ? attribute.getReferenceDescriptor() : null;
+        }
+    }
+
+    private static MappingAccessor getAttribute(MetadataDescriptor descriptor, String name) {
+        return descriptor.getMappingAccessors().stream().filter(attribute -> attribute.getAttributeName().equals(name)).findFirst()
+                .orElseGet(() -> descriptor.isInheritanceSubclass() ? getAttribute(descriptor.getInheritanceParentDescriptor(), name) : null);
     }
 
     /**
@@ -95,26 +157,44 @@ final class NamedDeclarations {
      * type, but it does not need a deployed persistence unit to create one.
      */
     void preInitialize(Class<?> metamodelClass, String className, EntityManagerFactoryImpl factory, AbstractSession session) {
-        for (String name : queries.getOrDefault(className, Set.of())) {
-            preInitialize(metamodelClass, getReferenceField(name), TypedQueryReference.class,
-                    () -> new MetamodelProxy.QueryProxy(name, factory), factory);
-            preInitialize(metamodelClass, getReferenceField(name), StatementReference.class,
-                    () -> new MetamodelProxy.StatementProxy(name, factory), factory);
-        }
-        for (String name : graphs.getOrDefault(className, Set.of())) {
-            preInitialize(metamodelClass, getField(name), EntityGraph.class, () -> new MetamodelProxy.GraphProxy(name, factory), factory);
-        }
-        mappings.getOrDefault(className, Map.of()).forEach((name, mapping) ->
-                preInitialize(metamodelClass, getField(name), ResultSetMapping.class, () -> {
+        queries.getOrDefault(className, Map.of()).forEach((field, query) ->
+                preInitialize(metamodelClass, field, TypedQueryReference.class, () -> new MetamodelProxy.QueryProxy(query.name(), factory), factory));
+        statements.getOrDefault(className, Map.of()).forEach((field, statement) ->
+                preInitialize(metamodelClass, field, StatementReference.class,
+                        () -> new MetamodelProxy.StatementProxy(statement.name(), factory), factory));
+        graphs.getOrDefault(className, Map.of()).forEach((field, name) ->
+                preInitialize(metamodelClass, field, EntityGraph.class, () -> new MetamodelProxy.GraphProxy(name, factory), factory));
+        mappings.getOrDefault(className, Map.of()).forEach((field, mapping) ->
+                preInitialize(metamodelClass, field, ResultSetMapping.class, () -> {
                     try {
-                        mapping.convertClassNamesToClasses(metamodelClass.getClassLoader());
-                        return ResultSetMappingTranslator.toJakartaMapping(mapping, null);
+                        ClassLoader loader = metamodelClass.getClassLoader();
+                        mapping.convertClassNamesToClasses(loader);
+                        return ResultSetMappingTranslator.toJakartaMapping(mapping, (entity, path) -> getAttributeType(entity, path, loader, null));
                     } catch (RuntimeException e) {
-                        // The deployment tries it again, it knows more about the attributes.
+                        // The deployment tries it again and logs a warning.
                         session.logThrowable(SessionLog.FINEST, SessionLog.METAMODEL, e);
                         return null;
                     }
                 }, factory));
+    }
+
+    private Class<?> getAttributeType(Class<?> entity, List<String> path, ClassLoader loader, AbstractSession session) {
+        String type = attributeTypes.get(entity.getName() + "." + String.join(".", path));
+        if (type != null) {
+            return loadClass(type, loader);
+        } else if (session != null) {
+            return ResultSetMappingTranslator.getAttributeType(session.getDescriptor(entity), path);
+        }
+        throw new IllegalArgumentException("Unknown result mapping attribute: " + path.get(path.size() - 1));
+    }
+
+    private static Class<?> loadClass(String name, ClassLoader loader) {
+        Class<?> primitive = ConversionManager.getPrimitiveClass(name);
+        try {
+            return primitive == null ? Class.forName(name, false, loader) : primitive;
+        } catch (ClassNotFoundException e) {
+            throw new IllegalArgumentException(e);
+        }
     }
 
     static void preInitialize(Class<?> metamodelClass, String fieldName, Class<?> type, Supplier<?> supplier,
@@ -137,16 +217,27 @@ final class NamedDeclarations {
      * Set the fields of a metamodel class.
      */
     void initialize(Class<?> metamodelClass, String className, AbstractSession session, Metamodel metamodel) {
-        for (String name : queries.getOrDefault(className, Set.of())) {
-            initialize(metamodelClass, getReferenceField(name), TypedQueryReference.class, () -> createQueryReference(name, session));
-            initialize(metamodelClass, getReferenceField(name), StatementReference.class, () -> createStatementReference(name, session));
-        }
-        for (String name : graphs.getOrDefault(className, Set.of())) {
-            initialize(metamodelClass, getField(name), EntityGraph.class, () -> createEntityGraph(name, className, session, metamodel));
-        }
-        for (String name : mappings.getOrDefault(className, Map.of()).keySet()) {
-            initialize(metamodelClass, getField(name), ResultSetMapping.class, () -> createResultSetMapping(name, session));
-        }
+        queries.getOrDefault(className, Map.of()).forEach((field, query) ->
+                initialize(metamodelClass, field, TypedQueryReference.class, () -> createQueryReference(query, session), session));
+        statements.getOrDefault(className, Map.of()).forEach((field, statement) ->
+                initialize(metamodelClass, field, StatementReference.class,
+                        () -> new StatementReferenceImpl(statement.name(), statement.hints(), Set.of()), session));
+        graphs.getOrDefault(className, Map.of()).forEach((field, name) ->
+                initialize(metamodelClass, field, EntityGraph.class, () -> createEntityGraph(name, className, session, metamodel), session));
+        mappings.getOrDefault(className, Map.of()).forEach((field, mapping) ->
+                initialize(metamodelClass, field, ResultSetMapping.class, () -> createResultSetMapping(mapping.getName(), session), session));
+    }
+
+    private static void initialize(Class<?> metamodelClass, String fieldName, Class<?> type, Supplier<?> supplier, AbstractSession session) {
+        initialize(metamodelClass, fieldName, type, () -> {
+            try {
+                return supplier.get();
+            } catch (RuntimeException e) {
+                // A wrong element fails when it is used, it must not leave the other fields empty.
+                session.logThrowable(SessionLog.WARNING, SessionLog.METAMODEL, e);
+                return null;
+            }
+        });
     }
 
     static void initialize(Class<?> metamodelClass, String fieldName, Class<?> type, Supplier<?> supplier) {
@@ -163,9 +254,38 @@ final class NamedDeclarations {
         }
     }
 
-    private static TypedQueryReference<?> createQueryReference(String name, AbstractSession session) {
-        DatabaseQuery query = session.getQuery(name);
-        return query == null ? null : new TypedQueryReferenceImpl<>(name, getResultType(query, session), QueryHintsHandler.get(query));
+    private static TypedQueryReference<?> createQueryReference(QueryDeclaration declaration, AbstractSession session) {
+        DatabaseQuery query = session.getQuery(declaration.name());
+        Class<?> type = null;
+        if (query != null) {
+            type = getResultType(query, session);
+        } else if (declaration.resultClass() != null) {
+            // The query belongs to the entity managers if its tables depend on the tenant.
+            type = ConversionManager.getObjectClass(loadClass(declaration.resultClass(), session.getLoader()));
+        }
+        return new DeclaredQueryReference(declaration.name(), type, declaration.hints(), declaration.options(), declaration.entityGraph());
+    }
+
+    /** Return the options of the annotation or of orm.xml, without the ones which are the default. */
+    private static Set<TypedQuery.Option> getOptions(NamedQueryMetadata metadata) {
+        return Stream.of(getOption(LockModeType.NONE, metadata.getLockMode()), getOption(PessimisticLockScope.NORMAL, metadata.getLockScope()),
+                getOption(QueryFlushMode.DEFAULT, metadata.getFlush())).flatMap(Optional::stream).collect(Collectors.toSet());
+    }
+
+    private static <E extends Enum<E> & TypedQuery.Option> Optional<TypedQuery.Option> getOption(E defaultOption, String name) {
+        return Stream.<TypedQuery.Option>of(defaultOption.getDeclaringClass().getEnumConstants())
+                .filter(option -> option != defaultOption && ((Enum<?>) option).name().equals(name)).findFirst();
+    }
+
+    /** Reference to a query which already has the options and the entity graph of the reference, where its hints do not override them. */
+    interface DeclaredReference {
+    }
+
+    static final class DeclaredQueryReference extends TypedQueryReferenceImpl<Object> implements DeclaredReference {
+
+        private DeclaredQueryReference(String name, Class<?> resultType, Map<String, Object> hints, Set<TypedQuery.Option> options, String entityGraph) {
+            super(name, resultType, hints, options, entityGraph);
+        }
     }
 
     /** Return null if the query does not declare the type and it can not be inferred. */
@@ -174,16 +294,15 @@ final class NamedDeclarations {
         if (type == null && query instanceof ResultSetMappingQuery mappingQuery) {
             List<SQLResultSetMapping> resultSetMappings = mappingQuery.getSQLResultSetMappings(session);
             if (resultSetMappings.size() == 1 && resultSetMappings.get(0) != null) {
-                ResultSetMapping<?> mapping = toJakartaMapping(resultSetMappings.get(0), session);
-                type = mapping == null ? null : mapping.type();
+                try {
+                    type = ResultSetMappingTranslator.toJakartaMapping(resultSetMappings.get(0), session).type();
+                } catch (IllegalArgumentException e) {
+                    // The mapping is wrong, its own field reports it.
+                    session.logThrowable(SessionLog.FINEST, SessionLog.METAMODEL, e);
+                }
             }
         }
         return type == null ? null : ConversionManager.getObjectClass(type);
-    }
-
-    private static StatementReference createStatementReference(String name, AbstractSession session) {
-        DatabaseQuery query = session.getQuery(name);
-        return query == null ? null : new StatementReferenceImpl(name, QueryHintsHandler.get(query), Set.of());
     }
 
     private static EntityGraph<?> createEntityGraph(String name, String className, AbstractSession session, Metamodel metamodel) {
@@ -198,19 +317,11 @@ final class NamedDeclarations {
         return graph;
     }
 
-    private static ResultSetMapping<?> createResultSetMapping(String name, AbstractSession session) {
+    /** A session customizer may have changed the mapping, or added attributes which only the descriptor knows. */
+    private ResultSetMapping<?> createResultSetMapping(String name, AbstractSession session) {
         SQLResultSetMapping mapping = session.getProject().getSQLResultSetMappings().get(name);
-        return mapping == null ? null : toJakartaMapping(mapping, session);
-    }
-
-    private static ResultSetMapping<?> toJakartaMapping(SQLResultSetMapping mapping, AbstractSession session) {
-        try {
-            return ResultSetMappingTranslator.toJakartaMapping(mapping, session);
-        } catch (IllegalArgumentException e) {
-            // A wrong mapping fails when it is used, it must not leave the other fields empty.
-            session.logThrowable(SessionLog.WARNING, SessionLog.METAMODEL, e);
-            return null;
-        }
+        return mapping == null ? null : ResultSetMappingTranslator.toJakartaMapping(mapping,
+                (entity, path) -> getAttributeType(entity, path, session.getLoader(), session));
     }
 
     private static String getReferenceField(String name) {

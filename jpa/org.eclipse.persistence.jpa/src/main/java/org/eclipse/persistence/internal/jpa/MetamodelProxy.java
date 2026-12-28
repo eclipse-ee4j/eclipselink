@@ -128,7 +128,8 @@ final class MetamodelProxy<T> {
         }
     }
 
-    static final class QueryProxy extends ReferenceProxy<TypedQueryReference<Object>> implements TypedQueryReference<Object> {
+    static final class QueryProxy extends ReferenceProxy<TypedQueryReference<Object>>
+            implements TypedQueryReference<Object>, NamedDeclarations.DeclaredReference {
 
         QueryProxy(String name, EntityManagerFactoryImpl factory) {
             super(name, factory);

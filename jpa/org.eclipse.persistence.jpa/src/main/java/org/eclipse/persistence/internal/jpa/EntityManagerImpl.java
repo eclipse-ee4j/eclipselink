@@ -1397,6 +1397,9 @@ public class EntityManagerImpl implements JpaEntityManager {
             query = executable;
         }
         ReferenceBinder.bind(query, typedQueryReference);
+        if (typedQueryReference instanceof NamedDeclarations.DeclaredReference) {
+            return query;
+        }
         if (typedQueryReference.getOptions() != null) {
             typedQueryReference.getOptions().forEach(query::addOption);
         }

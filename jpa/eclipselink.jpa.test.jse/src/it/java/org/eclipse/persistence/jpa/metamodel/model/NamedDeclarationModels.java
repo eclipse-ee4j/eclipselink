@@ -21,6 +21,7 @@ import jakarta.persistence.EntityResult;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.FieldResult;
 import jakarta.persistence.Id;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.NamedAttributeNode;
@@ -29,11 +30,14 @@ import jakarta.persistence.NamedNativeQuery;
 import jakarta.persistence.NamedNativeStatement;
 import jakarta.persistence.NamedQuery;
 import jakarta.persistence.NamedStatement;
+import jakarta.persistence.PessimisticLockScope;
+import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.QueryHint;
 import jakarta.persistence.SqlResultSetMapping;
 import jakarta.persistence.StatementReference;
 import jakarta.persistence.Table;
 import jakarta.persistence.TypedQueryReference;
+import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.StaticMetamodel;
 import jakarta.persistence.sql.ResultSetMapping;
 
@@ -64,6 +68,18 @@ public final class NamedDeclarationModels {
     @NamedStatement(name = "nd.rename", statement = "UPDATE NdItem i SET i.name = :name WHERE i.id = :id",
             hints = @QueryHint(name = "jakarta.persistence.query.timeout", value = "6000"))
     @NamedNativeStatement(name = "nd.nativeRename", statement = "UPDATE JPA_ND_ITEM SET NAME = 'native' WHERE ID = ?1")
+    @NamedQuery(name = "nd.options", query = "SELECT i FROM NdItem i ORDER BY i.id", resultClass = Item.class, entityGraph = "nd.parent",
+            lockMode = LockModeType.PESSIMISTIC_READ, lockScope = PessimisticLockScope.EXTENDED, flush = QueryFlushMode.NO_FLUSH)
+    @NamedQuery(name = "nd.hints", query = "SELECT i FROM NdItem i ORDER BY i.id", resultClass = Item.class, entityGraph = "NdItem",
+            flush = QueryFlushMode.FLUSH, hints = {@QueryHint(name = "jakarta.persistence.fetchgraph", value = "nd.parent"),
+                    @QueryHint(name = "eclipselink.flush", value = "false")})
+    @NamedQuery(name = "nd.graph", query = "SELECT i FROM NdItem i ORDER BY i.id", resultClass = Item.class, entityGraph = "nd.parent")
+    @NamedNativeQuery(name = "nd.nativeOptions", query = "SELECT NAME FROM JPA_ND_ITEM ORDER BY ID", resultClass = String.class,
+            flush = QueryFlushMode.NO_FLUSH)
+    @NamedQuery(name = "nd.delete", query = "DELETE FROM NdItem i")
+    @NamedStatement(name = "nd-delete", statement = "DELETE FROM NdItem i WHERE i.id = 2")
+    @NamedNativeStatement(name = "nd-remove", statement = "DELETE FROM JPA_ND_ITEM WHERE ID = 2")
+    @NamedNativeQuery(name = "nd_remove", query = "DELETE FROM JPA_ND_ITEM")
     @NamedEntityGraph(name = "nd.parent", attributeNodes = @NamedAttributeNode("parent"))
     @NamedEntityGraph
     @SqlResultSetMapping(name = "nd.row", classes = @ConstructorResult(targetClass = Row.class,
@@ -71,7 +87,7 @@ public final class NamedDeclarationModels {
     @SqlResultSetMapping(name = "nd.entity", entities = @EntityResult(entityClass = Item.class))
     @SqlResultSetMapping(name = "nd.fields", entities = @EntityResult(entityClass = Item.class, fields = {
             @FieldResult(name = "id", column = "I"), @FieldResult(name = "name", column = "N"),
-            @FieldResult(name = "size.width", column = "W")}))
+            @FieldResult(name = "parent", column = "P"), @FieldResult(name = "size.width", column = "W")}))
     @SqlResultSetMapping(name = "nd.name", columns = @ColumnResult(name = "NAME", type = String.class))
     @SqlResultSetMapping(name = "nd.several", entities = @EntityResult(entityClass = Item.class), columns = @ColumnResult(name = "NAME"))
     public static class Item extends Base {
@@ -123,6 +139,7 @@ public final class NamedDeclarationModels {
 
     @StaticMetamodel(Item.class)
     public abstract static class Item_ extends Base_ {
+        public static volatile SingularAttribute<Item, Item> parent;
         public static volatile TypedQueryReference<Item> _nd_typed_;
         public static volatile TypedQueryReference<Object> _nd_untyped_;
         public static volatile TypedQueryReference<Object[]> _nd_pairs_;
@@ -130,6 +147,12 @@ public final class NamedDeclarationModels {
         public static volatile TypedQueryReference<Row> _nd_nativeRow_;
         public static volatile TypedQueryReference<Object> _nd_nativeAny_;
         public static volatile TypedQueryReference<Object> _nd_nativeSingle_;
+        public static volatile TypedQueryReference<Item> _nd_options_;
+        public static volatile TypedQueryReference<Item> _nd_hints_;
+        public static volatile TypedQueryReference<Item> _nd_graph_;
+        public static volatile TypedQueryReference<String> _nd_nativeOptions_;
+        public static volatile StatementReference _nd_delete_;
+        public static volatile StatementReference _nd_remove_;
         public static volatile StatementReference _nd_rename_;
         public static volatile StatementReference _nd_nativeRename_;
         public static volatile EntityGraph<Item> _nd_parent;
