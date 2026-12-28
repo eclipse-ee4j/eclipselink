@@ -701,7 +701,10 @@ public class XMLConversionManager extends ConversionManager implements org.eclip
           }
       }
       BigDecimal exact = exactNumber ? toExactNumber(sourceObject) : null;
-      return exact != null ? exact : super.convertObjectToNumber(sourceObject);
+      // XML and JSON are written without exponent. If this needs too many zeros, the value is converted through double,
+      // which is 0 for the smallest values and fails for the largest.
+      return exact != null && exact.scale() >= 0 && (long) exact.scale() - exact.precision() < MAX_ZEROS
+              ? exact : super.convertObjectToNumber(sourceObject);
   }
 
    /**

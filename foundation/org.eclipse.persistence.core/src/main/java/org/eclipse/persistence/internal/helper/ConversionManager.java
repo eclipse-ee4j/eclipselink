@@ -79,6 +79,9 @@ public class ConversionManager extends CoreConversionManager implements Serializ
     // the value of earlier versions
     private static final long serialVersionUID = 1446854194342914540L;
 
+    /** From this number of zeros on, the exponent of an exact Number is not written out. */
+    protected static final int MAX_ZEROS = 1000;
+
     protected Map<Class<?>, Object> defaultNullValues;
     private static ZoneId defaultZoneOffset = null;
 
@@ -699,25 +702,13 @@ public class ConversionManager extends CoreConversionManager implements Serializ
      * Convert a value of a query result that is not an attribute or id of an entity.
      * Unlike {@link #convertObject}, this keeps the exact value of BigDecimal, BigInteger and long values that are
      * converted to Number. Attributes and ids must not use it: their stored values were converted through double.
+     * A conversion manager of the application is used as it is.
      */
     @SuppressWarnings("unchecked")
     public <T> T convertResult(Object value, Class<T> javaClass) {
-        BigDecimal exact = javaClass == CoreClassConstants.NUMBER ? toExactNumber(value) : null;
-        if (exact == null) {
-            return convertObject(value, javaClass);
-        }
-        double rounded = ((Number) value).doubleValue();
-        try {
-            // a conversion manager of the application may return something else, which must win
-            T converted = convertObject(value, javaClass);
-            return !Double.isInfinite(rounded) && new BigDecimal(rounded).equals(converted) ? (T) exact : converted;
-        } catch (ConversionException exception) {
-            // a double can't hold the value
-            if (Double.isInfinite(rounded)) {
-                return (T) exact;
-            }
-            throw exception;
-        }
+        boolean builtIn = getClass() == ConversionManager.class || getClass() == JPAConversionManager.class;
+        BigDecimal exact = builtIn && javaClass == CoreClassConstants.NUMBER ? toExactNumber(value) : null;
+        return exact != null ? (T) exact : convertObject(value, javaClass);
     }
 
     /**
@@ -728,7 +719,7 @@ public class ConversionManager extends CoreConversionManager implements Serializ
         if (value instanceof BigDecimal decimal) {
             BigDecimal number = decimal.stripTrailingZeros();
             // a huge exponent stays, writing out all its zeros could take minutes
-            return number.scale() < 0 && number.scale() > -1000 ? number.setScale(0) : number;
+            return number.scale() < 0 && number.scale() > -MAX_ZEROS ? number.setScale(0) : number;
         }
         if (value instanceof BigInteger integer) {
             return new BigDecimal(integer);
