@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -369,7 +370,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
         // For Attributes and Text nodes return their value
         if (Node.ELEMENT_NODE != node.getNodeType()) {
             if (node.getNodeType() == Node.ATTRIBUTE_NODE) {
-                getValueFromAttribute((Attr)node, field);
+                return getValueFromAttribute((Attr)node, field);
             }
             // For Text, must handle typed elements
             return getValueFromElement((Element)node.getParentNode(), node, field);

@@ -31,8 +31,11 @@ import org.eclipse.persistence.oxm.XMLField;
 import org.eclipse.persistence.oxm.record.DOMRecord;
 import org.eclipse.persistence.oxm.record.XMLRecord;
 import org.w3c.dom.Element;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.Node;
 
 import javax.xml.namespace.QName;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -176,6 +179,10 @@ public class QNameInheritancePolicy extends InheritancePolicy {
                 if (frag.getLocalName().equals(Constants.SCHEMA_TYPE_ATTRIBUTE) && javax.xml.XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI.equals(frag.getNamespaceURI())) {
                    usesXsiType = true;
                 }
+                if (!getDescriptor().isXMLDescriptor() && isChildDescriptor()) {
+                    // Another child descriptor may have removed the namespace from the shared field
+                    usesXsiType |= ((QNameInheritancePolicy) getParentDescriptor().getInheritancePolicy()).usesXsiType;
+                }
             }
 
             // Must first clone the map to avoid concurrent modification.
@@ -199,7 +206,17 @@ public class QNameInheritancePolicy extends InheritancePolicy {
                             qname = new XPathQName(namespaceResolver.getDefaultNamespaceURI(), indicatorValue, true);
                         }
                     }
-                    getClassIndicatorMapping().put(qname, entry.getValue());
+                    if (getDescriptor().isXMLDescriptor()) {
+                        getClassIndicatorMapping().put(qname, entry.getValue());
+                    } else {
+                        // The map is shared, so a prefix with another namespace here must not change the other types
+                        getClassIndicatorMapping().putIfAbsent(qname, entry.getValue());
+                        String uri = resolveIndicatorPrefix(prefixOf(indicatorValue));
+                        if (usesXsiType && uri != null && entry.getValue() == getDescriptor().getJavaClass()) {
+                            // The type of this class is written like this
+                            getClassIndicatorMapping().put(new XPathQName(uri, localNameOf(indicatorValue), true), entry.getValue());
+                        }
+                    }
                 } else if (key instanceof QName) {
                     XPathQName xpathQName = new XPathQName((QName) key, true);
                     getClassIndicatorMapping().put(xpathQName, entry.getValue());
@@ -247,6 +264,12 @@ public class QNameInheritancePolicy extends InheritancePolicy {
             return null;
         }
 
+        if (indicator instanceof QName name && name.getNamespaceURI().isEmpty() && name.getPrefix().isEmpty()
+                && !this.classIndicatorMapping.containsKey(name)) {
+            // The schema type of the field converts a prefixed name without resolving its prefix
+            indicator = name.getLocalPart();
+        }
+
         Class<?> concreteClass;
         if (indicator instanceof String indicatorValue) {
             boolean namespaceAware = ((XMLRecord) rowFromDatabase).isNamespaceAware();
@@ -279,6 +302,11 @@ public class QNameInheritancePolicy extends InheritancePolicy {
             }
         } else {
             concreteClass = (Class)this.classIndicatorMapping.get(indicator);
+            if (concreteClass == null && indicator instanceof QName name
+                    && (name.getPrefix().isEmpty() || !name.getNamespaceURI().isEmpty())) {
+                // The indicator can also be defined as a string, but an undeclared prefix must not be ignored
+                concreteClass = (Class)this.classIndicatorMapping.get(new XPathQName(name, true));
+            }
         }
         if (concreteClass == null) {
             throw DescriptorException.missingClassForIndicatorFieldValue(indicator, getDescriptor());
@@ -319,6 +347,10 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         CoreField field = getClassIndicatorField();
         Object value = getClassIndicatorValue();
 
+        if (!getDescriptor().isXMLDescriptor() && getDescriptor().isAggregateDescriptor()) {
+            value = getMappedClassIndicatorValue(databaseRow, value);
+        }
+
         if (databaseRow instanceof DOMRecord record && record.getDOM() instanceof Element element
                 && !getDescriptor().isXMLDescriptor()
                 && (value instanceof QName || (usesXsiType && value instanceof String))) {
@@ -347,18 +379,37 @@ public class QNameInheritancePolicy extends InheritancePolicy {
     }
 
     /**
+     * Return the value which a mapping has written into the class indicator field, if it is another type of the
+     * same class or if the class has no type. Otherwise, return the type of the class.
+     */
+    private Object getMappedClassIndicatorValue(AbstractRecord databaseRow, Object type) {
+        Object mapped = databaseRow.get(getClassIndicatorField());
+        Class<?> javaClass = getDescriptor().getJavaClass();
+        if (mapped != null && (type == null || getClassIndicatorMapping().get(mapped) == javaClass)) {
+            return mapped;
+        }
+        if (mapped instanceof String name && type instanceof QName) {
+            for (String uri : getNamespaceURIs(prefixOf(name))) {
+                QName mappedType = new QName(uri, localNameOf(name), prefixOf(name));
+                if (getClassIndicatorMapping().get(mappedType) == javaClass) {
+                    return mappedType;
+                }
+            }
+        }
+        return type;
+    }
+
+    /**
      * Write the type as a prefixed name and declare its prefix in the element of the object.
      * The element isn't part of the document yet, so it is unknown what the parent elements declare.
      */
     private void putTypeName(DOMRecord record, Element element, Object type) {
-        XMLField field = (XMLField) getClassIndicatorField();
-        if (field.getSchemaType() != null) {
-            // The name is already a string
-            XMLField stringField = new XMLField(field.getName());
-            stringField.setNamespaceResolver(field.getNamespaceResolver());
-            stringField.initialize();
-            field = stringField;
-        }
+        // The name is already a string, so the types of the class indicator field must not be used to convert it
+        XMLField indicatorField = (XMLField) getClassIndicatorField();
+        XMLField field = new XMLField(indicatorField.getName());
+        field.setNamespaceResolver(indicatorField.getNamespaceResolver());
+        field.setIsCDATA(indicatorField.isCDATA());
+        field.initialize();
 
         String prefix;
         String localName;
@@ -370,32 +421,39 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         } else {
             String name = (String) type;
             prefix = prefixOf(name);
-            localName = name.substring(name.indexOf(Constants.COLON) + 1);
-            uri = resolvePrefix(prefix);
+            localName = localNameOf(name);
+            uri = resolveIndicatorPrefix(prefix);
             if (uri == null) {
-                if (!prefix.isEmpty()) {
-                    // Unknown prefix, it can't be declared
-                    record.put(field, name);
-                    return;
-                }
-                uri = Constants.EMPTY_STRING;
+                // Unknown prefix, it can't be declared
+                record.put(field, name);
+                return;
             }
         }
 
         // A mapping may have written the same type with another prefix
         if (record.get(field) instanceof String mapped
-                && mapped.substring(mapped.indexOf(Constants.COLON) + 1).equals(localName)
-                && declarePrefix(element, prefixOf(mapped), uri)) {
-            return;
+                && localNameOf(mapped).equals(localName)) {
+            String mappedPrefix = prefixOf(mapped);
+            List<String> uris = getNamespaceURIs(mappedPrefix);
+            if ((mappedPrefix.isEmpty() || uris.isEmpty() || uris.contains(uri)) && declarePrefix(element, mappedPrefix, uri)) {
+                return;
+            }
         }
 
-        if (!declarePrefix(element, prefix, uri)) {
+        if (!declareUnambiguousPrefix(element, prefix, uri)) {
             prefix = namespaceResolver == null ? null : namespaceResolver.resolveNamespaceURI(uri);
-            for (int i = 0; prefix == null || prefix.isEmpty() || !declarePrefix(element, prefix, uri); i++) {
+            for (int i = 0; prefix == null || prefix.isEmpty() || !declareUnambiguousPrefix(element, prefix, uri); i++) {
                 prefix = "ns" + i;
             }
         }
         record.put(field, prefix.isEmpty() ? localName : prefix + Constants.COLON + localName);
+    }
+
+    /**
+     * Declare the prefix, unless a descriptor uses it for another namespace.
+     */
+    private boolean declareUnambiguousPrefix(Element element, String prefix, String uri) {
+        return (prefix.isEmpty() || getNamespaceURIs(prefix).stream().allMatch(uri::equals)) && declarePrefix(element, prefix, uri);
     }
 
     /**
@@ -404,35 +462,68 @@ public class QNameInheritancePolicy extends InheritancePolicy {
      * @return false if the prefix can't be used for this namespace
      */
     private boolean declarePrefix(Element element, String prefix, String uri) {
-        if (prefix.isEmpty() || uri.isEmpty()) {
-            // An unprefixed name is in the default namespace, which is the one of an unprefixed element
-            return prefix.isEmpty() && (uri.isEmpty() || (element.getPrefix() == null && uri.equals(element.getNamespaceURI())));
+        if (uri.isEmpty()) {
+            return prefix.isEmpty();
+        }
+        if (prefix.isEmpty()) {
+            // An unprefixed xsi:type is in the default namespace, which is the one of an unprefixed element
+            return usesXsiType && element.getPrefix() == null && uri.equals(element.getNamespaceURI());
         }
         String declaration = javax.xml.XMLConstants.XMLNS_ATTRIBUTE + Constants.COLON + prefix;
         if (element.hasAttribute(declaration)) {
             return uri.equals(element.getAttribute(declaration));
         }
-        String knownUri = resolvePrefix(prefix);
-        if ((knownUri != null && !knownUri.equals(uri)) || (prefix.equals(element.getPrefix()) && !uri.equals(element.getNamespaceURI()))) {
+        if (usesPrefixForOther(element, prefix, uri)) {
             return false;
+        }
+        NamedNodeMap attributes = element.getAttributes();
+        for (int i = 0; i < attributes.getLength(); i++) {
+            if (usesPrefixForOther(attributes.item(i), prefix, uri)) {
+                return false;
+            }
         }
         element.setAttributeNS(javax.xml.XMLConstants.XMLNS_ATTRIBUTE_NS_URI, declaration, uri);
         return true;
     }
 
+    private static boolean usesPrefixForOther(Node node, String prefix, String uri) {
+        return prefix.equals(node.getPrefix()) && !uri.equals(node.getNamespaceURI());
+    }
+
     /**
-     * Return the namespace of the prefix, also if only a parent descriptor knows it.
+     * Return the namespace of a prefix in a class indicator. The root parent defines the indicators, so its
+     * namespaces come first. An indicator without a prefix has no namespace if the root parent has no default one.
      */
-    private String resolvePrefix(String prefix) {
-        String uri = namespaceResolver == null ? null : namespaceResolver.resolveNamespacePrefix(prefix);
-        if (uri == null && isChildDescriptor() && getParentDescriptor().getInheritancePolicy() instanceof QNameInheritancePolicy parentPolicy) {
-            return parentPolicy.resolvePrefix(prefix);
+    private String resolveIndicatorPrefix(String prefix) {
+        if (prefix.isEmpty()) {
+            QNameInheritancePolicy root = (QNameInheritancePolicy) getRootParentDescriptor().getInheritancePolicy();
+            String uri = root.namespaceResolver == null ? null : root.namespaceResolver.getDefaultNamespaceURI();
+            return uri == null ? Constants.EMPTY_STRING : uri;
         }
-        return uri;
+        List<String> uris = getNamespaceURIs(prefix);
+        return uris.isEmpty() ? null : uris.get(0);
+    }
+
+    /**
+     * Return the namespaces which this descriptor and its parents use the prefix for, those of the root parent first.
+     */
+    private List<String> getNamespaceURIs(String prefix) {
+        List<String> uris = isChildDescriptor()
+                ? ((QNameInheritancePolicy) getParentDescriptor().getInheritancePolicy()).getNamespaceURIs(prefix) : new ArrayList<>();
+        String uri = namespaceResolver == null ? null : namespaceResolver.resolveNamespacePrefix(prefix);
+        // An empty namespace can't be declared for a prefix
+        if (uri != null && !uri.isEmpty()) {
+            uris.add(uri);
+        }
+        return uris;
     }
 
     private static String prefixOf(String name) {
         int index = name.indexOf(Constants.COLON);
         return index == -1 ? Constants.EMPTY_STRING : name.substring(0, index);
+    }
+
+    private static String localNameOf(String name) {
+        return name.substring(name.indexOf(Constants.COLON) + 1);
     }
 }
