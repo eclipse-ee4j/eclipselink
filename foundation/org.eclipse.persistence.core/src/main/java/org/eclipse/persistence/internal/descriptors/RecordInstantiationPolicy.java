@@ -92,7 +92,7 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
             if (values == null) {
                 return null;
             } else {
-                return newRecord(clazz, values);
+                return newRecord(values);
             }
         } finally {
             values = null;
@@ -122,7 +122,13 @@ public class RecordInstantiationPolicy<T extends Record> extends InstantiationPo
         return (Constructor<R>) CONSTRUCTORS.get(recordClass);
     }
 
-    private T newRecord(Class<T> clazz, List<?> values) {
+    /**
+     * INTERNAL:
+     * Return a new record with the given component values, in declaration order.
+     * Unlike {@link #setValues(List)} with {@link #buildNewInstance()}, this keeps no state in the policy,
+     * so threads can share the policy without a lock.
+     */
+    public T newRecord(List<?> values) {
         try {
             return getCanonicalConstructor(clazz).newInstance(values.toArray());
         } catch (ReflectiveOperationException e) {
