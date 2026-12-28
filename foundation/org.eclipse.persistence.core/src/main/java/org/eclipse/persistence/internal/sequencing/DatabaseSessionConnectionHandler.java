@@ -66,29 +66,33 @@ class DatabaseSessionConnectionHandler implements SequencingConnectionHandler {
 
     private void replaceDeadConnection() {
         Object deadConnection = accessor.getDatasourceConnection();
-        boolean isReplaced = false;
         try {
             accessor.replaceDeadConnection(ownerSession);
-            isReplaced = true;
-        } finally {
-            if (!isReplaced) {
-                // The next allocation has to try again.
-                accessor.setIsValid(false);
-                try {
-                    if (accessor.getDatasourceConnection() != deadConnection) {
-                        // A customizer or listener failed, so the new connection isn't prepared.
-                        try {
-                            if (accessor instanceof DatasourceAccessor datasourceAccessor) {
-                                datasourceAccessor.rollbackUncommittedWork(ownerSession);
-                            }
-                        } finally {
-                            accessor.closeConnection();
-                        }
-                    }
-                } finally {
-                    releaseAccessor(accessor);
+        } catch (Throwable failure) {
+            // Also a checked exception that a listener throws in spite of the compiler.
+            // The next allocation has to try again.
+            accessor.setIsValid(false);
+            try {
+                if (accessor.getDatasourceConnection() != deadConnection) {
+                    // A customizer or listener failed, so the new connection isn't prepared.
+                    giveUpConnection();
                 }
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            } finally {
+                releaseAccessor(accessor);
             }
+            throw failure;
+        }
+    }
+
+    private void giveUpConnection() {
+        if (accessor instanceof DatasourceAccessor datasourceAccessor) {
+            datasourceAccessor.giveUpConnection(ownerSession);
+        } else {
+            accessor.closeConnection();
         }
     }
 

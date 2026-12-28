@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.jpa.connection;
 
+import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -18,6 +19,7 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.SQLNonTransientConnectionException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -247,12 +249,17 @@ public class TestReplacedConnection {
     /** The session doesn't know the work any more after the rollback failed. The driver ignores abort, as H2 does. */
     @Test(timeout = 10000)
     public void unfinishedWorkOfFailedRollback() throws SQLException {
-        maxConnections = 2;
-        TestConnection replaced = failRollback();
-        failQueryAndCheck();
-        assertEquals(List.of("rollback"), events);
-        replaced.connection.close();
-        assertEquals(0, rows());
+        for (boolean isValidTimesOut : new boolean[] {false, true}) {
+            maxConnections = 2;
+            connections.clear();
+            TestConnection replaced = failRollback();
+            replaced.isValidTimesOut = isValidTimesOut;
+            failQueryAndCheck();
+            assertEquals(List.of("rollback"), events);
+            session.logout();
+            replaced.connection.close();
+            assertEquals(0, rows());
+        }
     }
 
     @Test(timeout = 10000)
@@ -263,6 +270,79 @@ public class TestReplacedConnection {
         assertEquals(List.of("rollback", "abort", "close"), events);
         assertEquals(0, rows());
         assertEquals(1, openConnections());
+    }
+
+    /** Only the wrapper fails, its connection still has the work. */
+    @Test(timeout = 10000)
+    public void autoCommitModeIsUnknown() throws SQLException {
+        databaseSession(false);
+        insertWithoutSession();
+        connection(session).failAutoCommit = true;
+        events.clear();
+        failQueryAndCheck();
+        assertEquals(List.of("rollback", "close"), events);
+        assertEquals(0, rows());
+        assertEquals(1, openConnections());
+    }
+
+    @Test(timeout = 10000)
+    public void autoCommitModeIsUnknownAfterFailedRollback() throws SQLException {
+        for (boolean abort : new boolean[] {true, false}) {
+            maxConnections = 2;
+            connections.clear();
+            TestConnection replaced = failRollback();
+            replaced.failAutoCommit = true;
+            replaced.supportsAbort = abort;
+            failQueryAndCheck();
+            assertEquals(abort ? List.of("rollback", "abort", "close") : List.of("rollback"), events);
+            assertEquals(0, rows());
+            session.logout();
+            replaced.connection.close();
+        }
+        assertEquals(0, rows());
+    }
+
+    /** A logout must not commit what the replacement didn't commit. */
+    @Test(timeout = 10000)
+    public void logoutWithUnfinishedWork() throws SQLException {
+        TestConnection kept = failRollback();
+        databaseDown = true;
+        failNextCheck = true;
+        assertThrows(DatabaseException.class, () -> session.executeSQL("select MISSING from REPLACED_ROW"));
+        session.logout();
+        assertEquals(0, kept.returned);
+        assertEquals(0, rows());
+        kept.connection.close();
+    }
+
+    /** H2 doesn't use class 08, and the connection of a pool may not notice that it is closed. It must be returned. */
+    @Test(timeout = 10000)
+    public void connectionIsLost() throws SQLException {
+        for (SQLException failure : List.of(new SQLNonTransientConnectionException("test lost", "90121"),
+                new SQLException("test lost", "08006"))) {
+            maxConnections = 1;
+            connections.clear();
+            TestConnection replaced = failRollback();
+            replaced.rollbackFailure = failure;
+            replaced.hidesClose = true;
+            replaced.connection.close();
+            failQueryAndCheck();
+            assertEquals(1, replaced.returned);
+            session.logout();
+            assertEquals(0, openConnections());
+            assertEquals(0, rows());
+        }
+    }
+
+    /** The driver says that the connection is lost, but it still works. */
+    @Test(timeout = 10000)
+    public void connectionIsNotLost() throws SQLException {
+        TestConnection replaced = failRollback();
+        replaced.rollbackFailure = new SQLException("test interrupted", "08006");
+        replaced.supportsAbort = true;
+        failQueryAndCheck();
+        assertEquals(List.of("rollback", "abort", "close"), events);
+        assertEquals(0, rows());
     }
 
     /** Clearing the customizer would commit the work, so the connection stays as it is. */
@@ -283,7 +363,8 @@ public class TestReplacedConnection {
         customize = true;
         onClear = () -> {
             insertWithoutSession();
-            throw new IllegalStateException("test clear");
+            // Other languages can throw a checked exception.
+            TestReplacedConnection.<RuntimeException>throwUnchecked(new IOException("test clear"));
         };
         databaseSession(false);
         events.clear();
@@ -361,6 +442,70 @@ public class TestReplacedConnection {
         session.getEventManager().removeListener(listener);
         assertEquals(102, nextValue().intValue());
         assertEquals(2, openConnections());
+    }
+
+    /** Other languages can throw a checked exception. The next allocation must not wait for ever. */
+    @Test(timeout = 10000)
+    public void listenerThrowsCheckedExceptionInCall() throws SQLException {
+        maxConnections = 2;
+        sequenceSession(1);
+        assertEquals(101, nextValue().intValue());
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            @Override
+            public void postConnect(SessionEvent event) {
+                // As an open cursor does.
+                ((Accessor) event.getResult()).incrementCallCount((AbstractSession) event.getSession());
+                TestReplacedConnection.<RuntimeException>throwUnchecked(new IOException("test listener"));
+            }
+        };
+        session.getEventManager().addListener(listener);
+        connections.get(connections.size() - 1).dieAtSequenceSelect = true;
+        assertThrows(DatabaseException.class, this::nextValue);
+        for (int i = 0; i < 2; i++) {
+            assertThrows(IOException.class, this::nextValue);
+            assertEquals(1, openConnections());
+        }
+        session.getEventManager().removeListener(listener);
+        assertEquals(102, nextValue().intValue());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void throwUnchecked(Throwable failure) throws T {
+        throw (T) failure;
+    }
+
+    /** The listener's row must not be committed, neither when the connection is given up nor at the logout. */
+    @Test(timeout = 10000)
+    public void newSequenceConnectionIsNotRolledBack() throws SQLException {
+        for (boolean abort : new boolean[] {true, false}) {
+            maxConnections = openConnections() + 2;
+            sequenceSession(1);
+            assertEquals(101, nextValue().intValue());
+            connections.get(connections.size() - 1).dieAtSequenceSelect = true;
+            assertThrows(DatabaseException.class, this::nextValue);
+            session.getEventManager().addListener(new SessionEventAdapter() {
+                @Override
+                public void postConnect(SessionEvent event) {
+                    TestConnection created = connections.get(connections.size() - 1);
+                    created.failRollback = true;
+                    created.supportsAbort = abort;
+                    try {
+                        insert(created.proxy);
+                    } catch (SQLException exception) {
+                        throw new AssertionError(exception);
+                    }
+                    throw new IllegalStateException("test listener");
+                }
+            });
+            assertThrows(IllegalStateException.class, this::nextValue);
+            TestConnection created = connections.get(connections.size() - 1);
+            assertEquals(abort ? 1 : 0, created.returned);
+            assertEquals(0, rows());
+            session.logout();
+            assertEquals(abort ? 1 : 0, created.returned);
+            assertEquals(0, rows());
+            created.connection.close();
+        }
     }
 
     /** The connection could be neither rolled back nor replaced at first, and must not commit then. */
@@ -665,15 +810,19 @@ public class TestReplacedConnection {
         }
     }
 
-    /** Commits when it is closed, as Oracle does. The driver is older than JDBC 4. */
+    /** Commits when it is closed, as Oracle does. The driver has no isValid. */
     private class TestConnection implements InvocationHandler {
         private final Connection connection = DriverManager.getConnection(url, "sa", "");
         private final Connection proxy = (Connection) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {Connection.class}, this);
         private boolean dead;
         private boolean dieAtSequenceSelect;
+        private boolean failAutoCommit;
         private boolean failRollback;
+        private SQLException rollbackFailure = new SQLException("test rollback");
+        private boolean hidesClose;
         private boolean failSequenceSelect;
+        private boolean isValidTimesOut;
         private boolean supportsAbort;
         private int returned;
 
@@ -686,16 +835,25 @@ public class TestReplacedConnection {
                 close();
                 return null;
             }
+            if (method.getName().equals("isClosed") && hidesClose) {
+                return false;
+            }
             if (method.getName().equals("isValid")) {
+                if (isValidTimesOut) {
+                    return false;
+                }
                 throw new AbstractMethodError("driver without isValid");
             }
             if (dead && !method.getName().equals("isClosed")) {
                 throw new SQLException("dead connection", "08006");
             }
+            if (method.getName().equals("getAutoCommit") && failAutoCommit) {
+                throw new SQLException("test auto-commit");
+            }
             if (method.getName().equals("rollback")) {
                 events.add("rollback");
                 if (failRollback) {
-                    throw new SQLException("test rollback");
+                    throw rollbackFailure;
                 }
             }
             if (method.getName().equals("abort") && supportsAbort) {
