@@ -29,6 +29,7 @@ package org.eclipse.persistence.internal.queries;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
+import org.eclipse.persistence.descriptors.SingleTableMultitenantPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
@@ -64,6 +65,7 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.InvalidObject;
 import org.eclipse.persistence.internal.helper.NonSynchronizedVector;
+import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -91,16 +93,21 @@ import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.UpdateAllQuery;
 
 import java.io.Serial;
+import java.io.Serializable;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
+import java.util.regex.Pattern;
 
 /**
  * <p><b>Purpose</b>:
@@ -122,6 +129,41 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
     /** Set on a copy that must not use temporary tables where the platform only prefers them. */
     private transient boolean shouldAvoidTempTables;
+
+    /** The highest number of keys in one DELETE statement, and of values in one IN list. Oracle allows 1000 values in a list. */
+    private static final int MAX_KEYS_IN_DELETE = 1000;
+
+    /** The highest number of values of composite keys in one DELETE statement. Derby can't execute much longer conditions. */
+    private static final int MAX_COMPOSITE_KEY_VALUES_IN_DELETE = 500;
+
+    /**
+     * The highest number of key values if the rows of the table may refer to each other. Several statements could
+     * violate the foreign key then. Several databases have a limit of 32767 parameters, SQL Server has one of 2100.
+     */
+    private static final int MAX_KEY_VALUES_IN_DELETE_WITH_SELF_REFERENCE = 30000;
+    private static final int MAX_KEY_VALUES_IN_DELETE_WITH_SELF_REFERENCE_SQL_SERVER = 2000;
+
+    /**
+     * One element for each statement that deletes the rows of a table, null if the statement is always right.
+     * The list is null if this applies to all statements.
+     */
+    private List<DeleteByKeys> deletesByKeys;
+
+    /** The subclasses whose queries built the statements. Only used while a DELETE is prepared. */
+    private transient Map<SQLStatement, ClassDescriptor> statementDescriptors;
+
+    /**
+     * How to delete the rows of one table if the criteria don't select the same objects any more.
+     *
+     * @param keyFields the fields of the table that refer to the objects
+     * @param keyCallIndex the index of the call that reads the values
+     * @param positions the positions of the values in the rows of that call
+     * @param changedBy the indexes of the statements that delete rows the criteria read, and are executed before
+     * @param hasSelfReference if a relationship of the class refers to the table
+     */
+    private record DeleteByKeys(DatabaseTable table, List<DatabaseField> keyFields, int keyCallIndex, List<Integer> positions,
+                                List<Integer> changedBy, boolean hasSelfReference) implements Serializable {
+    }
 
     public ExpressionQueryMechanism() {
     }
@@ -1518,6 +1560,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      */
     @Override
     public void prepareDeleteAll() {
+        // The query may have been prepared before.
+        setCall(null);
+        setCalls(null);
+        this.deletesByKeys = null;
         prepareDeleteAll(null, false);
     }
 
@@ -1862,6 +1908,13 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                         childStatements.addAll(childMechanism.getSQLStatements());
                     }
                     if (!childStatements.isEmpty()) {
+                        if (this.statementDescriptors == null) {
+                            this.statementDescriptors = new IdentityHashMap<>();
+                        }
+                        childStatements.forEach(statement -> this.statementDescriptors.put(statement, childDescriptor));
+                        if (childMechanism.statementDescriptors != null) {
+                            this.statementDescriptors.putAll(childMechanism.statementDescriptors);
+                        }
                         if (getSQLStatement() != null) {
                             getSQLStatements().add(getSQLStatement());
                             setSQLStatement(null);
@@ -1875,8 +1928,276 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         // Nested method call doesn't need to call this.
         if (tablesToIgnore == null) {
             ((DeleteAllQuery)getQuery()).setIsPreparedUsingTempStorage(false);
-            super.prepareDeleteAll();
+            List<SQLStatement> keyStatements = new ArrayList<>();
+            List<DeleteByKeys> deletes = buildDeletesByKeys(keyStatements);
+            this.statementDescriptors = null;
+            if (keyStatements.isEmpty()) {
+                super.prepareDeleteAll();
+            } else {
+                prepareDeleteAllByKeys(deletes, keyStatements);
+            }
         }
+    }
+
+    /**
+     * Find the statements that select the objects with a table, for instance a collection table, of which an earlier
+     * statement deletes rows: they would select other objects then. Return how to delete with keys instead.
+     *
+     * @param keyStatements the statements that read the keys are added to this list
+     * @return one element for each statement, null if the statement is always right or there are no keys for it
+     */
+    private List<DeleteByKeys> buildDeletesByKeys(List<SQLStatement> keyStatements) {
+        List<SQLStatement> statements = getSQLStatements();
+        // The fields to read for each class.
+        Map<ClassDescriptor, List<DatabaseField>> fieldsToRead = new LinkedHashMap<>();
+        List<DeleteByKeys> deletes = new ArrayList<>(statements.size());
+        for (int index = 0; index < statements.size(); index++) {
+            deletes.add(null);
+            if (!(statements.get(index) instanceof SQLDeleteAllStatement statement) || statement.getSelectCallForExist() == null) {
+                continue;
+            }
+            List<Integer> changedBy = new ArrayList<>();
+            // The statements are executed in reverse order.
+            for (int earlier = index + 1; earlier < statements.size(); earlier++) {
+                if (isTableRead(((SQLDeleteStatement) statements.get(earlier)).getTable(), statement.getSelectCallForExist())) {
+                    changedBy.add(earlier);
+                }
+            }
+            List<DatabaseField> sourceFields = statement.getAliasedFieldsForExpression();
+            List<DatabaseField> targetFields = statement.getOriginalFieldsForJoin();
+            if (targetFields == null) {
+                // The statement has the WHERE clause of the SELECT, without a join to its own table.
+                sourceFields = targetFields = new ArrayList<>(getPrimaryKeyFieldsForTable(statement.getTable()));
+            }
+            ClassDescriptor owner = this.statementDescriptors == null ? getDescriptor()
+                    : this.statementDescriptors.getOrDefault(statement, getDescriptor());
+            if (changedBy.isEmpty()) {
+                continue;
+            }
+            // The primary key may be unique only within a tenant.
+            List<DatabaseField> tenantFields = getTenantFields(owner, statement.getTable());
+            tenantFields.removeAll(targetFields);
+            if (!tenantFields.isEmpty()) {
+                sourceFields = new ArrayList<>(sourceFields);
+                sourceFields.addAll(tenantFields);
+                targetFields = new ArrayList<>(targetFields);
+                targetFields.addAll(tenantFields);
+            }
+            List<DatabaseField> fields = fieldsToRead.computeIfAbsent(owner, key -> new ArrayList<>());
+            List<Integer> positions = new ArrayList<>(sourceFields.size());
+            for (DatabaseField field : sourceFields) {
+                if (!fields.contains(field)) {
+                    fields.add(field);
+                }
+                positions.add(fields.indexOf(field));
+            }
+            int keyCallIndex = statements.size() + List.copyOf(fieldsToRead.keySet()).indexOf(owner);
+            deletes.set(index, new DeleteByKeys(statement.getTable(), targetFields, keyCallIndex, positions, changedBy,
+                    hasReferenceToTable(getDescriptor(), statement.getTable())));
+        }
+        fieldsToRead.forEach((descriptor, fields) -> keyStatements.add(createSQLSelectStatementForKeys(descriptor, fields)));
+        return deletes;
+    }
+
+    private static List<DatabaseField> getTenantFields(ClassDescriptor descriptor, DatabaseTable table) {
+        List<DatabaseField> fields = new ArrayList<>();
+        if (descriptor.hasMultitenantPolicy() && descriptor.getMultitenantPolicy() instanceof SingleTableMultitenantPolicy policy) {
+            for (DatabaseField field : policy.getTenantDiscriminatorFields().keySet()) {
+                if (table.equals(field.getTable())) {
+                    fields.add(field);
+                }
+            }
+        }
+        return fields;
+    }
+
+    /**
+     * Return true if the SQL of the call contains the name of the table.
+     * It is searched in the SQL, because the criteria may contain SQL fragments.
+     * Finding it by mistake, for instance as the name of a column, is harmless: the keys are only used if the
+     * criteria really select other objects.
+     */
+    private static boolean isTableRead(DatabaseTable table, SQLSelectCallForModifyAll selectCall) {
+        return Pattern.compile("(?<![\\w$])" + Pattern.quote(table.getName()) + "(?![\\w$])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+                .matcher(selectCall.call().getSQLString()).find();
+    }
+
+    /**
+     * Return the statement that reads the fields of the objects selected by the criteria.
+     */
+    private SQLSelectStatement createSQLSelectStatementForKeys(ClassDescriptor descriptor, List<DatabaseField> fields) {
+        Expression whereClause = getSelectionCriteria() == null ? null : getSelectionCriteria().clone();
+        ExpressionBuilder builder = whereClause == null ? new ExpressionBuilder() : whereClause.getBuilder();
+        ReportQuery reportQuery = new ReportQuery(descriptor.getJavaClass(), builder);
+        reportQuery.setDescriptor(descriptor);
+        for (DatabaseField field : fields) {
+            if (field.getType() == String.class || field.getType() == Character.class || field.getType() == char.class) {
+                // Read the whole value of a CHAR column. Without its trailing blanks, it isn't equal to a parameter on Oracle.
+                field = field.clone();
+                field.setSqlType(Types.VARCHAR);
+            }
+            reportQuery.addAttribute("", builder.getField(field));
+        }
+        reportQuery.setSelectionCriteria(whereClause);
+        reportQuery.setSession(getSession());
+        SQLSelectStatement selectStatement = ((ExpressionQueryMechanism) reportQuery.getQueryMechanism()).buildReportQuerySelectStatement(false);
+        reportQuery.setSession(null);
+        return selectStatement;
+    }
+
+    /**
+     * Prepare the calls that delete the rows, followed by those that read the keys. The statements that delete by key
+     * depend on the number of keys, they are built during the execution.
+     */
+    private void prepareDeleteAllByKeys(List<DeleteByKeys> deletes, List<SQLStatement> keyStatements) {
+        this.deletesByKeys = deletes;
+        getSQLStatements().addAll(keyStatements);
+        setCallFromStatement();
+        clearStatement();
+        for (int index = 0; index < getCalls().size(); index++) {
+            if (index < deletes.size()) {
+                getCalls().get(index).returnNothing();
+            } else {
+                getCalls().get(index).returnManyRows();
+            }
+        }
+        prepareCall();
+    }
+
+    /**
+     * INTERNAL:
+     * Delete the objects selected by the criteria.
+     * If deleting the rows of one table may change the result of the criteria, the keys of all objects are read before.
+     */
+    @Override
+    public Integer deleteAll() throws DatabaseException {
+        return this.deletesByKeys == null ? super.deleteAll() : executeInTransaction(this::deleteAllByKeys);
+    }
+
+    /**
+     * Read the keys, and delete the rows with the criteria as long as they select the same objects, then with the keys.
+     * The keys are read again to find out, but only if rows were deleted that the criteria read.
+     */
+    private Integer deleteAllByKeys() {
+        int size = this.deletesByKeys.size();
+        List<List<AbstractRecord>> keyRows = new ArrayList<>();
+        for (DatasourceCall keyCall : getCalls().subList(size, getCalls().size())) {
+            keyRows.add(readKeys(keyCall));
+        }
+        int[] rowCounts = new int[size];
+        // The indexes of the calls that don't return the same keys any more.
+        Set<Integer> changedKeyCalls = new HashSet<>();
+        // Deletion must occur in reverse order.
+        for (int index = size - 1; index >= 0; index--) {
+            DeleteByKeys delete = this.deletesByKeys.get(index);
+            if (delete != null && delete.changedBy().stream().anyMatch(earlier -> rowCounts[earlier] != 0)) {
+                int keyCallIndex = delete.keyCallIndex();
+                List<AbstractRecord> rows = keyRows.get(keyCallIndex - size);
+                if (!changedKeyCalls.contains(keyCallIndex)) {
+                    if (hasSameValues(rows, readKeys(getCalls().get(keyCallIndex)))) {
+                        rowCounts[index] = (Integer) executeCall(getCalls().get(index));
+                        continue;
+                    }
+                    changedKeyCalls.add(keyCallIndex);
+                }
+                List<List<Object>> keys = getKeys(delete, rows);
+                // The rows may refer to each other, several statements could violate the foreign key.
+                int maxKeys = getMaxKeysInDelete(delete);
+                for (int start = 0; start < keys.size(); start += maxKeys) {
+                    rowCounts[index] += deleteRows(delete, keys.subList(start, Math.min(start + maxKeys, keys.size())));
+                }
+            } else {
+                rowCounts[index] = (Integer) executeCall(getCalls().get(index));
+            }
+        }
+        // Return the number of rows removed from the first table in insert order.
+        return rowCounts[0];
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<AbstractRecord> readKeys(DatasourceCall keyCall) {
+        return (List<AbstractRecord>) executeCall(keyCall);
+    }
+
+    private static boolean hasSameValues(List<AbstractRecord> rows, List<AbstractRecord> otherRows) {
+        // CacheId also compares the contents of a byte[], for instance of a UUID.
+        Set<CacheId> values = new HashSet<>();
+        rows.forEach(row -> values.add(new CacheId(row.getValues().toArray())));
+        Set<CacheId> otherValues = new HashSet<>();
+        otherRows.forEach(row -> otherValues.add(new CacheId(row.getValues().toArray())));
+        return values.equals(otherValues);
+    }
+
+    private static List<List<Object>> getKeys(DeleteByKeys delete, List<AbstractRecord> rows) {
+        Set<List<Object>> keys = new LinkedHashSet<>();
+        for (AbstractRecord row : rows) {
+            List<Object> key = new ArrayList<>(delete.positions().size());
+            for (int position : delete.positions()) {
+                key.add(row.getValues().get(position));
+            }
+            // No row refers to null.
+            if (!key.contains(null)) {
+                keys.add(key);
+            }
+        }
+        return new ArrayList<>(keys);
+    }
+
+    private int getMaxKeysInDelete(DeleteByKeys delete) {
+        int keySize = delete.keyFields().size();
+        DatasourcePlatform platform = (DatasourcePlatform) getExecutionSession().getDatasourcePlatform();
+        if (delete.hasSelfReference() && !(keySize > 1 && platform.isDerby())) {
+            return (platform.isSQLServer() || platform.isSybase()
+                    ? MAX_KEY_VALUES_IN_DELETE_WITH_SELF_REFERENCE_SQL_SERVER : MAX_KEY_VALUES_IN_DELETE_WITH_SELF_REFERENCE) / keySize;
+        }
+        return keySize == 1 ? MAX_KEYS_IN_DELETE : Math.max(1, MAX_COMPOSITE_KEY_VALUES_IN_DELETE / keySize);
+    }
+
+    /**
+     * Return true if the class, one of its subclasses or embeddables has a relationship with a foreign key to the table.
+     */
+    private static boolean hasReferenceToTable(ClassDescriptor descriptor, DatabaseTable table) {
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            ClassDescriptor referenceDescriptor = mapping.getReferenceDescriptor();
+            if (referenceDescriptor != null && !mapping.isManyToManyMapping()
+                    && (mapping.isAggregateObjectMapping() ? hasReferenceToTable(referenceDescriptor, table) : referenceDescriptor.getTables().contains(table))) {
+                return true;
+            }
+        }
+        return descriptor.hasInheritance()
+                && descriptor.getInheritancePolicy().getChildDescriptors().stream().anyMatch(child -> hasReferenceToTable(child, table));
+    }
+
+    private int deleteRows(DeleteByKeys delete, List<List<Object>> keys) {
+        SQLDeleteStatement statement = buildDeleteStatementForDeleteAllQuery(delete.table());
+        statement.setWhereClause(buildKeyExpression(new ExpressionBuilder(), delete.keyFields(), keys));
+        DatabaseCall deleteCall = statement.buildCall(getSession());
+        deleteCall.setQuery(getQuery());
+        deleteCall.returnNothing();
+        configureDatabaseCall(deleteCall);
+        deleteCall.prepare(getExecutionSession());
+        return (Integer) executeCall(deleteCall);
+    }
+
+    /**
+     * Return the expression that selects the rows with the keys.
+     * The keys are split in halves to avoid a deeply nested expression.
+     */
+    private static Expression buildKeyExpression(ExpressionBuilder builder, List<DatabaseField> keyFields, List<List<Object>> keys) {
+        if (keyFields.size() == 1 && keys.size() <= MAX_KEYS_IN_DELETE) {
+            return builder.getField(keyFields.get(0)).in(keys.stream().map(key -> key.get(0)).toList());
+        }
+        if (keys.size() > 1) {
+            int half = keys.size() / 2;
+            return buildKeyExpression(builder, keyFields, keys.subList(0, half))
+                    .or(buildKeyExpression(builder, keyFields, keys.subList(half, keys.size())));
+        }
+        Expression result = null;
+        for (int i = 0; i < keyFields.size(); i++) {
+            Expression comparison = builder.getField(keyFields.get(i)).equal(keys.get(0).get(i));
+            result = result == null ? comparison : result.and(comparison);
+        }
+        return result;
     }
 
     protected void prepareDeleteAllUsingTempStorage() {

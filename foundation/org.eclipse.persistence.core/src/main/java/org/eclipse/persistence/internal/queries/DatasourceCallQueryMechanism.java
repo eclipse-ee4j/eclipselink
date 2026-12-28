@@ -181,7 +181,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
      * Run the statements in a transaction if the session is not in one already.
      * Some databases empty temporary tables on commit, which happens after each statement without a transaction.
      */
-    private Integer executeInTransaction(java.util.function.Supplier<Integer> statements) {
+    Integer executeInTransaction(java.util.function.Supplier<Integer> statements) {
         AbstractSession session = this.query.getSession();
         if (session.isInTransaction()) {
             return statements.get();

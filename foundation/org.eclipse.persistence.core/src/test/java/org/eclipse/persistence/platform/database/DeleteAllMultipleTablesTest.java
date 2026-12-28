@@ -216,7 +216,7 @@ public class DeleteAllMultipleTablesTest {
         return descriptor;
     }
 
-    /** Return the generated SQL in the order of execution. */
+    /** Return the generated DELETE statements in the order of execution. */
     private static List<String> deleteAll(DatabasePlatform platform, RelationalDescriptor descriptor, boolean useCriteria) {
         DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin(platform));
         session.dontLogMessages();
@@ -232,7 +232,11 @@ public class DeleteAllMultipleTablesTest {
         // The calls are kept in the insert order of the tables, and executed in the reverse order.
         List<String> sql = new ArrayList<>();
         for (Object call : mechanism.getCalls()) {
-            sql.addFirst(((SQLCall) call).getSQLString());
+            String callSql = ((SQLCall) call).getSQLString();
+            // The calls that read the keys follow the DELETE statements.
+            if (callSql.startsWith("DELETE")) {
+                sql.addFirst(callSql);
+            }
         }
         return sql;
     }
