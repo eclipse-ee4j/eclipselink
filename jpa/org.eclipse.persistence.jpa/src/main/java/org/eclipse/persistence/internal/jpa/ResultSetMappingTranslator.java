@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,7 +18,6 @@ package org.eclipse.persistence.internal.jpa;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Tuple;
-import jakarta.persistence.TupleElement;
 import jakarta.persistence.sql.ColumnMapping;
 import jakarta.persistence.sql.CompoundMapping;
 import jakarta.persistence.sql.ConstructorMapping;
@@ -166,6 +166,9 @@ public final class ResultSetMappingTranslator {
         if (context.getSession().getDescriptor(resultClass) != null) {
             return new SQLResultSetMapping(resultClass);
         }
+        if (resultClass == Tuple.class) {
+            return TupleColumnsResult.createMapping();
+        }
         SQLResultSetMapping mapping = new SQLResultSetMapping(resultClass.getName());
         mapping.addResult(new SQLResult() {
             @Override
@@ -301,7 +304,7 @@ public final class ResultSetMappingTranslator {
         @Override
         public Object getValueFromRecord(DatabaseRecord record, ResultSetMappingQuery query) {
             Object[] values = values(record, query);
-            return tuple ? new MappingTuple(elements, values) : values;
+            return tuple ? new TupleResult(Arrays.asList(elements), values) : values;
         }
     }
 
@@ -354,72 +357,6 @@ public final class ResultSetMappingTranslator {
             } catch (InstantiationException | IllegalAccessException | InvocationTargetException exception) {
                 throw new PersistenceException("Could not construct mapped result " + targetClass.getName(), exception);
             }
-        }
-    }
-
-    private static final class MappingTuple implements Tuple {
-        private final List<TupleElement<?>> elements;
-        private final Object[] values;
-
-        MappingTuple(MappingElement<?>[] elements, Object[] values) {
-            this.elements = List.copyOf(Arrays.asList(elements));
-            this.values = values.clone();
-        }
-
-        @Override
-        public <X> X get(TupleElement<X> element) {
-            int index = elements.indexOf(element);
-            if (index < 0) {
-                throw new IllegalArgumentException("Tuple element is not part of this result");
-            }
-            return get(index, element.getJavaType());
-        }
-
-        @Override
-        public <X> X get(String alias, Class<X> type) {
-            return typedValue(get(alias), type);
-        }
-
-        @Override
-        public Object get(String alias) {
-            if (alias != null) {
-                for (int index = 0; index < elements.size(); index++) {
-                    if (alias.equals(elements.get(index).getAlias())) {
-                        return values[index];
-                    }
-                }
-            }
-            throw new IllegalArgumentException("Unknown tuple alias: " + alias);
-        }
-
-        @Override
-        public <X> X get(int index, Class<X> type) {
-            return typedValue(get(index), type);
-        }
-
-        @Override
-        public Object get(int index) {
-            if (index < 0 || index >= values.length) {
-                throw new IllegalArgumentException("Invalid tuple index: " + index);
-            }
-            return values[index];
-        }
-
-        private static <X> X typedValue(Object value, Class<X> type) {
-            if (type == null || value != null && !ConversionManager.getObjectClass(type).isInstance(value)) {
-                throw new IllegalArgumentException("Tuple value does not match requested type");
-            }
-            return ConversionManager.<X>getObjectClass(type).cast(value);
-        }
-
-        @Override
-        public Object[] toArray() {
-            return values.clone();
-        }
-
-        @Override
-        public List<TupleElement<?>> getElements() {
-            return new ArrayList<>(elements);
         }
     }
 }

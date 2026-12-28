@@ -133,6 +133,14 @@ public class TestEntityAgentQueryProcedures {
                 query.setParameter(1, 1);
                 assertEquals(List.of("Procedure"), query.getResultList());
             }
+            try (StoredProcedureQuery query = agent.createStoredProcedureQuery("EA_QUERY_PROC_ROWS", Tuple.class)) {
+                query.registerParameter(1, Integer.class, ParameterMode.IN);
+                query.setParameter(1, 1);
+                assertEquals("Procedure", ((Tuple) query.getSingleResult()).get("title"));
+            }
+            try (StoredProcedureQuery query = rows(agent)) {
+                assertEquals("Procedure", query.getResultList(Tuple.class).get(0).get("title"));
+            }
             try (StoredProcedureQuery query = agent.createStoredProcedureQuery("EA_QUERY_PROC_TITLE")) {
                 query.registerParameter(1, Integer.class, ParameterMode.IN);
                 query.setParameter(1, 1);

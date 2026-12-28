@@ -1419,6 +1419,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             return result;
         }
+        if (value instanceof TupleReportItem.Selection row) {
+            return row.copy(item -> detach(item, copies));
+        }
         // Deferred element collections use the mapping's initialized descriptor, just like eager copies.
         if (source instanceof AggregateCollectionMapping aggregates) {
             return copies.copyAggregate(aggregates.getReferenceDescriptor(value.getClass(), session), value);
@@ -1450,6 +1453,8 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             for (Object value : row) {
                 registerReadLocks(value, mode);
             }
+        } else if (result instanceof TupleReportItem.Selection row) {
+            registerReadLocks(row.toArray(), mode);
         } else if (result != null) {
             ClassDescriptor descriptor = session.getDescriptor(result);
             if (descriptor != null && descriptor.getOptimisticLockingPolicy() instanceof VersionLockingPolicy policy) {

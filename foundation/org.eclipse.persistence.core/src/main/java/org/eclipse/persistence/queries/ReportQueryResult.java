@@ -33,8 +33,6 @@ import org.eclipse.persistence.internal.helper.NonSynchronizedSubVector;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ReportItemRows;
-import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
-import org.eclipse.persistence.internal.security.PrivilegedInvokeConstructor;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.Association;
@@ -47,8 +45,6 @@ import org.eclipse.persistence.sessions.Session;
 import java.io.Serializable;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Array;
-import java.security.AccessController;
-import java.security.PrivilegedActionException;
 import java.util.AbstractSet;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,23 +161,25 @@ public class ReportQueryResult implements Serializable, Map {
             if (item.isConstructorItem()) {
                 Object result = processConstructorItem(query, row, toManyData, (ConstructorReportItem) item);
                 results.add(result);
-            } else if (item.getAttributeExpression() != null && item.getAttributeExpression().isClassTypeExpression()) {
-                Object value = processItem(query, row, toManyData, item);
-                ClassDescriptor descriptor = ((org.eclipse.persistence.internal.expressions.ClassTypeExpression)item.getAttributeExpression()).getContainingDescriptor(query);
-                if (descriptor != null && descriptor.hasInheritance()) {
-                    value = descriptor.getInheritancePolicy().classFromValue(value, query.getSession());
-                } else {
-                    value = query.getSession().getDatasourcePlatform().convertObject(value, Class.class);
-                }
-                results.add(value);
             } else {
-                // Normal items
-                Object value = processItem(query, row, toManyData, item);
-                results.add(value);
+                results.add(processSelectedItem(query, row, toManyData, item));
             }
         }
 
         setResults(results);
+    }
+
+    /** Return the value of an item which is returned as it was selected, the TYPE function gives a class. */
+    private Object processSelectedItem(ReportQuery query, AbstractRecord row, Vector toManyData, ReportItem item) {
+        Object value = processItem(query, row, toManyData, item);
+        if (item.getAttributeExpression() != null && item.getAttributeExpression().isClassTypeExpression()) {
+            ClassDescriptor descriptor = ((org.eclipse.persistence.internal.expressions.ClassTypeExpression)item.getAttributeExpression()).getContainingDescriptor(query);
+            if (descriptor != null && descriptor.hasInheritance()) {
+                return descriptor.getInheritancePolicy().classFromValue(value, query.getSession());
+            }
+            return query.getSession().getDatasourcePlatform().convertObject(value, Class.class);
+        }
+        return value;
     }
 
     /** INTERNAL: Optional constructor-argument materialization boundary supplied by a query owner. */
@@ -189,6 +187,13 @@ public class ReportQueryResult implements Serializable, Map {
 
     @SuppressWarnings("unchecked")
     private Object processConstructorItem(ReportQuery query, AbstractRecord row, Vector toManyData, ConstructorReportItem constructorItem) {
+        if (constructorItem.isMissing(row)) {
+            if (this.key != null) {
+                // Another item can have the same value, so the position of the missing one matters
+                this.key.append("null_");
+            }
+            return null;
+        }
         // For constructor items need to process each constructor argument.
         Class<?>[] constructorArgTypes = constructorItem.getConstructorArgTypes();
         int numberOfArguments = constructorItem.getReportItems().size();
@@ -202,12 +207,16 @@ public class ReportQueryResult implements Serializable, Map {
             Object result = null;
             if(argumentItem.isConstructorItem()) {
                 result = processConstructorItem(query, row, toManyData, (ConstructorReportItem) argumentItem);
+            } else if (itemConstructor == null) {
+                // The item packages the values itself, there is no parameter which could take a discriminator value
+                result = processSelectedItem(query, row, toManyData, argumentItem);
             } else {
                 result = processItem(query, row, toManyData, argumentItem);
             }
 
             Object preparer = query.getProperty(CONSTRUCTOR_ARGUMENT_PREPARER);
-            if (preparer instanceof UnaryOperator<?> operator) {
+            // An item without a constructor packages the row, the query owner visits its values as those of an array
+            if (itemConstructor != null && preparer instanceof UnaryOperator<?> operator) {
                 result = ((UnaryOperator<Object>) operator).apply(result);
             }
 
@@ -219,22 +228,7 @@ public class ReportQueryResult implements Serializable, Map {
 
             constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertObject(result, targetType);
         }
-        try {
-            Constructor<?> constructor = constructorItem.getConstructor();
-            Object returnValue = null;
-            if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()){
-                try {
-                    returnValue = AccessController.doPrivileged(new PrivilegedInvokeConstructor<>(constructor, constructorArgs));
-                } catch (PrivilegedActionException exception) {
-                    throw QueryException.exceptionWhileUsingConstructorExpression(exception.getException(), query);
-                }
-            } else {
-                returnValue = PrivilegedAccessHelper.invokeConstructor(constructor, constructorArgs);
-            }
-            return returnValue;
-        } catch (ReflectiveOperationException exc) {
-            throw QueryException.exceptionWhileUsingConstructorExpression(exc, query);
-        }
+        return constructorItem.buildResult(constructorArgs, query);
     }
 
     private Object processItemFromMapping(ReportQuery query, AbstractRecord row, DatabaseMapping mapping, ReportItem item, int itemIndex) {
