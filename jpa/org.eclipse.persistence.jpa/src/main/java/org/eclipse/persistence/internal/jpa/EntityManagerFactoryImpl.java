@@ -163,6 +163,25 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
     }
 
     /**
+     * Return the descriptor to inspect the given entity with, or null if it is not an entity of the
+     * persistence unit. The descriptor of a table per tenant entity is initialized for each entity
+     * manager only, the factory has to use a copy that does not belong to a tenant.
+     */
+    private static ClassDescriptor getDescriptor(Object entity, AbstractSession session) {
+        ClassDescriptor descriptor = session.getDescriptor(entity);
+        if (descriptor != null && descriptor.hasTablePerMultitenantPolicy() && !descriptor.isFullyInitialized()) {
+            AbstractSession owner = session.getSessionForClass(descriptor.getJavaClass());
+            while (owner.getParent() != null) {
+                owner = owner.getParent();
+            }
+            if (owner instanceof ServerSession server) {
+                return server.getTenantIndependentDescriptor(descriptor.getJavaClass());
+            }
+        }
+        return descriptor;
+    }
+
+    /**
      * Returns the id of the entity. A generated id is not guaranteed to be
      * available until after the database insert has occurred. Returns null if
      * the entity does not yet have an id
@@ -172,7 +191,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     public static Object getIdentifier(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage(
                     "jpa_persistence_util_non_persistent_class", new Object[] { entity }));
@@ -195,7 +214,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      * @return version of the entity instance
      */
     static <T> T getVersion(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage(
                     "jpa_persistence_util_get_version_non_persistent_class", new Object[] { entity }));
@@ -221,7 +240,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     static void load(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor != null) {
             List<DatabaseMapping> mappings = descriptor.getMappings();
             for (DatabaseMapping mapping : mappings) {
@@ -249,7 +268,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         of an entity class belonging to the persistence unit
      */
     static void load(Object entity, String attributeName, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor != null) {
             DatabaseMapping mapping = descriptor.getMappingForAttributeName(attributeName);
             if (mapping != null) {
@@ -299,7 +318,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         or {@code false} otherwise.
      */
     public static Boolean isLoaded(Object entity, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             return null;
         }
@@ -323,7 +342,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
      *         or {@code false} otherwise.
      */
     public static Boolean isLoaded(Object entity, String attributeName, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(entity);
+        ClassDescriptor descriptor = getDescriptor(entity, session);
         if (descriptor == null) {
             return null;
         }
