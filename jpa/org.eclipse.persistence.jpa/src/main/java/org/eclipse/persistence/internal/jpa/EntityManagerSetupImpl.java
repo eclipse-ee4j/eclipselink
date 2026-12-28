@@ -371,7 +371,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     // 266912: Criteria API and Metamodel API (See Ch 5 of the JPA 2.0 Specification)
     /** Reference to the Metamodel for this deployment and session.
      * Please use the accessor and not the instance variable directly*/
-    private Metamodel metaModel;
+    private volatile Metamodel metaModel;
+
+    /** The metamodel that is complete and whose types and attributes are in the canonical metamodel classes. */
+    private volatile Metamodel canonicalMetamodel;
 
     protected List<StructConverter> structConverters = null;
     // factoryCount==0; session==null
@@ -4423,12 +4426,20 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     public Metamodel getMetamodel(ClassLoader classLoader) {
         preInitializeMetamodel();
-        if (!((MetamodelImpl)metaModel).isInitialized()){
-            ((MetamodelImpl)metaModel).initialize(classLoader);
-            // If the canonical metamodel classes exist, initialize them
-            initializeCanonicalMetamodel(metaModel);
+        Metamodel model = this.metaModel;
+        if (this.canonicalMetamodel != model) {
+            // Waits if another thread is completing the types.
+            ((MetamodelImpl)model).initialize(classLoader);
+            // If the canonical metamodel classes exist, initialize them. This looks up classes in the class loader of the
+            // application, so do not hold a lock. Several threads can do it at the same time, all set the values of the
+            // same metamodel.
+            try {
+                initializeCanonicalMetamodel(model);
+            } finally {
+                this.canonicalMetamodel = model;
+            }
         }
-        return metaModel;
+        return model;
     }
 
     /**
@@ -4471,12 +4482,12 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                         if (!canHold(field, attribute)) {
                             continue;
                         }
-                        Object previous = field.get(null);
-                        field.set(clazz, attribute);
-                        if (previous instanceof AttributeProxyImpl proxy) {
-                            // A caller may retain the lazy proxy that triggered this deployment.
+                        if (field.get(null) instanceof AttributeProxyImpl proxy) {
+                            // A caller may retain the lazy proxy that triggered this deployment. Complete it before it is
+                            // replaced: another thread that already finds the attribute in the field may still hold the proxy.
                             proxy.setAttribute((Attribute) attribute);
                         }
+                        field.set(clazz, attribute);
                     } catch (NoSuchFieldException nsfe) {
                         // Ignore fields missing in canonical model (dclarke bug 346106)
                     } catch (Exception e) {

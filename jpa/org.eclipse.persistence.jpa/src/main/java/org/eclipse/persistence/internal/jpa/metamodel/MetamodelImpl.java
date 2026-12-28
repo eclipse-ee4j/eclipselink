@@ -121,8 +121,8 @@ public class MetamodelImpl implements Metamodel, Serializable {
     /** The Set of MappedSuperclassTypes in this metamodel**/
     private Set<MappedSuperclassTypeImpl<?>> mappedSuperclasses;
 
-    /** maintains initialization state to avoid extra work in calls to initialize **/
-    private boolean isInitialized = false;
+    /** maintains initialization state to avoid extra work in calls to initialize, set only when all types are complete **/
+    private volatile boolean isInitialized = false;
 
     /** Default elementType Class when the type cannot be determined for unsupported mappings such as Transformation and VariableOneToOne */
     public static final Class<Object> DEFAULT_ELEMENT_TYPE_FOR_UNSUPPORTED_MAPPINGS = Object.class;
@@ -598,8 +598,24 @@ public class MetamodelImpl implements Metamodel, Serializable {
      * <p>
      * This is the second phase of metamodel initialization.  It causes preindexed classes to have their
      * attributes populated.
+     * <p>
+     * Several factories of a persistence unit can call this at the same time. One of them does the work, the others wait for it.
      */
     public void initialize(ClassLoader classLoader) {
+        if (isInitialized) {
+            return;
+        }
+        // This can run static initializers of the application, which can ask for the metamodel too, so do not hold the lock.
+        for (ManagedTypeImpl<?> managedType : managedTypes.values()) {
+            managedType.getJavaType(classLoader);
+        }
+        initializeTypes(classLoader);
+    }
+
+    private synchronized void initializeTypes(ClassLoader classLoader) {
+        if (isInitialized) {
+            return;
+        }
 
         // Handle all IdentifiableTypes (after all ManagedTypes have been created)
         // Assign all superType fields on all IdentifiableTypes (only after all managedType objects have been created)
