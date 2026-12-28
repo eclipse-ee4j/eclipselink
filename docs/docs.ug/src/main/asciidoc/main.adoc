@@ -1,4 +1,0 @@
-= EclipseLink User Guide
-:toc:
-:doctype: book
-
