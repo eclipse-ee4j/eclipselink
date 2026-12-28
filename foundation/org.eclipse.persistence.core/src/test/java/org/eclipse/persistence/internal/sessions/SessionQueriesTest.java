@@ -92,6 +92,35 @@ class SessionQueriesTest {
     }
 
     @Test
+    void queryAddedDuringRemovalIsKept() throws InterruptedException {
+        session.addQuery("name", query(String.class));
+        DatabaseQuery added = query(Integer.class);
+        Thread other = new Thread(() -> session.addQuery("name", added));
+        // Called while the query to remove is searched.
+        Vector<Class<?>> types = new Vector<>(List.of(String.class)) {
+            @Override
+            public synchronized int size() {
+                if (other.getState() == Thread.State.NEW) {
+                    other.start();
+                    try {
+                        // Without a lock it is done by then, with one it waits for the end of the removal.
+                        other.join(200);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return super.size();
+            }
+        };
+
+        session.removeQuery("name", types);
+        other.join();
+
+        assertEquals(1, session.getQueries().get("name").size());
+        assertSame(added, session.getQueries().get("name").get(0));
+    }
+
+    @Test
     void acceptsMissingNames() {
         session.addQuery(null, query());
         assertTrue(session.getQueries().isEmpty());

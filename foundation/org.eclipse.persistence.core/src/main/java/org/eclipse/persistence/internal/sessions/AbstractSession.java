@@ -678,7 +678,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      */
     protected synchronized void addQuery(DatabaseQuery query, boolean nameMustBeUnique) {
         if (query.getName() == null) {
-            // Nobody can look for it. It comes from an orm.xml without the name, which must not stop the deployment.
+            // JPA has no way to look for it. It comes from an orm.xml without the name, which must not stop the deployment.
             return;
         }
         List<DatabaseQuery> existingQueries = getQueries().getOrDefault(query.getName(), List.of());
