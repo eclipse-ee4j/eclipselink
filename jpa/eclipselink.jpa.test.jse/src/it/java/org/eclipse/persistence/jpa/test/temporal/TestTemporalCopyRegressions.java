@@ -172,6 +172,11 @@ public class TestTemporalCopyRegressions {
     }
 
     @Test
+    public void refreshEmbeddedClassLeavesVersionAtOne() {
+        expandUnfetched(EmbeddedClass.class, "TemporalEmbeddedClass", false, true);
+    }
+
+    @Test
     public void expandEmbeddedRecordLeavesVersionAtOne() {
         expandUnfetched(EmbeddedRecord.class, "TemporalEmbeddedRecord", false);
     }
@@ -255,6 +260,12 @@ public class TestTemporalCopyRegressions {
                 }
             }
         }
+        Object cached = emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                .getIdentityMapAccessor().getFromIdentityMap(id, Deferred.class);
+        assertNotNull(cached);
+        Deferred shared = (Deferred) cached;
+        assertEquals("Shared cache timestamp", START, shared.stamp.getTime());
+        assertEquals("Shared cache version", 1, shared.version);
         clearCache();
         try (EntityManager em = emf.createEntityManager()) {
             Deferred fresh = em.find(Deferred.class, id);
@@ -264,6 +275,10 @@ public class TestTemporalCopyRegressions {
     }
 
     private <T> void expandUnfetched(Class<T> type, String entityName, boolean directCalendar) {
+        expandUnfetched(type, entityName, directCalendar, false);
+    }
+
+    private <T> void expandUnfetched(Class<T> type, String entityName, boolean directCalendar, boolean refresh) {
         try (EntityManager em = emf.createEntityManager()) {
             FetchGroup labelOnly = new FetchGroup();
             labelOnly.addAttribute("label");
@@ -284,6 +299,9 @@ public class TestTemporalCopyRegressions {
             var query = em.createQuery("select e from " + entityName + " e where e.id = :id", type)
                     .setParameter("id", 1)
                     .setHint(QueryHints.FETCH_GROUP, expanded);
+            if (refresh) {
+                query.setHint(QueryHints.REFRESH, "true");
+            }
             assertSame(partial, query.getSingleResult());
             assertTrue(emf.getPersistenceUnitUtil().isLoaded(partial, "stamp"));
             if (directCalendar) {
