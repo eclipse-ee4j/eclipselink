@@ -248,7 +248,8 @@ public class MergeManager {
     }
 
     /**
-     * The merge read path already spun on this key while its object was null.
+     * Interrupt, or the short deadlock timer, already gave up on this key.
+     * A spin that saw the object, or that left it null without a deadlock, is not recorded.
      */
     public void noteMergeWaitAttempted(CacheKey key) {
         if (key == null) {
@@ -427,7 +428,9 @@ public class MergeManager {
     /**
      * Release each recorded acquire once. A failure is remembered and does not retry an earlier key.
      * Returns the first failure, or {@code firstFailure} when the loop itself added none.
-     * If the deferred-build wait fails, the recorded write locks stay held and the failure is returned.
+     * If the deferred-build wait fails, a unit of work keeps the recorded write locks.
+     * Any other session retires locks that would leak, keeps a baseline hold, and hides the last
+     * write until that build is thread-complete.
      */
     public Throwable releaseTrackedAcquisitions(Throwable firstFailure) {
         if (this.isTransitionedToDeferredLocks) {
@@ -461,10 +464,12 @@ public class MergeManager {
                     }
                     restoreDeferredDepth();
                     // A unit of work calls releaseWriteLocks again and still needs these holds.
-                    // A distributed command has no second cleanup, so the holds are retired below.
+                    // A distributed command has no second cleanup, so leaked locks are retired below.
+                    // The build did not finish: a baseline hold stays, and the last write is hidden.
                     if (this.session instanceof UnitOfWorkImpl) {
                         return firstFailure;
                     }
+                    this.keepLastHolds = true;
                 }
             }
         }
@@ -1971,6 +1976,16 @@ public class MergeManager {
             return;
         }
         boolean gateReaders = ownLastHold;
+        DeferredLockManager gate = null;
+        if (gateReaders) {
+            gate = acquisition.manager;
+            if (gate == null) {
+                gate = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            }
+            if (gate != null && gate.isThreadComplete()) {
+                gate = null;
+            }
+        }
         int id = acquisition.acquisitionId;
         boolean wasOpen = locked.holdsOpenAcquisition(id);
         IdentityMap owningMap = locked.getOwningMap();
@@ -1984,18 +1999,11 @@ public class MergeManager {
         boolean retired = false;
         RuntimeException releaseFailure = null;
         try {
-            retired = releaseRecordedAcquisition(key, locked, id);
+            retired = releaseRecordedAcquisition(key, locked, id, gate);
         } catch (RuntimeException failure) {
             // The callback can throw after the depth drop. Detach still has to run.
             retired = wasOpen && !locked.holdsOpenAcquisition(id);
             releaseFailure = failure;
-        }
-        if (gateReaders && !locked.isAcquired()) {
-            DeferredLockManager gate = acquisition.manager;
-            if (gate == null) {
-                gate = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-            }
-            locked.gateReadsUntilComplete(gate);
         }
         if (retired || acquisition.activeLockAdds > 0) {
             detachOneActiveLock(acquisition);
@@ -2044,10 +2052,10 @@ public class MergeManager {
      * One physical release of {@code id}. An interceptor is released through {@link CacheKey#release()}
      * so its callback and any exception still run, aimed at this id rather than the newest one.
      */
-    private boolean releaseRecordedAcquisition(CacheKey key, CacheKey locked, int id) {
+    private boolean releaseRecordedAcquisition(CacheKey key, CacheKey locked, int id, DeferredLockManager gateIfEmptied) {
         if (key != locked) {
             boolean openBefore = locked.holdsOpenAcquisition(id);
-            ConcurrencyManager.armReleaseAcquisition(locked, id);
+            ConcurrencyManager.armReleaseAcquisition(locked, id, gateIfEmptied);
             try {
                 key.release();
             } finally {
@@ -2055,7 +2063,7 @@ public class MergeManager {
             }
             return openBefore && !locked.holdsOpenAcquisition(id);
         }
-        return locked.releaseAcquisition(id);
+        return locked.releaseAcquisition(id, gateIfEmptied);
     }
 
     private void detachOneActiveLock(MergeLockAcquisition acquisition) {

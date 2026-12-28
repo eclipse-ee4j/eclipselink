@@ -278,13 +278,6 @@ public class DeferredLockManager {
                 continue;
             }
             ConcurrencyManager key = partner.key;
-            // The same acquisition moved to another thread. That is not a release.
-            if (partner.acquisitionId != 0 && key != null && key.holdsOpenAcquisition(partner.acquisitionId)) {
-                if (!partner.observed) {
-                    return false;
-                }
-                continue;
-            }
             if (key == null || !key.isAcquired() || key.getActiveThread() != partner.ownerAtStart) {
                 continue;
             }
@@ -373,6 +366,153 @@ public class DeferredLockManager {
         }
         for (int i = 0; i < scope.releases.size(); i++) {
             if (scope.releases.get(i) == key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The published nested wait names a key {@code thread} owned when the wait started,
+     * or that {@code thread} holds now.
+     */
+    boolean nestedWaitNamesKeyOwnedBy(Thread thread) {
+        ArrayList<NestedWaitPartner> waiting = partners();
+        if (waiting == null || thread == null) {
+            return false;
+        }
+        for (int i = 0; i < waiting.size(); i++) {
+            NestedWaitPartner partner = waiting.get(i);
+            if (partner.ownerAtStart == thread) {
+                return true;
+            }
+            ConcurrencyManager named = partner.key;
+            if (named != null && named.isAcquired() && named.getActiveThread() == thread) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when a deferred-release wait reached from this nested wait is blocked on a key
+     * {@code self} owns. The other wait may sit behind a chain of builders. Each hop has to be
+     * inside its own deferred-release wait. An outermost release is already thread-complete.
+     */
+    boolean hasMutualNestedWait(Thread self) {
+        ArrayList<NestedWaitPartner> waiting = partners();
+        if (waiting == null || self == null) {
+            return false;
+        }
+        Map<Thread, Thread> seen = new IdentityHashMap<Thread, Thread>();
+        seen.put(self, self);
+        for (int i = 0; i < waiting.size(); i++) {
+            if (waitChainNamesKeyOwnedBy(ownerOf(waiting.get(i)), self, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@code from} is inside a deferred-release wait that names {@code target}, or that wait is
+     * blocked on another such wait that does.
+     */
+    private boolean waitChainNamesKeyOwnedBy(Thread from, Thread target, Map<Thread, Thread> seen) {
+        if (from == null || target == null || from == target || seen.containsKey(from)) {
+            return false;
+        }
+        seen.put(from, from);
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(from);
+        if (manager == null || !manager.isInsideDeferredRelease(from)) {
+            return false;
+        }
+        if (manager.namesKeyOwnedBy(target)) {
+            return true;
+        }
+        Thread[] blockedOn = manager.threadsThisWaitIsBlockedOn();
+        for (int i = 0; i < blockedOn.length; i++) {
+            Thread step = blockedOn[i];
+            if (step == target || waitChainNamesKeyOwnedBy(step, target, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Outermost release marks the manager complete before it adds itself to the waiting set.
+     * A nested release is not complete, so only the waiting set counts.
+     */
+    private boolean isInsideDeferredRelease(Thread thread) {
+        return isThreadComplete || ConcurrencyManager.isWaitingToReleaseDeferred(thread);
+    }
+
+    private static Thread ownerOf(NestedWaitPartner partner) {
+        if (partner == null) {
+            return null;
+        }
+        ConcurrencyManager named = partner.key;
+        if (named != null && named.isAcquired() && named.getActiveThread() != null) {
+            return named.getActiveThread();
+        }
+        return partner.ownerAtStart;
+    }
+
+    /**
+     * Threads that own a key this wait walks. The filter matches the deferred-lock walk:
+     * a nested wait skips a key it will release, and still follows an acquired key it will not.
+     */
+    Thread[] threadsThisWaitIsBlockedOn() {
+        ArrayList<Thread> found = new ArrayList<Thread>();
+        ArrayList<NestedWaitPartner> waiting = partners();
+        if (waiting != null) {
+            for (int i = 0; i < waiting.size(); i++) {
+                Thread owner = ownerOf(waiting.get(i));
+                if (owner != null) {
+                    found.add(owner);
+                }
+            }
+        }
+        Vector<ConcurrencyManager> deferred = getDeferredLocks();
+        if (deferred != null) {
+            ConcurrencyManager[] snapshot = deferred.toArray(new ConcurrencyManager[0]);
+            for (int i = 0; i < snapshot.length; i++) {
+                ConcurrencyManager key = snapshot[i];
+                if (key == null) {
+                    continue;
+                }
+                if (waiting != null && !isNestedDependency(key)
+                        && (!key.isAcquired() || willReleaseNestedWaitKey(key))) {
+                    continue;
+                }
+                if (key.isAcquired() && key.getActiveThread() != null) {
+                    found.add(key.getActiveThread());
+                }
+            }
+        }
+        return found.toArray(new Thread[found.size()]);
+    }
+
+    /**
+     * A published nested wait names {@code thread}, or this is an outermost release whose
+     * deferred locks include a key {@code thread} still holds.
+     */
+    boolean namesKeyOwnedBy(Thread thread) {
+        if (nestedWaitNamesKeyOwnedBy(thread)) {
+            return true;
+        }
+        if (partners() != null || thread == null) {
+            return false;
+        }
+        Vector<ConcurrencyManager> deferred = getDeferredLocks();
+        if (deferred == null) {
+            return false;
+        }
+        ConcurrencyManager[] snapshot = deferred.toArray(new ConcurrencyManager[0]);
+        for (int i = 0; i < snapshot.length; i++) {
+            ConcurrencyManager key = snapshot[i];
+            if (key != null && key.isAcquired() && key.getActiveThread() == thread) {
                 return true;
             }
         }

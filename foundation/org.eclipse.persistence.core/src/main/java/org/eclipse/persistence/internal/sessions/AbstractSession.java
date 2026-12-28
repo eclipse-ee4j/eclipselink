@@ -2879,11 +2879,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                            final String cacheKeyToStringOwnedByADifferentThread = ConcurrencyUtil.SINGLETON.createToStringExplainingOwnedCacheKey(cacheKey);
                            String justification = TraceLocalization.buildMessage("concurrency_util_threads_having_difficulty_getting_cache_keys_with_object_different_than_null_during_merge_clones_to_cache_after_transaction_commit_justification",
                                    new Object[] {cacheKeyToStringOwnedByADifferentThread, cacheKey.getActiveThread(), currentThreadName});
-                           boolean spun = false;
                            try {
                                setThreadsToWaitMergeManagerWaitingDeferredCacheKeys(justification);
                                while (someOtherThreadCurrentlyOwningTheCacheKey && originalIsStillNull && !isToBeStuckIntoDeadlock) {
-                                   spun = true;
                                    cacheKey.getInstanceLockCondition().await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
                                    isToBeStuckIntoDeadlock = ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(cacheKey, whileStartTimeMillis,
                                            lockManager, readLockManager, true);
@@ -2901,9 +2899,6 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                                    cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
                                    mergeManager.noteMergeWaitAttempted(cacheKey);
                                }
-                           }
-                           if (spun) {
-                               mergeManager.noteMergeWaitAttempted(cacheKey);
                            }
                        } finally {
                            clearThreadsToWaitMergeManagerWaitingDeferredCacheKeys();

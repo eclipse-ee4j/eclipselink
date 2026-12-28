@@ -341,9 +341,11 @@ public class LockOwnershipRegressionTest {
 
     @Test public void topLevelMergeReleasesTheNestedReadAndKeepsAnUnrelatedHold() {
         CacheKey unrelated = new CacheKey(9L);
-        unrelated.acquire();
         try {
             MergeManager merge = begin();
+            unrelated.acquireDeferredLock();
+            int survivingId = unrelated.newestOpenAcquisitionId();
+            assertTrue(survivingId != 0);
             ClassDescriptor d = descriptor();
             locks.appendLock(1L, new Value(), d, merge, parent);
             locks.transitionToDeferredLocks(merge);
@@ -354,13 +356,22 @@ public class LockOwnershipRegressionTest {
             assertEquals(1, key.getDepth());
             int readId = key.newestOpenAcquisitionId();
             assertTrue(readId != 0);
+            // The nested read left its write id open. The merge records that id, the same way a
+            // deferred append does, so release retires it without retiring the baseline hold.
+            if (key.holdsOpenAcquisition(readId)) {
+                merge.noteOwnedAcquire(key, readId);
+            }
             assertSame(key, locks.appendLock(2L, value, d, merge, parent));
             int appendId = key.newestOpenAcquisitionId();
             assertTrue(appendId != 0 && appendId != readId);
             assertTrue(key.holdsOpenAcquisition(readId));
             uow.releaseWriteLocks();
-            assertEquals("The unrelated hold is still this thread's", 1, unrelated.getDepth());
+            assertTrue(unrelated.holdsOpenAcquisition(survivingId));
+            assertEquals(1, unrelated.getDepth());
             assertSame(Thread.currentThread(), unrelated.getActiveThread());
+            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            assertNotNull(manager);
+            assertTrue(containsIdentity(manager.getActiveLocks(), unrelated));
             assertFalse(key.holdsOpenAcquisition(readId));
             assertFalse(key.holdsOpenAcquisition(appendId));
             assertEquals(0, key.getDepth());
@@ -375,7 +386,264 @@ public class LockOwnershipRegressionTest {
             if (unrelated.isAcquired() && unrelated.getActiveThread() == Thread.currentThread()) {
                 unrelated.release();
             }
+            ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
         }
+    }
+
+    @Test public void readerIsRefusedUntilDeferredBuildIsThreadComplete() throws Exception {
+        CacheKey key = new CacheKey(41L);
+        key.setObject(new Value());
+        key.acquire();
+        int id = key.newestOpenAcquisitionId();
+        DeferredLockManager manager = new DeferredLockManager();
+        assertTrue(key.releaseAcquisition(id, manager));
+        assertEquals(0, key.getDepth());
+        assertNull(key.getActiveThread());
+        assertFalse(onWorker(() -> key.acquireReadLockNoWait()));
+        assertFalse(onWorker(() -> key.acquireNoWait()));
+        assertFalse(onWorker(() -> key.acquireIfUnownedNoWait(false)));
+        Future<Boolean> blocked = worker.submit(() -> {
+            key.checkReadLock();
+            return true;
+        });
+        try {
+            blocked.get(300, TimeUnit.MILLISECONDS);
+            fail("checkReadLock returned before the build was thread-complete");
+        } catch (TimeoutException expected) {
+            // The reader is still outside the gated key.
+        }
+        manager.setIsThreadComplete(true);
+        assertTrue(blocked.get(5, TimeUnit.SECONDS));
+        assertTrue(onWorker(() -> {
+            if (!key.acquireReadLockNoWait()) {
+                return false;
+            }
+            key.releaseReadLock();
+            return true;
+        }));
+        assertTrue(onWorker(() -> {
+            if (!key.acquireNoWait()) {
+                return false;
+            }
+            key.release();
+            return true;
+        }));
+    }
+
+    @Test public void mutualNestedWaitsReturnAndKeepTheirBaseline() throws Exception {
+        CacheKey baselineA = new CacheKey(51L);
+        CacheKey keyForB = new CacheKey(52L);
+        CacheKey baselineB = new CacheKey(53L);
+        CacheKey keyForA = new CacheKey(54L);
+        CountDownLatch held = new CountDownLatch(2);
+        CountDownLatch finished = new CountDownLatch(2);
+        AtomicReference<Throwable> failureA = new AtomicReference<Throwable>();
+        AtomicReference<Throwable> failureB = new AtomicReference<Throwable>();
+        Thread waiterA = new Thread(() -> {
+            try {
+                baselineA.acquireDeferredLock();
+                keyForB.acquireDeferredLock();
+                int baselineId = baselineA.newestOpenAcquisitionId();
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                held.countDown();
+                assertTrue(held.await(5, TimeUnit.SECONDS));
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(keyForA), Collections.emptyList(), false);
+                assertTrue(baselineA.holdsOpenAcquisition(baselineId));
+                assertEquals(1, baselineA.getDepth());
+                assertSame(Thread.currentThread(), baselineA.getActiveThread());
+                assertEquals(1, keyForB.getDepth());
+                assertSame(Thread.currentThread(), keyForB.getActiveThread());
+            } catch (Throwable failure) {
+                failureA.set(failure);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+                finished.countDown();
+            }
+        }, "mutual-waiter-a");
+        Thread waiterB = new Thread(() -> {
+            try {
+                baselineB.acquireDeferredLock();
+                keyForA.acquireDeferredLock();
+                int baselineId = baselineB.newestOpenAcquisitionId();
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                held.countDown();
+                assertTrue(held.await(5, TimeUnit.SECONDS));
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(keyForB), Collections.emptyList(), false);
+                assertTrue(baselineB.holdsOpenAcquisition(baselineId));
+                assertEquals(1, baselineB.getDepth());
+                assertSame(Thread.currentThread(), baselineB.getActiveThread());
+                assertEquals(1, keyForA.getDepth());
+                assertSame(Thread.currentThread(), keyForA.getActiveThread());
+            } catch (Throwable failure) {
+                failureB.set(failure);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+                finished.countDown();
+            }
+        }, "mutual-waiter-b");
+        waiterA.setDaemon(true);
+        waiterB.setDaemon(true);
+        try {
+            waiterA.start();
+            waiterB.start();
+            assertTrue("A real mutual nested wait did not return", finished.await(5, TimeUnit.SECONDS));
+            if (failureA.get() != null) {
+                throw new AssertionError(failureA.get());
+            }
+            if (failureB.get() != null) {
+                throw new AssertionError(failureB.get());
+            }
+        } finally {
+            waiterA.interrupt();
+            waiterB.interrupt();
+            waiterA.join(2000);
+            waiterB.join(2000);
+            releaseIfOwned(baselineA);
+            releaseIfOwned(keyForB);
+            releaseIfOwned(baselineB);
+            releaseIfOwned(keyForA);
+        }
+    }
+
+    @Test public void unrelatedNestedWaitsDoNotReleaseBaselineHolds() throws Exception {
+        CacheKey baselineA = new CacheKey(61L);
+        CacheKey keyForB = new CacheKey(62L);
+        CacheKey baselineB = new CacheKey(63L);
+        CacheKey stuckForA = new CacheKey(64L);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch releaseStuck = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            stuckForA.acquire();
+            held.countDown();
+            try {
+                releaseStuck.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (stuckForA.isAcquired() && stuckForA.getActiveThread() == Thread.currentThread()) {
+                    stuckForA.release();
+                }
+            }
+        }, "stuck-holder");
+        holder.setDaemon(true);
+        holder.start();
+        assertTrue(held.await(5, TimeUnit.SECONDS));
+        CountDownLatch acquired = new CountDownLatch(2);
+        CountDownLatch finished = new CountDownLatch(2);
+        AtomicBoolean returnedB = new AtomicBoolean(false);
+        AtomicReference<Throwable> failureA = new AtomicReference<Throwable>();
+        AtomicReference<Throwable> failureB = new AtomicReference<Throwable>();
+        Thread waiterA = new Thread(() -> {
+            try {
+                baselineA.acquireDeferredLock();
+                keyForB.acquireDeferredLock();
+                int baselineId = baselineA.newestOpenAcquisitionId();
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                acquired.countDown();
+                assertTrue(acquired.await(5, TimeUnit.SECONDS));
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(stuckForA), Collections.emptyList(), false);
+                assertTrue(baselineA.holdsOpenAcquisition(baselineId));
+                assertEquals(1, baselineA.getDepth());
+                assertSame(Thread.currentThread(), baselineA.getActiveThread());
+                assertEquals(1, keyForB.getDepth());
+            } catch (Throwable failure) {
+                failureA.set(failure);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+                finished.countDown();
+            }
+        }, "unrelated-waiter-a");
+        Thread waiterB = new Thread(() -> {
+            try {
+                baselineB.acquireDeferredLock();
+                int baselineId = baselineB.newestOpenAcquisitionId();
+                DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                acquired.countDown();
+                assertTrue(acquired.await(5, TimeUnit.SECONDS));
+                ConcurrencyManager.waitUntilDeferredDependenciesComplete(manager,
+                        Collections.singletonList(keyForB), Collections.emptyList(), false);
+                returnedB.set(true);
+                assertTrue(baselineB.holdsOpenAcquisition(baselineId));
+                assertEquals(1, baselineB.getDepth());
+                assertSame(Thread.currentThread(), baselineB.getActiveThread());
+            } catch (Throwable failure) {
+                failureB.set(failure);
+            } finally {
+                releaseThisThreadsDeferredLocks();
+                finished.countDown();
+            }
+        }, "unrelated-waiter-b");
+        waiterA.setDaemon(true);
+        waiterB.setDaemon(true);
+        try {
+            waiterA.start();
+            waiterB.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            boolean bothWaiting = false;
+            while (System.nanoTime() < deadline) {
+                java.util.Set<Thread> waiting = ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot();
+                if (waiting.contains(waiterA) && waiting.contains(waiterB)) {
+                    bothWaiting = true;
+                    break;
+                }
+                if (returnedB.get()) {
+                    break;
+                }
+                Thread.yield();
+            }
+            assertFalse("Unrelated nested wait returned while its key was still held", returnedB.get());
+            assertTrue(bothWaiting);
+            assertEquals(1, baselineA.getDepth());
+            assertSame(waiterA, baselineA.getActiveThread());
+            assertEquals(1, baselineB.getDepth());
+            assertSame(waiterB, baselineB.getActiveThread());
+            assertEquals(1, keyForB.getDepth());
+            assertSame(waiterA, keyForB.getActiveThread());
+            assertFalse(finished.await(400, TimeUnit.MILLISECONDS));
+            releaseStuck.countDown();
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+            if (failureA.get() != null) {
+                throw new AssertionError(failureA.get());
+            }
+            if (failureB.get() != null) {
+                throw new AssertionError(failureB.get());
+            }
+        } finally {
+            releaseStuck.countDown();
+            waiterA.interrupt();
+            waiterB.interrupt();
+            holder.interrupt();
+            waiterA.join(2000);
+            waiterB.join(2000);
+            holder.join(2000);
+            releaseIfOwned(baselineA);
+            releaseIfOwned(keyForB);
+            releaseIfOwned(baselineB);
+            releaseIfOwned(stuckForA);
+        }
+    }
+
+    @Test public void openAcquisitionSurvivesActiveThreadMove() {
+        CacheKey key = new CacheKey(71L);
+        key.acquire();
+        int id = key.newestOpenAcquisitionId();
+        assertTrue(id != 0);
+        DeferredLockManager waiter = new DeferredLockManager();
+        waiter.publishNestedWait(Collections.singletonList(key), null);
+        Thread moved = new Thread("moved-owner");
+        key.setActiveThread(moved);
+        assertTrue(key.holdsOpenAcquisition(id));
+        assertTrue(key.isAcquired());
+        assertEquals(1, key.getDepth());
+        assertSame(moved, key.getActiveThread());
+        assertFalse(waiter.nestedWaitOwnerWasReplaced(key));
+        assertTrue(key.releaseAcquisition(id));
+        assertEquals(0, key.getDepth());
+        assertFalse(key.holdsOpenAcquisition(id));
+        assertTrue(waiter.nestedWaitOwnerWasReplaced(key));
     }
 
     @Test public void deadUnitOfWorkUnlinksPlaceholderWhenOuterHoldDrops() {
@@ -598,6 +866,24 @@ public class LockOwnershipRegressionTest {
         assertEquals(0, innerKey.getDepth());
         assertEquals(1, outerKey.getDepth());
         outerKey.release();
+    }
+
+    private static void releaseThisThreadsDeferredLocks() {
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        if (manager == null) {
+            return;
+        }
+        try {
+            manager.releaseActiveLocksOnThread();
+        } finally {
+            ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+        }
+    }
+
+    private static void releaseIfOwned(CacheKey key) {
+        if (key != null && key.isAcquired() && key.getActiveThread() == Thread.currentThread()) {
+            key.release();
+        }
     }
 
     private static boolean containsIdentity(java.util.Vector<ConcurrencyManager> locks, ConcurrencyManager key) {
