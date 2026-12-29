@@ -40,8 +40,10 @@ xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions]).
 * EclipseLink records when each change was made, not who made it or
 why. See
 xref:{relativedir}/history005.adoc#HISTORY005B[Auditing Changes].
-* History rows are never removed by EclipseLink. Purge old versions
-with your own maintenance job if you need to.
+* History rows are never removed by EclipseLink, except by
+`SchemaManager.truncate()`, which empties the history tables along with
+the tables they mirror, since their versions describe rows that are
+gone. Purge old versions with your own maintenance job if you need to.
 
 [[HISTORY006A]]
 
