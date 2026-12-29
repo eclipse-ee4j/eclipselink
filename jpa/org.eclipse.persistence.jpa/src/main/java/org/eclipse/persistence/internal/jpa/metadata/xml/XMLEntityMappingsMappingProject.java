@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -88,6 +89,9 @@
 //       - 397772: JPA 2.1 Entity Graph Support (XML support)
 //     02/20/2013-2.5 Guy Pelletier
 //       - 389090: JPA 2.1 DDL Generation Support (foreign key metadata support)
+//     12/29/2026-6.0 Doug Clarke
+//       - #3498: Write Jakarta Persistence 4.0 elements in the order of eclipselink_orm_6_0.xsd,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.jpa.metadata.xml;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
@@ -499,13 +503,6 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         embeddedIdMapping.setXPath("orm:embedded-id");
         descriptor.addMapping(embeddedIdMapping);
 
-        XMLCompositeDirectCollectionMapping excludedFromVersioningMapping = new XMLCompositeDirectCollectionMapping();
-        excludedFromVersioningMapping.setAttributeName("m_excludedFromVersioning");
-        excludedFromVersioningMapping.setGetMethodName("getExcludedFromVersioning");
-        excludedFromVersioningMapping.setSetMethodName("setExcludedFromVersioning");
-        excludedFromVersioningMapping.setXPath("orm:excluded-from-versioning/@name");
-        descriptor.addMapping(excludedFromVersioningMapping);
-
         XMLCompositeCollectionMapping idsMapping = new XMLCompositeCollectionMapping();
         idsMapping.setAttributeName("m_ids");
         idsMapping.setGetMethodName("getIds");
@@ -609,6 +606,13 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         transformationsMapping.setReferenceClass(TransformationAccessor.class);
         transformationsMapping.setXPath("orm:transformation");
         descriptor.addMapping(transformationsMapping);
+
+        XMLCompositeDirectCollectionMapping excludedFromVersioningMapping = new XMLCompositeDirectCollectionMapping();
+        excludedFromVersioningMapping.setAttributeName("m_excludedFromVersioning");
+        excludedFromVersioningMapping.setGetMethodName("getExcludedFromVersioning");
+        excludedFromVersioningMapping.setSetMethodName("setExcludedFromVersioning");
+        excludedFromVersioningMapping.setXPath("orm:excluded-from-versioning/@name");
+        descriptor.addMapping(excludedFromVersioningMapping);
 
         XMLCompositeCollectionMapping transientsMapping = new XMLCompositeCollectionMapping();
         transientsMapping.setAttributeName("m_transients");
@@ -1504,10 +1508,10 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
-        descriptor.addMapping(getNamedStatementMapping());
-        descriptor.addMapping(getNamedNativeStatementMapping());
         descriptor.addMapping(getNamedQueryMapping());
         descriptor.addMapping(getNamedNativeQueryMapping());
+        descriptor.addMapping(getNamedStatementMapping());
+        descriptor.addMapping(getNamedNativeStatementMapping());
         descriptor.addMapping(getNamedStoredProcedureQueryMapping());
         descriptor.addMapping(getNamedStoredFunctionQueryMapping());
         descriptor.addMapping(getNamedPLSQLStoredProcedureQueryMapping());
@@ -1521,20 +1525,20 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getExcludeDefaultListenersMapping());
         descriptor.addMapping(getExcludeSuperclassListenersMapping());
         descriptor.addMapping(getEntityListenersMapping());
+        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getPrePeristMapping());
         descriptor.addMapping(getPostPeristMapping());
         descriptor.addMapping(getPreRemoveMapping());
         descriptor.addMapping(getPostRemoveMapping());
         descriptor.addMapping(getPreUpdateMapping());
         descriptor.addMapping(getPostUpdateMapping());
-        descriptor.addMapping(getPostLoadMapping());
-        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getLifecycleCallbackMapping("preUpsert", "pre-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
+        descriptor.addMapping(getPostLoadMapping());
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAttributeOverrideMapping());
         descriptor.addMapping(getAssociationOverrideMapping());
@@ -1570,22 +1574,22 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(EntityListenerMetadata.class);
 
-        descriptor.addMapping(getLifecycleCallbackMapping("postCreate", "post-create"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preClose", "pre-close"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getPrePeristMapping());
         descriptor.addMapping(getPostPeristMapping());
         descriptor.addMapping(getPreRemoveMapping());
         descriptor.addMapping(getPostRemoveMapping());
         descriptor.addMapping(getPreUpdateMapping());
         descriptor.addMapping(getPostUpdateMapping());
-        descriptor.addMapping(getPostLoadMapping());
-        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getLifecycleCallbackMapping("preUpsert", "pre-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
+        descriptor.addMapping(getPostLoadMapping());
+        descriptor.addMapping(getLifecycleCallbackMapping("postCreate", "post-create"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preClose", "pre-close"));
         descriptor.addMapping(getClassAttributeMapping());
 
         return descriptor;
@@ -2281,10 +2285,10 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
-        descriptor.addMapping(getNamedStatementMapping());
-        descriptor.addMapping(getNamedNativeStatementMapping());
         descriptor.addMapping(getNamedQueryMapping());
         descriptor.addMapping(getNamedNativeQueryMapping());
+        descriptor.addMapping(getNamedStatementMapping());
+        descriptor.addMapping(getNamedNativeStatementMapping());
         descriptor.addMapping(getNamedStoredProcedureQueryMapping());
         descriptor.addMapping(getNamedStoredFunctionQueryMapping());
         descriptor.addMapping(getNamedPLSQLStoredProcedureQueryMapping());
@@ -2298,20 +2302,20 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getExcludeDefaultListenersMapping());
         descriptor.addMapping(getExcludeSuperclassListenersMapping());
         descriptor.addMapping(getEntityListenersMapping());
+        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getPrePeristMapping());
         descriptor.addMapping(getPostPeristMapping());
         descriptor.addMapping(getPreRemoveMapping());
         descriptor.addMapping(getPostRemoveMapping());
         descriptor.addMapping(getPreUpdateMapping());
         descriptor.addMapping(getPostUpdateMapping());
-        descriptor.addMapping(getPostLoadMapping());
-        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
         descriptor.addMapping(getLifecycleCallbackMapping("preUpsert", "pre-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
+        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
+        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
+        descriptor.addMapping(getPostLoadMapping());
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAttributeOverrideMapping());
         descriptor.addMapping(getAssociationOverrideMapping());
@@ -2507,11 +2511,9 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(NamedQueryMetadata.class);
 
+        // Element mappings - must remain in order of definition in XML.
         descriptor.addMapping(getQueryMapping());
-        descriptor.addMapping(getHintMapping());
         descriptor.addMapping(getLockModeMapping());
-        descriptor.addMapping(getNameAttributeMapping());
-        descriptor.addMapping(getResultClassAttributeMapping());
 
         XMLDirectMapping lockScopeMapping = new XMLDirectMapping();
         lockScopeMapping.setAttributeName("m_lockScope");
@@ -2520,12 +2522,18 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         lockScopeMapping.setXPath("orm:lock-scope");
         descriptor.addMapping(lockScopeMapping);
 
+        descriptor.addMapping(getHintMapping());
+
         XMLDirectMapping entityGraphMapping = new XMLDirectMapping();
         entityGraphMapping.setAttributeName("m_entityGraph");
         entityGraphMapping.setGetMethodName("getEntityGraph");
         entityGraphMapping.setSetMethodName("setEntityGraph");
         entityGraphMapping.setXPath("orm:entity-graph");
         descriptor.addMapping(entityGraphMapping);
+
+        // Attribute mappings.
+        descriptor.addMapping(getNameAttributeMapping());
+        descriptor.addMapping(getResultClassAttributeMapping());
 
         return descriptor;
     }
