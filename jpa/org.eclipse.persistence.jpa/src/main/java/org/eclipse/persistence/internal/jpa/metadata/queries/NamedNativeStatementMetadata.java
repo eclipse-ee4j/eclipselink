@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,5 +20,10 @@ package org.eclipse.persistence.internal.jpa.metadata.queries;
 public class NamedNativeStatementMetadata extends NamedNativeQueryMetadata {
     public NamedNativeStatementMetadata() {
         super("<named-native-statement>");
+    }
+
+    @Override
+    public boolean isStatement() {
+        return true;
     }
 }

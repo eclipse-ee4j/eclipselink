@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -44,6 +45,9 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataC
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_NATIVE_STATEMENT;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NAMED_STATEMENT;
+
 /**
  * INTERNAL:
  * Object to hold onto a named query metadata.
@@ -66,6 +70,9 @@ public class NamedQueryMetadata extends ORMetadata {
 
     private String m_lockMode;
     private String m_lockScope;
+    private String m_flush;
+    // Stands for the flush mode, null if the annotation does not declare one or has a hint for it.
+    private QueryHintMetadata m_flushHint;
     private String m_entityGraph;
     private String m_name;
     private String m_query;
@@ -101,13 +108,13 @@ public class NamedQueryMetadata extends ORMetadata {
             m_hints.add(new QueryHintMetadata((MetadataAnnotation)hint, accessor));
         }
 
-        String flush = namedQuery.getAttributeString("flush");
-        if (("FLUSH".equals(flush) || "NO_FLUSH".equals(flush))
+        m_flush = namedQuery.getAttributeString("flush");
+        if (("FLUSH".equals(m_flush) || "NO_FLUSH".equals(m_flush))
                 && m_hints.stream().noneMatch(hint -> QueryHints.FLUSH.equals(hint.getName()))) {
-            QueryHintMetadata hint = new QueryHintMetadata();
-            hint.setName(QueryHints.FLUSH);
-            hint.setValue(Boolean.toString("FLUSH".equals(flush)));
-            m_hints.add(hint);
+            m_flushHint = new QueryHintMetadata();
+            m_flushHint.setName(QueryHints.FLUSH);
+            m_flushHint.setValue(Boolean.toString("FLUSH".equals(m_flush)));
+            m_hints.add(m_flushHint);
         }
     }
 
@@ -190,9 +197,25 @@ public class NamedQueryMetadata extends ORMetadata {
         return result;
     }
 
+    /**
+     * INTERNAL:
+     * Return the values of the hints of the annotation or of orm.xml by name, without the hint which stands for the flush mode.
+     */
+    public Map<String, Object> getDeclaredHints() {
+        return getValues(m_hints.stream().filter(hint -> hint != m_flushHint).toList());
+    }
+
     /** INTERNAL: Used for OX mapping. */
     public String getEntityGraph() {
         return m_entityGraph;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the flush mode of an annotation, there is none in XML.
+     */
+    public String getFlush() {
+        return m_flush;
     }
 
     /**
@@ -268,6 +291,15 @@ public class NamedQueryMetadata extends ORMetadata {
 
     /**
      * INTERNAL:
+     * Return true if this is a statement, which has the same metadata as a query.
+     */
+    public boolean isStatement() {
+        String annotation = getAnnotation() == null ? null : getAnnotation().getName();
+        return JPA_NAMED_STATEMENT.equals(annotation) || JPA_NAMED_NATIVE_STATEMENT.equals(annotation);
+    }
+
+    /**
+     * INTERNAL:
      */
     public void process(AbstractSession session) {
         try {
@@ -285,10 +317,28 @@ public class NamedQueryMetadata extends ORMetadata {
      * INTERNAL:
      */
     protected Map<String, Object> processQueryHints(AbstractSession session) {
-        Map<String, Object> hints = new HashMap<>();
-
         for (QueryHintMetadata hint : getHints()) {
             QueryHintsHandler.verify(hint.getName(), hint.getValue(), getName(), session);
+        }
+        Map<String, Object> hints = getValues(getHints());
+
+        if (m_lockScope != null) {
+            hints.putIfAbsent(QueryHints.PESSIMISTIC_LOCK_SCOPE, m_lockScope);
+        }
+        // A declared graph is a LOAD graph. An explicit graph hint takes
+        // precedence, including a FETCH graph with different default semantics.
+        if (m_entityGraph != null && !m_entityGraph.isEmpty()
+                && !hints.containsKey(QueryHints.JPA_LOAD_GRAPH)
+                && !hints.containsKey(QueryHints.JPA_FETCH_GRAPH)) {
+            hints.put(QueryHints.JPA_LOAD_GRAPH, m_entityGraph);
+        }
+        return hints;
+    }
+
+    private static Map<String, Object> getValues(List<QueryHintMetadata> declaredHints) {
+        Map<String, Object> hints = new HashMap<>();
+
+        for (QueryHintMetadata hint : declaredHints) {
             Object value = hints.get(hint.getName());
 
             if (value != null) {
@@ -308,17 +358,6 @@ public class NamedQueryMetadata extends ORMetadata {
             } else {
                 hints.put(hint.getName(), hint.getValue());
             }
-        }
-
-        if (m_lockScope != null) {
-            hints.putIfAbsent(QueryHints.PESSIMISTIC_LOCK_SCOPE, m_lockScope);
-        }
-        // A declared graph is a LOAD graph. An explicit graph hint takes
-        // precedence, including a FETCH graph with different default semantics.
-        if (m_entityGraph != null && !m_entityGraph.isEmpty()
-                && !hints.containsKey(QueryHints.JPA_LOAD_GRAPH)
-                && !hints.containsKey(QueryHints.JPA_FETCH_GRAPH)) {
-            hints.put(QueryHints.JPA_LOAD_GRAPH, m_entityGraph);
         }
         return hints;
     }

@@ -16,6 +16,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.queries;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
@@ -1256,7 +1257,13 @@ public class ReportQuery extends ReadAllQuery {
                 if (! lockModeType.equals(PESSIMISTIC_READ) && ! lockModeType.equals(PESSIMISTIC_WRITE) && ! lockModeType.equals(NONE)) {
                     for (ReportItem reportItem : getItems()) {
                         if (reportItem.getAttributeExpression() != null && reportItem.getAttributeExpression().isExpressionBuilder()) {
-                            OptimisticLockingPolicy lockingPolicy = reportItem.getDescriptor().getOptimisticLockingPolicy();
+                            ClassDescriptor itemDescriptor = reportItem.getDescriptor();
+                            if (itemDescriptor == null) {
+                                // The items get their descriptors when the query is prepared, the lock mode may be set earlier.
+                                itemDescriptor = reportItem.getAttributeExpression().getLeafDescriptor(this,
+                                        session.getDescriptor(getReferenceClass()), session);
+                            }
+                            OptimisticLockingPolicy lockingPolicy = itemDescriptor.getOptimisticLockingPolicy();
 
                             if (lockingPolicy == null || !(lockingPolicy instanceof VersionLockingPolicy)) {
                                 return true;

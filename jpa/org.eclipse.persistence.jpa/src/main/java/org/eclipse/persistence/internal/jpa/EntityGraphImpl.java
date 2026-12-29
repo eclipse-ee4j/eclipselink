@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,7 +62,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     protected transient Metamodel metamodel;
 
-    protected Map<String, AttributeNodeImpl<?>> attributeNodes;
+    protected volatile Map<String, AttributeNodeImpl<?>> attributeNodes;
 
     protected EntityGraphImpl(AttributeGroup group, ClassDescriptor descriptor) {
         super();
@@ -178,6 +179,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public void removeAttributeNode(Attribute<? super X, ?> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         removeAttributeNodeImpl(attribute.getName());
     }
@@ -263,6 +265,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <T> Subgraph<T> addSubgraph(Attribute<? super X, T> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         Class<T> type = attribute.getJavaType();
         if (attribute.isCollection()) {
@@ -289,6 +292,7 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <Y> Subgraph<Y> addTreatedSubgraph(Attribute<? super X, ? super Y> attribute, Class<Y> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addSubgraph(attribute.getName(), type);
     }
@@ -374,24 +378,28 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
 
     @Override
     public <E> Subgraph<E> addElementSubgraph(PluralAttribute<? super X, ?, E> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         return addElementSubgraph(attribute.getName(), attribute.getBindableJavaType());
     }
 
     @Override
     public <E> Subgraph<E> addTreatedElementSubgraph(PluralAttribute<? super X, ?, ? super E> attribute, Class<E> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addElementSubgraph(attribute.getName(), type);
     }
 
     @Override
     public <K> Subgraph<K> addMapKeySubgraph(MapAttribute<? super X, K, ?> attribute) {
+        verifyMutable();
         validateAttribute(attribute);
         return addKeySubgraph(attribute.getName(), attribute.getKeyJavaType());
     }
 
     @Override
     public <K> Subgraph<K> addTreatedMapKeySubgraph(MapAttribute<? super X, ? super K, ?> attribute, Class<K> type) {
+        verifyMutable();
         validateAttribute(attribute);
         return addKeySubgraph(attribute.getName(), type);
     }
@@ -459,7 +467,8 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
     protected void buildAttributeNodes() {
         //this instance was built from a pre-existing attribute group so we need to rebuild
         //and entity graph
-        this.attributeNodes = new HashMap<>();
+        // Published when it is complete, because threads can share a graph which is not mutable.
+        Map<String, AttributeNodeImpl<?>> nodes = new HashMap<>();
         for (AttributeItem item : this.attributeGroup.getItems().values()) {
             AttributeNodeImpl<?> node = new AttributeNodeImpl<>(item.getAttributeName(), this);
             ClassDescriptor localDescriptor = null;
@@ -505,11 +514,12 @@ public class EntityGraphImpl<X> extends AttributeNodeImpl<X> implements EntityGr
                     }
                 }
             }
-            this.attributeNodes.put(item.getAttributeName(), node);
+            nodes.put(item.getAttributeName(), node);
         }
         for (String attributeName : attributeGroup.getAttributeOptions().keySet()) {
-            attributeNodes.computeIfAbsent(attributeName, name -> new AttributeNodeImpl<>(name, this));
+            nodes.computeIfAbsent(attributeName, name -> new AttributeNodeImpl<>(name, this));
         }
+        this.attributeNodes = nodes;
     }
 
     @Override

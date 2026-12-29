@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -11,6 +12,7 @@
  */
 package org.eclipse.persistence.internal.jpa.querydef;
 
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.criteria.Nulls;
 import jakarta.persistence.criteria.CriteriaDelete;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -21,13 +23,18 @@ import jakarta.persistence.metamodel.EntityType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.jpa.EJBQueryImpl;
+import org.eclipse.persistence.internal.jpa.QueryHintsHandler;
 import org.eclipse.persistence.internal.jpa.metamodel.MetamodelImpl;
+import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.queries.ConstructorReportItem;
@@ -234,6 +241,8 @@ final class JPQLCriteriaHelper {
     }
 
     private static final class ImportedSelect<T> extends CriteriaQueryImpl<T> {
+        private static final String DECLARED_LOCK_MODE = "eclipselink.internal.declared-lock-mode";
+
         private final ReadAllQuery seed;
         private SelectionImpl<? extends T> importedSelection;
         private boolean selectionRequired;
@@ -241,6 +250,65 @@ final class JPQLCriteriaHelper {
         ImportedSelect(CriteriaBuilderImpl builder, Class<T> type, ReadAllQuery seed) {
             super(builder.metamodel, ((CriteriaQueryImpl<T>) builder.createQuery(type)).queryResult, type, builder);
             this.seed = seed;
+        }
+
+        @Override
+        public DatabaseQuery translate() {
+            DatabaseQuery query = super.translate();
+            if (selection != importedSelection) {
+                copyOptions((ReadAllQuery) query);
+            }
+            return query;
+        }
+
+        private static boolean hasRowsToLock(ReadAllQuery query) {
+            return query.getDistinctState() != ObjectLevelReadQuery.USE_DISTINCT && (!(query instanceof ReportQuery report)
+                    || report.getGroupByExpressions().isEmpty() && report.getHavingExpression() == null
+                            && report.getItems().stream().noneMatch(ImportedSelect::isAggregated));
+        }
+
+        private static boolean isAggregated(ReportItem item) {
+            if (item instanceof ConstructorReportItem constructor) {
+                return constructor.getReportItems().stream().anyMatch(ImportedSelect::isAggregated);
+            }
+            ExpressionIterator<Boolean> iterator = new ExpressionIterator<>() {
+                @Override
+                public void iterate(org.eclipse.persistence.expressions.Expression expression) {
+                    if (expression instanceof FunctionExpression function && function.getOperator().isAggregateOperator()) {
+                        setResult(true);
+                    }
+                }
+            };
+            if (item.getAttributeExpression() != null) {
+                iterator.iterateOn(item.getAttributeExpression());
+            }
+            return iterator.getResult() != null;
+        }
+
+        /** The query for another selection is a new one. The hints of the reference are set when it is executed. */
+        private void copyOptions(ReadAllQuery query) {
+            var session = ((MetamodelImpl) metamodel).getSession();
+            query.setFlushOnExecute(seed.getFlushOnExecute());
+            // The query may be augmented again, with a result which has rows to lock.
+            String lockMode = seed.getProperty(DECLARED_LOCK_MODE) instanceof String declared ? declared : seed.getLockModeType();
+            // A database refuses to lock the rows of a count, for example of the number of rows for a paged query.
+            boolean isInherited = lockMode == null || !lockMode.startsWith("PESSIMISTIC") || hasRowsToLock(query);
+            if (!isInherited) {
+                query.setProperty(DECLARED_LOCK_MODE, lockMode);
+            }
+            if (isInherited && query.setLockModeType(lockMode, session)) {
+                throw new PersistenceException(ExceptionLocalization.buildMessage("ejb30-wrong-lock_called_without_version_locking-index", null));
+            }
+            if (seed.getProperty(QueryHintsHandler.QUERY_HINT_PROPERTY) instanceof Map<?, ?> hints) {
+                // The annotation has options for these hints. The entity graph does not belong to another result.
+                boolean isSameEntity = !query.isReportQuery() && query.getReferenceClass() == seed.getReferenceClass();
+                for (String name : isSameEntity ? List.of(QueryHints.FLUSH, QueryHints.PESSIMISTIC_LOCK_SCOPE, QueryHints.JPA_LOAD_GRAPH)
+                        : List.of(QueryHints.FLUSH, QueryHints.PESSIMISTIC_LOCK_SCOPE)) {
+                    if (hints.containsKey(name)) {
+                        QueryHintsHandler.apply(name, hints.get(name), query, session.getLoader(), session);
+                    }
+                }
+            }
         }
 
         @Override

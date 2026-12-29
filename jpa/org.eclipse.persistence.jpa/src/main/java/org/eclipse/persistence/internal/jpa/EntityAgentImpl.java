@@ -81,6 +81,7 @@ import org.eclipse.persistence.internal.jpa.querydef.CommonAbstractCriteriaImpl;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
 import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ResultRow;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.CommitManager;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
@@ -1484,7 +1485,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             for (Object value : row) {
                 registerReadLocks(value, mode);
             }
-        } else if (result instanceof TupleReportItem.Selection row) {
+        } else if (result instanceof ResultRow row) {
             registerReadLocks(row.toArray(), mode);
         } else if (result != null) {
             ClassDescriptor descriptor = session.getDescriptor(result);
@@ -2350,6 +2351,10 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             EJBQueryImpl<T> executable = new EJBQueryImpl<>(template, this);
             executable.initializeFromDatabaseQuery();
             query = type == null ? executable : executable.ofType(type);
+        }
+        if (reference instanceof NamedDeclarations.DeclaredReference) {
+            ReferenceBinder.bind(query, reference);
+            return query;
         }
         if (reference.getEntityGraphName() != null) {
             @SuppressWarnings("unchecked")
