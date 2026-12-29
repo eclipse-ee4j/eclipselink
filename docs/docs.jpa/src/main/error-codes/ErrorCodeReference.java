@@ -42,7 +42,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Writes the exception error-code reference of the JPA Extensions book.
+ * Writes the exception error-code reference of the JPA Extensions book: one
+ * section per exception type, each with a two-column table of its error codes
+ * (the code, then the message with its cause and action).
  * <p>
  * The messages come from the exception resource bundles
  * ({@code <package>.i18n.<Name>ExceptionResource}) found on the class path, so
@@ -423,22 +425,24 @@ public final class ErrorCodeReference {
                .append(range(codes.firstKey(), codes.lastKey())).append(")\n\n")
                .append("Class: `").append(b.exceptionClass()).append("`\n\n")
                .append(f.intro.toString().strip()).append('\n');
+            out.append("\n[cols=\"1,4\",options=\"header\"]\n|===\n|Code |Message, cause and action\n");
             for (Map.Entry<Integer, Entry> me : codes.entrySet()) {
                 int code = me.getKey();
                 Entry e = me.getValue();
-                out.append("\n[[").append(codeAnchor(code)).append("]]EclipseLink-").append(code).append("::");
+                out.append("\n|[[").append(codeAnchor(code)).append("]]EclipseLink-").append(code).append("\na|");
                 if (e != null && e.message != null) {
-                    out.append(' ').append(continued(e.message)).append('\n');
+                    out.append(cell(e.message)).append('\n');
                 } else {
-                    out.append(" pass:c[").append(passText(display(b.messages().get(code)))).append("]\n");
+                    out.append("pass:c[").append(cell(passText(display(b.messages().get(code))))).append("]\n");
                 }
                 if (e != null && e.cause != null) {
-                    out.append("+\n*Cause:* ").append(continued(e.cause)).append('\n');
+                    out.append("\n*Cause:* ").append(cell(e.cause)).append('\n');
                 }
                 if (e != null && e.action != null) {
-                    out.append("+\n*Action:* ").append(continued(e.action)).append('\n');
+                    out.append("\n*Action:* ").append(cell(e.action)).append('\n');
                 }
             }
+            out.append("|===\n");
         }
         return out.toString();
     }
@@ -496,8 +500,11 @@ public final class ErrorCodeReference {
         return text.replace("]", "\\]");
     }
 
-    /** Joins the paragraphs of a field with list continuations, so they stay in its list item. */
-    static String continued(String text) {
-        return text.replaceAll("\\n[ \\t]*\\n(?:[ \\t]*\\n)*", "\n+\n");
+    /**
+     * Text for a table cell: a vertical bar would end the cell, so it gets a backslash,
+     * which Asciidoctor removes when it splits the row into cells.
+     */
+    static String cell(String text) {
+        return text.replace("|", "\\|");
     }
 }
