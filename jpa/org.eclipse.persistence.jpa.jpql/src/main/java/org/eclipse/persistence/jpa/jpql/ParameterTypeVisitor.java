@@ -30,6 +30,7 @@ import org.eclipse.persistence.jpa.jpql.parser.ArithmeticFactor;
 import org.eclipse.persistence.jpa.jpql.parser.AvgFunction;
 import org.eclipse.persistence.jpa.jpql.parser.BetweenExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CaseExpression;
+import org.eclipse.persistence.jpa.jpql.parser.CastExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CoalesceExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CollectionMemberExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CollectionValuedPathExpression;
@@ -264,6 +265,17 @@ public abstract class ParameterTypeVisitor extends AbstractTraverseParentVisitor
     @Override
     public void visit(CaseExpression expression) {
         type = Object.class;
+    }
+
+    @Override
+    public void visit(CastExpression expression) {
+        // The enclosing expression constrains the result of CAST, not its input.
+        if (expression.isAncestor(inputParameter)) {
+            type = Object.class;
+        }
+        else {
+            super.visit(expression);
+        }
     }
 
     @Override

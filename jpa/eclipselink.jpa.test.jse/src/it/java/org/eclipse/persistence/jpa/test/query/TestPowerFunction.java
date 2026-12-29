@@ -181,6 +181,34 @@ public class TestPowerFunction {
     }
 
     @Test
+    public void testCastParameterInPower() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String target : List.of("INTEGER", "LONG", "FLOAT", "DOUBLE")) {
+                String cast = "CAST(:text AS " + target + ")";
+                assertPower(3, 2, em.createQuery("SELECT POWER(" + cast + ", 2) FROM NumberEntity e WHERE e.id = 0",
+                        Double.class).setParameter("text", "3").getSingleResult());
+                assertPower(2, 3, em.createQuery("SELECT POWER(e.doubleValue, " + cast + ") FROM NumberEntity e WHERE e.id = 0",
+                        Double.class).setParameter("text", "3").getSingleResult());
+            }
+        }
+    }
+
+    @Test
+    public void testCastParameterComparedWithPower() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String target : List.of("INTEGER", "LONG", "FLOAT", "DOUBLE")) {
+                String cast = "CAST(:text AS " + target + ")";
+                String power = "POWER(e.doubleValue, 2)";
+                for (String comparison : List.of(power + " = " + cast, cast + " = " + power)) {
+                    assertEquals(comparison, List.of(0), em.createQuery(
+                            "SELECT e.id FROM NumberEntity e WHERE e.id = 0 AND " + comparison, Integer.class)
+                            .setParameter("text", "4").getResultList());
+                }
+            }
+        }
+    }
+
+    @Test
     public void testNullParameter() {
         try (EntityManager em = emf.createEntityManager()) {
             assertEquals(List.of(), em.createQuery("SELECT e.id FROM NumberEntity e WHERE POWER(e.doubleValue, :exponent) >= 0",
