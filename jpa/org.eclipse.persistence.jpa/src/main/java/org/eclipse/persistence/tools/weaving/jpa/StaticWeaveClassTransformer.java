@@ -103,10 +103,12 @@ public class StaticWeaveClassTransformer {
      */
     public byte[] transform(String originalClassName, Class<?> originalClass, byte[] originalClassBytes)throws TransformerException {
         byte[] newClassBytes = null;
+        // Like the JVM, call all of them: a class may access managed classes of several persistence units.
+        // A managed class is still woven only once, by the first one.
         for(ClassTransformer transformer : classTransformers){
-            newClassBytes=transformer.transform(aClassLoader, originalClassName, originalClass, null, originalClassBytes);
-            if(newClassBytes!=null) {
-                break;
+            byte[] transformedBytes = transformer.transform(aClassLoader, originalClassName, null, null, newClassBytes == null ? originalClassBytes : newClassBytes);
+            if(transformedBytes!=null) {
+                newClassBytes = transformedBytes;
             }
         }
         return newClassBytes;
@@ -119,18 +121,21 @@ public class StaticWeaveClassTransformer {
      */
     byte[] weave(String className, byte[] classBytes) throws TransformerException, IOException {
         String internalName = className.replace('.', '/');
+        byte[] result = null;
+        // A class may access managed classes of several persistence units, see transform
         for (ClassTransformer transformer : classTransformers) {
+            byte[] input = result == null ? classBytes : result;
             byte[] wovenBytes;
             if (transformer instanceof PersistenceWeaver weaver) {
-                wovenBytes = weaver.weave(aClassLoader, internalName, classBytes);
+                wovenBytes = weaver.weave(aClassLoader, internalName, input);
             } else {
-                wovenBytes = transformer.transform(aClassLoader, internalName, null, null, classBytes);
+                wovenBytes = transformer.transform(aClassLoader, internalName, null, null, input);
             }
             if (wovenBytes != null) {
-                return wovenBytes;
+                result = wovenBytes;
             }
         }
-        return null;
+        return result;
     }
 
     /**

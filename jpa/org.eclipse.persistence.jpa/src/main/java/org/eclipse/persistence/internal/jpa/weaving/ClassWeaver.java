@@ -1448,7 +1448,8 @@ public class ClassWeaver extends ClassVisitor {
         }
         MethodVisitor mv = super.visitMethodSuper(access, methodName, desc, signature, exceptions);
         // skip constructors, they will not changed
-        if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName)) {
+        // the methods added by NestedClassWeaver of another persistence unit access the fields directly on purpose
+        if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName) && !NestedClassWeaver.isAccessMethod(methodName)) {
             // remaining modifications to the 'body' of the class are
             // delegated to MethodWeaver
             mv = new MethodWeaver(this, methodName, desc, mv);

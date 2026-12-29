@@ -20,7 +20,10 @@ package org.eclipse.persistence.internal.jpa.weaving;
 // J2SE imports
 import java.io.IOException;
 import java.security.ProtectionDomain;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.persistence.spi.ClassTransformer;
 import jakarta.persistence.spi.TransformerException;
@@ -47,6 +50,12 @@ public class PersistenceWeaver implements ClassTransformer {
     /** Class name in JVM '/' format to {@link ClassDetails} map. */
     protected Map<String, ClassDetails> classDetailsMap;
 
+    /** Managed classes with nested classes, created when the first class is transformed or when the map is released. */
+    private volatile NestedClassAccess nestedClassAccess;
+
+    /** Methods added to classes which access managed classes in the same nest, needed if such a class is redefined. */
+    private final Map<String, Set<NestedClassWeaver.AccessMethod>> accessMethods = new ConcurrentHashMap<>();
+
     /**
      * INTERNAL:
      * Creates an instance of dynamic byte code weaver.
@@ -61,8 +70,10 @@ public class PersistenceWeaver implements ClassTransformer {
      * INTERNAL:
      * Allow the weaver to be clear to release its referenced memory.
      * This is required because the class loader reference to the transformer will never gc.
+     * Classes nested in managed classes are often loaded later than this, so the names needed to weave them are kept.
      */
     public void clear() {
+        getNestedClassAccess();
         this.classDetailsMap = null;
     }
 
@@ -73,6 +84,21 @@ public class PersistenceWeaver implements ClassTransformer {
      */
     public Map<String, ClassDetails> getClassDetailsMap() {
         return classDetailsMap;
+    }
+
+    private NestedClassAccess getNestedClassAccess() {
+        NestedClassAccess result = this.nestedClassAccess;
+        if (result == null) {
+            synchronized (this) {
+                result = this.nestedClassAccess;
+                if (result == null) {
+                    final Map<String, ClassDetails> classDetailsMap = this.classDetailsMap;
+                    result = new NestedClassAccess(classDetailsMap == null ? List.of() : classDetailsMap.values());
+                    this.nestedClassAccess = result;
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -92,8 +118,12 @@ public class PersistenceWeaver implements ClassTransformer {
     public byte[] transform(final ClassLoader loader, final String className,
             final Class<?> classBeingRedefined, final ProtectionDomain protectionDomain,
             final byte[] classfileBuffer) throws TransformerException {
+        byte[] wovenClass = null;
         try {
-            return weave(loader, className, classfileBuffer);
+            wovenClass = weaveManagedClass(loader, className, classfileBuffer);
+            final byte[] result = weaveNestedAccess(loader, className, classBeingRedefined != null,
+                    wovenClass == null ? classfileBuffer : wovenClass);
+            return result == null ? wovenClass : result;
         } catch (Throwable exception) {
             final SessionLog log = AbstractSessionLog.getLog();
             if (log.shouldLog(SessionLog.WARNING, SessionLog.WEAVER)) {
@@ -106,7 +136,7 @@ public class PersistenceWeaver implements ClassTransformer {
             }
         }
         // Returning null means 'use existing class bytes'.
-        return null;
+        return wovenClass;
     }
 
     /**
@@ -119,6 +149,16 @@ public class PersistenceWeaver implements ClassTransformer {
      *         in the class.
      */
     public byte[] weave(final ClassLoader loader, final String className, final byte[] classfileBuffer) throws IOException {
+        final byte[] wovenClass = weaveManagedClass(loader, className, classfileBuffer);
+        final byte[] result = weaveNestedAccess(loader, className, false, wovenClass == null ? classfileBuffer : wovenClass);
+        return result == null ? wovenClass : result;
+    }
+
+    /**
+     * Weave a managed class.
+     * @return the woven class, or {@code null} if the class is not managed.
+     */
+    private byte[] weaveManagedClass(final ClassLoader loader, final String className, final byte[] classfileBuffer) throws IOException {
         final SessionLog log = AbstractSessionLog.getLog();
         // PERF: Is finest logging on weaving turned on?
         final boolean shouldLogFinest = log.shouldLog(SessionLog.FINEST, SessionLog.WEAVER);
@@ -208,6 +248,74 @@ public class PersistenceWeaver implements ClassTransformer {
         }
         // Returning null means 'use existing class bytes'.
         return null;
+    }
+
+    /**
+     * Weave the code of a class, managed or not, which accesses fields of managed classes in the same nest.
+     * @return the woven class, or {@code null} if there is no such code.
+     */
+    private byte[] weaveNestedAccess(final ClassLoader loader, final String className, final boolean isRedefined, final byte[] classFile) throws IOException {
+        if (className == null) {
+            // The JVM does not know the name of each class.
+            return null;
+        }
+        final NestedClassAccess access = getNestedClassAccess();
+        final String internalName = Helper.toSlashedClassName(className);
+        final Set<String> managedClasses = access.getManagedClassesOfNest(internalName);
+        if (managedClasses.isEmpty()) {
+            return null;
+        }
+        final Map<String, ClassDetails> classDetailsMap = this.classDetailsMap;
+        final ClassDetails classDetails = classDetailsMap == null ? null : classDetailsMap.get(internalName);
+        if (classDetails == null && access.isManagedClass(internalName)) {
+            // The metadata was released, so the managed class was not woven.
+            return null;
+        }
+        // PERF: Most managed classes are the only one in their nest.
+        if (classDetails != null && managedClasses.stream().allMatch(classDetails::isInMetadataHierarchy)) {
+            return null;
+        }
+        final Set<NestedClassWeaver.AccessMethod> loadedMethods = isRedefined ? accessMethods.getOrDefault(internalName, Set.of()) : null;
+        if (loadedMethods != null && loadedMethods.isEmpty()) {
+            return null;
+        }
+        // The existing stack map frames stay valid, so ASM does not read other classes to compute them.
+        // The ClassFile API always computes them.
+        final ClassWriter classWriter = ASMFactory.createClassWriter(0, loader);
+        // ClassWeaver has already handled the fields of the class and of its parents.
+        final NestedClassWeaver weaver = new NestedClassWeaver(classWriter, access,
+                owner -> classDetails != null && classDetails.isInMetadataHierarchy(owner), loadedMethods);
+        try {
+            readClass(classFile).accept(weaver, 0);
+        } catch (RuntimeException exception) {
+            if (classDetails != null || !weaver.getAccessMethods().isEmpty()) {
+                throw exception;
+            }
+            // No access to a managed class was found, so the class is treated like any other class which can not be read.
+            AbstractSessionLog.getLog().log(SessionLog.WARNING, SessionLog.WEAVER,
+                    "exception_while_weaving", new Object[] {className, exception.getLocalizedMessage()});
+            return null;
+        }
+        if (weaver.getAccessMethods().isEmpty()) {
+            return null;
+        }
+        final byte[] bytes = classWriter.toByteArray();
+        accessMethods.put(internalName, weaver.getAccessMethods());
+        final String outputPath = PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_OUTPUT_PATH, "");
+        if (!outputPath.isEmpty()) {
+            Helper.outputClassFile(className, bytes, outputPath);
+        }
+        AbstractSessionLog.getLog().log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_nested_access", className);
+        return bytes;
+    }
+
+    private static ClassReader readClass(final byte[] classFile) throws IOException {
+        try {
+            return ASMFactory.createClassReader(classFile);
+        } catch (IllegalArgumentException iae) {
+            // The class was probably compiled for a newer Java version, read it without the version check.
+            return new EclipseLinkClassReader(classFile);
+        }
     }
 
     /**

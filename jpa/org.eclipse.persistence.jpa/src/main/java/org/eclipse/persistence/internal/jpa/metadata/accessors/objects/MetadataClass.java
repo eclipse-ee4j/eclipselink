@@ -79,6 +79,9 @@ public class MetadataClass extends MetadataAnnotatedElement {
     private String m_enclosingClassName;
     private String m_memberClassName;
 
+    /** Set if this class is nested in another class or if classes are nested in it. */
+    private boolean m_hasNestedClasses;
+
     /**
      * Create the metadata class with the class name.
      */
@@ -673,6 +676,21 @@ public class MetadataClass extends MetadataAnnotatedElement {
     public void setEnclosingClass(String enclosingClassName, String memberClassName) {
         m_enclosingClassName = enclosingClassName;
         m_memberClassName = memberClassName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this class is nested in another class, or if classes are nested in it.
+     */
+    public boolean hasNestedClasses() {
+        return m_hasNestedClasses;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public void setHasNestedClasses(boolean hasNestedClasses) {
+        m_hasNestedClasses = hasNestedClasses;
     }
 
     /**
