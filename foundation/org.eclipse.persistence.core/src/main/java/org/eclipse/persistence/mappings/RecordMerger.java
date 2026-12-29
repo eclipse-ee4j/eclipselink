@@ -24,6 +24,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.copying.CopyPolicy;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
+import org.eclipse.persistence.internal.indirection.DatabaseValueHolder;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -31,6 +32,7 @@ import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
+import org.eclipse.persistence.mappings.foundation.MapKeyMapping;
 
 /**
  * Merges an embedded record into the unit of work. A record cannot be changed, so this builds a new one. Its relationships
@@ -100,7 +102,7 @@ final class RecordMerger {
             Object replacedAttribute = mapping.getAttributeValueFromObject(replaced);
             Object attribute = mapping.getAttributeValueFromObject(value);
             boolean isEqual;
-            if (replacedAttribute == attribute) {
+            if (replacedAttribute == attribute || isSameHolder(replacedAttribute, attribute)) {
                 isEqual = true;
             } else if (mapping instanceof AggregateMapping nested) {
                 isEqual = isEqual(nested, replacedAttribute, attribute, session, isSame);
@@ -218,7 +220,8 @@ final class RecordMerger {
         }
         ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
         if (!isLoaded(reference, value)) {
-            return managed;
+            // The backup copy has the same element collection, so the working copy needs its own.
+            return managed == null || this.isTracked || !reference.isElementCollectionMapping() ? managed : reference.getContainerPolicy().cloneFor(managed);
         }
         if (!isMergedRelationship(reference)) {
             return null;
@@ -299,6 +302,10 @@ final class RecordMerger {
                 repeatLater();
             } else if (hasNewKey) {
                 containerPolicy.addInto(((Map.Entry<?, ?>) element).getKey(), isNew ? entity : getManaged(mapping, entity), container, session);
+            } else if (isNew && containerPolicy.isMappedKeyMapPolicy()) {
+                MapKeyMapping keyMapping = ((MappedKeyMapContainerPolicy) containerPolicy).getKeyMapping();
+                Object key = keyMapping.getTargetVersionOfSourceObject(((Map.Entry<?, ?>) element).getKey(), this.source, this.mergeManager, this.targetSession);
+                containerPolicy.addInto(keyMapping.wrapKey(key, session), entity, container, session);
             } else if (isNew) {
                 containerPolicy.addInto(element, container, session);
             } else {
@@ -365,7 +372,7 @@ final class RecordMerger {
             Object managedAttribute = managedInstance == null ? null : mapping.getAttributeValueFromObject(managedInstance);
             if (fetchGroupManager != null && !fetchGroupManager.isAttributeFetched(value, mapping.getAttributeName())
                     || mapping instanceof ForeignReferenceMapping lazy && !isLoaded(lazy, mapping.getAttributeValueFromObject(value))) {
-                mapping.setAttributeValueInObject(merged, managedInstance == null ? mapping.getAttributeValueFromObject(value) : managedAttribute);
+                mapping.setAttributeValueInObject(merged, managedInstance == null ? mapping.getAttributeValueFromObject(value) : copyHolder(mapping, managedInstance));
             } else if (mapping instanceof AggregateMapping nested) {
                 Object attribute = mapping.getAttributeValueFromObject(value);
                 if (attribute instanceof Record nestedRecord) {
@@ -381,7 +388,7 @@ final class RecordMerger {
                 boolean keepsManaged = attribute != null && keepsManaged(reference, attribute);
                 attribute = attribute == null || keepsManaged ? null : mergeRelationship(reference, attribute);
                 if (managedInstance != null && (keepsManaged || refersToSame(reference, managedAttribute, attribute))) {
-                    mapping.setAttributeValueInObject(merged, managedAttribute);
+                    mapping.setAttributeValueInObject(merged, copyHolder(mapping, managedInstance));
                 } else {
                     reference.setRealAttributeValueInObject(merged, attribute);
                 }
@@ -392,6 +399,21 @@ final class RecordMerger {
             }
         }
         return merged;
+    }
+
+    /**
+     * Copy the holder of a lazy reference without loading it. The backup copy can have the same one, and a setter changes
+     * the value in the holder.
+     */
+    private static Object copyHolder(DatabaseMapping mapping, Object instance) {
+        return mapping instanceof ForeignReferenceMapping reference ? reference.getAttributeValueWithClonedValueHolders(instance)
+                : mapping.getAttributeValueFromObject(instance);
+    }
+
+    /** Return whether nobody has loaded the references, and both are copies of the same one. */
+    private static boolean isSameHolder(Object first, Object second) {
+        return first instanceof DatabaseValueHolder<?> holder && second instanceof DatabaseValueHolder<?> other
+                && !holder.isInstantiated() && !other.isInstantiated() && holder.getRow() != null && holder.getRow() == other.getRow();
     }
 
     static boolean isLoaded(ForeignReferenceMapping mapping, Object value) {

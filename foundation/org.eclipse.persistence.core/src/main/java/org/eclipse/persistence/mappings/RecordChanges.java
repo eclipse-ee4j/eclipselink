@@ -18,7 +18,9 @@ import java.util.Map;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.DeferrableChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
@@ -63,9 +65,7 @@ final class RecordChanges {
             Object change = tracked == null ? null : tracked.getChangesForAttributeNamed(mapping.getAttributeName());
             Object copy = original == null ? null : mapping.getAttributeValueFromObject(original);
             if (component instanceof Record && mapping.isAggregateObjectMapping()) {
-                // A nested record that changed in place was copied before.
-                Object nested = copy == null && change instanceof AggregateChangeRecord nestedChange ? nestedChange.getOldValue() : copy;
-                collectCopies(component, nested, mapping.getReferenceDescriptor(), copies, changes, uow);
+                collectCopies(component, copy, mapping.getReferenceDescriptor(), copies, changes, uow);
             } else {
                 copies.put(component, copy != null ? copy : copyComponent(mapping, component, change, uow));
             }
@@ -84,6 +84,8 @@ final class RecordChanges {
                 if (nested instanceof ObjectReferenceMapping reference && value != null && RecordMerger.isLoaded(reference, value)) {
                     // A setter changes the value in the same holder.
                     nested.setRealAttributeValueInObject(copy, nested.getRealAttributeValueFromAttribute(value, component, uow));
+                } else if (nested instanceof ObjectReferenceMapping reference) {
+                    nested.setAttributeValueInObject(copy, reference.getAttributeValueWithClonedValueHolders(component));
                 } else {
                     nested.setAttributeValueInObject(copy, value == null ? null : copyComponent(nested, value, null, uow));
                 }
@@ -96,8 +98,12 @@ final class RecordChanges {
         if (!mapping.isCollectionMapping() || !((ForeignReferenceMapping) mapping).getIndirectionPolicy().objectIsInstantiated(component)) {
             return component;
         }
+        DeferrableChangeRecord changeRecord = change instanceof DeferrableChangeRecord record ? record : null;
+        if (changeRecord != null && changeRecord.getOriginalCollection() != null) {
+            return mapping.getContainerPolicy().cloneFor(changeRecord.getOriginalCollection());
+        }
         Object copy = mapping.getContainerPolicy().cloneFor(component);
-        return change instanceof DeferrableChangeRecord record ? record.getOldValue(copy, uow) : copy;
+        return changeRecord == null ? copy : changeRecord.getOldValue(copy, uow);
     }
 
     /**
@@ -145,6 +151,67 @@ final class RecordChanges {
             }
         }
         return attributes;
+    }
+
+    /**
+     * Compare the collections of replaced records with the original ones, they can change after the record was set.
+     */
+    static void compareRecords(ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        for (ChangeRecord change : changes.getChanges()) {
+            if (change instanceof AggregateChangeRecord record && record.getChangedObject() instanceof ObjectChangeSet nested) {
+                Object value = nested.getUnitOfWorkClone();
+                if (value instanceof Record && record.isRecordReplaced()) {
+                    compareCollections(value, record.getOldValue(), nested, uow);
+                } else {
+                    compareRecords(nested, uow);
+                }
+            }
+        }
+    }
+
+    private static ChangeRecord getTrackedChange(Object collection, String attributeName) {
+        return collection instanceof CollectionChangeTracker tracker && tracker._persistence_getPropertyChangeListener() instanceof AttributeChangeListener listener
+                && listener.getObjectChangeSet() != null ? listener.getObjectChangeSet().getChangesForAttributeNamed(attributeName) : null;
+    }
+
+    private static void compareCollections(Object value, Object original, ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        if (original != null) {
+            // A change in place builds the changes of a nested record as if it was new.
+            changes.setIsNew(false);
+        }
+        FetchGroupManager fetchGroupManager = changes.getDescriptor().getFetchGroupManager();
+        for (DatabaseMapping mapping : changes.getDescriptor().getMappings()) {
+            String attributeName = mapping.getAttributeName();
+            if (!mapping.isAggregateObjectMapping() && !mapping.isCollectionMapping()
+                    || fetchGroupManager != null && !fetchGroupManager.isAttributeFetched(value, attributeName)) {
+                continue;
+            }
+            Object component = mapping.getAttributeValueFromObject(value);
+            Object originalComponent = original == null ? null : mapping.getAttributeValueFromObject(original);
+            if (component == null) {
+                continue;
+            }
+            if (component == originalComponent) {
+                // It was not loaded yet when the record was replaced, so it has reported its changes.
+                ChangeRecord tracked = getTrackedChange(component, attributeName);
+                if (tracked != null) {
+                    changes.addChange((org.eclipse.persistence.internal.sessions.ChangeRecord) tracked);
+                }
+                continue;
+            }
+            AggregateChangeRecord existing = changes.getChangesForAttributeNamed(attributeName) instanceof AggregateChangeRecord record ? record : null;
+            if (mapping.isCollectionMapping()) {
+                ChangeRecord comparison = mapping.compareForChange(value, original, changes, uow);
+                changes.removeChange(attributeName);
+                changes.addChange((org.eclipse.persistence.internal.sessions.ChangeRecord) comparison);
+            } else {
+                ObjectChangeSet nested = getNestedChanges((AggregateMapping) mapping, component, existing, changes, uow);
+                compareCollections(component, originalComponent, nested, uow);
+                if (existing == null && nested.getChanges().isEmpty()) {
+                    changes.removeChange(attributeName);
+                }
+            }
+        }
     }
 
     /** Collections are only compared, and what is not loaded has not changed. */

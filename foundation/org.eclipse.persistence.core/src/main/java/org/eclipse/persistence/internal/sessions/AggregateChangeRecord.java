@@ -19,6 +19,8 @@ package org.eclipse.persistence.internal.sessions;
 
 import java.io.Serial;
 
+import org.eclipse.persistence.mappings.AggregateMapping;
+
 /**
  * This change Record is used to record the changes for AggregateObjectMapping.
  */
@@ -30,6 +32,7 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
     protected transient Object oldValue;
     // assign NULL to oldValue to indicate that it has been set to null.
     protected static final String NULL = "NULL";
+    private transient boolean isRecordReplaced;
 
     /**
      * This default constructor.
@@ -119,6 +122,23 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
     }
 
     /**
+     * INTERNAL:
+     * Return whether the attribute was set to another record. The previous record can still report changes of its
+     * collections, they are not for this object any more.
+     */
+    public boolean isRecordReplaced() {
+        return this.isRecordReplaced;
+    }
+
+    /**
+     * INTERNAL:
+     * Set whether the attribute was set to another record.
+     */
+    public void setRecordReplaced(boolean isRecordReplaced) {
+        this.isRecordReplaced = isRecordReplaced;
+    }
+
+    /**
      * ADVANCED:
      * If the owning UnitOfWork has shouldChangeRecordKeepOldValue set to true,
      * then return the old value of the attribute represented by this ChangeRecord.
@@ -128,6 +148,9 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
         if (oldValue == NULL) {
             return null;
         } else if (oldValue instanceof ObjectChangeSet changeSet) {
+            if (changeSet.getUnitOfWorkClone() instanceof Record && this.mapping instanceof AggregateMapping aggregate) {
+                return aggregate.getOriginalRecord(changeSet);
+            }
             return changeSet.getOldValue();
         } else {
             return this.oldValue;

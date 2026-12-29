@@ -36,6 +36,7 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
+import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
@@ -1144,9 +1145,10 @@ public abstract class AggregateMapping extends DatabaseMapping {
         }
 
         if ( sourceClone.getClass().equals(objectChangeSet.getClassType(uow)) ) {
-            if (isNewRecord) {
+            if (isNewRecord || oldValue instanceof Record && !changeRecord.isRecordReplaced()) {
                 changeRecord.setOldValue(RecordChanges.copyOriginal(oldValue, getReferenceDescriptor(), objectChangeSet, uow));
             }
+            changeRecord.setRecordReplaced(getReferenceDescriptor().getJavaClass().isRecord());
             // event was fired on the parent to the aggregate, the attribute value changed.
             ClassDescriptor referenceDescriptor = getReferenceDescriptor(newValue, uow);
             if ( newValue == null ) { // attribute set to null
@@ -1215,20 +1217,52 @@ public abstract class AggregateMapping extends DatabaseMapping {
                 }
                 referenceDescriptor.getObjectChangePolicy().setChangeSetOnListener((ObjectChangeSet)changeRecord.getChangedObject(), newValue);
             }
+        } else if (changeRecord.isRecordReplaced()) {
+            if (changeRecord.getChangedObject() instanceof ObjectChangeSet current && current.getUnitOfWorkClone() == sourceClone) {
+                updateVersionOfRecordOwner(objectChangeSet);
+            }
         } else {
             //a value was set on the aggregate but the aggregate was not changed.
             if (referenceDescriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()){
                 //The aggregate that is referenced is Attribute Change Tracked as well.
                 changeRecord.setChangedObject(((AggregateAttributeChangeListener)((ChangeTracker)sourceClone)._persistence_getPropertyChangeListener()).getObjectChangeSet());
             } else {
-                if (isNewRecord && sourceClone instanceof Record) {
-                    // Only a collection reports a change in place, so this is the original record. It can be replaced later.
-                    changeRecord.setOldValue(RecordChanges.copyOriginal(sourceClone, getReferenceDescriptor(), objectChangeSet, uow));
+                if (sourceClone instanceof Record) {
+                    // The collections of the record have reported their changes to this change set.
+                    changeRecord.setChangedObject(((UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet()).getObjectChangeSetForClone(sourceClone));
+                    updateVersionOfRecordOwner(objectChangeSet);
+                    return;
                 }
                 // not tracked at attribute level, lets force build a changeset then.
                 changeRecord.setChangedObject(referenceDescriptor.getObjectChangePolicy().createObjectChangeSetThroughComparison(sourceClone, null, (UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet(), true, uow, referenceDescriptor));
             }
         }
+    }
+
+    /** No field of the entity changes, but the version does, as it does for a collection of the entity. */
+    private void updateVersionOfRecordOwner(ObjectChangeSet changes) {
+        OptimisticLockingPolicy lockingPolicy = changes.getDescriptor().getOptimisticLockingPolicy();
+        if (lockingPolicy != null && lockingPolicy.shouldUpdateVersionOnOwnedMappingChange()
+                && !Boolean.TRUE.equals(getProperty("jakarta.persistence.excluded-from-versioning"))) {
+            changes.setShouldModifyVersionField(Boolean.TRUE);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return a copy of a record that was not replaced, with the collections it had before they changed.
+     */
+    public Object getOriginalRecord(ObjectChangeSet changes) {
+        return RecordChanges.copyOriginal(changes.getUnitOfWorkClone(), getReferenceDescriptor(), changes,
+                (UnitOfWorkImpl)((UnitOfWorkChangeSet)changes.getUOWChangeSet()).getSession());
+    }
+
+    /**
+     * INTERNAL:
+     * Compare the collections of replaced records with the original ones. This is used by attribute change tracking.
+     */
+    public static void compareRecords(ObjectChangeSet changes, UnitOfWorkImpl uow) {
+        RecordChanges.compareRecords(changes, uow);
     }
 
     /**

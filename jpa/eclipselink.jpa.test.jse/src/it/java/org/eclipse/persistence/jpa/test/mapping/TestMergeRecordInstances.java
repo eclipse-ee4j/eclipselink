@@ -58,6 +58,7 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * What an embedded record refers to after a merge, and what is saved if it is replaced again.
@@ -238,6 +239,62 @@ public class TestMergeRecordInstances {
         }
     }
 
+    /** The merge does not cascade to the values. */
+    @Embeddable
+    public record Keys(@ManyToMany @JoinTable(name = "INSTANCE_PLAIN") @MapKeyJoinColumn(name = "PLAIN_KEY") Map<Target, Target> targets) {
+    }
+
+    @Embeddable
+    public record Names(@ManyToMany @JoinTable(name = "INSTANCE_NAMES") List<Target> targets) {
+    }
+
+    /** A class that has a record. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Holder {
+        @Embedded
+        private Names names = new Names(new ArrayList<>());
+
+        Names getNames() {
+            return names;
+        }
+
+        void setNames(Names names) {
+            this.names = names;
+        }
+    }
+
+    @Entity(name = "InstancePlainKeys")
+    @Access(AccessType.FIELD)
+    public static class PlainKeys {
+        @Id
+        private long id;
+        @Embedded
+        private Keys keys;
+        @Embedded
+        private Holder holder = new Holder();
+
+        public PlainKeys() {
+        }
+
+        PlainKeys(long id, Map<Target, Target> targets) {
+            this.id = id;
+            this.keys = new Keys(targets);
+        }
+
+        Keys getKeys() {
+            return keys;
+        }
+
+        void setKeys(Keys keys) {
+            this.keys = keys;
+        }
+
+        Holder getHolder() {
+            return holder;
+        }
+    }
+
     // The key of a map can only be mapped once in a persistence unit. The units share the join tables, so these have no foreign keys.
     @Emf(name = "instanceDefault", createTables = DDLGen.DROP_CREATE,
             classes = {Maps.class, DefaultTracking.class, Base.class, Values.class, Details.class, Target.class})
@@ -250,6 +307,9 @@ public class TestMergeRecordInstances {
     @Emf(name = "instanceDeferred", createTables = DDLGen.DROP_CREATE,
             classes = {DeferredTracking.class, Base.class, Values.class, Details.class, Target.class})
     private EntityManagerFactory deferredTracking;
+
+    @Emf(name = "instancePlainKeys", createTables = DDLGen.DROP_CREATE, classes = {PlainKeys.class, Keys.class, Holder.class, Names.class, Target.class})
+    private EntityManagerFactory plainKeys;
 
     private static long nextId = 1000;
 
@@ -398,6 +458,119 @@ public class TestMergeRecordInstances {
         });
     }
 
+    /** Object change tracking does not notice this. */
+    @Test
+    public void testCollectionChangedInPlace() throws Exception {
+        for (Unit unit : List.of(new Unit(defaultTracking, DefaultTracking.class, nextId += 100), new Unit(deferredTracking, DeferredTracking.class, nextId += 100))) {
+            unit.create();
+            unit.change((em, managed) -> {
+                managed.getValues().list().add(unit.target(em, 7));
+                managed.getValues().named().put("A", unit.target(em, 8));
+            });
+            unit.checkStored("a,f,[1],t[2]1,2,[3, 7],{A=8},[6] v" + unit.detached().version);
+        }
+    }
+
+    /** The collection of the new record changes back to what the database has. */
+    @Test
+    public void testCollectionChangeUndoneInNewRecord() throws Exception {
+        forAll(unit -> {
+            unit.change((em, managed) -> {
+                Target added = unit.target(em, 7);
+                managed.getValues().list().add(added);
+                managed.setValues(managed.getValues().withList(managed.getValues().list().toArray(Target[]::new)));
+                managed.getValues().list().remove(added);
+            });
+            unit.checkStored(Unit.START + " v" + unit.detached().version);
+            unit.change((em, managed) -> {
+                Target removed = unit.target(em, 3);
+                managed.getValues().list().remove(removed);
+                managed.setValues(managed.getValues().withList());
+                managed.getValues().list().add(removed);
+            });
+            unit.checkStored(Unit.START + " v" + unit.detached().version);
+            unit.change((em, managed) -> {
+                managed.getValues().named().put("B", unit.target(em, 7));
+                managed.setValues(managed.getValues().withNamed(managed.getValues().named()));
+                managed.getValues().named().remove("B");
+            });
+            unit.checkStored(Unit.START + " v" + unit.detached().version);
+            unit.change((em, managed) -> {
+                Target removed = managed.getValues().named().remove("A");
+                managed.setValues(managed.getValues().withNamed(Map.of()));
+                managed.getValues().named().put("A", removed);
+            });
+            unit.checkStored(Unit.START + " v" + unit.detached().version);
+            unit.change((em, managed) -> {
+                Target added = unit.target(em, 7);
+                managed.getValues().list().add(added);
+                managed.getValues().named().put("B", added);
+                managed.setValues(managed.getValues().withNote("b"));
+                managed.setValues(managed.getValues().withList(managed.getValues().list().toArray(Target[]::new)).withNamed(managed.getValues().named()));
+                managed.getValues().list().remove(added);
+                managed.getValues().named().remove("B");
+            });
+            unit.checkStored("b" + Unit.START.substring(1) + " v" + unit.detached().version);
+        });
+    }
+
+    /** The list of a record in a class embeddable changes, with and without a new record. */
+    @Test
+    public void testCollectionInClassEmbeddable() {
+        long id = nextId += 100;
+        plainKeys.runInTransaction(em -> {
+            em.persist(new Target(id + 1));
+            em.persist(new Target(id + 2));
+            em.persist(new PlainKeys(id, new HashMap<>()));
+        });
+        plainKeys.runInTransaction(em -> em.find(PlainKeys.class, id).getHolder().getNames().targets().add(em.find(Target.class, id + 1)));
+        checkNames(id, "[1]");
+        plainKeys.runInTransaction(em -> em.find(PlainKeys.class, id).getHolder().getNames().targets().add(em.find(Target.class, id + 2)));
+        checkNames(id, "[1, 2]");
+        plainKeys.runInTransaction(em -> {
+            Holder holder = em.find(PlainKeys.class, id).getHolder();
+            Target removed = em.find(Target.class, id + 2);
+            holder.getNames().targets().remove(removed);
+            holder.setNames(new Names(holder.getNames().targets()));
+            holder.getNames().targets().add(removed);
+        });
+        checkNames(id, "[1, 2]");
+    }
+
+    private void checkNames(long id, String expected) {
+        plainKeys.getCache().evictAll();
+        assertEquals(expected, plainKeys.callInTransaction(em ->
+                em.find(PlainKeys.class, id).getHolder().getNames().targets().stream().map(Target::toString).sorted().toList().toString()));
+    }
+
+    /** The key exists, only the value is new. */
+    @Test
+    public void testExistingKeyOfNewValueIsManaged() {
+        long id = nextId += 100;
+        plainKeys.runInTransaction(em -> {
+            for (int i = 1; i < 3; i++) {
+                em.persist(new Target(id + i));
+            }
+            em.persist(new PlainKeys(id, new HashMap<>(Map.of(em.find(Target.class, id + 1), em.find(Target.class, id + 2)))));
+        });
+        PlainKeys detached = plainKeys.callInTransaction(em -> {
+            PlainKeys owner = em.find(PlainKeys.class, id);
+            owner.getKeys().targets().size();
+            return owner;
+        });
+        Target value = new Target(id + 3);
+        detached.setKeys(new Keys(new HashMap<>(Map.of(detached.getKeys().targets().keySet().iterator().next(), value))));
+        plainKeys.runInTransaction(em -> {
+            Map<Target, Target> merged = em.merge(detached).getKeys().targets();
+            assertSame(em.find(Target.class, id + 1), merged.keySet().iterator().next());
+            assertSame(value, merged.values().iterator().next());
+            em.persist(value);
+        });
+        plainKeys.getCache().evictAll();
+        assertEquals("{" + new Target(id + 1) + "=" + value + "}",
+                plainKeys.callInTransaction(em -> new HashMap<>(em.find(PlainKeys.class, id).getKeys().targets()).toString()));
+    }
+
     /** The working copy must not share the holder of the lazy reference with what it is compared with. */
     @Test
     public void testReferenceChangedAfterMerge() throws Exception {
@@ -409,6 +582,44 @@ public class TestMergeRecordInstances {
             managed.getValues().details().setLazy(unit.target(em, 9));
         });
         unit.checkStored("a,f,[1],t[2]9,2,[3],{A=4},[6] v2");
+    }
+
+    /** Nobody has loaded the lazy reference before it is changed. */
+    @Test
+    public void testUnloadedReferenceChangedAfterMerge() throws Exception {
+        for (String note : new String[] {"a", "b"}) {
+            for (String before : new String[] {"", "evict", "evict, find"}) {
+                Unit unit = new Unit(deferredTracking, DeferredTracking.class, nextId += 100);
+                unit.create();
+                Base detached = unit.emf.callInTransaction(em -> em.find(unit.type, unit.id));
+                detached.setValues(detached.getValues().withNote(note));
+                if (before.startsWith("evict")) {
+                    unit.emf.getCache().evictAll();
+                }
+                unit.emf.runInTransaction(em -> {
+                    Base managed = before.endsWith("find") ? em.find(unit.type, unit.id) : null;
+                    Base merged = em.merge(detached);
+                    assertTrue(managed == null || managed == merged);
+                    merged.getValues().details().setLazy(unit.target(em, 9));
+                });
+                unit.checkStored(note + ",f,[1],t[2]9,2,[3],{A=4},[6] v2");
+            }
+        }
+    }
+
+    /** Nobody has loaded the list before it is changed. */
+    @Test
+    public void testUnloadedListChangedAfterMerge() throws Exception {
+        forAll(unit -> {
+            Base detached = unit.emf.callInTransaction(em -> em.find(unit.type, unit.id));
+            detached.setValues(detached.getValues().withNote("b"));
+            unit.emf.runInTransaction(em -> {
+                Base merged = em.merge(detached);
+                merged.getValues().list().add(unit.target(em, 7));
+                merged.getValues().list().remove(unit.target(em, 3));
+            });
+            unit.checkStored("b,f,[1],t[2]1,2,[7],{A=4},[6] v" + unit.detached().version);
+        });
     }
 
     /** The detached entity has the lazy reference loaded, the managed one does not. */
