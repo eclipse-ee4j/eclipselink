@@ -1337,6 +1337,14 @@ public class MergeManager {
 
     /**
      * INTERNAL:
+     * Return whether a merge will run again.
+     */
+    public boolean isMergeRepeated(Runnable merge) {
+        return this.repeatedMerges != null && this.repeatedMerges.contains(merge);
+    }
+
+    /**
+     * INTERNAL:
      * Run what is registered with repeatMerge, called at the end of a merge.
      */
     void runRepeatedMerges() {

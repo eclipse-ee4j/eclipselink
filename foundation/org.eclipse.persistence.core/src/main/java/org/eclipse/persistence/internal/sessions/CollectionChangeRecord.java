@@ -685,18 +685,21 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
    public void internalRecreateOriginalCollection(Object currentCollection, AbstractSession session) {
        ContainerPolicy cp = this.mapping.getContainerPolicy();
        if(orderedChangeObjectList == null || orderedChangeObjectList.isEmpty()) {
-           if(this.removeObjectList != null) {
-               Iterator<ObjectChangeSet> it = this.removeObjectList.keySet().iterator();
-               while(it.hasNext()) {
-                   ObjectChangeSet changeSet = it.next();
-                   cp.addInto(changeSet.getUnitOfWorkClone(), currentCollection, session);
+           // The added objects first, one of them can have replaced a removed object with the same map key.
+           // The change sets keep the keys only once per object, other maps can compute theirs.
+           boolean hasMappedKey = cp.isMappedKeyMapPolicy();
+           if(this.addObjectList != null) {
+               for (ObjectChangeSet changeSet : this.addObjectList.keySet()) {
+                   cp.removeFrom(hasMappedKey ? changeSet.getNewKey() : null, changeSet.getUnitOfWorkClone(), currentCollection, session);
                }
            }
-           if(this.addObjectList != null) {
-               Iterator<ObjectChangeSet> it = this.addObjectList.keySet().iterator();
-               while(it.hasNext()) {
-                   ObjectChangeSet changeSet = it.next();
-                   cp.removeFrom(changeSet.getUnitOfWorkClone(), currentCollection, session);
+           if(this.removeObjectList != null) {
+               for (ObjectChangeSet changeSet : this.removeObjectList.keySet()) {
+                   if (hasMappedKey && changeSet.getOldKey() != null) {
+                       cp.addInto(changeSet.getOldKey(), changeSet.getUnitOfWorkClone(), currentCollection, session);
+                   } else {
+                       cp.addInto(changeSet.getUnitOfWorkClone(), currentCollection, session);
+                   }
                }
            }
        } else {

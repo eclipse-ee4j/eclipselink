@@ -28,6 +28,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorEventManager;
 import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
@@ -37,6 +38,7 @@ import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
+import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
 import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -756,11 +758,11 @@ public abstract class AggregateMapping extends DatabaseMapping {
     public void mergeIntoObject(Object target, boolean isTargetUnInitialized, Object source, MergeManager mergeManager, AbstractSession targetSession) {
         Object sourceAttributeValue = getAttributeValueFromObject(source);
         if (sourceAttributeValue == null) {
-            replaceAttributeValueInObject(target, null, mergeManager);
+            replaceAttributeValueInObject(target, getAttributeValueFromObject(target), null, mergeManager);
             return;
         }
         if (sourceAttributeValue instanceof Record sourceRecord && isMergeIntoWorkingCopy(mergeManager)) {
-            mergeRecordIntoObject(target, sourceRecord, source, mergeManager, targetSession, false);
+            mergeRecordIntoObject(target, sourceRecord, source, mergeManager, targetSession);
             return;
         }
 
@@ -804,19 +806,24 @@ public abstract class AggregateMapping extends DatabaseMapping {
         setAttributeValueInObject(target, targetAttributeValue);
     }
 
-    private void mergeRecordIntoObject(Object target, Record sourceRecord, Object source, MergeManager mergeManager, AbstractSession targetSession,
-            boolean isRepeated) {
-        Object current = getAttributeValueFromObject(target);
-        if (canReuseTemporalAggregate(current, sourceRecord, getReferenceDescriptor())) {
+    private void mergeRecordIntoObject(Object target, Record sourceRecord, Object source, MergeManager mergeManager, AbstractSession targetSession) {
+        Object replaced = getAttributeValueFromObject(target);
+        if (canReuseTemporalAggregate(replaced, sourceRecord, getReferenceDescriptor())) {
             // Unchanged record: keep the working instance so its backup still shares it.
-            setAttributeValueInObject(target, current);
+            setAttributeValueInObject(target, replaced);
             return;
         }
-        Runnable repeat = isRepeated ? null : () -> mergeRecordIntoObject(target, sourceRecord, source, mergeManager, targetSession, true);
-        // The flush does not look into a class embeddable for new entities.
-        boolean keepsNewEntities = isRepeated && !getDescriptor().isDescriptorTypeAggregate();
-        replaceAttributeValueInObject(target, RecordMerger.merge(sourceRecord, getAttributeValueFromObject(target), getReferenceDescriptor(),
-                source, mergeManager, targetSession, repeat, keepsNewEntities), mergeManager);
+        boolean isTracked = getDescriptor().getObjectChangePolicy().isObjectChangeTrackingPolicy();
+        boolean isInClass = getDescriptor().isDescriptorTypeAggregate();
+        Runnable repeat = () -> replaceAttributeValueInObject(target, replaced,
+                RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, null, isTracked, isInClass), mergeManager);
+        Object merged = RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, repeat, isTracked, isInClass);
+        if (mergeManager.isMergeRepeated(repeat)) {
+            // Something is missing in this one, so only the last one is a change.
+            setAttributeValueInObject(target, merged);
+        } else {
+            replaceAttributeValueInObject(target, replaced, merged, mergeManager);
+        }
     }
 
     private static boolean isMergeIntoWorkingCopy(MergeManager mergeManager) {
@@ -827,17 +834,34 @@ public abstract class AggregateMapping extends DatabaseMapping {
      * Set null or a record, which cannot be merged attribute by attribute. Events of the target are disabled during a
      * merge, so a merge into the unit of work has to report the change to the change tracking itself.
      */
-    private void replaceAttributeValueInObject(Object target, Object value, MergeManager mergeManager) {
+    private void replaceAttributeValueInObject(Object target, Object replaced, Object value, MergeManager mergeManager) {
         if (!isMergeIntoWorkingCopy(mergeManager)) {
             setAttributeValueInObject(target, value);
             return;
         }
-        Object replaced = getAttributeValueFromObject(target);
-        // Keep an equal record, changes that are already recorded belong to this instance.
-        if (!RecordMerger.isEqual(this, replaced, value, mergeManager.getSession())) {
-            // Set the value first, the change set may be created directly from the target.
-            setAttributeValueInObject(target, value);
-            if (this.descriptor.getObjectChangePolicy().isObjectChangeTrackingPolicy()) {
+        AbstractSession session = mergeManager.getSession();
+        // Keep the same record, changes that are already recorded belong to this instance.
+        if ((value == null || this.descriptor.getObjectChangePolicy().isObjectChangeTrackingPolicy()) && RecordMerger.isEqual(this, replaced, value, session, true)) {
+            setAttributeValueInObject(target, replaced);
+            return;
+        }
+        // Set the value first, the change set may be created directly from the target.
+        setAttributeValueInObject(target, value);
+        if (!this.descriptor.isDescriptorTypeAggregate() && !this.descriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+            // Other instances of the same entities are no change, for example because one was detached. The backup copy gets its
+            // own arrays and holders, so that a later change in the working copy is found.
+            Object backup = ((UnitOfWorkImpl)session).getBackupClone(target, this.descriptor);
+            Object original = getAttributeValueFromObject(backup);
+            if (original instanceof Record && getReferenceDescriptor().getCopyPolicy() instanceof RecordCopyPolicy
+                    && RecordMerger.isEqual(this, original, value, session, false)) {
+                setAttributeValueInObject(backup, RecordChanges.copyOriginal(value, getReferenceDescriptor(), null, (UnitOfWorkImpl)session));
+            }
+        }
+        if (this.descriptor.getObjectChangePolicy().isObjectChangeTrackingPolicy()
+                && ((ChangeTracker)target)._persistence_getPropertyChangeListener() instanceof ObjectChangeListener listener) {
+            if (!listener.hasChanges() && RecordMerger.isEqual(this, replaced, value, session, false)) {
+                setChangeListener(target, listener, (UnitOfWorkImpl)session);
+            } else {
                 this.descriptor.getObjectChangePolicy().raiseInternalPropertyChangeEvent(target, getAttributeName(), replaced, value);
             }
         }
@@ -1121,7 +1145,7 @@ public abstract class AggregateMapping extends DatabaseMapping {
 
         if ( sourceClone.getClass().equals(objectChangeSet.getClassType(uow)) ) {
             if (isNewRecord) {
-                changeRecord.setOldValue(oldValue);
+                changeRecord.setOldValue(RecordChanges.copyOriginal(oldValue, getReferenceDescriptor(), objectChangeSet, uow));
             }
             // event was fired on the parent to the aggregate, the attribute value changed.
             ClassDescriptor referenceDescriptor = getReferenceDescriptor(newValue, uow);
@@ -1136,6 +1160,8 @@ public abstract class AggregateMapping extends DatabaseMapping {
                 return;
             }else{ // attribute set to new aggregate
                 UnitOfWorkChangeSet uowChangeSet = (UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet();
+                Object previousValue = oldValue;
+                Map<String, Object> previousChanges = newValue instanceof Record ? RecordChanges.getChangedAttributes((ObjectChangeSet)changeRecord.getChangedObject()) : null;
                 //force comparison change detection to build changeset.
                 ObjectChangeSet aggregateChangeSet = (ObjectChangeSet)uowChangeSet.getObjectChangeSetForClone(newValue);
                 if (aggregateChangeSet != null && aggregateChangeSet.getDescriptor() == referenceDescriptor) {
@@ -1184,6 +1210,9 @@ public abstract class AggregateMapping extends DatabaseMapping {
                         }
                     }
                 }
+                if (!isNewRecord && oldValue != null && newValue instanceof Record && !(sourceClone instanceof Record)) {
+                    RecordChanges.addPreviousChanges(newValue, previousValue, previousChanges, (ObjectChangeSet)changeRecord.getChangedObject(), uow);
+                }
                 referenceDescriptor.getObjectChangePolicy().setChangeSetOnListener((ObjectChangeSet)changeRecord.getChangedObject(), newValue);
             }
         } else {
@@ -1192,6 +1221,10 @@ public abstract class AggregateMapping extends DatabaseMapping {
                 //The aggregate that is referenced is Attribute Change Tracked as well.
                 changeRecord.setChangedObject(((AggregateAttributeChangeListener)((ChangeTracker)sourceClone)._persistence_getPropertyChangeListener()).getObjectChangeSet());
             } else {
+                if (isNewRecord && sourceClone instanceof Record) {
+                    // Only a collection reports a change in place, so this is the original record. It can be replaced later.
+                    changeRecord.setOldValue(RecordChanges.copyOriginal(sourceClone, getReferenceDescriptor(), objectChangeSet, uow));
+                }
                 // not tracked at attribute level, lets force build a changeset then.
                 changeRecord.setChangedObject(referenceDescriptor.getObjectChangePolicy().createObjectChangeSetThroughComparison(sourceClone, null, (UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet(), true, uow, referenceDescriptor));
             }

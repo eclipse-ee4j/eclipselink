@@ -12,18 +12,25 @@
 
 package org.eclipse.persistence.mappings;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.copying.CopyPolicy;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
+import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 
 /**
  * Merges an embedded record into the unit of work. A record cannot be changed, so this builds a new one. Its relationships
@@ -32,40 +39,46 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
  * <p>
  * A relationship without a cascade can refer to a new entity. Another relationship that is merged later can still cascade
  * to it, so the first merge ignores the entity, and the record is merged again after the whole graph. Then the record
- * refers to the managed entity, or to the new one. The application can still persist it, otherwise the flush fails. The
- * flush does not check class embeddables. There the entity stays ignored, it would get into the shared cache without a row.
+ * refers to the managed entity, or to the new one. The application can still persist it, otherwise the flush fails, as it
+ * does if the application sets the record itself. The flush does not look into a class embeddable for new entities. If the
+ * entity tracks its changes, the merge ignores a new entity there, instead of leaving it in the shared cache.
  */
 final class RecordMerger {
     private final Object source;
     private final MergeManager mergeManager;
     private final AbstractSession targetSession;
     private final Runnable repeat;
+    private final boolean isTracked;
     private final boolean keepsNewEntities;
     /** The components of the managed record and of its nested records. Every nested record has its own mappings. */
     private final Map<DatabaseMapping, Object> managedComponents = new IdentityHashMap<>();
 
-    private RecordMerger(Object source, MergeManager mergeManager, AbstractSession targetSession, Runnable repeat, boolean keepsNewEntities) {
+    private RecordMerger(Object source, MergeManager mergeManager, AbstractSession targetSession, Runnable repeat,
+            boolean isTracked, boolean isInClass) {
         this.source = source;
         this.mergeManager = mergeManager;
         this.targetSession = targetSession;
         this.repeat = repeat;
-        this.keepsNewEntities = keepsNewEntities;
+        this.isTracked = isTracked;
+        // The repeated merge keeps new entities, there is no other relationship left that could cascade to them.
+        this.keepsNewEntities = repeat == null && !(isTracked && isInClass);
     }
 
     /**
      * @param source the object that has the record
      * @param managed the record that is replaced, or null
      * @param repeat merges the record again after the whole graph, or null if this is the repeated merge
-     * @param keepsNewEntities whether the record refers to a new entity itself, false to ignore the entity
+     * @param isTracked whether the entity tracks its changes
+     * @param isInClass whether a class embeddable contains the record
      */
     static Object merge(Record record, Object managed, ClassDescriptor descriptor, Object source, MergeManager mergeManager,
-            AbstractSession targetSession, Runnable repeat, boolean keepsNewEntities) {
+            AbstractSession targetSession, Runnable repeat, boolean isTracked, boolean isInClass) {
         CopyPolicy copyPolicy = descriptor.getCopyPolicy();
         // A subclass can copy records in its own way.
         if (copyPolicy.getClass() != RecordCopyPolicy.class || ((RecordCopyPolicy) copyPolicy).isImmutable()) {
             return copyPolicy.buildClone(record, targetSession);
         }
-        RecordMerger merger = new RecordMerger(source, mergeManager, targetSession, repeat, keepsNewEntities);
+        RecordMerger merger = new RecordMerger(source, mergeManager, targetSession, repeat, isTracked, isInClass);
         if (managed instanceof Record) {
             merger.collectComponents(managed, descriptor);
         }
@@ -74,17 +87,31 @@ final class RecordMerger {
 
     /**
      * Compare a merged value with the replaced one, without loading what both have in common.
+     *
+     * @param isSame whether the relationships have to refer to the same instances. Otherwise, entities are compared by
+     *        primary key, new ones that have none yet by instance. Then the keys of maps are ignored, the change tracking
+     *        does not save an entry of which only the key changed.
      */
-    static boolean isEqual(AggregateMapping aggregateMapping, Object replaced, Object value, AbstractSession session) {
+    static boolean isEqual(AggregateMapping aggregateMapping, Object replaced, Object value, AbstractSession session, boolean isSame) {
         if (replaced == null || value == null || replaced.getClass() != value.getClass()) {
             return replaced == value;
         }
         for (DatabaseMapping mapping : aggregateMapping.getReferenceDescriptor(value, session).getMappings()) {
             Object replacedAttribute = mapping.getAttributeValueFromObject(replaced);
             Object attribute = mapping.getAttributeValueFromObject(value);
-            boolean isEqual = replacedAttribute == attribute
-                    || (mapping instanceof AggregateMapping nested ? isEqual(nested, replacedAttribute, attribute, session)
-                            : isEqual(mapping, replaced, value, session));
+            boolean isEqual;
+            if (replacedAttribute == attribute) {
+                isEqual = true;
+            } else if (mapping instanceof AggregateMapping nested) {
+                isEqual = isEqual(nested, replacedAttribute, attribute, session, isSame);
+            } else if (isMergedRelationship(mapping)) {
+                // A reference that was not loaded yet cannot be a detached entity.
+                boolean isSameEntity = isSame && (!(mapping instanceof ObjectReferenceMapping reference) || isLoaded(reference, replacedAttribute));
+                isEqual = isEqualRelationship(mapping, mapping.getRealAttributeValueFromObject(replaced, session),
+                        mapping.getRealAttributeValueFromObject(value, session), session, isSameEntity);
+            } else {
+                isEqual = mapping.compareObjects(replaced, value, session);
+            }
             if (!isEqual) {
                 return false;
             }
@@ -92,41 +119,81 @@ final class RecordMerger {
         return true;
     }
 
-    /**
-     * Entities are compared by primary key. New ones that have none yet are equal only if they are the same instance.
-     */
-    private static boolean isEqual(DatabaseMapping mapping, Object replaced, Object value, AbstractSession session) {
-        if (isMergedRelationship(mapping) && (hasEntityWithoutKey(mapping, replaced, session) || hasEntityWithoutKey(mapping, value, session))) {
-            return mapping instanceof ObjectReferenceMapping
-                    && mapping.getRealAttributeValueFromObject(replaced, session) == mapping.getRealAttributeValueFromObject(value, session);
-        }
-        return mapping.compareObjects(replaced, value, session);
-    }
-
-    private static boolean hasEntityWithoutKey(DatabaseMapping mapping, Object owner, AbstractSession session) {
-        // what is not loaded comes from the database and has a key
-        if (!isLoaded((ForeignReferenceMapping) mapping, mapping.getAttributeValueFromObject(owner))) {
-            return false;
-        }
-        Object value = mapping.getRealAttributeValueFromObject(owner, session);
-        if (value == null) {
-            return false;
-        }
-        if (mapping instanceof ObjectReferenceMapping) {
-            return isWithoutKey(value, session);
+    private static boolean isEqualRelationship(DatabaseMapping mapping, Object replaced, Object value, AbstractSession session, boolean isSame) {
+        if (replaced == null || value == null || mapping instanceof ObjectReferenceMapping) {
+            return isEqualEntity(replaced, value, session, isSame);
         }
         ContainerPolicy containerPolicy = mapping.getContainerPolicy();
-        for (Object iterator = containerPolicy.iteratorFor(value); containerPolicy.hasNext(iterator);) {
-            Object entity = containerPolicy.unwrapIteratorResult(containerPolicy.nextEntry(iterator, session));
-            if (entity != null && isWithoutKey(entity, session)) {
+        if (containerPolicy.sizeFor(replaced) != containerPolicy.sizeFor(value)) {
+            return false;
+        }
+        boolean isOrdered = replaced instanceof List && (isSame || ((CollectionMapping) mapping).getListOrderField() != null);
+        Map<Object, List<Object>> remaining = new HashMap<>();
+        int index = 0;
+        for (Object iterator = containerPolicy.iteratorFor(replaced); containerPolicy.hasNext(iterator); index++) {
+            Object element = containerPolicy.nextEntry(iterator, session);
+            Object identity = getIdentity(containerPolicy.unwrapIteratorResult(element), session, isSame);
+            remaining.computeIfAbsent(isOrdered ? List.of(index, identity) : identity, key -> new ArrayList<>(1)).add(element);
+        }
+        index = 0;
+        for (Object iterator = containerPolicy.iteratorFor(value); containerPolicy.hasNext(iterator); index++) {
+            Object element = containerPolicy.nextEntry(iterator, session);
+            Object identity = getIdentity(containerPolicy.unwrapIteratorResult(element), session, isSame);
+            List<Object> elements = remaining.get(isOrdered ? List.of(index, identity) : identity);
+            if (elements == null || !removeWithEqualKey(elements, element, containerPolicy, session, isSame)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean removeWithEqualKey(List<Object> elements, Object element, ContainerPolicy containerPolicy, AbstractSession session, boolean isSame) {
+        for (Iterator<Object> iterator = elements.iterator(); iterator.hasNext();) {
+            if (!(iterator.next() instanceof Map.Entry<?, ?> replaced) || !(element instanceof Map.Entry<?, ?> entry)
+                    || !isSame || isSameKey(containerPolicy, replaced.getKey(), entry.getKey(), session)) {
+                iterator.remove();
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isWithoutKey(Object entity, AbstractSession session) {
-        return session.getDescriptor(entity.getClass()).getObjectBuilder().extractPrimaryKeyFromObject(entity, session, true) == null;
+    private static boolean isSameKey(ContainerPolicy containerPolicy, Object replaced, Object value, AbstractSession session) {
+        if (containerPolicy.isMappedKeyMapPolicy()) {
+            Object keyMapping = ((MappedKeyMapContainerPolicy) containerPolicy).getKeyMapping();
+            if (keyMapping instanceof AggregateMapping aggregateMapping) {
+                return isEqual(aggregateMapping, replaced, value, session, true);
+            }
+            if (keyMapping instanceof ObjectReferenceMapping) {
+                return replaced == value;
+            }
+        }
+        return Objects.equals(replaced, value);
+    }
+
+    private static boolean isEqualEntity(Object replaced, Object value, AbstractSession session, boolean isSame) {
+        return replaced == value || !isSame && getIdentity(replaced, session, false).equals(getIdentity(value, session, false));
+    }
+
+    /**
+     * Return what makes an entity equal to another one.
+     */
+    private static Object getIdentity(Object entity, AbstractSession session, boolean isSame) {
+        Object primaryKey = isSame || entity == null ? null
+                : session.getDescriptor(entity.getClass()).getObjectBuilder().extractPrimaryKeyFromObject(entity, session, true);
+        return primaryKey == null ? new Instance(entity) : primaryKey;
+    }
+
+    private record Instance(Object entity) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Instance instance && instance.entity == entity;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(entity);
+        }
     }
 
     private void collectComponents(Object managed, ClassDescriptor descriptor) {
@@ -146,7 +213,7 @@ final class RecordMerger {
     private Object mergeComponent(DatabaseMapping mapping, Object value) {
         Object managed = this.managedComponents.get(mapping);
         if (mapping instanceof AggregateMapping aggregateMapping) {
-            return new RecordMerger(this.source, this.mergeManager, this.targetSession, this.repeat, false)
+            return new RecordMerger(this.source, this.mergeManager, this.targetSession, this.repeat, this.isTracked, true)
                     .mergeEmbeddable(aggregateMapping, value, managed);
         }
         ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
@@ -159,7 +226,18 @@ final class RecordMerger {
         if (keepsManaged(reference, value)) {
             return managed == null ? RecordCopyPolicy.NULL_COMPONENT : managed;
         }
-        return mergeRelationship(reference, value);
+        Object merged = mergeRelationship(reference, value);
+        return refersToSame(reference, managed, merged) ? managed : merged;
+    }
+
+    /**
+     * Return whether the managed value can be kept, because it is loaded and refers to the same instances as the merged one.
+     */
+    private boolean refersToSame(ForeignReferenceMapping mapping, Object managed, Object merged) {
+        AbstractSession session = this.mergeManager.getSession();
+        // Without change tracking, the managed holder can be the one of the backup copy.
+        return this.isTracked && managed != null && merged != null && isLoaded(mapping, managed)
+                && isEqualRelationship(mapping, mapping.getRealAttributeValueFromAttribute(managed, this.source, session), merged, session, true);
     }
 
     private boolean keepsManaged(ForeignReferenceMapping mapping, Object value) {
@@ -171,6 +249,12 @@ final class RecordMerger {
         }
         repeatLater();
         return true;
+    }
+
+    private void repeatLater() {
+        if (this.repeat != null) {
+            this.mergeManager.repeatMerge(this.repeat);
+        }
     }
 
     private Object mergeRelationship(ForeignReferenceMapping mapping, Object value) {
@@ -186,6 +270,10 @@ final class RecordMerger {
             return entity;
         }
         mergeCascaded(mapping, entity);
+        return getManaged(mapping, entity);
+    }
+
+    private Object getManaged(ForeignReferenceMapping mapping, Object entity) {
         ClassDescriptor descriptor = mapping.getReferenceDescriptor();
         return descriptor.getObjectBuilder().wrapObject(
                 this.mergeManager.getTargetVersionOfSourceObject(entity, descriptor, this.targetSession), this.mergeManager.getSession());
@@ -201,17 +289,29 @@ final class RecordMerger {
             if (entity == null) {
                 continue;
             }
-            if (!isNewWithoutCascade(mapping, entity)) {
+            boolean isNew = isNewWithoutCascade(mapping, entity);
+            if (!isNew) {
                 mergeCascaded(mapping, entity);
-                containerPolicy.addInto(containerPolicy.createWrappedObjectFromExistingWrappedObject(element, this.source,
-                        mapping.getReferenceDescriptor(), this.mergeManager, this.targetSession), container, session);
-            } else if (this.keepsNewEntities) {
+            }
+            // The cascade is for the values of a map, not for its keys.
+            boolean hasNewKey = hasNewKey(containerPolicy, element);
+            if ((isNew || hasNewKey) && !this.keepsNewEntities) {
+                repeatLater();
+            } else if (hasNewKey) {
+                containerPolicy.addInto(((Map.Entry<?, ?>) element).getKey(), isNew ? entity : getManaged(mapping, entity), container, session);
+            } else if (isNew) {
                 containerPolicy.addInto(element, container, session);
             } else {
-                repeatLater();
+                containerPolicy.addInto(containerPolicy.createWrappedObjectFromExistingWrappedObject(element, this.source,
+                        mapping.getReferenceDescriptor(), this.mergeManager, this.targetSession), container, session);
             }
         }
         return container;
+    }
+
+    private boolean hasNewKey(ContainerPolicy containerPolicy, Object element) {
+        return containerPolicy.isMappedKeyMapPolicy() && ((MappedKeyMapContainerPolicy) containerPolicy).getKeyMapping() instanceof ObjectReferenceMapping
+                && element instanceof Map.Entry<?, ?> entry && entry.getKey() != null && isNew(entry.getKey());
     }
 
     private void mergeCascaded(ForeignReferenceMapping mapping, Object entity) {
@@ -225,13 +325,16 @@ final class RecordMerger {
         }
     }
 
+    private boolean isNewWithoutCascade(ForeignReferenceMapping mapping, Object entity) {
+        return !mapping.isCascadePersist() && !mapping.shouldMergeCascadeParts(this.mergeManager) && isNew(entity);
+    }
+
     /**
-     * Return whether an entity is new and no cascade of this mapping makes it managed. A deleted entity with a version is
+     * Return whether an entity is new and not managed. A deleted entity with a version is
      * not new, this fails for it as every other merge does.
      */
-    private boolean isNewWithoutCascade(ForeignReferenceMapping mapping, Object entity) {
-        if (mapping.isCascadePersist() || mapping.shouldMergeCascadeParts(this.mergeManager)
-                || !(this.mergeManager.getSession() instanceof UnitOfWorkImpl unitOfWork)) {
+    private boolean isNew(Object entity) {
+        if (!(this.mergeManager.getSession() instanceof UnitOfWorkImpl unitOfWork)) {
             return false;
         }
         ClassDescriptor descriptor = unitOfWork.getDescriptor(entity.getClass());
@@ -247,12 +350,6 @@ final class RecordMerger {
             this.mergeManager.checkNewObjectLockVersion(entity, primaryKey, descriptor, unitOfWork);
         }
         return true;
-    }
-
-    private void repeatLater() {
-        if (this.repeat != null) {
-            this.mergeManager.repeatMerge(this.repeat);
-        }
     }
 
     /**
@@ -273,7 +370,7 @@ final class RecordMerger {
                 Object attribute = mapping.getAttributeValueFromObject(value);
                 if (attribute instanceof Record nestedRecord) {
                     attribute = merge(nestedRecord, managedAttribute, nested.getReferenceDescriptor(), value,
-                            this.mergeManager, this.targetSession, this.repeat, false);
+                            this.mergeManager, this.targetSession, this.repeat, this.isTracked, true);
                 } else if (attribute != null) {
                     attribute = mergeEmbeddable(nested, attribute, managedAttribute);
                 }
@@ -282,12 +379,14 @@ final class RecordMerger {
                 ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
                 Object attribute = reference.getRealAttributeValueFromObject(value, session);
                 boolean keepsManaged = attribute != null && keepsManaged(reference, attribute);
-                if (keepsManaged && managedInstance != null) {
+                attribute = attribute == null || keepsManaged ? null : mergeRelationship(reference, attribute);
+                if (managedInstance != null && (keepsManaged || refersToSame(reference, managedAttribute, attribute))) {
                     mapping.setAttributeValueInObject(merged, managedAttribute);
                 } else {
-                    reference.setRealAttributeValueInObject(merged,
-                            attribute == null || keepsManaged ? null : mergeRelationship(reference, attribute));
+                    reference.setRealAttributeValueInObject(merged, attribute);
                 }
+            } else if (mapping instanceof AbstractDirectMapping directMapping) {
+                mapping.setAttributeValueInObject(merged, RecordCopyPolicy.cloneDirectValue(mapping.getAttributeValueFromObject(value), directMapping, session));
             } else {
                 mapping.mergeIntoObject(merged, true, value, this.mergeManager, this.targetSession);
             }
@@ -295,7 +394,7 @@ final class RecordMerger {
         return merged;
     }
 
-    private static boolean isLoaded(ForeignReferenceMapping mapping, Object value) {
+    static boolean isLoaded(ForeignReferenceMapping mapping, Object value) {
         return value == null || mapping.getIndirectionPolicy().objectIsInstantiatedOrChanged(value);
     }
 }

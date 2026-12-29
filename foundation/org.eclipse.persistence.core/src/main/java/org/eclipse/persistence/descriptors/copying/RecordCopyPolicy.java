@@ -305,16 +305,18 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             if (shareTemporal && !directMapping.isMutable() && TemporalValueCopy.isSharedMutableTemporal(value)) {
                 return value;
             }
-            Object cloned = directMapping.buildElementClone(value, null, null, null, abstractSession, false, false);
-            if (cloned == value && session instanceof UnitOfWorkImpl) {
-                Object copied = copyArray(value);
-                if (copied != value) {
-                    return copied;
-                }
-            }
-            return cloned;
+            return cloneDirectValue(value, directMapping, abstractSession);
         }
         return value;
+    }
+
+    /**
+     * INTERNAL:
+     * Copy a value that can change. A unit of work also gets its own arrays.
+     */
+    public static Object cloneDirectValue(Object value, AbstractDirectMapping mapping, AbstractSession session) {
+        Object cloned = mapping.buildElementClone(value, null, null, null, session, false, false);
+        return cloned == value && session instanceof UnitOfWorkImpl ? copyArray(value) : cloned;
     }
 
     /**
