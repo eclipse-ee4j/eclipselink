@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -46,8 +47,8 @@ class SchemaManagerImpl implements SchemaManager {
     // EclipseLink schema manager
     private final org.eclipse.persistence.tools.schemaframework.SchemaManager schemaManager;
     private final DatabaseSessionImpl session;
-    // The manager of the last create(boolean): its table creator has the foreign key constraints,
-    // which truncate() drops and creates again around the TRUNCATE statements.
+    // The manager of the last create(boolean): its table creator knows the foreign key
+    // constraints, so truncate() empties the referenced tables as well.
     private volatile org.eclipse.persistence.tools.schemaframework.SchemaManager createManager;
     // Persistence unit properties
     final Map<String, ?> props;
@@ -105,6 +106,14 @@ class SchemaManagerImpl implements SchemaManager {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The tables are emptied without modifying the foreign key constraints of
+     * the schema. If a table cannot be emptied the remaining tables are still
+     * attempted and a {@link PersistenceException} is thrown. The truncation is
+     * not transactional: tables already emptied are not restored.
+     */
     @Override
     public void truncate() {
         try {

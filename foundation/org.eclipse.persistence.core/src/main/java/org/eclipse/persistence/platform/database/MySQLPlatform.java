@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1004,7 +1005,67 @@ public class MySQLPlatform extends DatabasePlatform {
         return isFractionalTimeSupported;
     }
 
+    /**
+     * Whether Connector/J reports the current database as the JDBC schema
+     * ({@code databaseTerm=SCHEMA}) instead of as the catalog. In that mode
+     * the catalog argument of a metadata call is ignored and the schema
+     * argument carries the database, and vice versa in {@code CATALOG} mode.
+     */
+    private static boolean truncationSchemaTerm(String connectionSchema) {
+        return connectionSchema != null && !connectionSchema.isEmpty();
+    }
 
+    /**
+     * INTERNAL:
+     * MySQL stores the database name in the JDBC catalog, not the schema, in
+     * {@code CATALOG} mode. Use the table qualifier (or the connection
+     * catalog) as the catalog argument for foreign-key metadata during
+     * truncation. In {@code SCHEMA} mode the catalog argument is ignored, so
+     * the database is carried by the schema argument instead.
+     */
+    @Override
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        if (truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? connectionCatalog : qualifier;
+    }
+
+    @Override
+    public String truncationMetaDataSchema(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        if (!truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? connectionSchema : qualifier;
+    }
+
+    @Override
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        return truncationSchemaTerm(connectionSchema)
+                ? truncationMetaDataSchema(table, connectionCatalog, connectionSchema)
+                : truncationMetaDataCatalog(table, connectionCatalog, connectionSchema);
+    }
+
+    @Override
+    public String truncationSchemaKeyFromMetaData(String catalog, String schema) {
+        // Connector/J databaseTerm=SCHEMA reports the constant "def" as catalog.
+        return schema != null && !schema.isEmpty() ? schema : catalog;
+    }
+
+    @Override
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog, String connectionSchema) {
+        if (truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
+        return schemaKey != null && !schemaKey.isEmpty() ? schemaKey : connectionCatalog;
+    }
+
+    @Override
+    public String truncationNullabilitySchema(String schemaKey, String connectionSchema) {
+        return truncationSchemaTerm(connectionSchema) ? schemaKey : null;
+    }
 
     /**
      * INTERNAL:
@@ -1059,5 +1120,30 @@ public class MySQLPlatform extends DatabasePlatform {
     @Override
     public boolean isJPQLCastToStringUnbounded() {
         return true;
+    }
+
+    @Override
+    public boolean hasCompleteTruncationVisibility(DatabaseMetaData metadata) throws SQLException {
+        // A database-level grant cannot rule out a cascading FK in another catalog.
+        // Partial revokes can also restrict a global grant.
+        boolean globalSelect = false;
+        try (var statement = metadata.getConnection().createStatement();
+             var grants = statement.executeQuery("SHOW GRANTS")) {
+            while (grants.next()) {
+                String grant = grants.getString(1);
+                if (grant.startsWith("REVOKE ")) {
+                    return false;
+                }
+                int scope = grant.indexOf(" ON *.* TO ");
+                if (grant.startsWith("GRANT ") && scope > 6) {
+                    for (String privilege : grant.substring(6, scope).split(", ")) {
+                        if ("SELECT".equals(privilege) || "ALL PRIVILEGES".equals(privilege)) {
+                            globalSelect = true;
+                        }
+                    }
+                }
+            }
+        }
+        return globalSelect;
     }
 }

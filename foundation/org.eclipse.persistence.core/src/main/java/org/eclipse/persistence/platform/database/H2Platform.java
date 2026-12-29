@@ -498,4 +498,16 @@ public class H2Platform extends DatabasePlatform {
     public boolean isJPQLCastToStringUnbounded() {
         return true;
     }
+
+    /**
+     * INTERNAL:
+     * H2 rejects {@code TRUNCATE TABLE} on a table referenced by a foreign key,
+     * a self reference included, while it accepts a {@code DELETE FROM} of a
+     * self referencing table: only the platform's own foreign keys therefore
+     * prevent a table from being truncated, a self reference included.
+     */
+    @Override
+    protected boolean supportsTruncateSelfReference() {
+        return false;
+    }
 }

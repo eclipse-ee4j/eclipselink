@@ -2033,8 +2033,6 @@ public class DB2Platform extends DatabasePlatform {
         return true;
     }
 
-
-
     /**
      * INTERNAL:
      * {@code STRING} is printed as {@code VARCHAR(32672)}, the longest {@code VARCHAR} Db2 LUW

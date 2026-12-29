@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.JDBCType;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -36,6 +38,8 @@ import java.util.function.Consumer;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -46,6 +50,7 @@ import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.server.ServerSession;
 
 /**
  * <b>Purpose</b>: This class is responsible for creating the tables defined in the project.
@@ -358,6 +363,11 @@ public class TableCreator {
 
     /**
      * Truncate all tables in the database.
+     * <p>
+     * The tables are emptied by the strategy of the platform, see
+     * {@link DatabasePlatform#truncateTables(List, ForeignKeyReferences, AbstractSession)}.
+     * No constraint DDL is issued: foreign keys created outside of EclipseLink,
+     * with custom names or delete rules, survive the truncation as they are.
      *
      * @param session current database session
      * @param schemaManager database schema manager
@@ -366,27 +376,194 @@ public class TableCreator {
     void truncateTables(DatabaseSession session, SchemaManager schemaManager, boolean generateFKConstraints) {
         TableCreator tableCreator = schemaManager.getDefaultTableCreator(generateFKConstraints);
         String sequenceTableName = tableCreator.getSequenceTableName(session);
-        List<TableDefinition> tables = tableCreator.getTableDefinitions();
-        dropConstraints(session, schemaManager, false);
-        for (TableDefinition table : tables) {
-            if (!table.getName().equals(sequenceTableName)) {
-                try {
-                    Writer stmtWriter = new StringWriter();
-                    session.getPlatform().writeTruncateTable(stmtWriter, ((AbstractSession) session), table);
-                    ((AbstractSession) session)
-                            .priviledgedExecuteNonSelectingCall(
-                                    new SQLCall(stmtWriter.toString()));
-                } catch (DatabaseException ex) {
-                    if (!shouldIgnoreDatabaseException()) {
-                        throw ex;
+        List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
+        AbstractSession abstractSession = (AbstractSession) session;
+        // The server's original accessor may have been retired when the pool shrank.
+        // Allocate through the session, not the pool directly, so the
+        // postAcquireConnection / preReleaseConnection callbacks run on the
+        // metadata connection exactly as they do on the connections the
+        // truncation statements run on: a listener that selects the schema
+        // (or any other connection state) on checkout must see the same
+        // state in the metadata lookup as in the statements.
+        ServerSession server = session instanceof ServerSession serverSession ? serverSession : null;
+        Accessor connection = server == null ? abstractSession.getAccessor() : server.allocateReadConnection();
+        ForeignKeyReferences references;
+        try {
+            DatabaseAccessor accessor = connection instanceof DatabaseAccessor jdbc ? jdbc : null;
+            if (accessor != null) {
+                accessor.incrementCallCount(abstractSession);
+            }
+            try {
+                IdentifierFold fold = accessor == null ? IdentifierFold.AS_WRITTEN : identifierFold(accessor);
+                for (TableDefinition table : tableCreator.getTableDefinitions()) {
+                    if (!isSequenceTable(table, sequenceTableName, fold)) {
+                        tables.add(table);
                     }
-                // stmtWriter is StringWriter so this is not expected to happen
-                } catch (IOException ex) {
-                    throw ValidationException.tablesTruncationFailed(ex);
+                }
+                if (tables.isEmpty()) {
+                    return;
+                }
+                references = accessor == null ? ForeignKeyReferences.empty()
+                        : ForeignKeyReferences.read(accessor.getConnectionMetaData(), accessor.getCatalog(),
+                                accessor.getSchema(), tables, session.getPlatform());
+            } catch (SQLException ex) {
+                throw DatabaseException.sqlException(ex, accessor, abstractSession, false);
+            } finally {
+                if (accessor != null) {
+                    accessor.decrementCallCount();
                 }
             }
+        } finally {
+            if (server != null) {
+                server.releaseReadConnection(connection);
+            }
         }
-        createConstraints(tables, session, schemaManager, false);
+        session.getPlatform().truncateTables(tables, references, abstractSession);
+    }
+
+    /**
+     * Whether the mapped table is the default sequence table, comparing the
+     * qualified names identifier by identifier from the table name back. A
+     * leading part one side lacks matches only when both sides already have a
+     * schema qualifier, so the extra part is a catalog; a missing schema
+     * qualifier matches nothing, and an unqualified {@code IDS} in the
+     * current schema is not the sequence table {@code SEQ_OWNER.IDS}.
+     * An undelimited identifier matches the other side folded the way the
+     * database stores it, so an undelimited {@code seq_owner.ids} is the
+     * delimited {@code "IDS"} in {@code SEQ_OWNER} on a database that folds
+     * to upper case; two undelimited identifiers match in any case.
+     */
+    private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName,
+                                           IdentifierFold fold) {
+        if (qualifiedSequenceTableName == null || table.getFullName() == null) {
+            return false;
+        }
+        java.util.List<String> sequenceParts = splitQualifiedName(qualifiedSequenceTableName);
+        java.util.List<String> tableParts = splitQualifiedName(table.getFullName());
+        int sequence = sequenceParts.size() - 1;
+        int current = tableParts.size() - 1;
+        int compared = 0;
+        while (sequence >= 0 && current >= 0) {
+            if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current), fold)) {
+                return false;
+            }
+            sequence--;
+            current--;
+            compared++;
+        }
+        // A leftover leading part is a catalog only beyond schema.name.
+        return sequence < 0 && current < 0 || compared >= 2;
+    }
+
+    /** How the database folds undelimited identifiers, from its metadata. */
+    private enum IdentifierFold {
+        UPPER, LOWER, AS_WRITTEN
+    }
+
+    /**
+     * The folding rule of undelimited identifiers on the connection, read
+     * while the accessor holds a connection.
+     */
+    private static IdentifierFold identifierFold(DatabaseAccessor accessor) {
+        try {
+            java.sql.DatabaseMetaData metaData = accessor.getConnectionMetaData();
+            if (metaData.storesUpperCaseIdentifiers()) {
+                return IdentifierFold.UPPER;
+            }
+            if (metaData.storesLowerCaseIdentifiers()) {
+                return IdentifierFold.LOWER;
+            }
+            return IdentifierFold.AS_WRITTEN;
+        } catch (SQLException ex) {
+            return IdentifierFold.AS_WRITTEN;
+        }
+    }
+
+    /** Splits a qualified name on the dots outside of delimiters, keeping them. */
+    private static java.util.List<String> splitQualifiedName(String qualifiedName) {
+        java.util.List<String> parts = new ArrayList<>();
+        StringBuilder part = new StringBuilder();
+        char delimiter = 0;
+        for (int i = 0; i < qualifiedName.length(); i++) {
+            char c = qualifiedName.charAt(i);
+            if (delimiter != 0) {
+                part.append(c);
+                if (c == delimiter) {
+                    if (i + 1 < qualifiedName.length() && qualifiedName.charAt(i + 1) == delimiter) {
+                        part.append(qualifiedName.charAt(++i));
+                    } else {
+                        delimiter = 0;
+                    }
+                }
+            } else if (c == '"' || c == '`' || c == '[') {
+                delimiter = c == '[' ? ']' : c;
+                part.append(c);
+            } else if (c == '.') {
+                parts.add(part.toString());
+                part.setLength(0);
+            } else {
+                part.append(c);
+            }
+        }
+        parts.add(part.toString());
+        return parts;
+    }
+
+    private static boolean identifierMatches(String first, String second, IdentifierFold fold) {
+        boolean firstDelimited = isDelimitedIdentifier(first);
+        boolean secondDelimited = isDelimitedIdentifier(second);
+        String firstValue = stripIdentifierDelimiters(first);
+        String secondValue = stripIdentifierDelimiters(second);
+        if (firstDelimited && secondDelimited) {
+            return firstValue.equals(secondValue);
+        }
+        if (!firstDelimited && !secondDelimited) {
+            return firstValue.equalsIgnoreCase(secondValue);
+        }
+        // One side is delimited (stored exactly as written), the other is
+        // undelimited (stored folded): fold the undelimited side first.
+        String undelimited = firstDelimited ? secondValue : firstValue;
+        String delimited = firstDelimited ? firstValue : secondValue;
+        switch (fold) {
+            case UPPER:
+                return foldAscii(undelimited, true).equals(delimited);
+            case LOWER:
+                return foldAscii(undelimited, false).equals(delimited);
+            default:
+                return undelimited.equalsIgnoreCase(delimited);
+        }
+    }
+
+    // Undelimited identifiers fold only ASCII letters: PostgreSQL stores
+    // FÖO as fÖo, not föo, so a Unicode case fold would name another table.
+    private static String foldAscii(String identifier, boolean upper) {
+        StringBuilder folded = new StringBuilder(identifier.length());
+        for (int i = 0; i < identifier.length(); i++) {
+            char c = identifier.charAt(i);
+            if (upper && c >= 'a' && c <= 'z') {
+                folded.append((char) (c - ('a' - 'A')));
+            } else if (!upper && c >= 'A' && c <= 'Z') {
+                folded.append((char) (c + ('a' - 'A')));
+            } else {
+                folded.append(c);
+            }
+        }
+        return folded.toString();
+    }
+
+    private static boolean isDelimitedIdentifier(String identifier) {
+        return identifier != null && identifier.length() >= 2
+                && ((identifier.startsWith("\"") && identifier.endsWith("\""))
+                        || (identifier.startsWith("`") && identifier.endsWith("`"))
+                        || (identifier.startsWith("[") && identifier.endsWith("]")));
+    }
+
+    private static String stripIdentifierDelimiters(String identifier) {
+        if (!isDelimitedIdentifier(identifier)) {
+            return identifier;
+        }
+        String end = String.valueOf(identifier.charAt(identifier.length() - 1));
+        return identifier.substring(1, identifier.length() - 1).replace(end + end, end);
     }
 
     protected void replaceTablesAndConstraints(SchemaManager schemaManager, DatabaseSession session, boolean createSequenceTables, boolean createSequences) {

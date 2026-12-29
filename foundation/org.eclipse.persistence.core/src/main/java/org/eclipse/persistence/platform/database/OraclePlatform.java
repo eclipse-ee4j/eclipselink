@@ -157,6 +157,16 @@ public class OraclePlatform extends DatabasePlatform {
     /** The statement that fails with ORA-00910 unless {@code MAX_STRING_SIZE} is {@code EXTENDED}. */
     private static final String EXTENDED_STRING_SIZE_CHECK = "SELECT CAST(NULL AS VARCHAR2(4001)) FROM DUAL";
 
+    /**
+     * INTERNAL: Oracle rejects {@code TRUNCATE TABLE} while a referencing
+     * table still has rows, and accepts it once every referencing table is
+     * empty, so a referenced table can be truncated after its children.
+     */
+    @Override
+    protected boolean supportsTruncateAfterReferencingTablesEmptied() {
+        return true;
+    }
+
     public OraclePlatform(){
         super();
         this.cursorCode = -10;
