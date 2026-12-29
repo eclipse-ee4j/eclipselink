@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -199,6 +200,13 @@ public interface Accessor extends Cloneable {
      * temporarily disconnected or if it timed out.
      */
     void reestablishConnection(AbstractSession session) throws DatabaseException;
+
+    /**
+     * Reconnect to the database because a call failed with a communication failure and is retried.
+     */
+    default void replaceDeadConnection(AbstractSession session) throws DatabaseException {
+        reestablishConnection(session);
+    }
 
     /**
      * Roll back a transaction on the data store.

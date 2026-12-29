@@ -1734,6 +1734,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
 
         @Override
+        public void replaceDeadConnection(AbstractSession session) {
+            throw DatabaseException.databaseAccessorNotConnected();
+        }
+
+        @Override
         public void close() {
             disconnect(schemaSession);
         }

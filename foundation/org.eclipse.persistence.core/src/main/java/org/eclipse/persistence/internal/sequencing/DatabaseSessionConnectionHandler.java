@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -16,6 +17,7 @@ package org.eclipse.persistence.internal.sequencing;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatasourceAccessor;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.sessions.Login;
 
@@ -44,16 +46,54 @@ class DatabaseSessionConnectionHandler implements SequencingConnectionHandler {
     }
 
     @Override
-    public synchronized Accessor acquireAccessor() {
-        if (isBusy) {
-            try {
-                wait();// Notify is called when connection is released.
-            } catch (InterruptedException exception) {
-                throw ConcurrencyException.waitFailureOnSequencingForDatabaseSession(exception);
+    public Accessor acquireAccessor() {
+        synchronized (this) {
+            while (isBusy) {
+                try {
+                    wait();// Notify is called when connection is released.
+                } catch (InterruptedException exception) {
+                    throw ConcurrencyException.waitFailureOnSequencingForDatabaseSession(exception);
+                }
             }
+            isBusy = true;
         }
-        isBusy = true;
+        // A connection pool drops a dead connection. An external pool gives another one to the next transaction.
+        if (!accessor.isValid() && !accessor.usesExternalConnectionPooling()) {
+            replaceDeadConnection();
+        }
         return accessor;
+    }
+
+    private void replaceDeadConnection() {
+        Object deadConnection = accessor.getDatasourceConnection();
+        try {
+            accessor.replaceDeadConnection(ownerSession);
+        } catch (Throwable failure) {
+            // Also a checked exception that a listener throws in spite of the compiler.
+            // The next allocation has to try again.
+            accessor.setIsValid(false);
+            try {
+                if (accessor.getDatasourceConnection() != deadConnection) {
+                    // A customizer or listener failed, so the new connection isn't prepared.
+                    giveUpConnection();
+                }
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            } finally {
+                releaseAccessor(accessor);
+            }
+            throw failure;
+        }
+    }
+
+    private void giveUpConnection() {
+        if (accessor instanceof DatasourceAccessor datasourceAccessor) {
+            datasourceAccessor.giveUpConnection(ownerSession);
+        } else {
+            accessor.closeConnection();
+        }
     }
 
     @Override

@@ -631,6 +631,16 @@ public abstract class DatasourceAccessor implements Accessor {
     protected void rollbackUnknownTransaction() {
     }
 
+    /**
+     * INTERNAL:
+     * Close a new connection that couldn't be prepared for its use, unless that could commit unfinished work.
+     */
+    public void giveUpConnection(AbstractSession session) {
+        // If the rollback fails, the connection stays open.
+        rollbackUncommittedWork(session);
+        closeConnection();
+    }
+
     private static Throwable addFailure(Throwable first, Throwable next) {
         if (first == null || first == next) {
             return next;
