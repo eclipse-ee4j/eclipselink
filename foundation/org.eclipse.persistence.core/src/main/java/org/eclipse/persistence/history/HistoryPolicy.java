@@ -19,8 +19,10 @@
 package org.eclipse.persistence.history;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
@@ -414,6 +416,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
     public void initialize(AbstractSession session) {
         if (getMapping() != null) {
             setDescriptor(getMapping().getDescriptor());
+        }
+        if (!isValid(session)) {
+            return;
+        }
+        if (getMapping() != null) {
             if (getMapping().isDirectCollectionMapping()) {
                 DatabaseTable refTable = ((DirectCollectionMapping)getMapping()).getReferenceTable();
                 DatabaseTable histTable = getHistoricalTables().get(0);
@@ -439,6 +446,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
         // In this configuration descriptor tables, history tables, and start/end fields
         // are all in the same order.
         if (!getHistoricalTables().isEmpty() && getHistoricalTables().get(0).getName().isEmpty()) {
+            if (offset < 0) {
+                session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTooManyTables(
+                        getHistoricalTables().size(), getDescriptor().getTables().size(), getDescriptor()));
+                return;
+            }
             for (int i = 0; i < getHistoricalTables().size(); i++) {
                 DatabaseTable table = getHistoricalTables().get(i);
                 if (table.getName().isEmpty()) {
@@ -497,30 +509,25 @@ public class HistoryPolicy implements Cloneable, Serializable {
                     DatabaseField historyField = getStart(0).clone();
                     historyField.setTable(historicalTable);
                     sortedStartFields.add(historyField);
-                } else {
-                    for (DatabaseField field : getStartFields()) {
-                        if (field.getTable().equals(historicalTable)) {
-                            sortedStartFields.add(field);
-                            break;
-                        }
-                    }
+                } else if (!addFieldOf(historicalTable, getStartFields(), sortedStartFields)) {
+                    session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTableFieldNotSet(
+                            "start", historicalTable.getQualifiedName(), getDescriptor()));
+                    return;
                 }
                 if (universalEndField) {
                     DatabaseField historyField = getEnd(0).clone();
                     historyField.setTable(historicalTable);
                     sortedEndFields.add(historyField);
-                } else {
-                    for (DatabaseField field : getEndFields()) {
-                        if (field.getTable().equals(historicalTable)) {
-                            sortedEndFields.add(field);
-                            break;
-                        }
-                    }
+                } else if (!addFieldOf(historicalTable, getEndFields(), sortedEndFields)) {
+                    session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTableFieldNotSet(
+                            "end", historicalTable.getQualifiedName(), getDescriptor()));
+                    return;
                 }
             }
             setHistoricalTables(sortedTables);
             setStartFields(sortedStartFields);
             setEndFields(sortedEndFields);
+            logTablesNotMapped(otherTables, session);
         }
         verifyTableQualifiers(session.getPlatform());
 
@@ -542,6 +549,77 @@ public class HistoryPolicy implements Cloneable, Serializable {
     }
 
     /**
+     * Report a policy that names no start field, no end field or no history table, which could only fail
+     * later, at the first write or historical query.
+     */
+    private boolean isValid(AbstractSession session) {
+        DescriptorException error = null;
+        if ((getStartFields() == null) || getStartFields().isEmpty()) {
+            error = DescriptorException.historyPolicyFieldNotSet("start", getDescriptor());
+        } else if ((getEndFields() == null) || getEndFields().isEmpty()) {
+            error = DescriptorException.historyPolicyFieldNotSet("end", getDescriptor());
+        } else if (getHistoricalTables().isEmpty()) {
+            error = DescriptorException.historyPolicyTableNotSet(getDescriptor());
+        }
+        if (error != null) {
+            session.getIntegrityChecker().handleError(error);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Add the field of this history table, from fields named with a table: the history table, as the
+     * {@link #addStartFieldName} documentation says, or its source table. Return false if there is none.
+     */
+    private static boolean addFieldOf(DatabaseTable table, List<DatabaseField> fields, List<DatabaseField> sorted) {
+        for (DatabaseField field : fields) {
+            if (field.getTable().equals(table) || isHistoryTableName(field.getTable(), table)) {
+                field.setTable(table);
+                sorted.add(field);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isHistoryTableName(DatabaseTable named, DatabaseTable historyTable) {
+        String historyName = historyTable.getQualifiedName();
+        return historyName.equals(named.getQualifiedName()) || historyName.equals(named.getName())
+                || (DatabasePlatform.shouldIgnoreCaseOnFieldComparisons
+                        && (historyName.equalsIgnoreCase(named.getQualifiedName()) || historyName.equalsIgnoreCase(named.getName())));
+    }
+
+    /**
+     * Warn of history tables named for a source table that neither the class nor its subclasses have,
+     * for example because of a typing error: their history is not written.
+     */
+    private void logTablesNotMapped(List<DatabaseTable> tables, AbstractSession session) {
+        if (tables.isEmpty() || (getDescriptor().getInheritancePolicyOrNull() != null && getDescriptor().getInheritancePolicy().getParentDescriptor() != null)) {
+            // a subclass policy is a clone of its parent's, which has already warned
+            return;
+        }
+        for (DatabaseTable table : tables) {
+            if (!isTableOfSubclass(table)) {
+                session.log(SessionLog.WARNING, SessionLog.METADATA, "history_table_not_mapped",
+                        new Object[] {getDescriptor().getJavaClassName(), table.getQualifiedName(), table.getName()});
+            }
+        }
+    }
+
+    private boolean isTableOfSubclass(DatabaseTable table) {
+        if (getDescriptor().getInheritancePolicyOrNull() == null) {
+            return false;
+        }
+        for (ClassDescriptor child : getDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
+            if (child.getTables().contains(table)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * PUBLIC:
      * Use to specify the names of the mirroring historical tables.
      * <p>
@@ -550,6 +628,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * descriptor.addHistoryTableName().
      */
     public void addHistoryTableName(String name) {
+        checkName(name, "history table");
         HistoricalDatabaseTable table = new HistoricalDatabaseTable("");
         table.setHistoricalName(name);
         getHistoricalTables().add(table);
@@ -570,6 +649,8 @@ public class HistoryPolicy implements Cloneable, Serializable {
             addHistoryTableName(historyTableName);
             return;
         }
+        checkName(sourceTableName, "source table");
+        checkName(historyTableName, "history table");
         HistoricalDatabaseTable table = new HistoricalDatabaseTable(sourceTableName);
         table.setHistoricalName(historyTableName);
         // Note that the equality check is only on sourceTableName, not historyTableName.
@@ -578,6 +659,27 @@ public class HistoryPolicy implements Cloneable, Serializable {
             getHistoricalTables().add(table);
         } else {
             getHistoricalTables().set(index, table);
+        }
+    }
+
+    /**
+     * Refuse a null, empty or blank name, which can only fail later, in SQL.
+     */
+    private static void checkName(String name, String kind) {
+        if ((name == null) || name.isBlank()) {
+            throw new IllegalArgumentException("The " + kind + " name of a history policy cannot be null, empty or blank: [" + name + "]");
+        }
+    }
+
+    /**
+     * Refuse a null type, or a type set before the fields it applies to.
+     */
+    private static void checkFieldType(Class<?> type, List<DatabaseField> fields, String kind) {
+        if (type == null) {
+            throw new IllegalArgumentException("The " + kind + " field type of a history policy cannot be null");
+        }
+        if (fields == null) {
+            throw new IllegalStateException("Add the " + kind + " field name of the history policy before setting its type");
         }
     }
 
@@ -614,7 +716,9 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * name for a single historical table.
      */
     public void addStartFieldName(String startFieldName) {
+        checkName(startFieldName, "start field");
         DatabaseField startField = new DatabaseField(startFieldName);
+        checkName(startField.getName(), "start field");
         startField.setType(ClassConstants.TIMESTAMP);
         // #440278
         startField.setLength(6);
@@ -640,6 +744,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * of Timestamp is assumed.
      */
     public void setStartFieldType(Class<?> type) {
+        checkFieldType(type, startFields, "start");
         for (DatabaseField existing : startFields) {
             existing.setType(type);
         }
@@ -657,7 +762,9 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * @see #addStartFieldName
      */
     public void addEndFieldName(String endFieldName) {
+        checkName(endFieldName, "end field");
         DatabaseField endField = new DatabaseField(endFieldName);
+        checkName(endField.getName(), "end field");
         endField.setType(ClassConstants.TIMESTAMP);
         // #440278
         endField.setLength(6);
@@ -682,6 +789,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * @see #setStartFieldType
      */
     public void setEndFieldType(String fieldName, Class<?> type) {
+        checkFieldType(type, endFields, "end");
         for (DatabaseField existing : endFields) {
             existing.setType(type);
         }
