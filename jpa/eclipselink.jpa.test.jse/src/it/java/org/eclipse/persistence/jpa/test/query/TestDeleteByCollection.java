@@ -56,12 +56,15 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
+import org.eclipse.persistence.queries.UpdateAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
@@ -630,6 +633,76 @@ public class TestDeleteByCollection {
         client.rollbackTransaction();
         client.release();
         inRolledBackTransaction(em -> assertEquals(1, count(em, "DELETE_CITY")));
+    }
+
+    /** Statements in a batch have no row count, but the query returns it, and decides with it whether to read the keys again. */
+    @Test
+    public void testBatchWriting() {
+        withBatchWriting(bind -> {
+            ServerSession server = emf.unwrap(ServerSession.class);
+            assertEquals(0, server.executeQuery(bind(bind, deleteQuery(builder -> builder.notEmpty("tags").and(builder.get("id").equal(99))))));
+            assertEquals(0, server.executeQuery(bind(bind, deleteQuery(builder -> builder.isEmpty("tags").and(builder.get("id").equal(99))))));
+            assertEquals(3, server.executeQuery(bind(bind, deleteQuery(builder -> builder.notEmpty("tags")))));
+            inRolledBackTransaction(em -> {
+                assertEquals(List.of(4, 5, 6), em.createQuery("SELECT p.id FROM DeletePerson p ORDER BY p.id", Integer.class).getResultList());
+                UnitOfWork unitOfWork = em.unwrap(UnitOfWork.class);
+                unitOfWork.beginEarlyTransaction();
+                DeleteAllQuery query = bind(bind, deleteQuery(builder -> builder.isEmpty("tags").and(builder.get("id").greaterThan(4))));
+                query.setShouldDeferExecutionInUOW(false);
+                assertEquals(2, unitOfWork.executeQuery(query));
+                assertEquals(1, count(em, "DELETE_PERSON"));
+            });
+            tearDown();
+            setUp();
+        });
+    }
+
+    /** An update of two tables uses temporary tables on some databases. */
+    @Test
+    public void testBatchWritingOfUpdate() {
+        emf.runInTransaction(em -> {
+            for (int i = 1; i <= 3; i++) {
+                DeleteBuilding building = new DeleteBuilding();
+                building.id = i;
+                building.floors = i;
+                building.street = "street";
+                em.persist(building);
+            }
+        });
+        ServerSession server = emf.unwrap(ServerSession.class);
+        withBatchWriting(bind -> {
+            for (int id : List.of(1, 99)) {
+                UpdateAllQuery query = bind(bind, new UpdateAllQuery(DeleteBuilding.class));
+                ExpressionBuilder building = query.getExpressionBuilder();
+                query.setSelectionCriteria(building.get("id").greaterThan(id));
+                query.addUpdate("floors", building.get("street").length());
+                query.addUpdate("street", building.get("floors").toChar());
+                assertEquals(id == 1 ? 2 : 0, server.executeQuery(query));
+            }
+        });
+    }
+
+    /** Execute the action with each kind of batch writing, with and without parameters. */
+    private void withBatchWriting(Consumer<Boolean> action) {
+        DatabasePlatform platform = emf.unwrap(ServerSession.class).getPlatform();
+        boolean usesBatchWriting = platform.usesBatchWriting();
+        boolean usesJdbcBatchWriting = platform.usesJDBCBatchWriting();
+        platform.setUsesBatchWriting(true);
+        try {
+            for (boolean jdbc : List.of(true, false)) {
+                platform.setUsesJDBCBatchWriting(jdbc);
+                action.accept(true);
+                action.accept(false);
+            }
+        } finally {
+            platform.setUsesBatchWriting(usesBatchWriting);
+            platform.setUsesJDBCBatchWriting(usesJdbcBatchWriting);
+        }
+    }
+
+    private static <T extends DatabaseQuery> T bind(boolean bind, T query) {
+        query.setShouldBindAllParameters(bind);
+        return query;
     }
 
     /** The transaction of the server session goes on, and its rollback restores the rows. */

@@ -203,6 +203,8 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
         // An exclusive session uses a single connection, but a partitioning policy may need several.
         ConnectionPolicy policy = (ConnectionPolicy) server.getDefaultConnectionPolicy().clone();
         policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Transactional);
+        // Otherwise the session has a connection of the default pool before the policy can select one.
+        policy.setIsLazy(true);
         ClientSession client = server.acquireClientSession(policy);
         Integer result;
         try {

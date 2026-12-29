@@ -2075,6 +2075,19 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
         prepareCall();
+        dontBatchCalls();
+    }
+
+    /**
+     * Execute each statement at once: a statement in a batch has no row count, and doesn't fail before the batch is
+     * executed, but the next statements depend on both.
+     */
+    private void dontBatchCalls() {
+        for (DatasourceCall call : getCalls()) {
+            if (call instanceof DatabaseCall databaseCall) {
+                databaseCall.setBatchExecutionSupported(false);
+            }
+        }
     }
 
     /**
@@ -2246,6 +2259,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         deleteCall.returnNothing();
         configureDatabaseCall(deleteCall);
         deleteCall.prepare(getExecutionSession());
+        deleteCall.setBatchExecutionSupported(false);
         return (Integer) executeCall(deleteCall, connection);
     }
 
@@ -2282,6 +2296,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         getSQLStatements().addAll(buildStatementsForDeleteAllForTempTables());
         ((DeleteAllQuery)getQuery()).setIsPreparedUsingTempStorage(true);
         super.prepareDeleteAll();
+        dontBatchCalls();
     }
 
     // Create SQLDeleteAllStatements for mappings that may be responsible for references
@@ -3299,6 +3314,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         }
         ((UpdateAllQuery)getQuery()).setIsPreparedUsingTempStorage(true);
         super.prepareUpdateAll();
+        dontBatchCalls();
     }
 
     /**
@@ -3354,6 +3370,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         getSQLStatements().addAll(cleanupStatements);
         ((UpdateAllQuery)getQuery()).setIsPreparedUsingTempStorage(true);
         super.prepareUpdateAll();
+        dontBatchCalls();
     }
 
     private SQLSelectCallForModifyAll selectFromTempTable(DatabaseTable table, DatabaseField field) {

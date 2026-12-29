@@ -49,6 +49,7 @@ import org.junit.runners.Parameterized;
 import org.junit.runners.Parameterized.Parameters;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 
 /**
@@ -202,6 +203,26 @@ public class TestDeletePartitioned {
         assertEquals(1, delete(union(), true));
         assertRows(0, 1, 1);
         assertRows(1, 1, 1);
+    }
+
+    /** The connection of a session that isn't lazy comes from the default pool, but the policy selects another one. */
+    @Test
+    public void connectionsNotLazy() throws SQLException {
+        server.getDefaultConnectionPolicy().setIsLazy(false);
+        List<String> pools = List.of("second");
+        for (ConnectionPolicy.ExclusiveMode mode : List.of(ConnectionPolicy.ExclusiveMode.Transactional, ConnectionPolicy.ExclusiveMode.Always)) {
+            server.getDefaultConnectionPolicy().setExclusiveMode(mode);
+            for (PartitioningPolicy policy : List.of(new RoundRobinPartitioningPolicy(pools), new ReplicationPartitioningPolicy(pools), new PinnedPartitioningPolicy("second"))) {
+                for (int database = 0; database < 2; database++) {
+                    insert(database, 1, "a", "wanted");
+                }
+                assertEquals(1, delete(policy, true));
+                assertRows(0, 1, 1);
+                assertRows(1, 0, 0);
+                clear();
+            }
+        }
+        assertFalse(server.getDefaultConnectionPolicy().isLazy());
     }
 
     /** The delete must not commit the transaction of the server session, whose connection is in the pool. */
