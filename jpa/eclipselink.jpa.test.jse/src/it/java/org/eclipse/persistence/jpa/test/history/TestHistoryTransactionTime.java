@@ -475,6 +475,7 @@ public class TestHistoryTransactionTime {
         for (EntityManagerFactory factory : factories()) {
             createTables();
             inTransaction(factory, em -> em.persist(new HClerk(30, "Cy", "D1")));
+            pause();
             inTransaction(factory, em -> {
                 HClerk clerk = em.find(HClerk.class, 30L);
                 clerk.setDesk("D2");

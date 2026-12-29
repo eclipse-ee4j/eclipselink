@@ -64,6 +64,12 @@ import java.util.Map;
  */
 public class DatasourcePlatform implements Platform {
 
+    /**
+     * The value computed for this class before getHistoryTimeQuery() was added (issue 3454), kept so that a
+     * login serialized by an earlier version can still be read.
+     */
+    private static final long serialVersionUID = 3877027320107475455L;
+
     /** Supporting name scopes in database by prefixing the table names with the table qualifier/creator. */
     protected String tableQualifier;
 
