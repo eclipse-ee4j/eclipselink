@@ -985,11 +985,16 @@ public class Shape {
     @Id private long id;
 
     @StructConverter(name = "JGeometry", converter = "JGEOMETRY")
-    @Convert("JGeometry")
+    @org.eclipse.persistence.annotations.Convert("JGeometry")
     @Column(columnDefinition = "MDSYS.SDO_GEOMETRY")
     private JGeometry geometry;
 }
 ----
+
+`@StructConverter` and `@Convert` here are the EclipseLink annotations
+from `org.eclipse.persistence.annotations`. With
+`import jakarta.persistence.*`, `@Convert` is ambiguous, so qualify it
+as above or import it explicitly.
 
 With the native API or `sessions.xml`, add the converter to the Oracle
 database platform with `addStructConverter(new JGeometryConverter())`
@@ -1019,9 +1024,10 @@ the parameters with the convenience methods (`setMask`, `setMasks`,
 `setMaxResolution`) or pass the string directly, for example
 `new SpatialParameters("distance=10")`. Units such as `unit=M` need
 geometries with a coordinate system (SRID); without one, Oracle
-Database rejects them with `ORA-13207`. EclipseLink generates the
-operator as `MDSYS.SDO_RELATE(GEOMETRY, ?, ?) = 'TRUE'` and binds the
-geometry and the parameter string.
+Database rejects them with `ORA-13293`, or with `ORA-13207` (inside
+`ORA-29902`) when the column has a spatial index. EclipseLink generates
+the operator as `MDSYS.SDO_RELATE(GEOMETRY, ?, ?) = ?` and binds the
+geometry, the parameter string and `'TRUE'`.
 
 Run the expression in a `ReadAllQuery`. In a JPA application, create a
 query for it with `JpaEntityManager.createQuery(DatabaseQuery)`:
