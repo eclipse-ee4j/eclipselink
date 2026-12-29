@@ -657,27 +657,28 @@ public class TestDeleteByCollection {
         });
     }
 
-    /** An update of two tables uses temporary tables on some databases. */
+    /** An update of two tables, each with a value of the other one, uses temporary tables on some databases. */
     @Test
     public void testBatchWritingOfUpdate() {
         emf.runInTransaction(em -> {
-            for (int i = 1; i <= 3; i++) {
-                DeleteBuilding building = new DeleteBuilding();
-                building.id = i;
-                building.floors = i;
-                building.street = "street";
-                em.persist(building);
+            // The cache keeps the cars, other tests create vehicles of another class with lower ids.
+            for (int i = 5001; i <= 5003; i++) {
+                DeleteCar car = new DeleteCar();
+                car.id = i;
+                car.maxSpeed = i;
+                car.cylinders = i;
+                em.persist(car);
             }
         });
         ServerSession server = emf.unwrap(ServerSession.class);
         withBatchWriting(bind -> {
-            for (int id : List.of(1, 99)) {
-                UpdateAllQuery query = bind(bind, new UpdateAllQuery(DeleteBuilding.class));
-                ExpressionBuilder building = query.getExpressionBuilder();
-                query.setSelectionCriteria(building.get("id").greaterThan(id));
-                query.addUpdate("floors", building.get("street").length());
-                query.addUpdate("street", building.get("floors").toChar());
-                assertEquals(id == 1 ? 2 : 0, server.executeQuery(query));
+            for (int id : List.of(5001, 5099)) {
+                UpdateAllQuery query = bind(bind, new UpdateAllQuery(DeleteCar.class));
+                ExpressionBuilder car = query.getExpressionBuilder();
+                query.setSelectionCriteria(car.get("id").greaterThan(id));
+                query.addUpdate("maxSpeed", car.get("cylinders"));
+                query.addUpdate("cylinders", car.get("maxSpeed"));
+                assertEquals(id == 5001 ? 2 : 0, server.executeQuery(query));
             }
         });
     }
