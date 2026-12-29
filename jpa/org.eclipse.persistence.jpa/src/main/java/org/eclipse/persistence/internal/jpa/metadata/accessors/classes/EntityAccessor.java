@@ -1123,7 +1123,7 @@ public class EntityAccessor extends MappedSuperclassAccessor {
         }
 
         for (IndexMetadata indexMetadata : m_indexes) {
-            indexMetadata.process(getDescriptor(), null);
+            getProject().addIndex(indexMetadata, getDescriptor(), null);
         }
     }
 

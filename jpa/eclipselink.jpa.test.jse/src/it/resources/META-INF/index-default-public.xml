@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) 2026 Contributors to the Eclipse Foundation.
+     SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause -->
+<entity-mappings version="5.0" xmlns="http://www.eclipse.org/eclipselink/xsds/persistence/orm">
+    <persistence-unit-metadata>
+        <persistence-unit-defaults>
+            <schema>PUBLIC</schema>
+        </persistence-unit-defaults>
+    </persistence-unit-metadata>
+</entity-mappings>

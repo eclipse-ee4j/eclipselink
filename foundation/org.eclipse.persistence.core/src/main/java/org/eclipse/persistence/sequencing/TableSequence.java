@@ -208,7 +208,10 @@ public class TableSequence extends QuerySequence {
     }
 
     public String getQualifiedTableName() {
-        return getQualified(getTable().getName());
+        if (getDatasourcePlatform() instanceof DatabasePlatform platform) {
+            return getQualified(getTable().getNameDelimited(platform));
+        }
+        return getQualified(getTableName());
     }
 
     public void setTable(DatabaseTable table) {
@@ -224,9 +227,10 @@ public class TableSequence extends QuerySequence {
         if(this.table.getName().isEmpty()) {
             this.table.setName(((DatabasePlatform)getDatasourcePlatform()).getDefaultSequenceTableName());
         }
-        if ((this.qualifier == null || this.qualifier.isEmpty()) &&
-                (this.table.getTableQualifier() != null && !this.table.getTableQualifier().isEmpty())) {
-            this.qualifier = this.table.getTableQualifier();
+        // A mapped table takes precedence over the login default. Keep explicit sequence overrides.
+        if (!isCustomQualifier() && this.table.getTableQualifier() != null && !this.table.getTableQualifier().isEmpty()) {
+            this.qualifier = getDatasourcePlatform() instanceof DatabasePlatform platform
+                    ? this.table.getTableQualifierDelimited(platform) : this.table.getTableQualifier();
         }
         super.onConnect();
     }
