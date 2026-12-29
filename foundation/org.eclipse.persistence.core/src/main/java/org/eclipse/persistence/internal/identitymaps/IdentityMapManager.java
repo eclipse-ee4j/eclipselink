@@ -549,12 +549,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // cache the current time to avoid calculating it every time through the loop
             long currentTimeInMillis = System.currentTimeMillis();
             while (cacheEnum.hasMoreElements()) {
-                CacheKey key;
-                try {
-                    key = cacheEnum.nextElement();
-                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
-                    continue;
-                }
+                CacheKey key = cacheEnum.nextElement();
                 if ((key.getObject() == null) || (!shouldReturnInvalidatedObjects && descriptor.getCacheInvalidationPolicy().isInvalidated(key, currentTimeInMillis))) {
                     continue;
                 }
@@ -833,12 +828,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // PERF: Just check the read-lock to avoid acquire if not locked.
             // This is ok if you get the object first, as the object cannot gc and identity is always maintained.
             domainObject = cacheKey.getObject();
-            try {
-                cacheKey.checkReadLock();
-            } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
-                // The manager is gone. Do not hand the cached object to this lookup.
-                domainObject = null;
-            }
+            cacheKey.checkReadLock();
             // Resolve the inheritance issues.
             domainObject = checkForInheritance(domainObject, theClass, descriptor);
         }
@@ -871,12 +861,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // cache the current time to avoid calculating it every time through the loop
             long currentTimeInMillis = System.currentTimeMillis();
             while (cacheEnum.hasMoreElements()) {
-                CacheKey key;
-                try {
-                    key = cacheEnum.nextElement();
-                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
-                    continue;
-                }
+                CacheKey key = cacheEnum.nextElement();
                 if (!shouldReturnInvalidatedObjects && descriptor.getCacheInvalidationPolicy().isInvalidated(key, currentTimeInMillis)) {
                     continue;
                 }
@@ -959,18 +944,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             // PERF: Just check the read-lock to avoid acquire if not locked.
             // This is ok if you get the object first, as the object cannot gc and identity is always maintained.
             domainObject = cacheKey.getObject();
-            // The manager is gone and no writer will open the gate. Do not wait, and do not
-            // return the object that build left behind. checkDeferredLock itself keeps waiting
-            // so a later writer can still clear the same gate.
-            if (cacheKey.abandonedFailedReadGate()) {
-                domainObject = null;
-            } else {
-                try {
-                    cacheKey.checkDeferredLock();
-                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
-                    domainObject = null;
-                }
-            }
+            cacheKey.checkDeferredLock();
             // Reslove inheritance issues.
             domainObject = checkForInheritance(domainObject, theClass, descriptor);
         }

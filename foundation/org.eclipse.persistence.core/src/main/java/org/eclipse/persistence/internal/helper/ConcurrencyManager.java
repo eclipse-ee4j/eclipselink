@@ -17,7 +17,6 @@ package org.eclipse.persistence.internal.helper;
 
 import java.io.Serializable;
 import java.io.StringWriter;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -38,7 +37,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
-import org.eclipse.persistence.internal.identitymaps.IdentityMap;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
 import org.eclipse.persistence.internal.localization.TraceLocalization;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -68,27 +66,10 @@ public class ConcurrencyManager implements Serializable {
 
     protected AtomicInteger numberOfReaders;
     protected AtomicInteger depth;
-    // Transient: a deserialized manager must not retire a live depth with a stale id.
-    // Index 0 is the newest. Each entry names one acquire and the thread that pushed it.
-    private transient ArrayList<OpenAcquisition> openAcquisitionIds;
-    private transient int nextAcquisitionId;
     protected AtomicInteger numberOfWritersWaiting;
     protected volatile transient Thread activeThread;
 
     protected boolean lockedByMergeManager;
-
-    /**
-     * Write lock already dropped, but a nested build has not finished.
-     * Readers wait until that deferred lock manager is thread-complete.
-     */
-    private volatile DeferredLockManager readGate;
-    /** Gate to publish if the decrement running under {@code instanceLock} clears the depth. */
-    private transient DeferredLockManager readGateIfThisDecrementEmpties;
-    /**
-     * This thread acquired a key whose failed build still had a read gate.
-     * Cleared when that writer's depth returns to zero, together with the gate.
-     */
-    private transient boolean clearFailedReadGateOnRelease;
     protected Exception stack;
 
     // Extended logging info fields
@@ -116,11 +97,6 @@ public class ConcurrencyManager implements Serializable {
     // Holds as a keys threads that needed to acquire one or more read locks on different cache keys.
     private static final Map<Thread, ReadLockManager> READ_LOCK_MANAGERS = new ConcurrentHashMap<>();
     private static final Set<Thread> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS = ConcurrentHashMap.newKeySet();
-    /**
-     * Stack of {@link #release()} calls that must retire a named id. A callback can arm another key
-     * before the outer release runs. The outer id has to still be there when that release continues.
-     */
-    private static final ThreadLocal<ArrayDeque<ArmedRelease>> ARMED_RELEASE = new ThreadLocal<ArrayDeque<ArmedRelease>>();
     private static final Map<Thread, String> THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE = new ConcurrentHashMap<>();
 
     private static final String ACQUIRE_METHOD_NAME = ConcurrencyManager.class.getName() + ".acquire(...)";
@@ -165,26 +141,17 @@ public class ConcurrencyManager implements Serializable {
             // Waiting to acquire cache key will now start on the while loop
             // NOTE: this step bares no influence in acquiring or not acquiring locks
             // is just storing debug metadata that we can use when we detect the system is frozen in a dead lock
-            final boolean currentThreadWillEnterTheWhileWait = this.activeThread != currentThread
-                    && (writeBlockedByReadGate(currentThread) || this.activeThread != null || this.numberOfReaders.get() > 0);
+            final boolean currentThreadWillEnterTheWhileWait = ((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != currentThread);
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_METHOD_NAME);
             }
-            // A free key can still be hidden until the outer build is visible to readers.
-            // The building thread is not blocked by its own gate. A failed build may let a later writer through.
-            while (this.activeThread != Thread.currentThread()
-                    && (writeBlockedByReadGate(Thread.currentThread()) || this.activeThread != null || this.numberOfReaders.get() > 0)) {
+            while (((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != Thread.currentThread())) {
                 // This must be in a while as multiple threads may be released, or another thread may rush the acquire after one is released.
                 try {
                     this.numberOfWritersWaiting.incrementAndGet();
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
-                    // A key hidden only by an incomplete gate is not a deadlock.
-                    // Recheck after the wait so a gate that just opened is not reported stuck.
-                    boolean othersHold = (this.activeThread != null && this.activeThread != Thread.currentThread())
-                            || this.numberOfReaders.get() > 0;
-                    if (othersHold) {
-                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
-                    }
+                    // Run a method that will fire up an exception if we having been sleeping for too long
+                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (InterruptedException exception) {
                     // If the thread is interrupted we want to make sure we release all of the locks the thread was owning
                     releaseAllLocksAcquiredByThread(lockManager);
@@ -213,21 +180,8 @@ public class ConcurrencyManager implements Serializable {
             }
             this.lockedByMergeManager = forMerge;
             this.depth.incrementAndGet();
-            insertNewestIdHoldingLock();
-            rememberFailedReadGatePass(currentThread);
         } finally {
             instanceLock.unlock();
-        }
-    }
-
-    /**
-     * A later writer passed a failed build's gate. Readers stay out until this depth returns to zero.
-     * The build's own manager is not that later writer.
-     */
-    private void rememberFailedReadGatePass(Thread caller) {
-        DeferredLockManager gate = this.readGate;
-        if (gate != null && gate.writerMayPassFailedBuild() && getDeferredLockManager(caller) != gate) {
-            this.clearFailedReadGateOnRelease = true;
         }
     }
 
@@ -249,9 +203,6 @@ public class ConcurrencyManager implements Serializable {
     public boolean acquireNoWait(boolean forMerge) throws ConcurrencyException {
         instanceLock.lock();
         try {
-            if (this.activeThread != Thread.currentThread() && writeBlockedByReadGate(Thread.currentThread())) {
-                return false;
-            }
             if ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == Thread.currentThread())) {
                 //if I own the lock increment depth
                 acquire(forMerge);
@@ -274,8 +225,7 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
-            if (!writeBlockedByReadGate(currentThread)
-                    && ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == currentThread))) {
+            if ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == currentThread)) {
                 // if I own the lock increment depth
                 acquire(forMerge);
                 return true;
@@ -288,9 +238,8 @@ public class ConcurrencyManager implements Serializable {
                 } finally {
                     removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
                 }
-                if (!writeBlockedByReadGate(currentThread)
-                        && ((this.activeThread == null && this.numberOfReaders.get() == 0)
-                        || (this.activeThread == currentThread))) {
+                if ((this.activeThread == null && this.numberOfReaders.get() == 0)
+                        || (this.activeThread == currentThread)) {
                     acquire(forMerge);
                     return true;
                 }
@@ -311,11 +260,6 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             // Only acquire lock if active thread is null. Do not check current thread.
-            // A gated key is not free. A no-wait miss must not take the write lock.
-            // A failed build that left the object in place still blocks readers and may let a writer through.
-            if (writeBlockedByReadGate(Thread.currentThread())) {
-                return false;
-            }
             if (this.activeThread == null && this.numberOfReaders.get() == 0) {
                 // if lock is unowned increment depth
                 acquire(forMerge);
@@ -372,18 +316,11 @@ public class ConcurrencyManager implements Serializable {
             if (currentThreadWillEnterTheWhileWait) {
                 removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
             }
-            boolean alreadyOwned = this.isAcquired() && (this.activeThread == currentThread);
-            if (alreadyOwned || (!isAcquired())) {
+            if ((this.activeThread == currentThread) || (!isAcquired())) {
                 lockManager.addActiveLock(this);
                 acquire();
-                // This id belongs to the pair, not to a later getAcquiredLocks().add.
-                // Only an id stacked on a key this thread already owned is popped by the nested release.
-                int acquiredId = takeJustAcquiredId(this);
-                lockManager.tagNewestUntagged(this, acquiredId);
-                lockManager.pushPairedAcquire(this, acquiredId, alreadyOwned, null);
             } else {
-                Object deferredEntry = lockManager.addDeferredLock(this);
-                lockManager.pushPairedAcquire(this, 0, false, deferredEntry);
+                lockManager.addDeferredLock(this);
                 if (AbstractSessionLog.getLog().shouldLog(SessionLog.FINER) && this instanceof CacheKey) {
                     AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "acquiring_deferred_lock", ((CacheKey)this).getObject(), currentThread.getName());
                 }
@@ -394,114 +331,16 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * Check the lock state. A read gate uses the reader rule until the build is visible
-     * or the cache object is gone. That wait must not call {@link #acquire()}, which
-     * would take the writer pass and hand the hidden object back. A writer with no
-     * read gate still uses the deferred acquire and release.
+     * Check the lock state, if locked, acquire and release a deferred lock.
+     * This optimizes out the normal deferred-lock check if not locked.
      */
     public void checkDeferredLock() throws ConcurrencyException {
-        boolean nested = Boolean.TRUE.equals(CHECK_DEFERRED_LOCK.get());
-        CHECK_DEFERRED_LOCK.set(Boolean.TRUE);
-        try {
-            while (true) {
-                instanceLock.lock();
-                boolean readGateBlocks;
-                boolean writerHolds;
-                try {
-                    Thread caller = Thread.currentThread();
-                    readGateBlocks = readBlocked(caller);
-                    writerHolds = this.activeThread != null && this.activeThread != caller;
-                } finally {
-                    instanceLock.unlock();
-                }
-                if (readGateBlocks) {
-                    // An abandoned gate still hides the object until a later writer releases it.
-                    // acquireReadLock refuses that wait. A cache lookup returns before calling this.
-                    awaitReadGateClear(false);
-                    continue;
-                }
-                if (!writerHolds) {
-                    return;
-                }
-                acquireDeferredLock();
-                releaseDeferredLock();
-                // One acquire and release. Loop only when that wait stored a read gate.
-                // A writer that still holds the key must not be acquired again here.
-                if (!readGateHidesObject()) {
-                    return;
-                }
-            }
-        } finally {
-            if (!nested) {
-                CHECK_DEFERRED_LOCK.remove();
-            }
+        // If it is not locked, then just return.
+        if (this.activeThread == null) {
+            return;
         }
-    }
-
-    /**
-     * True when a reader must not see the cache object yet. A null gate does not take {@code instanceLock}.
-     */
-    protected boolean readGateHidesObject() {
-        if (this.readGate == null) {
-            return false;
-        }
-        instanceLock.lock();
-        try {
-            return readBlocked(Thread.currentThread());
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    /**
-     * Wait until {@link #readBlocked(Thread)} is false. Does not take the write lock.
-     * Caller does not hold {@code instanceLock}. A gate with no other writer is not a deadlock.
-     */
-    protected void awaitReadGateClear() throws ConcurrencyException {
-        awaitReadGateClear(true);
-    }
-
-    /**
-     * {@code refuseAbandoned} is false for {@link #checkDeferredLock()}, which must keep waiting
-     * while the cached object is still hidden. Blocking acquire and checkReadLock refuse the wait.
-     */
-    protected void awaitReadGateClear(boolean refuseAbandoned) throws ConcurrencyException {
-        instanceLock.lock();
-        try {
-            final Thread currentThread = Thread.currentThread();
-            final long whileStartTimeMillis = System.currentTimeMillis();
-            DeferredLockManager lockManager = getDeferredLockManager(currentThread);
-            ReadLockManager readLockManager = getReadLockManager(currentThread);
-            if (refuseAbandoned) {
-                refuseAbandonedRead();
-            }
-            boolean waiting = readBlocked(currentThread);
-            if (waiting) {
-                putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
-            }
-            try {
-                while (readBlocked(Thread.currentThread())) {
-                    if (refuseAbandoned) {
-                        refuseAbandonedRead();
-                    }
-                    try {
-                        instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
-                        if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
-                            ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
-                        }
-                    } catch (InterruptedException exception) {
-                        releaseAllLocksAcquiredByThread(lockManager);
-                        throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
-                    }
-                }
-            } finally {
-                if (waiting) {
-                    removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
-                }
-            }
-        } finally {
-            instanceLock.unlock();
-        }
+        acquireDeferredLock();
+        releaseDeferredLock();
     }
 
     /**
@@ -509,23 +348,8 @@ public class ConcurrencyManager implements Serializable {
      * This optimizes out the normal read-lock check if not locked.
      */
     public void checkReadLock() throws ConcurrencyException {
-        // The thread that holds the write lock is repairing the value. It must not wait for its own release.
-        // That return is only legal once the read gate no longer hides the object.
-        Thread caller = Thread.currentThread();
-        if (this.activeThread == caller && !readBlocked(caller)) {
-            return;
-        }
-        // A removed manager must not return while the object is still hidden, and must not park.
-        refuseAbandonedRead();
-        instanceLock.lock();
-        boolean blocked;
-        try {
-            blocked = readBlocked(Thread.currentThread())
-                    || ((this.activeThread != null) && (this.activeThread != Thread.currentThread()));
-        } finally {
-            instanceLock.unlock();
-        }
-        if (!blocked) {
+        // If it is not locked, then just return.
+        if (this.activeThread == null) {
             return;
         }
         acquireReadLock();
@@ -543,36 +367,25 @@ public class ConcurrencyManager implements Serializable {
             final long whileStartTimeMillis = System.currentTimeMillis();
             DeferredLockManager lockManager = getDeferredLockManager(currentThread);
             ReadLockManager readLockManager = getReadLockManager(currentThread);
-            final boolean currentThreadWillEnterTheWhileWait = readBlocked(currentThread)
-                    || ((this.activeThread != null) && (this.activeThread != currentThread));
+            final boolean currentThreadWillEnterTheWhileWait = (this.activeThread != null) && (this.activeThread != currentThread);
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForReading(currentThread, ACQUIRE_READ_LOCK_METHOD_NAME);
             }
             // Cannot check for starving writers as will lead to deadlocks.
-            // readBlocked is false for the deferred manager that owns the gate, so the building thread is not stuck.
-            try {
-            while (readBlocked(Thread.currentThread())
-                    || ((this.activeThread != null) && (this.activeThread != Thread.currentThread()))) {
-                // A removed manager signals this wait without clearing the gate. Refuse it
-                // on every pass, including the one after a wake, so the reader does not park.
-                refuseAbandonedRead();
+            while ((this.activeThread != null) && (this.activeThread != Thread.currentThread())) {
                 try {
                     instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
-                    // A reader blocked only by the gate waits for the build, not for a writer.
-                    // Recheck before the deadlock timer. A gate that is still incomplete, or that
-                    // just opened, must not throw.
-                    if (this.activeThread != null && this.activeThread != Thread.currentThread()) {
-                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
-                    }
+                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (InterruptedException exception) {
                     releaseAllLocksAcquiredByThread(lockManager);
+                    if (currentThreadWillEnterTheWhileWait) {
+                        removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
+                    }
                     throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
                 }
             }
-            } finally {
-                if (currentThreadWillEnterTheWhileWait) {
-                    removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
-                }
+            if (currentThreadWillEnterTheWhileWait) {
+                removeThreadNoLongerWaitingToAcquireLockForReading(currentThread);
             }
             try {
                 addReadLockToReadLockManager();
@@ -591,9 +404,6 @@ public class ConcurrencyManager implements Serializable {
     public boolean acquireReadLockNoWait() {
         instanceLock.lock();
         try {
-            if (readBlocked(Thread.currentThread())) {
-                return false;
-            }
             if ((this.activeThread == null) || (this.activeThread == Thread.currentThread())) {
                 acquireReadLock();
                 return true;
@@ -683,123 +493,6 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
-     * The write lock is gone, but {@code manager} has not finished the outer build.
-     * A reader on another thread does not see the object yet.
-     */
-    public void gateReadsUntilComplete(DeferredLockManager manager) {
-        if (manager != null && !manager.isBuildVisibleToReaders()) {
-            this.readGate = manager;
-            manager.watchGatedKey(this);
-        }
-    }
-
-    /**
-     * A concurrency manager that is not a cache key has no cache object to hide.
-     */
-    protected boolean holdsCacheObject() {
-        return false;
-    }
-
-    /**
-     * This thread pushed a write id that is still open. Isolated acquires do not set {@link #activeThread}.
-     */
-    protected boolean currentThreadOwnsOpenAcquisition() {
-        if (this.activeThread == Thread.currentThread()) {
-            return true;
-        }
-        instanceLock.lock();
-        try {
-            if (this.openAcquisitionIds == null) {
-                return false;
-            }
-            Thread current = Thread.currentThread();
-            for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
-                if (this.openAcquisitionIds.get(i).owner == current) {
-                    return true;
-                }
-            }
-            return false;
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    /**
-     * The read gate belongs to a failed build whose manager is no longer on any thread.
-     * A blocking read must not wait for a writer that will not arrive. No-wait still sees the gate.
-     */
-    public boolean abandonedFailedReadGate() {
-        DeferredLockManager gate = this.readGate;
-        if (gate == null || gate.isBuildVisibleToReaders() || !gate.writerMayPassFailedBuild()
-                || !gate.wasRemovedFromThread() || !holdsCacheObject()) {
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * The failed build's manager is gone, so nobody will open this gate.
-     * Throw instead of returning the cached object or waiting for a writer.
-     */
-    protected void refuseAbandonedRead() {
-        if (readBlocked(Thread.currentThread()) && abandonedFailedReadGate()) {
-            throw new AbandonedReadGateException();
-        }
-    }
-
-    /**
-     * A blocking lookup hit a failed build whose manager is no longer on a thread.
-     * Callers that already read {@link CacheKey#getObject()} must drop that reference.
-     */
-    public static final class AbandonedReadGateException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        AbandonedReadGateException() {
-        }
-    }
-
-    /**
-     * Wake a reader parked in {@link #awaitReadGateClear()} without clearing the gate.
-     */
-    void wakeReadGate() {
-        instanceLock.lock();
-        try {
-            instanceLockCondition.signalAll();
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    private boolean readBlocked(Thread caller) {
-        DeferredLockManager gate = this.readGate;
-        if (gate == null) {
-            return false;
-        }
-        // The deferred-lock walk flag is not enough. Readers pass when the build is finished,
-        // or when this key no longer has the object that build was hiding.
-        if (gate.isBuildVisibleToReaders() || !holdsCacheObject()) {
-            this.readGate = null;
-            return false;
-        }
-        return getDeferredLockManager(caller) != gate;
-    }
-
-    /**
-     * Readers stay out while a failed build's object is still cached. A later writer may take the key.
-     * {@link #checkDeferredLock()} stays on the reader rule and does not use that writer pass.
-     */
-    private boolean writeBlockedByReadGate(Thread caller) {
-        if (!readBlocked(caller)) {
-            return false;
-        }
-        if (Boolean.TRUE.equals(CHECK_DEFERRED_LOCK.get())) {
-            return true;
-        }
-        DeferredLockManager gate = this.readGate;
-        return gate == null || !gate.writerMayPassFailedBuild();
-    }
-
-    /**
      * Check if the deferred locks of a thread are all released.
      * Should write dead lock diagnostic information into the {@link #THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS_BUILD_OBJECT_COMPLETE_GOES_NOWHERE}.
      * <br>
@@ -815,18 +508,6 @@ public class ConcurrencyManager implements Serializable {
      * @return true if object is complete
      */
     public static boolean isBuildObjectOnThreadComplete(Thread thread, Map<Thread, Thread> recursiveSet, List<Thread> parentChainOfThreads, boolean deadLockDiagnostic) {
-        return isBuildObjectOnThreadComplete(thread, thread, recursiveSet, parentChainOfThreads, deadLockDiagnostic);
-    }
-
-    /**
-     * {@code root} is the waiter that started this check. A nested wait releases only the keys it
-     * acquired, so an outer hold stays a blocker for every other builder.
-     */
-    private static boolean isBuildObjectOnThreadComplete(Thread thread, Thread root, Map<Thread, Thread> recursiveSet,
-            List<Thread> parentChainOfThreads, boolean deadLockDiagnostic) {
-        if (thread == null) {
-            return true;
-        }
         if (recursiveSet.containsKey(thread)) {
             return true;
         }
@@ -838,179 +519,53 @@ public class ConcurrencyManager implements Serializable {
         }
 
         Vector<ConcurrencyManager> deferredLocks = lockManager.getDeferredLocks();
-        // Copy first. removeCompletedDeferredLocksAfter can mutate the vector while another
-        // builder is in this walk, and the walk must not hold the vector monitor across a wait.
-        ConcurrencyManager[] snapshot = deferredLocks.toArray(new ConcurrencyManager[0]);
-        for (int i = 0; i < snapshot.length; i++) {
-            ConcurrencyManager deferedLock = snapshot[i];
-            if (deferedLock == null) {
-                continue;
-            }
-            if (lockManager.defersOnlyNestedDependencies() && !lockManager.isNestedDependency(deferedLock)
-                    && (!deferedLock.isAcquired() || lockManager.willReleaseNestedWaitKey(deferedLock))) {
-                continue;
-            }
-            if (!deferredKeySatisfied(deferedLock, root, thread, recursiveSet, parentChainOfThreads, deadLockDiagnostic)) {
-                return false;
+        for (Iterator<ConcurrencyManager> iterator = deferredLocks.iterator(); iterator.hasNext();) {
+            ConcurrencyManager deferedLock = iterator.next();
+            Thread activeThread = null;
+            if (deferedLock.isAcquired()) {
+                activeThread = deferedLock.getActiveThread();
+
+                // the active thread may be set to null at anypoint
+                // if added for CR 2330
+                if (activeThread != null) {
+                    DeferredLockManager currentLockManager = getDeferredLockManager(activeThread);
+                    if (currentLockManager == null) {
+                    // deadlock diagnostic extension
+                        if (deadLockDiagnostic && parentChainOfThreads != null) {
+                            StringBuilder justificationForReturningFalse = new StringBuilder();
+                            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChainOfThreads, deferedLock, activeThread, false, justificationForReturningFalse);
+                            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justificationForReturningFalse.toString());
+                        }
+                        return false;
+                    } else if (currentLockManager.isThreadComplete()) {
+                        activeThread = deferedLock.getActiveThread();
+                        // The lock may suddenly finish and no longer have an active thread.
+                        if (activeThread != null) {
+                            // deadlock diagnostic extension
+                            List<Thread> currentChainOfThreads = null;
+                            if (deadLockDiagnostic) {
+                                currentChainOfThreads = (parentChainOfThreads == null) ? new ArrayList<>() : new ArrayList<>(parentChainOfThreads);
+                                currentChainOfThreads.add(activeThread);
+                            }
+                            if (!isBuildObjectOnThreadComplete(activeThread, recursiveSet, currentChainOfThreads, deadLockDiagnostic)) {
+                                return false;
+                            }
+                        }
+                    } else {
+                        if (deadLockDiagnostic && parentChainOfThreads != null) {
+                            StringBuilder justificationForReturningFalse = new StringBuilder();
+                            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChainOfThreads, deferedLock, activeThread, true, justificationForReturningFalse);
+                            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justificationForReturningFalse.toString());
+                        }
+                        return false;
+                    }
+                }
             }
         }
         if (parentChainOfThreads != null && parentChainOfThreads.size() == 1) {
             clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
         }
         return true;
-    }
-
-    /**
-     * True when {@code key} no longer blocks {@code root}. The owner captured when a nested wait
-     * started is the dependency. A later acquirer of that key is not.
-     */
-    private static boolean deferredKeySatisfied(ConcurrencyManager key, Thread root, Thread scanning,
-            Map<Thread, Thread> recursiveSet, List<Thread> parentChain, boolean diagnostic) {
-        if (key == null || !key.isAcquired()) {
-            return true;
-        }
-        Thread owner = key.getActiveThread();
-        if (owner == null) {
-            return true;
-        }
-        if (waitRecordedReplacement(root, key) || waitRecordedReplacement(scanning, key)
-                || waitRecordedReplacement(Thread.currentThread(), key)) {
-            return true;
-        }
-        DeferredLockManager ownerManager = getDeferredLockManager(owner);
-        // One publish for the release decision and the partner walk. A later publish must not mix in.
-        DeferredLockManager.NestedWaitScope scope = ownerManager == null ? null : ownerManager.publishedNestedWait();
-        boolean willRelease = ownerManager != null && ownerManager.willReleaseNestedWaitKey(scope, key);
-        if (owner == root || owner == scanning) {
-            // A hold this wait will drop is not a self-wait. An outer hold stays a blocker for every other builder.
-            if (willRelease) {
-                return true;
-            }
-            if (owner == Thread.currentThread()) {
-                DeferredLockManager mine = getDeferredLockManager(owner);
-                // Owning the key is not itself a cycle. A nested release records one only
-                // when another deferred-release wait, possibly through a chain of builders,
-                // is blocked on a key this thread owns. An outermost release is already
-                // thread-complete and still has to return so the two builders can finish.
-                if (scanning != owner && mine != null && !mine.isThreadComplete()) {
-                    if (mine.hasMutualNestedWait(owner)) {
-                        noteReleaseWaitCycle();
-                        return true;
-                    }
-                    return false;
-                }
-                return true;
-            }
-            explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
-            return false;
-        }
-        if (recursiveSet.containsKey(owner)) {
-            if (ownerManager != null && (ownerManager.isThreadComplete() || willRelease)) {
-                return true;
-            }
-            explainBuildStuck(diagnostic, parentChain, key, owner, ownerManager != null);
-            return false;
-        }
-        if (ownerManager == null) {
-            explainBuildStuck(diagnostic, parentChain, key, owner, false);
-            return false;
-        }
-        if (ownerManager.isThreadComplete()) {
-            return isBuildObjectOnThreadComplete(owner, root, recursiveSet, extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
-        }
-        if (willRelease) {
-            recursiveSet.put(owner, owner);
-            boolean satisfied = nestedWaitSatisfied(ownerManager, scope, root, owner, key, recursiveSet,
-                    extendDiagnosticChain(diagnostic, parentChain, owner), diagnostic);
-            if (!satisfied) {
-                recursiveSet.remove(owner);
-            }
-            return satisfied;
-        }
-        // Two nested releases can each hold the key the other is waiting on.
-        // Each has to return so its enclosing scope can finish. Membership in the
-        // global waiting set is not enough: an unrelated nested wait must not
-        // complete this one. An outermost release has already marked itself complete
-        // and must keep waiting.
-        DeferredLockManager rootManager = getDeferredLockManager(root);
-        if (rootManager != null && !rootManager.isThreadComplete() && waitsNameEachOthersKeys(root, owner)) {
-            noteReleaseWaitCycle();
-            return true;
-        }
-        explainBuildStuck(diagnostic, parentChain, key, owner, true);
-        return false;
-    }
-
-    /**
-     * True when each nested wait is blocked on a key the other thread owns.
-     * The other wait may sit behind a chain of builders. An outermost manager is
-     * already thread-complete and does not count. Co-membership in the waiting set is not enough.
-     */
-    private static boolean waitsNameEachOthersKeys(Thread left, Thread right) {
-        if (left == null || right == null || left == right) {
-            return false;
-        }
-        DeferredLockManager leftManager = getDeferredLockManager(left);
-        DeferredLockManager rightManager = getDeferredLockManager(right);
-        if (leftManager == null || rightManager == null) {
-            return false;
-        }
-        if (leftManager.isThreadComplete() || rightManager.isThreadComplete()) {
-            return false;
-        }
-        if (!isWaitingToReleaseDeferred(left) || !isWaitingToReleaseDeferred(right)) {
-            return false;
-        }
-        return leftManager.mutualWaitWith(left, right);
-    }
-
-    static boolean isWaitingToReleaseDeferred(Thread thread) {
-        return thread != null && THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.contains(thread);
-    }
-
-    private static boolean waitRecordedReplacement(Thread waiter, ConcurrencyManager key) {
-        if (waiter == null) {
-            return false;
-        }
-        DeferredLockManager manager = getDeferredLockManager(waiter);
-        return manager != null && manager.nestedWaitOwnerWasReplaced(key);
-    }
-
-    private static boolean nestedWaitSatisfied(DeferredLockManager ownerManager, DeferredLockManager.NestedWaitScope scope,
-            Thread root, Thread owner, ConcurrencyManager heldKey, Map<Thread, Thread> recursiveSet, List<Thread> parentChain,
-            boolean diagnostic) {
-        ConcurrencyManager[] dependencies = ownerManager.nestedDependencySnapshot(scope);
-        if (dependencies.length == 0) {
-            // The partner list was cleared while this thread still holds the key that wait published.
-            if (heldKey != null && heldKey.isAcquired() && heldKey.getActiveThread() == owner) {
-                return false;
-            }
-            return true;
-        }
-        for (int i = 0; i < dependencies.length; i++) {
-            if (!deferredKeySatisfied(dependencies[i], root, owner, recursiveSet, parentChain, diagnostic)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static List<Thread> extendDiagnosticChain(boolean diagnostic, List<Thread> parentChain, Thread owner) {
-        if (!diagnostic) {
-            return null;
-        }
-        List<Thread> nextChain = (parentChain == null) ? new ArrayList<Thread>() : new ArrayList<Thread>(parentChain);
-        nextChain.add(owner);
-        return nextChain;
-    }
-
-    private static void explainBuildStuck(boolean diagnostic, List<Thread> parentChain, ConcurrencyManager key,
-            Thread owner, boolean hasLockManager) {
-        if (diagnostic && parentChain != null) {
-            StringBuilder justification = new StringBuilder();
-            enrichStringBuildingExplainWhyThreadIsStuckInIsBuildObjectOnThreadComplete(parentChain, key, owner, hasLockManager, justification);
-            setJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse(justification.toString());
-        }
     }
 
     /**
@@ -1081,691 +636,24 @@ public class ConcurrencyManager implements Serializable {
      * if no threads are waiting it will do nothing.
      */
     public void release() throws ConcurrencyException {
-        release((DeferredLockManager) null);
-    }
-
-    /**
-     * Decrement one write hold. When this decrement clears the depth, {@code gateIfEmptied}
-     * is stored before waiters are signaled. A null gate is the plain release.
-     */
-    public void release(DeferredLockManager gateIfEmptied) throws ConcurrencyException {
-        if (releaseArmedAcquisition(gateIfEmptied)) {
-            return;
-        }
-        try {
-            instanceLock.lock();
-            try {
-                if (this.depth.get() == 0) {
-                    throw ConcurrencyException.signalAttemptedBeforeWait();
-                }
-                if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
-                    onWriteLockDecrement(gateIfEmptied);
-                    return;
-                }
-                OpenAcquisition removed = this.openAcquisitionIds.remove(0);
-                try {
-                    onWriteLockDecrement(gateIfEmptied);
-                } catch (RuntimeException | Error failure) {
-                    restoreOpenId(removed, 0);
-                    throw failure;
-                }
-            } finally {
-                instanceLock.unlock();
-            }
-        } finally {
-            runAfterWriteRelease();
-        }
-    }
-
-    /**
-     * The next {@link #release()} on {@code key} retires {@code acquisitionId} instead of the newest id.
-     * A nested arm is pushed above this one and popped before this release runs.
-     */
-    public static void armReleaseAcquisition(ConcurrencyManager key, int acquisitionId) {
-        armReleaseAcquisition(key, acquisitionId, null);
-    }
-
-    /**
-     * Same as {@link #armReleaseAcquisition(ConcurrencyManager, int)}. When the armed release
-     * clears the write depth, {@code gateIfEmptied} is stored before waiters are signaled.
-     */
-    public static void armReleaseAcquisition(ConcurrencyManager key, int acquisitionId, DeferredLockManager gateIfEmptied) {
-        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
-        if (stack == null) {
-            stack = new ArrayDeque<ArmedRelease>();
-            ARMED_RELEASE.set(stack);
-        }
-        stack.addFirst(new ArmedRelease(key, acquisitionId, gateIfEmptied));
-    }
-
-    /**
-     * Drop an arm that {@link #release()} did not consume. Does not pop a different key's arm.
-     */
-    public static void disarmReleaseAcquisition(ConcurrencyManager key) {
-        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
-        if (stack == null || stack.isEmpty()) {
-            return;
-        }
-        ArmedRelease armed = stack.peekFirst();
-        if (armed != null && armed.key == key) {
-            stack.removeFirst();
-        }
-        if (stack.isEmpty()) {
-            ARMED_RELEASE.remove();
-        }
-    }
-
-    /**
-     * True when this manager still has {@code acquisitionId} open.
-     */
-    public boolean holdsOpenAcquisition(int acquisitionId) {
         instanceLock.lock();
         try {
-            return indexOfOpenId(acquisitionId) >= 0;
+            if (this.depth.get() == 0) {
+                throw ConcurrencyException.signalAttemptedBeforeWait();
+            } else {
+                this.depth.decrementAndGet();
+            }
+            if (this.depth.get() == 0) {
+                this.activeThread = null;
+                if (shouldTrackStack) {
+                    this.stack = null;
+                }
+                this.lockedByMergeManager = false;
+                instanceLockCondition.signalAll();
+            }
         } finally {
             instanceLock.unlock();
         }
-    }
-
-    /**
-     * Retire the armed id, if this release was aimed at this manager. Does not pop a different id.
-     */
-    protected final boolean releaseArmedAcquisition() {
-        return releaseArmedAcquisition(null);
-    }
-
-    /**
-     * Same as {@link #releaseArmedAcquisition()}. {@code gateIfRelease} is stored when this
-     * decrement clears the depth and the arm did not already name a gate. The caller's gate
-     * wins when both are set, so a failed wait is not dropped on the floor.
-     */
-    protected final boolean releaseArmedAcquisition(DeferredLockManager gateIfRelease) {
-        ArrayDeque<ArmedRelease> stack = ARMED_RELEASE.get();
-        if (stack == null || stack.isEmpty()) {
-            return false;
-        }
-        ArmedRelease armed = stack.peekFirst();
-        if (armed == null || armed.key != this) {
-            return false;
-        }
-        stack.removeFirst();
-        if (stack.isEmpty()) {
-            ARMED_RELEASE.remove();
-        }
-        DeferredLockManager gate = gateIfRelease != null ? gateIfRelease : armed.gateIfEmptied;
-        releaseAcquisition(armed.id, gate);
-        return true;
-    }
-
-    /**
-     * Newest write acquire that is still open, or 0 when none is.
-     */
-    public int newestOpenAcquisitionId() {
-        instanceLock.lock();
-        try {
-            if (this.openAcquisitionIds == null || this.openAcquisitionIds.isEmpty()) {
-                return 0;
-            }
-            return this.openAcquisitionIds.get(0).id;
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    /**
-     * Release one named write acquire. Returns false when that id is already gone,
-     * without changing the depth. Caller does not hold {@code instanceLock}.
-     */
-    public boolean releaseAcquisition(int acquisitionId) {
-        return releaseAcquisition(acquisitionId, null);
-    }
-
-    /**
-     * Release one named write acquire. When this decrement clears the depth, {@code gateIfEmptied}
-     * is stored under {@code instanceLock} before waiters are signaled. A missing id does not
-     * change the depth and does not store the gate.
-     */
-    public boolean releaseAcquisition(int acquisitionId, DeferredLockManager gateIfEmptied) {
-        try {
-            instanceLock.lock();
-            try {
-                int removedAt = indexOfOpenId(acquisitionId);
-                if (removedAt < 0) {
-                    return false;
-                }
-                OpenAcquisition removed = this.openAcquisitionIds.remove(removedAt);
-                try {
-                    onWriteLockDecrement(gateIfEmptied);
-                } catch (RuntimeException | Error failure) {
-                    restoreOpenId(removed, removedAt);
-                    throw failure;
-                }
-                // Isolated acquires never set activeThread, so the decrement above
-                // cannot find the registry entry. The id's owner still can.
-                if (this.depth.get() == 0) {
-                    noteWriteFullyReleased(this);
-                }
-                return true;
-            } finally {
-                instanceLock.unlock();
-            }
-        } finally {
-            runAfterWriteRelease();
-        }
-    }
-
-    /**
-     * Drop one write-lock depth. Caller holds {@code instanceLock}, because {@code signalAll} requires it.
-     * Subclasses override this method. {@link #onWriteLockDecrement(DeferredLockManager)} calls it.
-     */
-    protected void onWriteLockDecrement() {
-        if (this.depth.get() == 0) {
-            throw ConcurrencyException.signalAttemptedBeforeWait();
-        }
-        DeferredLockManager gateIfEmptied = this.readGateIfThisDecrementEmpties;
-        boolean lastHold = this.depth.get() == 1;
-        if (lastHold && gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()) {
-            this.readGate = gateIfEmptied;
-            gateIfEmptied.watchGatedKey(this);
-        }
-        // The writer that passed a failed gate publishes on its own last release.
-        // A release that is itself storing a gate keeps that gate.
-        boolean clearFailedGate = lastHold && this.clearFailedReadGateOnRelease && gateIfEmptied == null;
-        this.depth.decrementAndGet();
-        if (this.depth.get() != 0) {
-            return;
-        }
-        if (clearFailedGate) {
-            this.readGate = null;
-        } else if (gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()
-                && holdsCacheObject() && this.readGate == null) {
-            this.readGate = gateIfEmptied;
-            gateIfEmptied.watchGatedKey(this);
-        }
-        this.clearFailedReadGateOnRelease = false;
-        this.activeThread = null;
-        noteWriteFullyReleased(this);
-        if (shouldTrackStack) {
-            this.stack = null;
-        }
-        this.lockedByMergeManager = false;
-        // Readers stay out while the object is present and the gate was not stored.
-        boolean gateMissing = gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders()
-                && holdsCacheObject() && this.readGate == null && !clearFailedGate;
-        if (!gateMissing) {
-            instanceLockCondition.signalAll();
-        }
-    }
-
-    /**
-     * {@code gateIfEmptied} is published before the depth reaches 0, and before {@code signalAll}.
-     * A decrement that leaves depth above 0 does not store it.
-     */
-    protected final void onWriteLockDecrement(DeferredLockManager gateIfEmptied) {
-        DeferredLockManager previous = this.readGateIfThisDecrementEmpties;
-        this.readGateIfThisDecrementEmpties = gateIfEmptied;
-        try {
-            onWriteLockDecrement();
-        } finally {
-            this.readGateIfThisDecrementEmpties = previous;
-        }
-    }
-
-    /**
-     * Isolated acquire does not take the write semaphore. The depth and the id still move together,
-     * because another thread can release this key without waiting for depth to hit 0.
-     */
-    protected final void acquireIsolatedWriteDepth() {
-        instanceLock.lock();
-        try {
-            this.depth.incrementAndGet();
-            insertNewestIdHoldingLock();
-            rememberFailedReadGatePass(Thread.currentThread());
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    /**
-     * Isolated form of {@link #acquireIfUnownedNoWait(boolean)}. Does not wait for depth to hit 0.
-     */
-    protected final boolean acquireIsolatedWriteDepthIfUnowned() {
-        instanceLock.lock();
-        try {
-            if (this.depth.get() > 0) {
-                return false;
-            }
-            this.depth.incrementAndGet();
-            insertNewestIdHoldingLock();
-            rememberFailedReadGatePass(Thread.currentThread());
-            return true;
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    /**
-     * Pops this thread's newest id, then decrements depth once.
-     * A thread that owns no id leaves depth and every other id unchanged.
-     */
-    protected final void releaseIsolatedWriteDepth() {
-        releaseIsolatedWriteDepth(null);
-    }
-
-    /**
-     * Isolated release does not take the write semaphore. When the last depth drops and the
-     * cache object is still present, {@code gateIfEmptied} is stored before any signal.
-     * A hidden object is not signaled until that gate is stored.
-     */
-    protected final void releaseIsolatedWriteDepth(DeferredLockManager gateIfEmptied) {
-        try {
-            instanceLock.lock();
-            try {
-                if (popNewestIdOwnedBy(Thread.currentThread()) == 0) {
-                    return;
-                }
-                boolean lastHold = this.depth.get() == 1;
-                // A later writer that passed a failed gate publishes only on its last depth.
-                boolean clearFailedGate = lastHold && this.clearFailedReadGateOnRelease && gateIfEmptied == null;
-                if (this.depth.decrementAndGet() != 0) {
-                    return;
-                }
-                boolean objectRemains = holdsCacheObject();
-                boolean hide = gateIfEmptied != null && !gateIfEmptied.isBuildVisibleToReaders() && objectRemains;
-                if (clearFailedGate) {
-                    this.readGate = null;
-                } else if (hide) {
-                    this.readGate = gateIfEmptied;
-                    gateIfEmptied.watchGatedKey(this);
-                }
-                this.clearFailedReadGateOnRelease = false;
-                noteWriteFullyReleased(this);
-                boolean stored = gateIfEmptied != null && this.readGate == gateIfEmptied;
-                boolean gateMissing = hide && !stored && !clearFailedGate;
-                if (clearFailedGate || (gateIfEmptied != null && !gateMissing)) {
-                    instanceLockCondition.signalAll();
-                }
-            } finally {
-                instanceLock.unlock();
-            }
-        } finally {
-            runAfterWriteRelease();
-        }
-    }
-
-    /**
-     * Runs after a write depth drops and {@code instanceLock} is released.
-     * A merge uses this to unlink an empty cache node once the contending key is gone.
-     */
-    private static volatile Runnable afterWriteRelease;
-
-    /** Write locks this thread still owns, including an acquire that is not part of the current merge. */
-    private static final ConcurrentHashMap<Thread, ArrayList<ConcurrencyManager>> WRITE_HELD_BY_THREAD =
-            new ConcurrentHashMap<Thread, ArrayList<ConcurrencyManager>>();
-
-    /** Set when a deferred-release wait treated another waiter as finished so both can return. */
-    private static final ThreadLocal<Boolean> RELEASE_WAIT_CYCLE = new ThreadLocal<Boolean>();
-    /** {@link #checkDeferredLock()} is on this thread and must not take the writer pass. */
-    private static final ThreadLocal<Boolean> CHECK_DEFERRED_LOCK = new ThreadLocal<Boolean>();
-
-    static void noteReleaseWaitCycle() {
-        RELEASE_WAIT_CYCLE.set(Boolean.TRUE);
-    }
-
-    /**
-     * True once per call when {@link #noteReleaseWaitCycle()} ran during the wait that just finished.
-     */
-    public static boolean takeReleaseWaitCycle() {
-        boolean cycle = Boolean.TRUE.equals(RELEASE_WAIT_CYCLE.get());
-        RELEASE_WAIT_CYCLE.remove();
-        return cycle;
-    }
-
-    /**
-     * True when {@code thread} still owns a write lock on {@code map} other than {@code except}.
-     * Placeholder unlink takes the cache list monitor, and eviction waits on that other key.
-     */
-    public static boolean threadOwnsAnotherKeyOn(Thread thread, IdentityMap map, ConcurrencyManager except) {
-        if (thread == null || map == null) {
-            return false;
-        }
-        ArrayList<ConcurrencyManager> snapshot;
-        synchronized (WRITE_HELD_BY_THREAD) {
-            ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
-            if (held == null) {
-                return false;
-            }
-            snapshot = new ArrayList<ConcurrencyManager>(held);
-        }
-        for (int i = 0; i < snapshot.size(); i++) {
-            ConcurrencyManager entry = snapshot.get(i);
-            if (entry == except || !(entry instanceof CacheKey)) {
-                continue;
-            }
-            CacheKey locked = ((CacheKey) entry).getWrappedCacheKey();
-            if (locked == except) {
-                continue;
-            }
-            if (locked.getOwningMap() == map && locked.isAcquired() && locked.getActiveThread() == thread) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void noteWriteHeld(Thread thread, ConcurrencyManager key) {
-        if (thread == null || key == null) {
-            return;
-        }
-        synchronized (WRITE_HELD_BY_THREAD) {
-            ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
-            if (held == null) {
-                held = new ArrayList<ConcurrencyManager>(2);
-                WRITE_HELD_BY_THREAD.put(thread, held);
-            }
-            for (int i = 0; i < held.size(); i++) {
-                if (held.get(i) == key) {
-                    return;
-                }
-            }
-            held.add(key);
-        }
-    }
-
-    /**
-     * Depth is zero, so no thread still owns this key. A partial release only removes the
-     * thread that dropped that depth, and the first owner would keep a finished isolated key.
-     */
-    private static void noteWriteFullyReleased(ConcurrencyManager key) {
-        if (key == null) {
-            return;
-        }
-        synchronized (WRITE_HELD_BY_THREAD) {
-            ArrayList<Thread> threads = new ArrayList<Thread>(WRITE_HELD_BY_THREAD.keySet());
-            for (int t = 0; t < threads.size(); t++) {
-                Thread thread = threads.get(t);
-                ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
-                if (held == null) {
-                    continue;
-                }
-                for (int i = 0; i < held.size(); i++) {
-                    if (held.get(i) == key) {
-                        held.remove(i);
-                        break;
-                    }
-                }
-                if (held.isEmpty()) {
-                    WRITE_HELD_BY_THREAD.remove(thread, held);
-                }
-            }
-        }
-    }
-
-    private static void noteWriteReleased(Thread thread, ConcurrencyManager key) {
-        if (thread == null || key == null) {
-            return;
-        }
-        synchronized (WRITE_HELD_BY_THREAD) {
-            ArrayList<ConcurrencyManager> held = WRITE_HELD_BY_THREAD.get(thread);
-            if (held == null) {
-                return;
-            }
-            for (int i = 0; i < held.size(); i++) {
-                if (held.get(i) == key) {
-                    held.remove(i);
-                    break;
-                }
-            }
-            if (held.isEmpty()) {
-                WRITE_HELD_BY_THREAD.remove(thread, held);
-            }
-        }
-    }
-
-    public static void setAfterWriteRelease(Runnable callback) {
-        afterWriteRelease = callback;
-    }
-
-    private static void runAfterWriteRelease() {
-        Runnable callback = afterWriteRelease;
-        if (callback != null) {
-            callback.run();
-        }
-    }
-
-    private int insertNewestIdHoldingLock() {
-        if (this.openAcquisitionIds == null) {
-            this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
-        }
-        boolean firstHold = this.openAcquisitionIds.isEmpty();
-        int id = ++this.nextAcquisitionId;
-        // 0 means "no id" to every caller. Skip it, and skip an id that is still open,
-        // so a wrapped counter cannot alias a live hold. A normal non-zero id is unchanged.
-        while (id == 0 || indexOfOpenId(id) >= 0) {
-            id = ++this.nextAcquisitionId;
-        }
-        this.openAcquisitionIds.add(0, new OpenAcquisition(id, Thread.currentThread()));
-        if (firstHold) {
-            noteWriteHeld(Thread.currentThread(), this);
-        }
-        return id;
-    }
-
-    /**
-     * Id pushed by the latest not-yet-taken acquire on this thread for {@code key}, or 0.
-     * Taking it once stops a repeated add from registering the same acquire again.
-     * There is no thread-local registry: a release on another thread drops the id with the depth.
-     */
-    public static int takeJustAcquiredId(ConcurrencyManager key) {
-        if (key == null) {
-            return 0;
-        }
-        return key.takeNewestUntakenId();
-    }
-
-    private int takeNewestUntakenId() {
-        instanceLock.lock();
-        try {
-            if (this.openAcquisitionIds == null) {
-                return 0;
-            }
-            Thread current = Thread.currentThread();
-            for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
-                OpenAcquisition open = this.openAcquisitionIds.get(i);
-                if (!open.taken && open.owner == current) {
-                    open.taken = true;
-                    return open.id;
-                }
-            }
-            return 0;
-        } finally {
-            instanceLock.unlock();
-        }
-    }
-
-    private void popNewestHoldingLock() {
-        if (this.openAcquisitionIds != null && !this.openAcquisitionIds.isEmpty()) {
-            this.openAcquisitionIds.remove(0);
-        }
-    }
-
-    /**
-     * Remove the newest id this thread pushed. Other threads' ids stay. Returns the id, or 0.
-     */
-    private int popNewestIdOwnedBy(Thread owner) {
-        if (this.openAcquisitionIds == null) {
-            return 0;
-        }
-        for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
-            OpenAcquisition open = this.openAcquisitionIds.get(i);
-            if (open.owner == owner) {
-                this.openAcquisitionIds.remove(i);
-                return open.id;
-            }
-        }
-        return 0;
-    }
-
-    private int indexOfOpenId(int acquisitionId) {
-        if (this.openAcquisitionIds == null) {
-            return -1;
-        }
-        for (int i = 0; i < this.openAcquisitionIds.size(); i++) {
-            if (this.openAcquisitionIds.get(i).id == acquisitionId) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private void restoreOpenId(OpenAcquisition removed, int index) {
-        if (this.openAcquisitionIds == null) {
-            this.openAcquisitionIds = new ArrayList<OpenAcquisition>(2);
-        }
-        this.openAcquisitionIds.add(index, removed);
-    }
-
-    private static void balanceNestedDeferredAcquire(DeferredLockManager lockManager) {
-        DeferredLockManager.PairedDeferredAcquire paired = lockManager.pollPairedAcquire();
-        if (paired == null) {
-            return;
-        }
-        if (paired.stackedOnExistingOwner && paired.ownerAcquisitionId != 0) {
-            try {
-                paired.key.releaseAcquisition(paired.ownerAcquisitionId);
-                lockManager.removeActiveLockById(paired.key, paired.ownerAcquisitionId);
-            } catch (RuntimeException | Error failure) {
-                if (!paired.key.holdsOpenAcquisition(paired.ownerAcquisitionId)) {
-                    lockManager.removeActiveLockById(paired.key, paired.ownerAcquisitionId);
-                }
-                throw failure;
-            }
-        } else if (paired.ownerAcquisitionId == 0) {
-            Object completedNote = lockManager.noteCompletedDeferredLock(paired.key, paired.deferredEntry);
-            lockManager.rememberFinishedPair(paired.key, paired.deferredEntry, completedNote);
-        }
-    }
-
-    /**
-     * Wait until the deferred locks on this thread have finished building.
-     * Does not release write locks and does not remove the manager.
-     */
-    public static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager) {
-        if (lockManager == null || !lockManager.hasDeferredLock()) {
-            return;
-        }
-        Thread currentThread = Thread.currentThread();
-        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), lockManager.getDeferredLocks().get(0), null, null, true);
-    }
-
-    /**
-     * Wait until {@code dependencies} have finished building.
-     * Does not release write locks and does not remove the manager.
-     * {@code markThreadComplete} is false when an outer scope still owns {@code lockManager}.
-     */
-    public static void waitUntilDeferredDependenciesComplete(DeferredLockManager lockManager, List<ConcurrencyManager> dependencies,
-            boolean markThreadComplete) {
-        waitUntilDeferredDependenciesComplete(lockManager, dependencies, null, markThreadComplete);
-    }
-
-    /**
-     * {@code releasing} is the keys this nested wait will release. Null when the wait marks the thread complete.
-     */
-    public static void waitUntilDeferredDependenciesComplete(DeferredLockManager lockManager, List<ConcurrencyManager> dependencies,
-            List<ConcurrencyManager> releasing, boolean markThreadComplete) {
-        if (lockManager == null || dependencies == null || dependencies.isEmpty()) {
-            return;
-        }
-        Thread currentThread = Thread.currentThread();
-        waitUntilDeferredBuildComplete(lockManager, getReadLockManager(currentThread), dependencies.get(0), dependencies, releasing, markThreadComplete);
-    }
-
-    /**
-     * {@code diag} is only the cache key named in a stuck-thread log.
-     * {@code dependencies} null checks every deferred lock on {@code lockManager}.
-     */
-    private static void waitUntilDeferredBuildComplete(DeferredLockManager lockManager, ReadLockManager readLockManager,
-            ConcurrencyManager diag, List<ConcurrencyManager> dependencies, List<ConcurrencyManager> releasing, boolean markThreadComplete) {
-        Thread currentThread = Thread.currentThread();
-        // Other builders treat this thread as inside the deferred-lock walk.
-        // Leaving the flag clear would keep both sides from ever observing completion.
-        // This flag does not mean the cache object is finished, so it does not signal gated readers.
-        if (markThreadComplete) {
-            lockManager.allowDeferredLockWalk();
-        } else if (dependencies != null) {
-            // Do not set isThreadComplete. That would let a waiter on an outer active lock finish.
-            lockManager.publishNestedWait(dependencies, releasing);
-        }
-        final long whileStartTimeMillis = System.currentTimeMillis();
-        boolean registered = false;
-        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-        try {
-            while (true) {
-                boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
-                if (dependenciesComplete(currentThread, dependencies, isBuildObjectCompleteSlow)
-                        && lockManager.nestedWaitPartnersObserved()) {
-                    // The dependency wait returned. Readers may see the object. The earlier walk flag did not.
-                    if (markThreadComplete) {
-                        lockManager.setIsThreadComplete(true);
-                    }
-                    return;
-                }
-                if (!registered) {
-                    registered = true;
-                    THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.add(currentThread);
-                }
-                try {
-                    Thread.sleep(20);
-                    ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(diag, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
-                } catch (InterruptedException interrupted) {
-                    AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, interrupted);
-                    throw ConcurrencyException.waitWasInterrupted(interrupted.getMessage());
-                }
-            }
-        } catch (RuntimeException | Error failure) {
-            // The interrupt path already logged the InterruptedException before wrapping it.
-            if (!(failure instanceof ConcurrencyException)) {
-                AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, failure);
-            }
-            throw failure;
-        } finally {
-            if (!markThreadComplete) {
-                lockManager.clearNestedWaitDependencies();
-            }
-            if (registered) {
-                THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
-            }
-            clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
-        }
-    }
-
-    private static boolean dependenciesComplete(Thread currentThread, List<ConcurrencyManager> dependencies, boolean diagnostic) {
-        if (dependencies == null) {
-            // 2612538 - the default size of Map (32) is appropriate
-            Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
-            return isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), diagnostic);
-        }
-        Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
-        List<Thread> chain = new ArrayList<>();
-        chain.add(currentThread);
-        DeferredLockManager mine = getDeferredLockManager(currentThread);
-        for (int i = 0; i < dependencies.size(); i++) {
-            if (!oneDependencyComplete(dependencies.get(i), recursiveSet, chain, diagnostic)) {
-                return false;
-            }
-            if (mine != null) {
-                mine.markNestedWaitSatisfied(dependencies.get(i));
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Same per-key decision as {@link #isBuildObjectOnThreadComplete}, for one deferred lock.
-     */
-    private static boolean oneDependencyComplete(ConcurrencyManager deferredLock, Map<Thread, Thread> recursiveSet,
-            List<Thread> parentChain, boolean diagnostic) {
-        return deferredKeySatisfied(deferredLock, Thread.currentThread(), Thread.currentThread(), recursiveSet, parentChain, diagnostic);
     }
 
     /**
@@ -1784,17 +672,9 @@ public class ConcurrencyManager implements Serializable {
         int depth = lockManager.getThreadDepth();
 
         if (depth > 1) {
-            // Pop only an id stacked on a key this thread already owned.
-            // A first write lock stays in activeLocks for the outermost release.
-            balanceNestedDeferredAcquire(lockManager);
             lockManager.decrementDepth();
             return;
         }
-        // Outermost release still drops every active lock. Do not pop the paired id twice.
-        // A nested merge left its cycle list in place so the other builder could finish. It must not
-        // affect this release, which is the one that sets isThreadComplete.
-        lockManager.clearNestedWaitDependencies();
-        lockManager.pollPairedAcquire();
 
         // If the set is null or empty, means there is no deferred lock for this thread, return.
         if (!lockManager.hasDeferredLock()) {
@@ -1803,30 +683,61 @@ public class ConcurrencyManager implements Serializable {
             return;
         }
 
-        boolean released = false;
-        boolean buildComplete = false;
-        try {
-            waitUntilDeferredBuildComplete(lockManager, readLockManager, this, null, null, true);
-            buildComplete = true;
-            lockManager.releaseActiveLocksOnThread();
-            // The log below can throw. Do not release these locks again from the catch.
-            released = true;
-            removeDeferredLockManager(currentThread);
-            AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "deferred_locks_released", currentThread.getName());
-        } catch (RuntimeException | Error failure) {
-            if (!released) {
-                // releaseActiveLocksOnThread failed after the wait. The old catch logged that before the fallback.
-                if (buildComplete) {
-                    AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, failure);
-                    releaseAllLocksAcquiredByThread(lockManager);
-                } else {
-                    // The dependency wait did not finish. Do not mark the build visible while the object remains.
-                    lockManager.releaseActiveLocksOnThread(false);
-                    lockManager.finishFailedBuild();
+        lockManager.setIsThreadComplete(true);
+
+        final long whileStartTimeMillis = System.currentTimeMillis();
+        boolean releaseAllLocksAquiredByThreadAlreadyPerformed = false;
+        boolean currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete = false;
+
+        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+        // Thread have three stages, one where they are doing work (i.e. building objects)
+        // two where they are done their own work but may be waiting on other threads to finish their work,
+        // and a third when they and all the threads they are waiting on are done.
+        // This is essentially a busy wait to determine if all the other threads are done.
+        while (true) {
+            boolean isBuildObjectCompleteSlow = ConcurrencyUtil.SINGLETON.tooMuchTimeHasElapsed(whileStartTimeMillis, ConcurrencyUtil.SINGLETON.getBuildObjectCompleteWaitTime());
+            try{
+                // 2612538 - the default size of Map (32) is appropriate
+                Map<Thread, Thread> recursiveSet = new IdentityHashMap<>();
+                if (isBuildObjectOnThreadComplete(currentThread, recursiveSet, Arrays.asList(currentThread), isBuildObjectCompleteSlow)) {// Thread job done.
+                    // Remove from debug metadata the fact that the current thread needed to wait
+                    // for one or more build objects to be completed by other threads.
+                    if(currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete) {
+                        THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
+                    }
+                    clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+                    lockManager.releaseActiveLocksOnThread();
                     removeDeferredLockManager(currentThread);
+                    AbstractSessionLog.getLog().log(SessionLog.FINER, SessionLog.CACHE, "deferred_locks_released", currentThread.getName());
+                    return;
+                } else {// Not done yet, wait and check again.
+                    try {
+                        // Add debug metadata to concurrency manager state
+                        // The current thread will now be waiting for other threads to build the object(s) it could not acquire
+                        if(!currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete) {
+                            currentThreadRegisteredAsWaitingForisBuildObjectOnThreadComplete = true;
+                            THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.add(currentThread);
+                        }
+                        Thread.sleep(20);
+                        ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
+                    } catch (InterruptedException interrupted) {
+                        THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
+                        AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, interrupted);
+                        releaseAllLocksAcquiredByThread(lockManager);
+                        releaseAllLocksAquiredByThreadAlreadyPerformed = true;
+                        clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+                        throw ConcurrencyException.waitWasInterrupted(interrupted.getMessage());
+                    }
                 }
+            } catch (Error error) {
+                if (!releaseAllLocksAquiredByThreadAlreadyPerformed) {
+                    THREADS_WAITING_TO_RELEASE_DEFERRED_LOCKS.remove(currentThread);
+                    AbstractSessionLog.getLog().logThrowable(SessionLog.SEVERE, SessionLog.CACHE, error);
+                    releaseAllLocksAcquiredByThread(lockManager);
+                    clearJustificationWhyMethodIsBuildingObjectCompleteReturnsFalse();
+                }
+                throw error;
             }
-            throw failure;
         }
     }
 
@@ -1864,46 +775,14 @@ public class ConcurrencyManager implements Serializable {
      * Remove the deferred lock manager for the thread
      */
     public static DeferredLockManager removeDeferredLockManager(Thread thread) {
-        // Do not mark the manager complete. A failed wait stores the read gate on this
-        // object, and completing it here would publish the unfinished key. The build
-        // sets the flag when it really finishes.
-        DeferredLockManager removed = getDeferredLockManagers().remove(thread);
-        if (removed != null) {
-            removed.markRemovedFromThread();
-            // Readers must leave the wait. Completing the build here would publish the object.
-            if (!removed.isBuildVisibleToReaders()) {
-                removed.wakeGatedReaders();
-            }
-        }
-        return removed;
-    }
-
-    /**
-     * Wake readers parked on this key. Called when the gate's build becomes thread-complete.
-     */
-    void signalReadGate() {
-        instanceLock.lock();
-        try {
-            if (this.readGate != null && (this.readGate.isBuildVisibleToReaders() || !holdsCacheObject())) {
-                this.readGate = null;
-            }
-            instanceLockCondition.signalAll();
-        } finally {
-            instanceLock.unlock();
-        }
+        return getDeferredLockManagers().remove(thread);
     }
 
     /**
      * Set the active thread.
      */
     public void setActiveThread(Thread activeThread) {
-        Thread previous = this.activeThread;
         this.activeThread = activeThread;
-        if (previous != activeThread && this.depth.get() > 0) {
-            // The same hold changed threads. Eviction has to see the new owner.
-            noteWriteReleased(previous, this);
-            noteWriteHeld(activeThread, this);
-        }
     }
 
     /**
@@ -2267,34 +1146,6 @@ public class ConcurrencyManager implements Serializable {
             return this.activeThread != currentThread;
         } finally {
             instanceLock.unlock();
-        }
-    }
-
-    /**
-     * One write acquire. {@code owner} is the thread that incremented depth.
-     * Isolated releases pop that thread's id. A plain {@link #release()} still pops the newest id,
-     * because the active thread can be transferred before release.
-     */
-    private static final class OpenAcquisition {
-        final int id;
-        final Thread owner;
-        boolean taken;
-
-        OpenAcquisition(int id, Thread owner) {
-            this.id = id;
-            this.owner = owner;
-        }
-    }
-
-    private static final class ArmedRelease {
-        final ConcurrencyManager key;
-        final int id;
-        final DeferredLockManager gateIfEmptied;
-
-        ArmedRelease(ConcurrencyManager key, int id, DeferredLockManager gateIfEmptied) {
-            this.key = key;
-            this.id = id;
-            this.gateIfEmptied = gateIfEmptied;
         }
     }
 }

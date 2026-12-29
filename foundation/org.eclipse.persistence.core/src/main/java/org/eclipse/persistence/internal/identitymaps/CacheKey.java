@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -136,7 +136,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquire() {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return;
         }
         super.acquire(false);
@@ -149,7 +149,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquire(boolean forMerge) {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return;
         }
         super.acquire(forMerge);
@@ -162,7 +162,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireNoWait() {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return true;
         }
         return super.acquireNoWait(false);
@@ -176,7 +176,11 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
 
     public boolean acquireIfUnownedNoWait() {
         if (this.isIsolated) {
-            return acquireIsolatedWriteDepthIfUnowned();
+            if (this.depth.get() > 0) {
+                return false;
+            }
+            this.depth.incrementAndGet();
+            return true;
         }
         return super.acquireIfUnownedNoWait(false);
     }
@@ -189,7 +193,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireNoWait(boolean forMerge) {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return true;
         }
         return super.acquireNoWait(forMerge);
@@ -203,7 +207,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireWithWait(boolean forMerge, int wait) {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return true;
         }
         return super.acquireWithWait(forMerge, wait);
@@ -215,7 +219,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquireDeferredLock() {
         if (this.isIsolated) {
-            acquireIsolatedWriteDepth();
+            this.depth.incrementAndGet();
             return;
         }
         super.acquireDeferredLock();
@@ -262,10 +266,6 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void checkReadLock() {
         if (this.isIsolated) {
-            if (readGateHidesObject()) {
-                refuseAbandonedRead();
-                awaitReadGateClear();
-            }
             return;
         }
         super.checkReadLock();
@@ -279,10 +279,6 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void checkDeferredLock() {
         if (this.isIsolated) {
-            if (readGateHidesObject()) {
-                refuseAbandonedRead();
-                awaitReadGateClear();
-            }
             return;
         }
         super.checkDeferredLock();
@@ -294,9 +290,6 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquireReadLock() {
         if (this.isIsolated) {
-            if (readGateHidesObject()) {
-                awaitReadGateClear();
-            }
             return;
         }
         super.acquireReadLock();
@@ -308,7 +301,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireReadLockNoWait() {
         if (this.isIsolated) {
-            return !readGateHidesObject();
+            return true;
         }
         return super.acquireReadLockNoWait();
     }
@@ -389,13 +382,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     }
 
     public Object getObject() {
-        // The read gate blocks readers. The cache field stays so a later writer can publish it.
-        return this.object;
-    }
-
-    @Override
-    protected boolean holdsCacheObject() {
-        return this.object != null;
+        return object;
     }
 
     public IdentityMap getOwningMap(){
@@ -486,25 +473,11 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      */
     @Override
     public void release() {
-        release(null);
-    }
-
-    /**
-     * Isolated and armed releases stay on this key. {@code gateIfEmptied} is stored before any
-     * signal when that release clears the last depth and the cache object is still present.
-     */
-    @Override
-    public void release(DeferredLockManager gateIfEmptied) {
-        // An interceptor calls this from its own release(). Retire the armed id, once, so the callback
-        // still runs and a newer acquire on this key is left alone.
-        if (releaseArmedAcquisition(gateIfEmptied)) {
-            return;
-        }
         if (this.isIsolated) {
-            releaseIsolatedWriteDepth(gateIfEmptied);
+            this.depth.decrementAndGet();
             return;
         }
-        super.release(gateIfEmptied);
+        super.release();
     }
 
     /**
@@ -513,7 +486,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void releaseDeferredLock() {
         if (this.isIsolated) {
-            releaseIsolatedWriteDepth();
+            this.depth.decrementAndGet();
             return;
         }
         super.releaseDeferredLock();

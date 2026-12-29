@@ -246,25 +246,6 @@ public class FullIdentityMap extends AbstractIdentityMap {
     }
 
     /**
-     * Remove {@code key} only when the map still holds that instance.
-     * Does not acquire the key and does not take a subclass lock such as {@code CacheIdentityMap}'s list head.
-     * The caller holds the key's write lock so an isolated acquire cannot populate the entry first.
-     */
-    public boolean removeExactInstance(CacheKey key) {
-        if (key == null) {
-            return false;
-        }
-        Object primaryKey = key.getKey();
-        if (primaryKey == null || this.cacheKeys.get(primaryKey) != key) {
-            return false;
-        }
-        this.cacheKeys.remove(primaryKey);
-        key.setOwningMap(null);
-        key.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
-        return true;
-    }
-
-    /**
      * Reset the cache key with new data.
      */
     public void resetCacheKey(CacheKey key, Object object, Object writeLockValue, long readTime) {

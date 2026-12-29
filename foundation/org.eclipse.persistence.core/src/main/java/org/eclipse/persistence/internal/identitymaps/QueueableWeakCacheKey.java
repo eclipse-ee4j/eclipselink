@@ -15,8 +15,6 @@ package org.eclipse.persistence.internal.identitymaps;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 
-import org.eclipse.persistence.internal.helper.DeferredLockManager;
-
 public class QueueableWeakCacheKey extends WeakCacheKey {
     // This the reference queue from the owning map that
     // the weak references will be registered to.
@@ -110,14 +108,6 @@ public class QueueableWeakCacheKey extends WeakCacheKey {
      */
     @Override
     public void release() {
-        return;
-    }
-
-    /**
-     * Avoid acquiring locks for unit of work.
-     */
-    @Override
-    public void release(DeferredLockManager gateIfEmptied) {
         return;
     }
 

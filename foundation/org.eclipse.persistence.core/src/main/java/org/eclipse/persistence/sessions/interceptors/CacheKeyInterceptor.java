@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,7 +14,6 @@
 //     Gordon Yorke - Interceptor feature https://bugs.eclipse.org/bugs/show_bug.cgi?id=219683
 package org.eclipse.persistence.sessions.interceptors;
 
-import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.identitymaps.AbstractIdentityMap;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMap;
@@ -126,24 +125,6 @@ public class CacheKeyInterceptor extends CacheKey{
         }
 
         @Override
-        public int newestOpenAcquisitionId() {
-            return wrappedKey.newestOpenAcquisitionId();
-        }
-
-        @Override
-        public boolean releaseAcquisition(int acquisitionId) {
-            return wrappedKey.releaseAcquisition(acquisitionId);
-        }
-
-        /**
-         * The active-lock list stores this wrapper. The write depth is on {@link #wrappedKey}.
-         */
-        @Override
-        public boolean releaseAcquisition(int acquisitionId, DeferredLockManager gateIfEmptied) {
-            return wrappedKey.releaseAcquisition(acquisitionId, gateIfEmptied);
-        }
-
-        @Override
         public Object clone() {
             return new CacheKeyInterceptor((CacheKey)wrappedKey.clone());
         }
@@ -229,14 +210,6 @@ public class CacheKeyInterceptor extends CacheKey{
         @Override
         public void release() {
             wrappedKey.release();
-        }
-
-        /**
-         * Release the lock on the cache key object, storing {@code gateIfEmptied} when the depth hits zero.
-         */
-        @Override
-        public void release(DeferredLockManager gateIfEmptied) {
-            wrappedKey.release(gateIfEmptied);
         }
 
         /**

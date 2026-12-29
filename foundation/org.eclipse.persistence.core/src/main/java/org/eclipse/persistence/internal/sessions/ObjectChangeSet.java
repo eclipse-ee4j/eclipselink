@@ -30,8 +30,6 @@ import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.helper.ClassConstants;
-import org.eclipse.persistence.internal.helper.ConcurrencyManager;
-import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -521,54 +519,36 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
         CacheKey cacheKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, true);
         if (cacheKey != null) {
             if (cacheKey.acquireReadLockNoWait()) {
-                try {
-                    domainObject = cacheKey.getObject();
-                } finally {
-                    cacheKey.releaseReadLock();
-                }
+                domainObject = cacheKey.getObject();
+                cacheKey.releaseReadLock();
             } else {
                 if (!mergeManager.isTransitionedToDeferredLocks()) {
                     session.getIdentityMapAccessorInstance().getWriteLockManager().transitionToDeferredLocks(mergeManager);
                 }
                 cacheKey.acquireDeferredLock();
-                try {
-                    domainObject = cacheKey.getObject();
-                    int tries = 0;
-                    while (domainObject == null) {
-                        ++tries;
-                        if (tries > MAX_TRIES) {
-                            if (session.getParent() != null) {
-                                session.getParent().log(SessionLog.SEVERE, SessionLog.CACHE, "entity_not_available_during_merge", new Object[]{descriptor.getJavaClassName(), cacheKey.getKey(), Thread.currentThread().getName(), cacheKey.getActiveThread()});
-                            }
-                            break;
-                        }
-                        cacheKey.getInstanceLock().lock();
-                        try {
-                            if (cacheKey.isAcquired()) {
-                                try {
-                                    cacheKey.wait(10);
-                                } catch (InterruptedException e) {
-                                    //ignore and return
-                                }
-                            }
-                            domainObject = cacheKey.getObject();
-                        } finally {
-                            cacheKey.getInstanceLock().unlock();
-                        }
+                domainObject = cacheKey.getObject();
+                int tries = 0;
+                while (domainObject == null) {
+                    ++tries;
+                    if (tries > MAX_TRIES){
+                        session.getParent().log(SessionLog.SEVERE, SessionLog.CACHE, "entity_not_available_during_merge", new Object[]{descriptor.getJavaClassName(), cacheKey.getKey(), Thread.currentThread().getName(), cacheKey.getActiveThread()});
+                        break;
                     }
-                } finally {
-                    int completedBefore = MergeManager.completedDeferredNotes();
-                    DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-                    int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(cacheKey.getWrappedCacheKey());
+                    cacheKey.getInstanceLock().lock();
                     try {
-                        cacheKey.releaseDeferredLock();
-                    } finally {
-                        if (freshId != 0 && cacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
-                            mergeManager.noteOwnedAcquire(cacheKey, freshId);
+                        if (cacheKey.isAcquired()) {
+                            try {
+                                cacheKey.wait(10);
+                            } catch (InterruptedException e) {
+                                //ignore and return
+                            }
                         }
-                        mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
+                        domainObject = cacheKey.getObject();
+                    } finally {
+                        cacheKey.getInstanceLock().unlock();
                     }
                 }
+                cacheKey.releaseDeferredLock();
             }
         } else {
             domainObject = mergeManager.registerExistingObjectOfReadOnlyClassInNestedTransaction(getUnitOfWorkClone(), descriptor, session);

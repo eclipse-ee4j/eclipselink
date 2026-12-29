@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -1725,14 +1725,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // if we should be acquiring locks before commit let's do that here
             if (getDatasourceLogin().shouldSynchronizeObjectLevelReadWriteDatabase() && (this.unitOfWorkChangeSet != null)) {
                 writesCompleted();//flush Batch Statements
-                MergeManager previous = this.lastUsedMergeManager;
-                if (previous != null && previous.hasUnreleasedWriteAcquire()) {
-                    verifyMutexThreadIntegrityBeforeRelease();
-                    this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(previous);
-                }
-                MergeManager created = new MergeManager(this);
-                created.adoptPendingUnlinks(previous);
-                this.lastUsedMergeManager = created;
+                this.lastUsedMergeManager = new MergeManager(this);
                 //If we are merging into the shared cache acquire all required locks before merging.
                 this.parent.getIdentityMapAccessorInstance().getWriteLockManager().acquireRequiredLocks(this.lastUsedMergeManager, this.unitOfWorkChangeSet);
             }
@@ -1748,27 +1741,8 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // 272022: If the current thread and the active thread on the mutex do not match - switch them
             verifyMutexThreadIntegrityBeforeRelease();
             // exception occurred during the commit.
-            MergeManager manager = this.lastUsedMergeManager;
-            try {
-                this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
-                // A placeholder still on the list is released on a later call, after the contending hold is gone.
-                if (!manager.hasUnreleasedAcquisition()) {
-                    this.lastUsedMergeManager = null;
-                }
-            } catch (RuntimeException exception) {
-                // The deferred wait can fail before any hold is retired. Keep the merge so a later
-                // release on this thread can finish those keys. A release that already retired them
-                // must not run again.
-                if (!manager.hasUnreleasedAcquisition()) {
-                    this.lastUsedMergeManager = null;
-                }
-                throw exception;
-            } catch (Error throwable) {
-                if (!manager.hasUnreleasedAcquisition()) {
-                    this.lastUsedMergeManager = null;
-                }
-                throw throwable;
-            }
+            this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(this.lastUsedMergeManager);
+            this.lastUsedMergeManager = null;
         }
     }
 
@@ -2566,9 +2540,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             verifyMutexThreadIntegrityBeforeRelease();
             //may have unreleased cache locks because of a rollback...
             this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(getMergeManager());
-            if (!getMergeManager().hasUnreleasedAcquisition()) {
-                this.setMergeManager(null);
-            }
+            this.setMergeManager(null);
         }
     }
 
@@ -3497,9 +3469,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 //If we are merging into the shared cache release all of the locks that we acquired.
                 // We will not check If the current thread and the active thread on the mutex do not match
                 this.parent.getIdentityMapAccessorInstance().getWriteLockManager().releaseAllAcquiredLocks(manager);
-                if (!manager.hasUnreleasedAcquisition()) {
-                    setMergeManager(null);
-                }
+                setMergeManager(null);
 
                 postMergeChanges(classesChanged);
 
@@ -3535,9 +3505,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 }catch(Exception ex){
                     //something has gone wrong twice so lets make sure the original exception is raised
                 }
-                if (!manager.hasUnreleasedAcquisition()) {
-                    setMergeManager(null);
-                }
+                setMergeManager(null);
             }
             this.parent.getIdentityMapAccessorInstance().releaseWriteLock();
             this.parent.getEventManager().postMergeUnitOfWorkChangeSet(uowChangeSet);

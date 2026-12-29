@@ -2867,14 +2867,13 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                        boolean originalIsStillNull = original == null;
                        boolean isToBeStuckIntoDeadlock = false;
                        if (!originalIsStillNull) {
-                           // Pair acquireDeferredLock on every exit, including this one.
-                           break;
+                           return cacheKey;
                        }
                        cacheKey.getInstanceLock().lock();
                        try {
                            boolean someOtherThreadCurrentlyOwningTheCacheKey = cacheKey.isAcquiredForWritingAndOwnedByDifferentThread();
                            if (!someOtherThreadCurrentlyOwningTheCacheKey) {
-                               break;
+                               return cacheKey;
                            }
                            final String cacheKeyToStringOwnedByADifferentThread = ConcurrencyUtil.SINGLETON.createToStringExplainingOwnedCacheKey(cacheKey);
                            String justification = TraceLocalization.buildMessage("concurrency_util_threads_having_difficulty_getting_cache_keys_with_object_different_than_null_during_merge_clones_to_cache_after_transaction_commit_justification",
@@ -2892,12 +2891,10 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                                }
                            } catch (InterruptedException e) {
                                cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
-                               mergeManager.noteMergeWaitAttempted(cacheKey);
-                               break;
+                               return cacheKey;
                            } finally {
                                if (isToBeStuckIntoDeadlock) {
                                    cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
-                                   mergeManager.noteMergeWaitAttempted(cacheKey);
                                }
                            }
                        } finally {
@@ -2907,14 +2904,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                    }
                    break;
                }
-               int completedBefore = MergeManager.completedDeferredNotes();
-               DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-               int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(cacheKey.getWrappedCacheKey());
                cacheKey.releaseDeferredLock();
-               if (freshId != 0 && cacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
-                   mergeManager.noteOwnedAcquire(cacheKey, freshId);
-               }
-               mergeManager.noteFinishedDeferredPair(cacheKey, completedBefore);
            }
        }
        return cacheKey;
@@ -5275,7 +5265,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
 
            if (cacheKey.getActiveThread() != Thread.currentThread()) {
                int counter = 0;
-               while ((cacheKey.getObject() == null) && !cacheKey.abandonedFailedReadGate() && (counter < 1000)) {
+               while ((cacheKey.getObject() == null) && (counter < 1000)) {
                    //must release lock here to prevent acquiring multiple deferred locks but only
                    //releasing one at the end of the build object call.
                    //bug 5156075

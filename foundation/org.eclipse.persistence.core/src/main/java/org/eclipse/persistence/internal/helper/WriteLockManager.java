@@ -41,6 +41,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -159,15 +160,7 @@ public class WriteLockManager {
             // if the descriptor has indirection for all mappings then wait as there will be no deadlock risks
             CacheKey toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
             int tries = 0;
-            boolean abandoned = false;
             while (toWaitOn != null) {// loop until we've tried too many times.
-                // Depth is already zero and the manager will not signal. This is not a read lock
-                // the clone acquired. Stop so the caller does not clone the hidden object,
-                // and do not spin to the clone retry limit.
-                if (!toWaitOn.isAcquired() && toWaitOn.abandonedFailedReadGate()) {
-                    abandoned = true;
-                    break;
-                }
                 for (Iterator lockedList = lockedObjects.values().iterator(); lockedList.hasNext();) {
                     ((CacheKey)lockedList.next()).releaseReadLock();
                     lockedList.remove();
@@ -208,7 +201,7 @@ public class WriteLockManager {
                     throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
                 }
             }
-            successful = !abandoned;// an abandoned gate drops the locks already taken
+            successful = true;//successfully acquired all locks
         } catch (InterruptedException exception) {
             throw ConcurrencyException.maxTriesLockOnCloneExceded(objectForClone);
         } finally {
@@ -274,20 +267,20 @@ public class WriteLockManager {
             if (mergeManager.isTransitionedToDeferredLocks()) {
                 return;
             }
-            DeferredLockManager before = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-            mergeManager.adoptDeferredScopePresentAtTransition(before);
             for (CacheKey cacheKey : mergeManager.getAcquiredLocks()){
                 cacheKey.transitionToDeferredLock();
-                mergeManager.noteDeferredRegistration(cacheKey);
-                if (before == null && mergeManager.getManagerCreatedByThisMerge() == null) {
-                    mergeManager.setManagerCreatedByThisMerge(
-                            ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
-                }
             }
             mergeManager.transitionToDeferredLocks();
         }catch (RuntimeException ex){
-            // Records were taken as each key returned, so this retires those ids and leaves an outer manager in place.
-            mergeManager.cleanupFailedTransition();
+            for (CacheKey cacheKey : mergeManager.getAcquiredLocks()){
+                cacheKey.release();
+            }
+            DeferredLockManager lockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            if (lockManager != null) {
+                lockManager.setIsThreadComplete(true);
+                ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+            }
+            mergeManager.getAcquiredLocks().clear();
             throw ex;
         }
     }
@@ -539,21 +532,6 @@ public class WriteLockManager {
 
     /**
      * INTERNAL:
-     * A merge that transitioned to deferred locks relies on the current thread's deferred lock manager to
-     * release its keys. When that manager is gone, keys appended from here on are released directly by
-     * releaseAllAcquiredLocks. Logged at SEVERE because this state used to orphan cache keys.
-     */
-    private static void logTransitionedMergeWithoutDeferredLockManager(AbstractSession session, String methodName, CacheKey cacheKey) {
-        String cacheKeyDescription = cacheKey == null ? "" : ConcurrencyUtil.SINGLETON.createToStringExplainingOwnedCacheKey(cacheKey);
-        String sessionName = (session == null || session.getName() == null || session.getName().isEmpty()) ? "" : session.getName();
-        Object[] params = new Object[] {methodName, Thread.currentThread().getName(), sessionName, cacheKeyDescription,
-                ConcurrencyUtil.SINGLETON.enrichGenerateThreadDumpForCurrentThread()};
-        String message = TraceLocalization.buildMessage("write_lock_manager_transitioned_merge_without_deferred_lock_manager", params);
-        AbstractSessionLog.getLog().log(SessionLog.SEVERE, SessionLog.CACHE, message, new Object[] {}, false);
-    }
-
-    /**
-     * INTERNAL:
      * This method will be called by a merging thread that is attempting to lock
      * a new object that was not locked previously.  Unlike the other methods
      * within this class this method will lock only this object.
@@ -571,37 +549,33 @@ public class WriteLockManager {
                     cachedObject = lockedCacheKey.waitForObject();
                 }
             }
-            int completedBefore = MergeManager.completedDeferredNotes();
-            DeferredLockManager locking = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-            int freshId = locking == null ? 0 : locking.newestUnstackedWriteId(lockedCacheKey.getWrappedCacheKey());
             lockedCacheKey.releaseDeferredLock();
-            if (freshId != 0 && lockedCacheKey.getWrappedCacheKey().holdsOpenAcquisition(freshId)) {
-                mergeManager.noteOwnedAcquire(lockedCacheKey, freshId);
-            }
-            mergeManager.noteFinishedDeferredPair(lockedCacheKey, completedBefore);
             return lockedCacheKey;
         } else {
+            // Record the key before setObject or a log. Either can throw, and a null manager
+            // used to NPE here after the key was already locked.
+            boolean managerMissing = false;
+            if (mergeManager.isTransitionedToDeferredLocks()) {
+                DeferredLockManager deferredLockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                if (deferredLockManager != null) {
+                    deferredLockManager.getActiveLocks().add(lockedCacheKey);
+                } else {
+                    mergeManager.getAcquiredLocks().add(lockedCacheKey);
+                    managerMissing = true;
+                }
+            } else {
+                mergeManager.getAcquiredLocks().add(lockedCacheKey);
+            }
             if (lockedCacheKey.getObject() == null) {
                 lockedCacheKey.setObject(objectToLock); // set the object in the
                 // cachekey
                 // for others to find an prevent cycles
             }
-            if (mergeManager.isTransitionedToDeferredLocks()){
-                DeferredLockManager deferredLockManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-                if (deferredLockManager != null) {
-                    // Track before any log. This arm does not increment thread depth, so the record is an active lock only.
-                    mergeManager.getAcquiredLocks().add(lockedCacheKey);
-                    deferredLockManager.getActiveLocks().add(lockedCacheKey);
-                    mergeManager.noteActiveLockOnly(lockedCacheKey);
-                } else {
-                    // The merge transitioned but this thread's DeferredLockManager is gone (its outermost
-                    // releaseDeferredLock already ran). Track the key before the log: a closed writer throws
-                    // while building the thread dump, and the key still has to be on the merge.
-                    mergeManager.getAcquiredLocks().add(lockedCacheKey);
-                    logTransitionedMergeWithoutDeferredLockManager(session, "appendLock", lockedCacheKey);
-                }
-            }else{
-                 mergeManager.getAcquiredLocks().add(lockedCacheKey);
+            if (managerMissing) {
+                // The key is already on the merge, so a log failure still leaves it for release.
+                AbstractSessionLog.getLog().log(SessionLog.SEVERE, SessionLog.CACHE,
+                        "A transitioned merge appended a cache key after its deferred lock manager was gone. The key was recorded for release.",
+                        new Object[] {}, false);
             }
             return lockedCacheKey;
         }
@@ -652,41 +626,42 @@ public class WriteLockManager {
 
     /**
      * INTERNAL:
-     * This method will release all acquired locks.
-     * A manager that is already present uses the 4.0 completion path.
-     * A merge that has not transitioned releases each acquired key with {@code release()}.
-     * After transition, nested {@code releaseDeferredLock()} only unwinds manager depth.
-     * Ids this merge recorded are released once that depth is back at the enclosing scope.
-     * A missing manager is logged, then ownership records release only this merge's
-     * acquisitions. That arm does not call {@code release()}, which would pop the newest
-     * acquire of an enclosing scope.
+     * This method will release all acquired locks
      */
     public void releaseAllAcquiredLocks(MergeManager mergeManager) {
         if (!MergeManager.LOCK_ON_MERGE) {//lockOnMerge is a backdoor and not public
             return;
         }
-        Throwable firstFailure = null;
-        DeferredLockManager currentManager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
-        boolean managerMissing = currentManager == null;
-        if (mergeManager.isTransitionedToDeferredLocks()
-                && managerMissing
-                && !mergeManager.getAcquiredLocks().isEmpty()) {
+        List<CacheKey> acquiredLocks = mergeManager.getAcquiredLocks();
+        Iterator<CacheKey> locks = acquiredLocks.iterator();
+        RuntimeException exception = null;
+        while (locks.hasNext()) {
             try {
-                logTransitionedMergeWithoutDeferredLockManager(mergeManager.getSession(), "releaseAllAcquiredLocks", null);
-            } catch (RuntimeException | Error failure) {
-                firstFailure = failure;
+                CacheKey cacheKeyToRemove = locks.next();
+                if (cacheKeyToRemove.getObject() == null) {
+                    cacheKeyToRemove.removeFromOwningMap();
+                }
+                if (mergeManager.isTransitionedToDeferredLocks()
+                        && ConcurrencyManager.getDeferredLockManager(Thread.currentThread()) != null) {
+                    cacheKeyToRemove.releaseDeferredLock();
+                } else {
+                    // No manager: releaseDeferredLock returns without unlocking.
+                    // One release drops only this merge's acquire. An enclosing hold stays.
+                    // A key another thread still owns is not this merge's acquire.
+                    Thread owner = cacheKeyToRemove.getActiveThread();
+                    if (owner == null || owner == Thread.currentThread()) {
+                        cacheKeyToRemove.release();
+                    }
+                }
+            } catch (RuntimeException e){
+                if (exception == null){
+                    exception = e;
+                }
             }
         }
-        if (managerMissing) {
-            firstFailure = mergeManager.releaseTrackedAcquisitions(firstFailure);
-        } else {
-            firstFailure = mergeManager.releaseThroughDeferredLockManager(firstFailure);
-        }
-        if (firstFailure instanceof Error) {
-            throw (Error) firstFailure;
-        }
-        if (firstFailure instanceof RuntimeException) {
-            throw (RuntimeException) firstFailure;
+        acquiredLocks.clear();
+        if (exception != null){
+            throw exception;
         }
     }
 

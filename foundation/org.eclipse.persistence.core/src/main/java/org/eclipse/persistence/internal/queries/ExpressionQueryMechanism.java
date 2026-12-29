@@ -64,7 +64,6 @@ import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatement;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatementForOracleAnonymousBlock;
 import org.eclipse.persistence.internal.expressions.SQLUpdateAllStatementForTempTable;
 import org.eclipse.persistence.internal.expressions.SQLUpdateStatement;
-import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
@@ -965,20 +964,12 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                         } else {
                             CacheKey cacheKey = descriptor.getCachePolicy().checkCacheByIndex(selectionCriteria, translationRow, descriptor, session);
                             if (cacheKey != null) {
-                                try {
-                                    if (cacheKey.abandonedFailedReadGate()) {
-                                        cachedObject = null;
-                                    } else {
-                                        if (query.requiresDeferredLocks()) {
-                                            cacheKey.checkDeferredLock();
-                                        } else {
-                                            cacheKey.checkReadLock();
-                                        }
-                                        cachedObject = cacheKey.getObject();
-                                    }
-                                } catch (ConcurrencyManager.AbandonedReadGateException abandoned) {
-                                    cachedObject = null;
+                                if (query.requiresDeferredLocks()) {
+                                    cacheKey.checkDeferredLock();
+                                } else {
+                                    cacheKey.checkReadLock();
                                 }
+                                cachedObject = cacheKey.getObject();
                             }
                         }
                         if (cachedObject != null) {
