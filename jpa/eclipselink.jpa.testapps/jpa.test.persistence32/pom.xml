@@ -35,7 +35,7 @@
     </properties>
 
     <dependencies>
-        <!-- SchemaManagerTruncatePreservationTest runs against its own in-memory H2 database -->
+        <!-- SchemaManagerTruncatePreservationTest and SchemaManagerTruncateOwnershipTest run against their own in-memory H2 databases -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

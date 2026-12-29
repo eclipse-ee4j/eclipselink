@@ -57,6 +57,12 @@ public class SchemaManagerTruncateOutsideCascadeTest extends AbstractSchemaManag
         TruncateSchemaSupport.dropAndCreate(emf);
     }
 
+    @Override
+    void dropTables() {
+        TruncateSchemaSupport.dropOutsideTable(emf);
+        super.dropTables();
+    }
+
     public void testLiteralBracketsInOutsideTableName() {
         var platform = emf.getDatabaseSession().getPlatform();
         String outside = platform.getStartDelimiter() + "[" + TruncateSchemaSupport.CHILD + "]" + platform.getEndDelimiter();

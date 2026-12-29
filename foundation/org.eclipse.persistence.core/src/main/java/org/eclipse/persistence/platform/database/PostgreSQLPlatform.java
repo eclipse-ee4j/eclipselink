@@ -916,7 +916,7 @@ public class PostgreSQLPlatform extends DatabasePlatform {
             } else {
                 statement.append(", ");
             }
-            statement.append(getTruncationTableName(table));
+            statement.append(foreignKeys.statementName(table, this));
         }
         DatabaseException failure = executeTruncationStatement(statement.toString(), session, null);
         if (failure != null) {

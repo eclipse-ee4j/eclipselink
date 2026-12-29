@@ -99,6 +99,16 @@ final class TruncateSchemaSupport {
         }
     }
 
+    /**
+     * Drops the unmapped outside table before the mapped tables in
+     * teardown: it references the parent, so dropping the mapped tables
+     * first leaves it (and the parent) behind on databases that enforce
+     * the foreign key.
+     */
+    static void dropOutsideTable(JpaEntityManagerFactory emf) {
+        dropTableIfExists(emf, OUTSIDE);
+    }
+
     // Only successful CREATE statements establish ownership. JDBC table
     // metadata says nothing about procedures or other schema objects.
     static final class Fixture {

@@ -1006,25 +1006,46 @@ public class MySQLPlatform extends DatabasePlatform {
     }
 
     /**
+     * Whether Connector/J reports the current database as the JDBC schema
+     * ({@code databaseTerm=SCHEMA}) instead of as the catalog. In that mode
+     * the catalog argument of a metadata call is ignored and the schema
+     * argument carries the database, and vice versa in {@code CATALOG} mode.
+     */
+    private static boolean truncationSchemaTerm(String connectionSchema) {
+        return connectionSchema != null && !connectionSchema.isEmpty();
+    }
+
+    /**
      * INTERNAL:
-     * MySQL stores the database name in the JDBC catalog, not the schema. Use
-     * the table qualifier (or the connection catalog) as the catalog argument
-     * for foreign-key metadata during truncation.
+     * MySQL stores the database name in the JDBC catalog, not the schema, in
+     * {@code CATALOG} mode. Use the table qualifier (or the connection
+     * catalog) as the catalog argument for foreign-key metadata during
+     * truncation. In {@code SCHEMA} mode the catalog argument is ignored, so
+     * the database is carried by the schema argument instead.
      */
     @Override
-    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog) {
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        if (truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
         String qualifier = table.getQualifier();
         return qualifier == null || qualifier.isEmpty() ? connectionCatalog : qualifier;
     }
 
     @Override
-    public String truncationMetaDataSchema(TableDefinition table) {
-        return null;
+    public String truncationMetaDataSchema(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        if (!truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
+        String qualifier = table.getQualifier();
+        return qualifier == null || qualifier.isEmpty() ? connectionSchema : qualifier;
     }
 
     @Override
-    public String truncationSchemaKey(TableDefinition table, String connectionCatalog) {
-        return truncationMetaDataCatalog(table, connectionCatalog);
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        return truncationSchemaTerm(connectionSchema)
+                ? truncationMetaDataSchema(table, connectionCatalog, connectionSchema)
+                : truncationMetaDataCatalog(table, connectionCatalog, connectionSchema);
     }
 
     @Override
@@ -1034,13 +1055,16 @@ public class MySQLPlatform extends DatabasePlatform {
     }
 
     @Override
-    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog) {
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog, String connectionSchema) {
+        if (truncationSchemaTerm(connectionSchema)) {
+            return null;
+        }
         return schemaKey != null && !schemaKey.isEmpty() ? schemaKey : connectionCatalog;
     }
 
     @Override
-    public String truncationNullabilitySchema(String schemaKey) {
-        return null;
+    public String truncationNullabilitySchema(String schemaKey, String connectionSchema) {
+        return truncationSchemaTerm(connectionSchema) ? schemaKey : null;
     }
 
     /**

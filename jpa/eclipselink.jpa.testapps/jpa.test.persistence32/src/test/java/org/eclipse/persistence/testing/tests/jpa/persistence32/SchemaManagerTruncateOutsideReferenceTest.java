@@ -58,6 +58,12 @@ public class SchemaManagerTruncateOutsideReferenceTest extends AbstractSchemaMan
                 "INSERT INTO " + OUTSIDE + " (ID, PARENT_ID) VALUES (2, 1)");
     }
 
+    @Override
+    void dropTables() {
+        TruncateSchemaSupport.dropOutsideTable(emf);
+        super.dropTables();
+    }
+
     public void testTruncateRejectedByOutsideReference() {
         List<String> foreignKeysBeforeTruncate = TruncateSchemaSupport.foreignKeys(emf);
 

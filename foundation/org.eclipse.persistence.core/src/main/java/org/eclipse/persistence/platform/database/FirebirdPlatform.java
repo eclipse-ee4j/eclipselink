@@ -420,7 +420,7 @@ public class FirebirdPlatform extends DatabasePlatform {
     public void truncateTables(List<TableDefinition> tables, ForeignKeyReferences foreignKeys, AbstractSession session) {
         checkTruncateRequest(tables, foreignKeys);
         for (TableDefinition table : tables) {
-            String name = getTruncationTableName(table);
+            String name = foreignKeys.statementName(table, this);
             for (ForeignKeyReferences.ForeignKey selfReference : foreignKeys.selfReferences(name)) {
                 if (Boolean.FALSE.equals(selfReference.isReferencingColumnNullable())) {
                     throw ValidationException.truncateNotNullSelfReference(name, selfReference.getForeignKeyColumn());
@@ -436,9 +436,10 @@ public class FirebirdPlatform extends DatabasePlatform {
             }
         }
         List<TableDefinition> ordered = new ArrayList<>(tables.size());
-        for (String name : foreignKeys.childFirstOrder(tables.stream().map(this::getTruncationTableName).collect(Collectors.toList()))) {
+        for (String name : foreignKeys.childFirstOrder(tables.stream()
+                .map(table -> foreignKeys.statementName(table, this)).collect(Collectors.toList()))) {
             for (TableDefinition table : tables) {
-                if (getTruncationTableName(table).equalsIgnoreCase(name)) {
+                if (foreignKeys.statementName(table, this).equals(name)) {
                     ordered.add(table);
                     break;
                 }
@@ -446,7 +447,7 @@ public class FirebirdPlatform extends DatabasePlatform {
         }
         DatabaseException failure = null;
         for (TableDefinition table : ordered) {
-            String name = getTruncationTableName(table);
+            String name = foreignKeys.statementName(table, this);
             for (ForeignKeyReferences.ForeignKey selfReference : foreignKeys.selfReferences(name)) {
                 // Detach the rows from each other before deleting them. The
                 // column comes from the database metadata without delimiters,
@@ -456,7 +457,7 @@ public class FirebirdPlatform extends DatabasePlatform {
                 failure = executeTruncationStatement("UPDATE " + name + " SET " + column
                         + " = NULL WHERE " + column + " IS NOT NULL", session, failure);
             }
-            failure = deleteTable(table, session, failure);
+            failure = deleteTable(table, session, failure, name);
         }
         if (failure != null) {
             throw failure;

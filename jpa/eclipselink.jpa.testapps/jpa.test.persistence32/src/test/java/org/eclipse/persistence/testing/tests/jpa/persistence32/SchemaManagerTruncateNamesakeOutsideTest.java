@@ -62,6 +62,12 @@ public class SchemaManagerTruncateNamesakeOutsideTest extends AbstractSchemaMana
         namesakeCreated = TruncateSchemaSupport.createNamesakeOutsideChild(emf, fixture);
     }
 
+    @Override
+    void dropTables() {
+        TruncateSchemaSupport.dropOutsideTable(emf);
+        super.dropTables();
+    }
+
     public void testTruncateRejectedByNamesakeOutsideChild() {
         assertTrue("CREATE SCHEMA for the namesake outside child must work on this database",
                    namesakeCreated);

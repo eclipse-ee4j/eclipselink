@@ -3535,8 +3535,12 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * to truncate an existing table.
      */
     public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        writeTruncateTable(writer, session, table, getTruncationTableName(table));
+    }
+
+    public void writeTruncateTable(Writer writer, AbstractSession session, TableDefinition table, String statementName) throws IOException {
         writer.write("TRUNCATE TABLE ");
-        writer.write(getTruncationTableName(table));
+        writer.write(statementName);
     }
 
     /**
@@ -3547,8 +3551,12 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * to empty an existing table.
      */
     public void writeDeleteTable(Writer writer, AbstractSession session, TableDefinition table) throws IOException {
+        writeDeleteTable(writer, session, table, getTruncationTableName(table));
+    }
+
+    public void writeDeleteTable(Writer writer, AbstractSession session, TableDefinition table, String statementName) throws IOException {
         writer.write("DELETE FROM ");
-        writer.write(getTruncationTableName(table));
+        writer.write(statementName);
     }
 
     /**
@@ -3573,7 +3581,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * JDBC catalog argument for {@link java.sql.DatabaseMetaData} lookups of the
      * table during truncation. The default is the connection catalog.
      */
-    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog) {
+    public String truncationMetaDataCatalog(TableDefinition table, String connectionCatalog, String connectionSchema) {
         return connectionCatalog;
     }
 
@@ -3583,7 +3591,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * table during truncation. The default is the table qualifier, or
      * {@code null} when the table has none.
      */
-    public String truncationMetaDataSchema(TableDefinition table) {
+    public String truncationMetaDataSchema(TableDefinition table, String connectionCatalog, String connectionSchema) {
         String qualifier = table.getQualifier();
         return qualifier == null || qualifier.isEmpty() ? null : qualifier;
     }
@@ -3593,8 +3601,8 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * Schema (or catalog-as-schema) component used to key the table in the
      * foreign-key graph for truncation. The default is the JDBC schema.
      */
-    public String truncationSchemaKey(TableDefinition table, String connectionCatalog) {
-        return truncationMetaDataSchema(table);
+    public String truncationSchemaKey(TableDefinition table, String connectionCatalog, String connectionSchema) {
+        return truncationMetaDataSchema(table, connectionCatalog, connectionSchema);
     }
 
     /**
@@ -3611,7 +3619,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * JDBC catalog argument used when resolving column nullability for
      * truncation self-references.
      */
-    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog) {
+    public String truncationNullabilityCatalog(String schemaKey, String connectionCatalog, String connectionSchema) {
         return connectionCatalog;
     }
 
@@ -3620,7 +3628,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * JDBC schema argument used when resolving column nullability for
      * truncation self-references.
      */
-    public String truncationNullabilitySchema(String schemaKey) {
+    public String truncationNullabilitySchema(String schemaKey, String connectionSchema) {
         return schemaKey;
     }
 
@@ -3685,16 +3693,17 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         DatabaseException failure = null;
         List<TableDefinition> referenced = new ArrayList<>(tables.size());
         for (TableDefinition table : tables) {
-            if (isReferencedForTruncation(getTruncationTableName(table), foreignKeys)) {
+            if (isReferencedForTruncation(foreignKeys.statementName(table, this), foreignKeys)) {
                 referenced.add(table);
             } else {
-                failure = truncateTable(table, session, failure);
+                failure = truncateTable(table, session, failure, foreignKeys.statementName(table, this));
             }
         }
         List<TableDefinition> ordered = new ArrayList<>(referenced.size());
-        for (String name : foreignKeys.childFirstOrder(referenced.stream().map(this::getTruncationTableName).collect(Collectors.toList()))) {
+        for (String name : foreignKeys.childFirstOrder(referenced.stream()
+                .map(table -> foreignKeys.statementName(table, this)).collect(Collectors.toList()))) {
             for (TableDefinition table : referenced) {
-                if (getTruncationTableName(table).equals(name)) {
+                if (foreignKeys.statementName(table, this).equals(name)) {
                     ordered.add(table);
                     break;
                 }
@@ -3707,9 +3716,9 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
                 // rows, including one the metadata cannot see: the statement
                 // is database-enforced safe, so it is not replaced by a DELETE
                 // when it fails.
-                failure = truncateTable(table, session, failure);
+                failure = truncateTable(table, session, failure, foreignKeys.statementName(table, this));
             } else {
-                failure = truncateOrDeleteTable(table, session, failure);
+                failure = truncateOrDeleteTable(table, session, failure, foreignKeys.statementName(table, this));
             }
         }
         if (failure != null) {
@@ -3792,7 +3801,7 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      */
     protected void checkExternalTruncateReferences(List<TableDefinition> tables, ForeignKeyReferences foreignKeys) {
         for (TableDefinition table : tables) {
-            for (ForeignKeyReferences.ForeignKey foreignKey : foreignKeys.externalReferencesTo(getTruncationTableName(table))) {
+            for (ForeignKeyReferences.ForeignKey foreignKey : foreignKeys.externalReferencesTo(foreignKeys.statementName(table, this))) {
                 switch (foreignKey.getDeleteRule()) {
                     case DatabaseMetaData.importedKeyCascade:
                     case DatabaseMetaData.importedKeySetNull:
@@ -3832,15 +3841,25 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @return the first failure of the sequence
      */
     protected DatabaseException truncateOrDeleteTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
-        if (truncateTable(table, session, null) == null) {
+        return truncateOrDeleteTable(table, session, failure, getTruncationTableName(table));
+    }
+
+    protected DatabaseException truncateOrDeleteTable(TableDefinition table, AbstractSession session,
+                                                      DatabaseException failure, String statementName) {
+        if (truncateTable(table, session, null, statementName) == null) {
             return failure;
         }
-        return deleteTable(table, session, failure);
+        return deleteTable(table, session, failure, statementName);
     }
 
     protected DatabaseException truncateTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        return truncateTable(table, session, failure, getTruncationTableName(table));
+    }
+
+    protected DatabaseException truncateTable(TableDefinition table, AbstractSession session, DatabaseException failure,
+                                              String statementName) {
         try (StringWriter writer = new StringWriter()) {
-            writeTruncateTable(writer, session, table);
+            writeTruncateTable(writer, session, table, statementName);
             failure = executeTruncationStatement(writer.toString(), session, failure);
         } catch (IOException ex) {
             // StringWriter is never expected to fail.
@@ -3860,8 +3879,13 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * @return the first failure of the sequence
      */
     protected DatabaseException deleteTable(TableDefinition table, AbstractSession session, DatabaseException failure) {
+        return deleteTable(table, session, failure, getTruncationTableName(table));
+    }
+
+    protected DatabaseException deleteTable(TableDefinition table, AbstractSession session, DatabaseException failure,
+                                            String statementName) {
         try (StringWriter writer = new StringWriter()) {
-            writeDeleteTable(writer, session, table);
+            writeDeleteTable(writer, session, table, statementName);
             failure = executeTruncationStatement(writer.toString(), session, failure);
         } catch (IOException ex) {
             // StringWriter is never expected to fail.

@@ -61,6 +61,12 @@ public class SchemaManagerTruncateExternalSchemaTest extends AbstractSchemaManag
         TruncateSchemaSupport.dropAndCreate(emf);
     }
 
+    @Override
+    void dropTables() {
+        TruncateSchemaSupport.dropOutsideTable(emf);
+        super.dropTables();
+    }
+
     public void testTruncateExternalSchema() {
         // Foreign keys of the schema before the truncation.
         List<String> foreignKeysBeforeTruncate = TruncateSchemaSupport.foreignKeys(emf);

@@ -50,7 +50,6 @@ import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Session;
-import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
 /**
@@ -380,8 +379,14 @@ public class TableCreator {
         List<TableDefinition> tables = new ArrayList<>(tableCreator.getTableDefinitions().size());
         AbstractSession abstractSession = (AbstractSession) session;
         // The server's original accessor may have been retired when the pool shrank.
-        ConnectionPool pool = session instanceof ServerSession server ? server.getReadConnectionPool() : null;
-        Accessor connection = pool == null ? abstractSession.getAccessor() : pool.acquireConnection();
+        // Allocate through the session, not the pool directly, so the
+        // postAcquireConnection / preReleaseConnection callbacks run on the
+        // metadata connection exactly as they do on the connections the
+        // truncation statements run on: a listener that selects the schema
+        // (or any other connection state) on checkout must see the same
+        // state in the metadata lookup as in the statements.
+        ServerSession server = session instanceof ServerSession serverSession ? serverSession : null;
+        Accessor connection = server == null ? abstractSession.getAccessor() : server.allocateReadConnection();
         ForeignKeyReferences references;
         try {
             DatabaseAccessor accessor = connection instanceof DatabaseAccessor jdbc ? jdbc : null;
@@ -409,8 +414,8 @@ public class TableCreator {
                 }
             }
         } finally {
-            if (pool != null) {
-                pool.releaseConnection(connection);
+            if (server != null) {
+                server.releaseReadConnection(connection);
             }
         }
         session.getPlatform().truncateTables(tables, references, abstractSession);
@@ -418,12 +423,15 @@ public class TableCreator {
 
     /**
      * Whether the mapped table is the default sequence table, comparing the
-     * qualified names identifier by identifier from the table name back: a
-     * qualifier or catalog that one side lacks matches any. An undelimited
-     * identifier matches the other side folded the way the database stores
-     * it, so an undelimited {@code seq_owner.ids} is the delimited
-     * {@code "IDS"} in {@code SEQ_OWNER} on a database that folds to upper
-     * case; two undelimited identifiers match in any case.
+     * qualified names identifier by identifier from the table name back. A
+     * leading part one side lacks matches only when both sides already have a
+     * schema qualifier, so the extra part is a catalog; a missing schema
+     * qualifier matches nothing, and an unqualified {@code IDS} in the
+     * current schema is not the sequence table {@code SEQ_OWNER.IDS}.
+     * An undelimited identifier matches the other side folded the way the
+     * database stores it, so an undelimited {@code seq_owner.ids} is the
+     * delimited {@code "IDS"} in {@code SEQ_OWNER} on a database that folds
+     * to upper case; two undelimited identifiers match in any case.
      */
     private static boolean isSequenceTable(TableDefinition table, String qualifiedSequenceTableName,
                                            IdentifierFold fold) {
@@ -434,14 +442,17 @@ public class TableCreator {
         java.util.List<String> tableParts = splitQualifiedName(table.getFullName());
         int sequence = sequenceParts.size() - 1;
         int current = tableParts.size() - 1;
+        int compared = 0;
         while (sequence >= 0 && current >= 0) {
             if (!identifierMatches(sequenceParts.get(sequence), tableParts.get(current), fold)) {
                 return false;
             }
             sequence--;
             current--;
+            compared++;
         }
-        return true;
+        // A leftover leading part is a catalog only beyond schema.name.
+        return sequence < 0 && current < 0 || compared >= 2;
     }
 
     /** How the database folds undelimited identifiers, from its metadata. */
@@ -515,12 +526,29 @@ public class TableCreator {
         String delimited = firstDelimited ? firstValue : secondValue;
         switch (fold) {
             case UPPER:
-                return undelimited.toUpperCase(java.util.Locale.ROOT).equals(delimited);
+                return foldAscii(undelimited, true).equals(delimited);
             case LOWER:
-                return undelimited.toLowerCase(java.util.Locale.ROOT).equals(delimited);
+                return foldAscii(undelimited, false).equals(delimited);
             default:
                 return undelimited.equalsIgnoreCase(delimited);
         }
+    }
+
+    // Undelimited identifiers fold only ASCII letters: PostgreSQL stores
+    // FÖO as fÖo, not föo, so a Unicode case fold would name another table.
+    private static String foldAscii(String identifier, boolean upper) {
+        StringBuilder folded = new StringBuilder(identifier.length());
+        for (int i = 0; i < identifier.length(); i++) {
+            char c = identifier.charAt(i);
+            if (upper && c >= 'a' && c <= 'z') {
+                folded.append((char) (c - ('a' - 'A')));
+            } else if (!upper && c >= 'A' && c <= 'Z') {
+                folded.append((char) (c + ('a' - 'A')));
+            } else {
+                folded.append(c);
+            }
+        }
+        return folded.toString();
     }
 
     private static boolean isDelimitedIdentifier(String identifier) {
