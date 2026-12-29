@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -324,34 +324,12 @@ public class ClientSession extends AbstractSession {
             }
         }
         if (query.getAccessors() == null) {
-            // If the connection has not yet been acquired then do it here.
             if (!hasWriteConnection()) {
-                this.parent.acquireClientConnection(this);
                 // The session has been already released and this query is likely instantiates a ValueHolder -
                 // release exclusive connection immediately after the query is executed, otherwise it may never be released.
                 shouldReleaseConnection = !this.isActive;
-                query.setAccessors(getAccessors());
-            } else {
-                // Must use the default write connection if there are multiple connections.
-                if (!isExclusiveIsolatedClientSession() && this.connectionPolicy.isPooled()) {
-                    Accessor defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
-                    if (defaultWriteConnection == null) {
-                        // No default connection yet, must acquire it.
-                        this.parent.acquireClientConnection(this);
-                        defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
-                    }
-                    if (this.writeConnections.size() == 1) {
-                        // Connection is the default, just use it.
-                        query.setAccessors(getAccessors());
-                    } else {
-                        List<Accessor> accessors = new ArrayList(1);
-                        accessors.add(defaultWriteConnection);
-                        query.setAccessors(accessors);
-                    }
-                } else {
-                    query.setAccessors(getAccessors());
-                }
             }
+            query.setAccessors(acquireDefaultAccessors());
         }
         Object result = null;
         RuntimeException exception = null;
@@ -839,6 +817,34 @@ public class ClientSession extends AbstractSession {
         }
         Collection<Accessor> accessors = getAccessors(call, translationRow, query);
         return accessors == null || accessors.isEmpty() ? null : oncePerPool(accessors);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the connections for a query without a partitioning policy, acquire one if there is none yet.
+     * If the connection isn't from a pool, these are all connections of the session.
+     */
+    public Collection<Accessor> acquireDefaultAccessors() {
+        // If the connection has not yet been acquired then do it here.
+        if (!hasWriteConnection()) {
+            this.parent.acquireClientConnection(this);
+            return getAccessors();
+        }
+        // Must use the default write connection if there are multiple connections.
+        if (!isExclusiveIsolatedClientSession() && this.connectionPolicy.isPooled()) {
+            Accessor defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
+            if (defaultWriteConnection == null) {
+                // No default connection yet, must acquire it.
+                this.parent.acquireClientConnection(this);
+                defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
+            }
+            if (this.writeConnections.size() > 1) {
+                List<Accessor> accessors = new ArrayList<>(1);
+                accessors.add(defaultWriteConnection);
+                return accessors;
+            }
+        }
+        return getAccessors();
     }
 
     /**

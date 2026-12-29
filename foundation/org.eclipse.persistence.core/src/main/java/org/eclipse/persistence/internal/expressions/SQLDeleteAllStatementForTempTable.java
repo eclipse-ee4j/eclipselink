@@ -15,6 +15,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.internal.expressions;
 
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -31,10 +32,8 @@ import java.util.List;
 public class SQLDeleteAllStatementForTempTable extends SQLModifyAllStatementForTempTable {
     protected DatabaseTable targetTable;
     protected List<DatabaseField> targetPrimaryKeyFields;
-    /** The table with the fields that the target table refers to, null if the temporary table has them. */
-    private DatabaseTable sourceTable;
-    private List<DatabaseField> sourcePrimaryKeyFields;
-    private List<DatabaseField> sourceFields;
+    /** Used instead if the target table refers to fields that the temporary table doesn't have. */
+    private SQLDeleteStatement statementWithSelect;
 
     public SQLDeleteAllStatementForTempTable() {
     }
@@ -53,15 +52,18 @@ public class SQLDeleteAllStatementForTempTable extends SQLModifyAllStatementForT
     }
 
     /**
-     * Join the target table to this table of the deleted objects, and this one to the temporary table.
+     * Execute this statement, which selects the objects in the temporary table with other fields.
      */
-    public void setSource(DatabaseTable sourceTable, List<DatabaseField> sourcePrimaryKeyFields, List<DatabaseField> sourceFields) {
-        this.sourceTable = sourceTable;
-        this.sourcePrimaryKeyFields = sourcePrimaryKeyFields;
-        this.sourceFields = sourceFields;
+    public void setStatementWithSelect(SQLDeleteStatement statementWithSelect) {
+        this.statementWithSelect = statementWithSelect;
     }
-    public DatabaseTable getSourceTable() {
-        return sourceTable;
+    public SQLDeleteStatement getStatementWithSelect() {
+        return statementWithSelect;
+    }
+
+    @Override
+    public DatabaseCall buildCall(AbstractSession session) {
+        return statementWithSelect == null ? super.buildCall(session) : statementWithSelect.buildCall(session);
     }
 
     @Override
@@ -71,11 +73,6 @@ public class SQLDeleteAllStatementForTempTable extends SQLModifyAllStatementForT
 
     @Override
     protected void writeUpdateOriginalTable(AbstractSession session, Writer writer) throws IOException {
-        if (sourceTable != null) {
-            session.getPlatform().writeDeleteFromTargetTableUsingTempTableSql(writer, getTable(), getPrimaryKeyFields(),
-                    sourceTable, sourcePrimaryKeyFields, sourceFields, getTargetTable(), getTargetPrimaryKeyFields());
-            return;
-        }
         session.getPlatform().writeDeleteFromTargetTableUsingTempTableSql(writer, getTable(), getTargetTable(),
                                                         getPrimaryKeyFields(),
                                                         getTargetPrimaryKeyFields(), session.getPlatform());

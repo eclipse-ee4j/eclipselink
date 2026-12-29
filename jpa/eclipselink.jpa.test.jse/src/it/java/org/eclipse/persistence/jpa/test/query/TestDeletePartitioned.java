@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -36,8 +36,10 @@ import org.eclipse.persistence.descriptors.partitioning.PinnedPartitioningPolicy
 import org.eclipse.persistence.descriptors.partitioning.ReplicationPartitioningPolicy;
 import org.eclipse.persistence.descriptors.partitioning.RoundRobinPartitioningPolicy;
 import org.eclipse.persistence.descriptors.partitioning.UnionPartitioningPolicy;
+import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
+import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -51,6 +53,7 @@ import org.junit.runners.Parameterized.Parameters;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * DELETE statements with a condition on a collection table, executed on two databases. Each database has its own rows:
@@ -205,6 +208,47 @@ public class TestDeletePartitioned {
         assertRows(1, 1, 1);
     }
 
+    /** A session whose connection isn't from a pool uses all its connections, also for a query without a policy. */
+    @Test
+    public void connectionOfEarlierQuery() throws SQLException {
+        boolean usedBoth = false;
+        for (ConnectionPolicy.ExclusiveMode mode : ConnectionPolicy.ExclusiveMode.values()) {
+            for (String first : POOLS) {
+                // The other products have no labels, so no constraint protects them.
+                insert(0, 1, "a", "wanted");
+                execute(0, "INSERT INTO PARTITIONED_PRODUCT VALUES (2, 'b')");
+                execute(1, "INSERT INTO PARTITIONED_PRODUCT VALUES (1, 'a')");
+                insert(1, 2, "b", "wanted");
+                ConnectionPolicy policy = new ConnectionPolicy(server.getLogin());
+                policy.setExclusiveMode(mode);
+                ClientSession client = server.acquireClientSession(policy);
+                try {
+                    client.beginTransaction();
+                    if (first.equals("default")) {
+                        client.executeNonSelectingCall(new SQLCall("DELETE FROM PARTITIONED_TAG WHERE TAG = 'none'"));
+                    }
+                    DataReadQuery read = new DataReadQuery("SELECT ID FROM PARTITIONED_PRODUCT");
+                    read.setPartitioningPolicy(new PinnedPartitioningPolicy("second"));
+                    client.executeQuery(read);
+                    // An exclusive session keeps its first connection.
+                    boolean isSecondUsed = client.getWriteConnections().containsKey("second");
+                    boolean isFirstUsed = client.getWriteConnections().size() > (isSecondUsed ? 1 : 0);
+                    usedBoth |= isFirstUsed && isSecondUsed;
+                    DeleteAllQuery query = new DeleteAllQuery(PartitionedProduct.class);
+                    query.setSelectionCriteria(query.getExpressionBuilder().anyOf(collection).equal("wanted"));
+                    assertEquals(1, client.executeQuery(query));
+                    client.commitTransaction();
+                    assertEquals(isFirstUsed ? List.of(2) : List.of(1, 2), ids(0));
+                    assertEquals(isSecondUsed ? List.of(1) : List.of(1, 2), ids(1));
+                } finally {
+                    client.release();
+                }
+                clear();
+            }
+        }
+        assertTrue(usedBoth);
+    }
+
     /** The connection of a session that isn't lazy comes from the default pool, but the policy selects another one. */
     @Test
     public void connectionsNotLazy() throws SQLException {
@@ -328,6 +372,16 @@ public class TestDeletePartitioned {
         assertEquals("products in database " + database, products, count(database, "PRODUCT"));
         assertEquals("labels in database " + database, labels, count(database, "LABEL"));
         assertEquals("tags in database " + database, labels, count(database, "TAG"));
+    }
+
+    private List<Integer> ids(int database) throws SQLException {
+        List<Integer> ids = new ArrayList<>();
+        try (var statement = databases.get(database).createStatement(); var rows = statement.executeQuery("SELECT ID FROM PARTITIONED_PRODUCT ORDER BY ID")) {
+            while (rows.next()) {
+                ids.add(rows.getInt(1));
+            }
+        }
+        return ids;
     }
 
     private int count(int database, String table) throws SQLException {

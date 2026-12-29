@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2025 IBM and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -627,22 +627,43 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 if (sourceFields != null) {
                     // The temporary table has only the key of the root table.
                     List<DatabaseField> keyFields = toKeyFieldsOfTable(descriptor, rootTable, sourceFields);
-                    DatabaseTable targetTable = targetFields.get(0).getTable();
-                    DatabaseTable sourceTable = sourceFields.get(0).getTable();
-                    SQLDeleteAllStatementForTempTable deleteStatement;
-                    if (keyFields == null && hasPrimaryKeyFieldsForTable(descriptor, sourceTable)
-                            && sourceFields.stream().allMatch(field -> field.getTable().equals(sourceTable))) {
-                        // The key is in the temporary table, and the other fields in the source table.
-                        deleteStatement = buildDeleteAllStatementForTempTable(rootTable, getPrimaryKeyFieldsForTable(rootTable), targetTable, targetFields);
-                        deleteStatement.setSource(sourceTable, getPrimaryKeyFieldsForTable(descriptor, sourceTable), sourceFields);
-                    } else {
-                        deleteStatement = buildDeleteAllStatementForTempTable(rootTable, keyFields == null ? sourceFields : keyFields, targetTable, targetFields);
+                    SQLDeleteAllStatementForTempTable deleteStatement
+                        = buildDeleteAllStatementForTempTable(rootTable, keyFields == null ? sourceFields : keyFields, targetFields.get(0).getTable(), targetFields);
+                    // Another entity may use the same table. Objects of other classes must not select the rows of a subclass
+                    // without a table of its own, such as an object of the parent class with the key of a row of that entity.
+                    boolean isSubclassWithoutTable = descriptor != getDescriptor()
+                            && descriptor.getTables().size() == descriptor.getInheritancePolicy().getParentDescriptor().getTables().size();
+                    if ((keyFields == null || isSubclassWithoutTable) && isFromOneTable(sourceFields)) {
+                        deleteStatement.setStatementWithSelect(buildDeleteStatementWithObjectsInTempTable(descriptor, rootTable, sourceFields, targetFields));
                     }
                     deleteStatements.add(deleteStatement);
                 }
             }
         }
         return deleteStatements;
+    }
+
+    private static boolean isFromOneTable(List<DatabaseField> fields) {
+        return fields.stream().allMatch(field -> field.getTable().equals(fields.get(0).getTable()));
+    }
+
+    /**
+     * Return the statement that deletes the rows of a table that refer to other fields than the key, which the temporary
+     * table doesn't have. They are read from the tables of the deleted objects, whose rows must still exist. Only objects
+     * of the class with the mapping are selected: another one may have the same value in the same column.
+     */
+    private SQLDeleteStatement buildDeleteStatementWithObjectsInTempTable(ClassDescriptor descriptor, DatabaseTable rootTable, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        ExpressionBuilder builder = new ExpressionBuilder();
+        Expression tempTable = builder.getTable(getExecutionSession().getPlatform().getTempTableForTable(rootTable));
+        Expression isInTempTable = null;
+        for (DatabaseField keyField : getPrimaryKeyFieldsForTable(rootTable)) {
+            DatabaseField tempField = keyField.clone();
+            tempField.setTable(getExecutionSession().getPlatform().getTempTableForTable(rootTable));
+            Expression isSameKey = builder.getField(keyField).equal(tempTable.getField(tempField));
+            isInTempTable = isInTempTable == null ? isSameKey : isInTempTable.and(isSameKey);
+        }
+        SQLSelectStatement selectStatement = createSQLSelectStatementForModifyAll(isInTempTable, null, descriptor, false, true);
+        return buildDeleteAllStatementForMapping(selectStatement.buildCallForModifyAll(getSession()), selectStatement, sourceFields, targetFields);
     }
 
     /**
@@ -678,7 +699,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         DatabaseTable rootTable = getDescriptor().getMultipleTableInsertOrder().get(0);
         List<DatabaseField> rootTablePrimaryKeyFields = getPrimaryKeyFieldsForTable(rootTable);
         return buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null).stream()
-                .allMatch(statement -> statement.getSourceTable() == null && rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
+                .allMatch(statement -> statement.getStatementWithSelect() == null && rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
                         && !statement.getTargetPrimaryKeyFields().contains(null));
     }
 
@@ -2127,15 +2148,21 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             server.releaseConnectionAfterCall(query);
             return result;
         }
-        Collection<Accessor> connections = getExecutionSession() instanceof ClientSession client
-                ? client.getPartitionAccessors(null, query.getTranslationRow(), query) : null;
+        Collection<Accessor> connections = null;
+        if (getExecutionSession() instanceof ClientSession client) {
+            connections = client.getPartitionAccessors(null, query.getTranslationRow(), query);
+            if (connections == null) {
+                // There may be several ones, too, if a query with another policy was executed before.
+                connections = client.acquireDefaultAccessors();
+            }
+        }
         return connections == null ? deleteAllByKeys(null) : deleteAllOnEachConnection(connections);
     }
 
     private Integer deleteAllOnEachConnection(Collection<Accessor> connections) {
         Integer result = null;
         try {
-            for (Accessor connection : connections) {
+            for (Accessor connection : List.copyOf(connections)) {
                 int rowCount = deleteAllByKeys(connection);
                 // Not the sum, the databases may be replicas. Zero would mean that nothing was deleted at all.
                 if (result == null || rowCount != 0) {
@@ -3458,8 +3485,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
         // delete statements using temporary table
         List<SQLDeleteAllStatementForTempTable> deleteStatements = buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null);
-        // Those that read a source table are executed first: another subclass may have the same table and delete its rows.
-        deleteStatements.sort(Comparator.comparing(statement -> statement.getSourceTable() != null));
+        // Those that select from the tables of the objects are executed first, before their rows are deleted.
+        deleteStatements.sort(Comparator.comparing(statement -> statement.getStatementWithSelect() != null));
         statements.addAll(deleteStatements);
 
         // Insert statement populating temporary table with criteria

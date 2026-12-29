@@ -299,6 +299,9 @@ public class TestDeleteByCollection {
         @Id
         int id;
         String name;
+        /** Unique only within a class. */
+        @Column(name = "ANIMAL_TAG")
+        String tag;
         @ElementCollection
         @CollectionTable(name = "DELETE_FOOD")
         Set<String> foods = new HashSet<>();
@@ -313,7 +316,7 @@ public class TestDeleteByCollection {
     @Entity(name = "DeleteDog")
     public static class DeleteDog extends DeleteMammal {
         @ElementCollection
-        @CollectionTable(name = "DELETE_TRICK")
+        @CollectionTable(name = "DELETE_TRICK", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         Set<String> tricks = new HashSet<>();
         @ManyToMany
         @JoinTable(name = "DELETE_FRIEND")
@@ -325,6 +328,27 @@ public class TestDeleteByCollection {
         @CollectionTable(name = "DELETE_COMMAND", joinColumns = @JoinColumn(name = "COMMAND_CODE", referencedColumnName = "DOG_CODE"),
                 foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         Set<String> commands = new HashSet<>();
+        /** It refers to a column that all classes have. */
+        @ElementCollection
+        @CollectionTable(name = "DELETE_TOY", joinColumns = @JoinColumn(name = "TOY_TAG", referencedColumnName = "ANIMAL_TAG"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        Set<String> toys = new HashSet<>();
+    }
+
+    @Entity(name = "DeleteTerrier")
+    public static class DeleteTerrier extends DeleteDog {
+    }
+
+    /** Its collection has the same table as the one of the dogs. */
+    @Entity(name = "DeleteActor")
+    public static class DeleteActor {
+        @Id
+        int id;
+        @ElementCollection
+        @CollectionTable(name = "DELETE_TRICK", joinColumns = @JoinColumn(name = "DeleteDog_ID"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        @Column(name = "TRICKS")
+        Set<String> tricks = new HashSet<>();
     }
 
     /** Another tenant may have a note with the same id. */
@@ -346,7 +370,7 @@ public class TestDeleteByCollection {
             DeleteCity.class, DeleteOrderId.class, DeleteOrder.class, DeleteProduct.class,
             DeleteProductInfo.class, DeleteCountry.class, DeletePlace.class, DeleteBuilding.class, DeleteSchool.class, DeleteCollege.class,
             DeleteVehicle.class, DeleteMotorVehicle.class, DeleteCar.class, DeleteTruck.class,
-            DeleteAnimal.class, DeleteMammal.class, DeleteDog.class})
+            DeleteAnimal.class, DeleteMammal.class, DeleteDog.class, DeleteTerrier.class, DeleteActor.class})
     private EntityManagerFactory emf;
 
     /** Its tables can't be created on HSQLDB. */
@@ -394,7 +418,7 @@ public class TestDeleteByCollection {
     @After
     public void tearDown() {
         emf.runInTransaction(em -> {
-            for (String table : List.of("FOOD", "TRICK", "FRIEND", "COMMAND", "ANIMAL", "TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
+            for (String table : List.of("FOOD", "TRICK", "FRIEND", "COMMAND", "TOY", "ANIMAL", "TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
                     "LABEL", "PRODUCT", "LESSON", "LECTURE", "SCHOOL", "ADDRESS", "BUILDING", "PLACE", "LOAD", "ENGINE", "VEHICLE",
                     "LANGUAGE", "COUNTRY")) {
                 em.createNativeQuery("DELETE FROM DELETE_" + table).executeUpdate();
@@ -855,6 +879,83 @@ public class TestDeleteByCollection {
             assertEquals(jpql, tricks, count(em, "DELETE_FRIEND"));
             assertEquals(jpql, tricks, count(em, "DELETE_COMMAND"));
         });
+    }
+
+    /** Objects of other classes in the same table have the same values in the column that a collection refers to. */
+    @Test
+    public void testSameValueInOtherClass() {
+        emf.runInTransaction(em -> {
+            for (int i = 1; i <= 4; i++) {
+                DeleteAnimal animal = i == 1 ? new DeleteAnimal() : i == 2 ? new DeleteMammal() : i == 3 ? new DeleteDog() : new DeleteTerrier();
+                animal.id = i;
+                animal.tag = i == 4 ? "other" : "same";
+                if (i > 2) {
+                    ((DeleteDog) animal).toys.add("toy");
+                    animal.foods.add("food");
+                }
+                em.persist(animal);
+            }
+        });
+        assertDeleteToys("DELETE FROM DeleteAnimal a WHERE a.foods IS EMPTY", 2, 2);
+        assertDeleteToys("DELETE FROM DeleteMammal a WHERE a.foods IS EMPTY", 1, 2);
+        assertDeleteToys("DELETE FROM DeleteAnimal a WHERE a.id < 3", 2, 2);
+        assertDeleteToys("DELETE FROM DeleteAnimal a WHERE a.foods IS NOT EMPTY", 2, 0);
+        assertDeleteToys("DELETE FROM DeleteDog a WHERE a.foods IS NOT EMPTY", 2, 0);
+        assertDeleteToys("DELETE FROM DeleteDog a WHERE a.toys IS NOT EMPTY AND a.id = 4", 1, 1);
+        assertDeleteToys("DELETE FROM DeleteTerrier a WHERE a.foods IS NOT EMPTY", 1, 1);
+        assertDeleteToys("DELETE FROM DeleteMammal", 3, 0);
+    }
+
+    private void assertDeleteToys(String jpql, int deleted, int toys) {
+        inRolledBackTransaction(em -> {
+            assertEquals(jpql, deleted, em.createQuery(jpql).executeUpdate());
+            assertEquals(jpql, 4 - deleted, count(em, "DELETE_ANIMAL"));
+            assertEquals(jpql, toys, count(em, "DELETE_TOY"));
+        });
+    }
+
+    /** An object of the parent class has the same id as an object of another entity, which uses the table of a subclass. */
+    @Test
+    public void testSharedCollectionTable() {
+        inRolledBackTransaction(em -> {
+            DeleteAnimal animal = new DeleteAnimal();
+            animal.id = 1;
+            em.persist(animal);
+            DeleteActor actor = new DeleteActor();
+            actor.id = 1;
+            actor.tricks.add("trick");
+            em.persist(actor);
+            em.flush();
+            assertEquals(1, em.createQuery("DELETE FROM DeleteAnimal a WHERE a.foods IS EMPTY").executeUpdate());
+            assertEquals(1, count(em, "DELETE_TRICK"));
+        });
+    }
+
+    /** Two subclasses have the same table and the same value in it. The type is in the table of the superclass. */
+    @Test
+    public void testSameValueInSameTable() {
+        emf.runInTransaction(em -> {
+            DeleteSchool school = new DeleteSchool();
+            school.id = 1;
+            school.code = "same";
+            school.lessons.add("lesson");
+            em.persist(school);
+            DeleteCollege college = new DeleteCollege();
+            college.id = 2;
+            college.code = "same";
+            college.lectures.add("lecture");
+            em.persist(college);
+        });
+        for (int id : List.of(1, 2)) {
+            for (String condition : List.of("p.id = " + id, "EXISTS (SELECT s FROM DeletePlace s WHERE s.id = p.id AND s.id = " + id + ")")) {
+                inRolledBackTransaction(em -> {
+                    assertEquals(1, em.createQuery("DELETE FROM DeletePlace p WHERE " + condition).executeUpdate());
+                    assertEquals(condition, id - 1, count(em, "DELETE_LESSON"));
+                    assertEquals(condition, 2 - id, count(em, "DELETE_LECTURE"));
+                    assertEquals(1, count(em, "DELETE_SCHOOL"));
+                });
+            }
+        }
     }
 
     /** The keys must have the blanks at the end, some databases don't find the rows without them. */
