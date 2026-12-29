@@ -237,6 +237,25 @@ public class TestDeleteByCollection {
     @Table(name = "DELETE_SCHOOL")
     public static class DeleteSchool extends DeleteBuilding {
         int classes;
+        @Column(name = "SCHOOL_CODE")
+        String code;
+        /** It refers to a column of the table of this class. */
+        @ElementCollection
+        @CollectionTable(name = "DELETE_LESSON", joinColumns = @JoinColumn(name = "LESSON_CODE", referencedColumnName = "SCHOOL_CODE"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        Set<String> lessons = new HashSet<>();
+    }
+
+    /** The same table as another subclass. */
+    @Entity(name = "DeleteCollege")
+    @Table(name = "DELETE_SCHOOL")
+    public static class DeleteCollege extends DeletePlace {
+        @Column(name = "SCHOOL_CODE")
+        String code;
+        @ElementCollection
+        @CollectionTable(name = "DELETE_LECTURE", joinColumns = @JoinColumn(name = "LECTURE_CODE", referencedColumnName = "SCHOOL_CODE"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        Set<String> lectures = new HashSet<>();
     }
 
     @Entity(name = "DeleteVehicle")
@@ -296,6 +315,13 @@ public class TestDeleteByCollection {
         @ManyToMany
         @JoinTable(name = "DELETE_FRIEND")
         List<DeleteCity> friends = new ArrayList<>();
+        @Column(name = "DOG_CODE")
+        String code;
+        /** It refers to a column that only this class has. */
+        @ElementCollection
+        @CollectionTable(name = "DELETE_COMMAND", joinColumns = @JoinColumn(name = "COMMAND_CODE", referencedColumnName = "DOG_CODE"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        Set<String> commands = new HashSet<>();
     }
 
     /** Another tenant may have a note with the same id. */
@@ -309,15 +335,20 @@ public class TestDeleteByCollection {
         int id;
         @ElementCollection
         @CollectionTable(name = "DELETE_LINE")
+        @Column(name = "LINE_TEXT")
         Set<String> lines = new HashSet<>();
     }
 
     @Emf(name = "deleteByCollection", createTables = DDLGen.DROP_CREATE, classes = {DeletePerson.class, DeleteStudent.class,
             DeleteCity.class, DeleteOrderId.class, DeleteOrder.class, DeleteProduct.class,
-            DeleteProductInfo.class, DeleteCountry.class, DeleteDocument.class, DeletePlace.class, DeleteBuilding.class, DeleteSchool.class,
+            DeleteProductInfo.class, DeleteCountry.class, DeletePlace.class, DeleteBuilding.class, DeleteSchool.class, DeleteCollege.class,
             DeleteVehicle.class, DeleteMotorVehicle.class, DeleteCar.class, DeleteTruck.class,
             DeleteAnimal.class, DeleteMammal.class, DeleteDog.class})
     private EntityManagerFactory emf;
+
+    /** Its tables can't be created on HSQLDB. */
+    @Emf(name = "deleteByCollectionDocument", createTables = DDLGen.DROP_CREATE, classes = DeleteDocument.class)
+    private EntityManagerFactory documentEmf;
 
     @Emf(name = "deleteByCollectionTenant", createTables = DDLGen.DROP_CREATE, classes = DeleteNote.class,
             properties = @Property(name = "eclipselink.tenant-id", value = "tenant"))
@@ -360,9 +391,9 @@ public class TestDeleteByCollection {
     @After
     public void tearDown() {
         emf.runInTransaction(em -> {
-            for (String table : List.of("FOOD", "TRICK", "FRIEND", "ANIMAL", "TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
-                    "LABEL", "PRODUCT", "SCHOOL", "ADDRESS", "BUILDING", "PLACE", "LOAD", "ENGINE", "VEHICLE",
-                    "LANGUAGE", "COUNTRY", "PAGE", "DOCUMENT")) {
+            for (String table : List.of("FOOD", "TRICK", "FRIEND", "COMMAND", "ANIMAL", "TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
+                    "LABEL", "PRODUCT", "LESSON", "LECTURE", "SCHOOL", "ADDRESS", "BUILDING", "PLACE", "LOAD", "ENGINE", "VEHICLE",
+                    "LANGUAGE", "COUNTRY")) {
                 em.createNativeQuery("DELETE FROM DELETE_" + table).executeUpdate();
             }
         });
@@ -526,15 +557,15 @@ public class TestDeleteByCollection {
     @Test
     public void testUnchangedUuidKeys() {
         assumeFalse("The UUID columns can't be created", emf.unwrap(ServerSession.class).getPlatform().isHSQL());
-        emf.runInTransaction(em -> {
+        List<DatabaseCall> deletes = recordDeletes(documentEmf, em -> {
             for (int i = 1; i <= 3; i++) {
                 DeleteDocument document = new DeleteDocument();
                 document.id = new UUID(i, i);
                 document.pages.add("page");
                 em.persist(document);
             }
-        });
-        List<DatabaseCall> deletes = recordDeletes(em -> {
+            em.flush();
+            em.clear();
             assertEquals(3, em.createQuery("DELETE FROM DeleteDocument d WHERE 'other' NOT MEMBER OF d.pages").executeUpdate());
             assertEquals(0, count(em, "DELETE_DOCUMENT"));
         });
@@ -724,6 +755,8 @@ public class TestDeleteByCollection {
                 }
                 if (animal instanceof DeleteDog dog) {
                     dog.tricks.add("trick");
+                    dog.code = "code" + i;
+                    dog.commands.add("command");
                     dog.friends.add(em.find(DeleteCity.class, 1));
                 }
                 em.persist(animal);
@@ -733,6 +766,8 @@ public class TestDeleteByCollection {
         assertDeleteAnimals("DELETE FROM DeleteMammal a WHERE a.foods IS NOT EMPTY", 2, 1, 1);
         assertDeleteAnimals("DELETE FROM DeleteDog a WHERE a.tricks IS NOT EMPTY", 1, 1, 0);
         assertDeleteAnimals("DELETE FROM DeleteAnimal a WHERE a.name = 'name1'", 3, 2, 2);
+        assertDeleteAnimals("DELETE FROM DeleteAnimal a WHERE a.foods IS EMPTY", 3, 3, 2);
+        assertDeleteAnimals("DELETE FROM DeleteAnimal a WHERE a.foods IS EMPTY AND a.id = 1", 4, 3, 3);
         assertDeleteAnimals("DELETE FROM DeleteAnimal", 0, 0, 0);
         assertDeleteAnimals("DELETE FROM DeleteMammal", 1, 1, 0);
     }
@@ -744,6 +779,7 @@ public class TestDeleteByCollection {
             assertEquals(jpql, foods, count(em, "DELETE_FOOD"));
             assertEquals(jpql, tricks, count(em, "DELETE_TRICK"));
             assertEquals(jpql, tricks, count(em, "DELETE_FRIEND"));
+            assertEquals(jpql, tricks, count(em, "DELETE_COMMAND"));
         });
     }
 
@@ -794,6 +830,10 @@ public class TestDeleteByCollection {
             for (int i = 1; i <= 6; i++) {
                 DeletePlace place = i % 3 == 0 ? new DeletePlace() : i % 3 == 1 ? new DeleteBuilding() : new DeleteSchool();
                 place.id = i;
+                if (place instanceof DeleteSchool school) {
+                    school.code = "code" + i;
+                    school.lessons.add("lesson" + i);
+                }
                 em.persist(place);
             }
         });
@@ -803,6 +843,33 @@ public class TestDeleteByCollection {
             assertEquals(2, count(em, "DELETE_BUILDING"));
             assertEquals(2, count(em, "DELETE_ADDRESS"));
             assertEquals(1, count(em, "DELETE_SCHOOL"));
+            assertEquals(1, count(em, "DELETE_LESSON"));
+        });
+        inRolledBackTransaction(em -> {
+            assertEquals(1, em.createQuery("DELETE FROM DeleteSchool s WHERE 'lesson5' MEMBER OF s.lessons").executeUpdate());
+            assertEquals(List.of(1, 2, 3, 4, 6), em.createQuery("SELECT p.id FROM DeletePlace p ORDER BY p.id", Integer.class).getResultList());
+            assertEquals(1, count(em, "DELETE_LESSON"));
+        });
+    }
+
+    /** Two subclasses have the same table, and collections that refer to a column of it. */
+    @Test
+    public void testSameTable() {
+        inRolledBackTransaction(em -> {
+            DeleteSchool school = new DeleteSchool();
+            school.id = 1;
+            school.code = "school";
+            school.lessons.add("lesson");
+            em.persist(school);
+            DeleteCollege college = new DeleteCollege();
+            college.id = 2;
+            college.code = "college";
+            college.lectures.add("lecture");
+            em.persist(college);
+            assertEquals(2, em.createQuery("DELETE FROM DeletePlace p WHERE p.id < 3").executeUpdate());
+            for (String table : List.of("LESSON", "LECTURE", "SCHOOL", "PLACE")) {
+                assertEquals(table, 0, count(em, "DELETE_" + table));
+            }
         });
     }
 
@@ -897,8 +964,6 @@ public class TestDeleteByCollection {
     /** The collection table refers to a column that isn't the primary key. */
     @Test
     public void testReferenceToOtherColumn() {
-        // The temporary table doesn't have the other column.
-        assumeNoTemporaryTables(emf);
         emf.runInTransaction(em -> {
             for (int i = 1; i <= 3; i++) {
                 DeleteProduct product = new DeleteProduct();

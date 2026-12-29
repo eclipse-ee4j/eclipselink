@@ -2845,6 +2845,43 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         writer.write(")");
     }
 
+    /**
+     * INTERNAL:
+     * Write an sql string for deletion from target table using temporary table, if the target table refers to
+     * fields that the temporary table doesn't have. They are read from the source table, whose rows must still exist.
+     * Precondition: supportsTempTables() == true.
+     * @param writer for writing the sql
+     * @param table is original table for which temp table is created.
+     * @param pkFields primary key fields for the original table.
+     * @param sourceTable is a table of the objects to delete.
+     * @param sourcePkFields primary key fields for the source table.
+     * @param sourceFields fields of the source table that the target table refers to.
+     * @param targetTable is a table from which to delete.
+     * @param targetFields fields of the target table that refer to the source fields.
+     */
+    public void writeDeleteFromTargetTableUsingTempTableSql(Writer writer, DatabaseTable table, Collection<DatabaseField> pkFields,
+                                                            DatabaseTable sourceTable, Collection<DatabaseField> sourcePkFields,
+                                                            Collection<DatabaseField> sourceFields,
+                                                            DatabaseTable targetTable, Collection<DatabaseField> targetFields) throws IOException {
+        String targetTableName = targetTable.getQualifiedNameDelimited(this);
+        String sourceTableName = sourceTable.getQualifiedNameDelimited(this);
+        String tempTableName = getTempTableForTable(table).getQualifiedNameDelimited(this);
+        writer.write("DELETE FROM ");
+        writer.write(targetTableName);
+        writer.write(" WHERE EXISTS(SELECT ");
+        writer.write(tempTableName);
+        writer.write(".");
+        writer.write(pkFields.iterator().next().getNameDelimited(this));
+        writer.write(" FROM ");
+        writer.write(tempTableName);
+        writer.write(", ");
+        writer.write(sourceTableName);
+        writeJoinWhereClause(writer, sourceTableName, tempTableName, sourcePkFields, pkFields, this);
+        writer.write(" AND ");
+        writeFields(writer, targetTableName, sourceTableName, targetFields, sourceFields, " AND ", this);
+        writer.write(")");
+    }
+
      public boolean wasFailureCommunicationBased(SQLException exception, Connection connection, AbstractSession sessionForProfile){
          if (connection == null) {
              //Without a connection we are  unable to determine what caused the error so return false.

@@ -100,6 +100,7 @@ import java.io.Serializable;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -626,12 +627,17 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 if (sourceFields != null) {
                     // The temporary table has only the key of the root table.
                     List<DatabaseField> keyFields = toKeyFieldsOfTable(descriptor, rootTable, sourceFields);
-                    if (keyFields != null) {
-                        sourceFields = keyFields;
-                    }
                     DatabaseTable targetTable = targetFields.get(0).getTable();
-                    SQLDeleteAllStatementForTempTable deleteStatement
-                        =  buildDeleteAllStatementForTempTable(rootTable, sourceFields, targetTable, targetFields);
+                    DatabaseTable sourceTable = sourceFields.get(0).getTable();
+                    SQLDeleteAllStatementForTempTable deleteStatement;
+                    if (keyFields == null && hasPrimaryKeyFieldsForTable(descriptor, sourceTable)
+                            && sourceFields.stream().allMatch(field -> field.getTable().equals(sourceTable))) {
+                        // The key is in the temporary table, and the other fields in the source table.
+                        deleteStatement = buildDeleteAllStatementForTempTable(rootTable, getPrimaryKeyFieldsForTable(rootTable), targetTable, targetFields);
+                        deleteStatement.setSource(sourceTable, getPrimaryKeyFieldsForTable(descriptor, sourceTable), sourceFields);
+                    } else {
+                        deleteStatement = buildDeleteAllStatementForTempTable(rootTable, keyFields == null ? sourceFields : keyFields, targetTable, targetFields);
+                    }
                     deleteStatements.add(deleteStatement);
                 }
             }
@@ -648,9 +654,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         List<DatabaseField> result = new ArrayList<>(fields.size());
         for (DatabaseField field : fields) {
             int index = -1;
-            if (descriptor.getTables().contains(field.getTable())
-                    && (field.getTable().equals(descriptor.getTables().get(0))
-                            || descriptor.getAdditionalTablePrimaryKeyFields().get(field.getTable()) != null)) {
+            if (hasPrimaryKeyFieldsForTable(descriptor, field.getTable())) {
                 index = getPrimaryKeyFieldsForTable(descriptor, field.getTable()).indexOf(field);
             }
             if (index < 0 || index >= keyFields.size()) {
@@ -661,6 +665,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         return result;
     }
 
+    private static boolean hasPrimaryKeyFieldsForTable(ClassDescriptor descriptor, DatabaseTable table) {
+        return descriptor.getTables().contains(table)
+                && (table.equals(descriptor.getTables().get(0)) || descriptor.getAdditionalTablePrimaryKeyFields().get(table) != null);
+    }
+
     /**
      * Return true if the key of the root table is enough to delete the rows of all tables:
      * a collection table may refer to another field of the deleted objects, which the temporary table doesn't have.
@@ -669,7 +678,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         DatabaseTable rootTable = getDescriptor().getMultipleTableInsertOrder().get(0);
         List<DatabaseField> rootTablePrimaryKeyFields = getPrimaryKeyFieldsForTable(rootTable);
         return buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null).stream()
-                .allMatch(statement -> rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
+                .allMatch(statement -> statement.getSourceTable() == null && rootTablePrimaryKeyFields.containsAll(statement.getPrimaryKeyFields())
                         && !statement.getTargetPrimaryKeyFields().contains(null));
     }
 
@@ -3432,6 +3441,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
         // delete statements using temporary table
         List<SQLDeleteAllStatementForTempTable> deleteStatements = buildDeleteAllStatementsForTempTable(getDescriptor(), rootTable, rootTablePrimaryKeyFields, null);
+        // Those that read a source table are executed first: another subclass may have the same table and delete its rows.
+        deleteStatements.sort(Comparator.comparing(statement -> statement.getSourceTable() != null));
         statements.addAll(deleteStatements);
 
         // Insert statement populating temporary table with criteria

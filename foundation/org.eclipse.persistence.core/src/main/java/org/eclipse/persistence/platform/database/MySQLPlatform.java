@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1108,6 +1109,27 @@ public class MySQLPlatform extends DatabasePlatform {
         String tempTableName = getTempTableForTable(table).getQualifiedNameDelimited(this);
         writer.write(tempTableName);
         writeJoinWhereClause(writer, targetTableName, tempTableName, targetPkFields, pkFields, this);
+    }
+
+    @Override
+    public void writeDeleteFromTargetTableUsingTempTableSql(Writer writer, DatabaseTable table, Collection<DatabaseField> pkFields,
+                                                            DatabaseTable sourceTable, Collection<DatabaseField> sourcePkFields,
+                                                            Collection<DatabaseField> sourceFields,
+                                                            DatabaseTable targetTable, Collection<DatabaseField> targetFields) throws IOException {
+        String targetTableName = targetTable.getQualifiedNameDelimited(this);
+        String sourceTableName = sourceTable.getQualifiedNameDelimited(this);
+        String tempTableName = getTempTableForTable(table).getQualifiedNameDelimited(this);
+        writer.write("DELETE FROM ");
+        writer.write(targetTableName);
+        writer.write(" USING ");
+        writer.write(targetTableName);
+        writer.write(", ");
+        writer.write(sourceTableName);
+        writer.write(", ");
+        writer.write(tempTableName);
+        writeJoinWhereClause(writer, sourceTableName, tempTableName, sourcePkFields, pkFields, this);
+        writer.write(" AND ");
+        writeFields(writer, targetTableName, sourceTableName, targetFields, sourceFields, " AND ", this);
     }
 
     @Override
