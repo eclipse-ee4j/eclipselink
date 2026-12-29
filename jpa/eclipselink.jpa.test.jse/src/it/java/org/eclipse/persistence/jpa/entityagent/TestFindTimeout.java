@@ -108,12 +108,12 @@ public class TestFindTimeout {
 
     @Test
     public void agentFindMultiple() {
-        assertAgentTimeouts(agent -> assertEquals(2, agent.findMultiple(Item.class, List.of(1, 2), TIMEOUT).size()), 3000, 3000);
+        assertAgentTimeouts(agent -> assertEquals(2, agent.findMultiple(Item.class, List.of(1, 2), TIMEOUT).size()), 3000);
     }
 
     @Test
     public void agentGetMultiple() {
-        assertAgentTimeouts(agent -> agent.getMultiple(Item.class, List.of(1, 2), TIMEOUT), 3000, 3000);
+        assertAgentTimeouts(agent -> agent.getMultiple(Item.class, List.of(1, 2), TIMEOUT), 3000);
     }
 
     @Test
