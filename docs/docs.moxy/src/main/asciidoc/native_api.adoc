@@ -1,0 +1,54 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI]]
+== Using the Native MOXy API
+
+The previous chapters use MOXy through the JAXB API. Under that API,
+MOXy has a native object-XML API in the `org.eclipse.persistence.oxm`
+package. In the native API you describe the mappings in Java code,
+with an EclipseLink project, descriptors and mapping objects, and you
+convert objects with an `XMLContext` instead of a `JAXBContext`.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/native_api001.adoc#NATIVEAPI001[Understanding the Native API]
+* xref:{relativedir}/native_api002.adoc#NATIVEAPI002[Defining Mappings in Java]
+* xref:{relativedir}/native_api003.adoc#NATIVEAPI003[Creating an XMLContext]
+* xref:{relativedir}/native_api004.adoc#NATIVEAPI004[Marshalling and Unmarshalling]
+* xref:{relativedir}/native_api005.adoc#NATIVEAPI005[Preserving Documents with XMLBinder]
+* xref:{relativedir}/native_api006.adoc#NATIVEAPI006[Native XML Mapping Types]
+
+//Understanding the Native API
+include::{rootdir}/native_api001.adoc[]
+
+//Defining Mappings in Java
+include::{rootdir}/native_api002.adoc[]
+
+//Creating an XMLContext
+include::{rootdir}/native_api003.adoc[]
+
+//Marshalling and Unmarshalling
+include::{rootdir}/native_api004.adoc[]
+
+//Preserving Documents with XMLBinder
+include::{rootdir}/native_api005.adoc[]
+
+//Native XML Mapping Types
+include::{rootdir}/native_api006.adoc[]

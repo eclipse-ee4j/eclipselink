@@ -1,0 +1,96 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI003]]
+=== Creating an XMLContext
+
+An `XMLContext` initializes the projects you give it and is then the
+factory for marshallers, unmarshallers, binders and validators.
+Initializing a project takes time, so create the context once, when
+your application starts, and share it between threads.
+
+==== From a Project
+
+Pass a project instance, or a collection of projects when your classes
+are split across several projects:
+
+[source,oac_no_warn]
+----
+XMLContext context = new XMLContext(new CustomerProject());
+
+XMLContext combined = new XMLContext(List.of(new CustomerProject(), new OrderProject()));
+----
+
+Other constructors also take the `ClassLoader` that MOXy uses to load
+classes named in the project, and session event listeners.
+
+==== From sessions.xml
+
+An EclipseLink `sessions.xml` file can name the project of each
+session, either as a Java class (`xsi:type="class"`) or as a
+`project.xml` deployment file (`xsi:type="xml"`). Pass the session
+name to the constructor, or several names separated by colons.
+MOXy looks for `sessions.xml` and then `META-INF/sessions.xml` on the
+class path; another constructor takes the name of a different resource.
+
+[[native-ex-sessions]]
+
+*_Example 11-4 A sessions.xml File for Two Projects_*
+
+[source,oac_no_warn]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<sessions version="2.2"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+   <session xsi:type="database-session">
+      <name>customers</name>
+      <primary-project xsi:type="class">example.CustomerProject</primary-project>
+   </session>
+   <session xsi:type="database-session">
+      <name>orders</name>
+      <primary-project xsi:type="class">example.OrderProject</primary-project>
+   </session>
+</sessions>
+----
+
+[source,oac_no_warn]
+----
+XMLContext context = new XMLContext("customers:orders");
+----
+
+A session can also have an `xml-login` element, to choose the XML
+platform with `platform-class`. When it has none, MOXy uses its SAX
+platform. The `document-preservation-policy` and
+`equal-namespace-resolvers` elements that the sessions schema allows
+in `xml-login` have no effect at run time; turn document preservation
+on in the descriptors instead (see
+xref:{relativedir}/native_api005.adoc#native-descriptor-preservation[Preserving Documents without a Binder]).
+
+==== Creating the Run-Time Objects
+
+[source,oac_no_warn]
+----
+XMLMarshaller marshaller = context.createMarshaller();
+XMLUnmarshaller unmarshaller = context.createUnmarshaller();
+XMLBinder binder = context.createBinder();
+XMLValidator validator = context.createValidator();
+----
+
+Each call returns a new object. A marshaller or unmarshaller can be
+reused, but only by one thread at a time.

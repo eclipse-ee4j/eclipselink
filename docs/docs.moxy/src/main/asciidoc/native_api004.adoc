@@ -1,0 +1,250 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI004]]
+=== Marshalling and Unmarshalling
+
+<<native-ex-marshal,Example 11-5>> writes a customer with the project from
+<<native-ex-project,Example 11-2>> and reads another one back.
+
+[[native-ex-marshal]]
+
+*_Example 11-5 Marshalling and Unmarshalling_*
+
+[source,oac_no_warn]
+----
+XMLContext context = new XMLContext(new CustomerProject());
+
+Customer customer = new Customer();
+customer.setId(123);
+customer.setName("Jane Doe");
+// ...
+
+XMLMarshaller marshaller = context.createMarshaller();
+marshaller.setFormattedOutput(true);
+marshaller.marshal(customer, System.out);
+
+String xml = """
+    <customer id="456">
+       <personal-info><name>John Smith</name></personal-info>
+       <phone-number type="cell">555-3333</phone-number>
+    </customer>""";
+XMLUnmarshaller unmarshaller = context.createUnmarshaller();
+Customer john = (Customer) unmarshaller.unmarshal(new StringReader(xml));
+----
+
+==== Marshaller Settings
+
+* `setFormattedOutput(boolean)`: indent the output. This is on by
+default; turn it off for compact XML.
+* `setEncoding(String)`: the character encoding written in the XML
+declaration and used for an `OutputStream`. The default is `UTF-8`.
+* `setFragment(true)`: leave out the XML declaration, for example when
+the output is part of a larger document.
+* `setSchemaLocation(String)` and `setNoNamespaceSchemaLocation(String)`:
+add `xsi:schemaLocation` or `xsi:noNamespaceSchemaLocation` to the
+root element.
+* `setNamespacePrefixMapper(NamespacePrefixMapper)`: choose the
+prefixes that are written for namespace URIs.
+
+`marshal` writes to an `OutputStream`, a `Writer`, a DOM `Node`, a SAX
+`ContentHandler` or a `javax.xml.transform.Result`. `objectToXML(Object)`
+returns a new DOM `Document`.
+
+==== Unmarshaller Sources
+
+`unmarshal` reads from a `File`, `InputStream`, `Reader`, `URL`, SAX
+`InputSource`, DOM `Node` or `javax.xml.transform.Source`. The root
+element selects the descriptor, by the names given to
+`setDefaultRootElement` and `addRootElement`.
+
+[[native-xmlroot]]
+==== Marshalling Objects without a Root Element
+
+To write an object whose descriptor has no root element, or to write it
+under another name, wrap it in an `XMLRoot`. To read such an element,
+pass the class to `unmarshal`; the result is an `XMLRoot` that holds
+the object.
+
+[[native-ex-xmlroot]]
+
+*_Example 11-6 Using XMLRoot_*
+
+[source,oac_no_warn]
+----
+XMLRoot root = new XMLRoot();
+root.setLocalName("emergency-contact");
+root.setObject(new PhoneNumber("cell", "555-9999"));
+marshaller.setFragment(true);
+marshaller.marshal(root, System.out);
+// <emergency-contact type="cell">555-9999</emergency-contact>
+
+XMLRoot read = (XMLRoot) unmarshaller.unmarshal(
+        new StringReader("<emergency-contact type='cell'>555-9999</emergency-contact>"),
+        PhoneNumber.class);
+PhoneNumber contact = (PhoneNumber) read.getObject();
+----
+
+Set `setResultAlwaysXMLRoot(true)` on the unmarshaller to get an
+`XMLRoot` for every document, which tells you the name of the root
+element that was read.
+
+==== Marshal and Unmarshal Events
+
+To run code before or after each object is written or read, register
+an `XMLMarshalListener` with the marshaller or an `XMLUnmarshalListener`
+with the unmarshaller. The listener is called for every mapped object,
+including nested ones.
+
+[[native-ex-listeners]]
+
+*_Example 11-7 Using Marshal and Unmarshal Listeners_*
+
+[source,oac_no_warn]
+----
+marshaller.setMarshalListener(new XMLMarshalListener() {
+    @Override
+    public void beforeMarshal(Object target) {
+        // for example, compute derived values
+    }
+    @Override
+    public void afterMarshal(Object target) {
+    }
+});
+
+unmarshaller.setUnmarshalListener(new XMLUnmarshalListener() {
+    @Override
+    public void beforeUnmarshal(Object target, Object parent) {
+    }
+    @Override
+    public void afterUnmarshal(Object target, Object parent) {
+        // for example, check required values
+    }
+});
+----
+
+==== Validating
+
+You can validate XML against a schema as it is unmarshalled, or
+validate objects against the schema that their descriptor names.
+
+To validate while unmarshalling, give the unmarshaller a
+`javax.xml.validation.Schema` and an `ErrorHandler`. The default error
+handler of `XMLUnmarshaller` ignores validation errors, so without your
+own handler an invalid document is read as if it were valid.
+
+[[native-ex-validate-unmarshal]]
+
+*_Example 11-8 Validating while Unmarshalling_*
+
+[source,oac_no_warn]
+----
+URL xsd = getClass().getClassLoader().getResource("example/order.xsd");
+Schema schema = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(xsd);
+
+XMLUnmarshaller unmarshaller = context.createUnmarshaller();
+unmarshaller.setSchema(schema);
+unmarshaller.setErrorHandler(new ErrorHandler() {
+    @Override
+    public void warning(SAXParseException e) {
+    }
+    @Override
+    public void error(SAXParseException e) throws SAXParseException {
+        throw e;
+    }
+    @Override
+    public void fatalError(SAXParseException e) throws SAXParseException {
+        throw e;
+    }
+});
+
+try {
+    unmarshaller.unmarshal(new StringReader("<order xmlns='urn:example:order' quantity='3'/>"));
+} catch (XMLMarshalException e) {
+    // EclipseLink-25004: cvc-complex-type.2.4.b: The content of element 'order'
+    // is not complete. One of '{"urn:example:order":item}' is expected.
+}
+----
+
+To validate objects, set a schema reference on the descriptor. The
+schema context is the XPath of the type in the schema: `/` followed by
+the type name, with a prefix from the descriptor's namespace resolver.
+`XMLValidator.validateRoot` then marshals the object and validates the
+result; it returns `false` when the object is not valid, and reports
+the errors to the error handler set with `setErrorHandler`.
+
+[[native-ex-validator]]
+
+*_Example 11-9 Validating Objects_*
+
+[source,oac_no_warn]
+----
+XMLSchemaClassPathReference schemaReference = new XMLSchemaClassPathReference("example/order.xsd");
+schemaReference.setSchemaContext("/ord:order-type");
+schemaReference.setType(XMLSchemaReference.COMPLEX_TYPE);
+descriptor.setSchemaReference(schemaReference);
+...
+XMLValidator validator = context.createValidator();
+boolean valid = validator.validateRoot(order);
+----
+
+`XMLSchemaFileReference` and `XMLSchemaURLReference` find the schema
+in a file or at a URL instead of on the class path.
+
+[[native-json]]
+==== Using JSON
+
+The same mappings can write and read JSON. Set the media type on the
+marshaller and unmarshaller. Attributes and elements both become JSON
+properties, and the `@` and `text()` parts of the XPaths are dropped.
+Reading JSON needs a Jakarta JSON Processing implementation, such as
+Eclipse Parsson, on the class path.
+
+[[native-ex-json]]
+
+*_Example 11-10 Marshalling to JSON_*
+
+[source,oac_no_warn]
+----
+XMLMarshaller marshaller = context.createMarshaller();
+marshaller.setMediaType(MediaType.APPLICATION_JSON);
+marshaller.marshal(customer, System.out);
+
+XMLUnmarshaller unmarshaller = context.createUnmarshaller();
+unmarshaller.setMediaType(MediaType.APPLICATION_JSON);
+Customer customer = (Customer) unmarshaller.unmarshal(new StringReader(
+        "{\"customer\":{\"id\":8,\"personal-info\":{\"name\":\"Bo\"}}}"));
+----
+
+[source,oac_no_warn]
+----
+{
+   "customer" : {
+      "id" : 7,
+      "personal-info" : {
+         "name" : "Ann"
+      },
+      "phone-number" : [ ],
+      "nickname" : [ ]
+   }
+}
+----
+
+For the other JSON options, see
+xref:{relativedir}/json.adoc#JAXBJSON[Using JSON Documents].

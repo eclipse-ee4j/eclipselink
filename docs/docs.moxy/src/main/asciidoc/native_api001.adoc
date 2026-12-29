@@ -1,0 +1,86 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI001]]
+=== Understanding the Native API
+
+Most applications should use JAXB: it is a standard API, MOXy
+implements it fully, and the JAXB chapters of this guide describe the
+MOXy extensions to it. The native API is the layer that MOXy's JAXB
+implementation is built on. Use it directly when:
+
+* you have an existing EclipseLink (or Oracle TopLink) XML project,
+written in Java or as a `sessions.xml` file, and want to keep it,
+* you want to build or change mappings in code at run time without
+annotations or an `eclipselink-oxm.xml` bindings file, or
+* you need an object-XML feature that JAXB does not expose, such as
+an `XMLTransformationMapping` or the descriptor-level document
+preservation described in
+xref:{relativedir}/native_api005.adoc#NATIVEAPI005[Preserving Documents with XMLBinder].
+
+The native API is in the `org.eclipse.persistence.core` module, so it
+needs neither the `org.eclipse.persistence.moxy` module nor the Jakarta
+XML Binding API at run time. Reading JSON (see
+xref:{relativedir}/native_api004.adoc#native-json[Using JSON]) also
+needs a Jakarta JSON Processing implementation, such as Eclipse Parsson.
+
+<<native-table-classes,Table 11-1>> lists the main classes.
+
+[[native-table-classes]]
+
+*_Table 11-1 Main Classes of the Native API_*
+
+|===
+|*Class* |*Purpose*
+|`org.eclipse.persistence.sessions.Project` |Holds the descriptors for
+a set of classes. You usually subclass it and build the descriptors in
+the constructor.
+|`org.eclipse.persistence.oxm.XMLDescriptor` |Describes how one Java
+class maps to XML: its root element, namespaces, inheritance and
+mappings.
+|`org.eclipse.persistence.oxm.mappings.XMLDirectMapping` and the other
+classes in that package |Map one attribute of a class to an XPath. See
+xref:{relativedir}/native_api006.adoc#NATIVEAPI006[Native XML Mapping Types].
+|`org.eclipse.persistence.oxm.XMLContext` |The run-time entry point,
+built from one or more projects or `sessions.xml` sessions. It is
+thread-safe; create it once and share it.
+|`XMLMarshaller`, `XMLUnmarshaller` |Write objects to XML or JSON and
+read them back. They are not thread-safe; create one for each thread
+or each use.
+|`XMLBinder` |Unmarshals a DOM, remembers which node each object came
+from, and writes changes back into that DOM.
+|`XMLValidator` |Validates objects against the XML schema named by
+their descriptor.
+|===
+
+==== Relationship with JAXB
+
+A MOXy `JAXBContext` builds the same kind of project from the JAXB
+annotations and bindings files, and wraps an `XMLContext`. To reach
+the native context of a `JAXBContext`, for example to read the
+generated descriptors, unwrap it:
+
+[source,oac_no_warn]
+----
+XMLContext xmlContext = JAXBHelper.unwrap(jaxbContext, XMLContext.class);
+----
+
+In the other direction, a `JAXBContext` can be created from
+EclipseLink sessions by passing the session names as the context path.
+See xref:{relativedir}/runtime002.adoc#RUNTIME002[Bootstrapping].
