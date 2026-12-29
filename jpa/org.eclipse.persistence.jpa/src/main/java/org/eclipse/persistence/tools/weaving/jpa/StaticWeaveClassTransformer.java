@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,21 +21,27 @@ import java.io.IOException;
 import java.io.Writer;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipException;
 
 import jakarta.persistence.spi.ClassTransformer;
 import jakarta.persistence.spi.TransformerException;
 
+import org.eclipse.persistence.asm.ASMFactory;
+import org.eclipse.persistence.asm.Opcodes;
 import org.eclipse.persistence.internal.jpa.EntityManagerSetupImpl;
 import org.eclipse.persistence.internal.jpa.StaticWeaveInfo;
 import org.eclipse.persistence.internal.jpa.deployment.ArchiveFactoryImpl;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.jpa.weaving.PersistenceWeaver;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
 import org.eclipse.persistence.logging.SessionLog;
@@ -58,6 +65,8 @@ import org.eclipse.persistence.jpa.Archive;
 
 public class StaticWeaveClassTransformer {
     private ArrayList<ClassTransformer> classTransformers;
+    private final Set<String> listedClasses = new HashSet<>();
+    private final Set<String> discoveredClasses = new HashSet<>();
     StaticWeaveInfo info;
     private ClassLoader aClassLoader;
 
@@ -93,6 +102,47 @@ public class StaticWeaveClassTransformer {
     }
 
     /**
+     * Weave the class like {@link #transform}, but let the caller handle errors.
+     * @param className the name of the class, with dots
+     * @return the woven class, or {@code null} if there is nothing to weave in the class
+     */
+    byte[] weave(String className, byte[] classBytes) throws TransformerException, IOException {
+        String internalName = className.replace('.', '/');
+        for (ClassTransformer transformer : classTransformers) {
+            byte[] wovenBytes;
+            if (transformer instanceof PersistenceWeaver weaver) {
+                wovenBytes = weaver.weave(aClassLoader, internalName, classBytes);
+            } else {
+                wovenBytes = transformer.transform(aClassLoader, internalName, null, null, classBytes);
+            }
+            if (wovenBytes != null) {
+                return wovenBytes;
+            }
+        }
+        if (listedClasses.contains(className) || (discoveredClasses.contains(className) && isAnnotated(className, classBytes))) {
+            // The metadata of a class which can't be read, for example because it was compiled for a newer Java version
+            // or is incomplete, is missing without an error. Reading the whole class again throws the reason.
+            ASMFactory.createClassReader(classBytes).accept(ASMFactory.createClassVisitor(Opcodes.ASM_API_SELECTED), 0);
+        }
+        return null;
+    }
+
+    /**
+     * The discovery returns each class file, also those which have nothing to do with persistence. The class may be
+     * unreadable, so look for the name of an annotation in its bytes.
+     */
+    private static boolean isAnnotated(String className, byte[] classBytes) {
+        // Versioned classes of a multi-release jar are not managed
+        if (className.startsWith("META-INF.")) {
+            return false;
+        }
+        String content = new String(classBytes, StandardCharsets.ISO_8859_1);
+        return content.contains("Ljakarta/persistence/Entity;")
+                || content.contains("Ljakarta/persistence/Embeddable;")
+                || content.contains("Ljakarta/persistence/MappedSuperclass;");
+    }
+
+    /**
      * The method creates classtransformer list corresponding to each persistence unit.
      */
     private void buildClassTransformers(URL inputArchiveURL, String persistenceXMLLocation, ClassLoader aclassloader) throws URISyntaxException,IOException{
@@ -125,6 +175,8 @@ public class StaticWeaveClassTransformer {
                 //indicates that predeploy is used for static weaving, also passes logging parameters
                 emSetupImpl.setStaticWeaveInfo(this.info);
                 ClassTransformer transformer = emSetupImpl.predeploy(unitInfo, emptyMap);
+                listedClasses.addAll(unitInfo.getManagedClassNames());
+                discoveredClasses.addAll(PersistenceUnitProcessor.buildClassSet(unitInfo, emptyMap));
                 if (transformer != null) {
                     classTransformers.add(transformer);
                 }

@@ -18,6 +18,7 @@
 package org.eclipse.persistence.internal.jpa.weaving;
 
 // J2SE imports
+import java.io.IOException;
 import java.security.ProtectionDomain;
 import java.util.Map;
 
@@ -91,6 +92,33 @@ public class PersistenceWeaver implements ClassTransformer {
     public byte[] transform(final ClassLoader loader, final String className,
             final Class<?> classBeingRedefined, final ProtectionDomain protectionDomain,
             final byte[] classfileBuffer) throws TransformerException {
+        try {
+            return weave(loader, className, classfileBuffer);
+        } catch (Throwable exception) {
+            final SessionLog log = AbstractSessionLog.getLog();
+            if (log.shouldLog(SessionLog.WARNING, SessionLog.WEAVER)) {
+                log.log(SessionLog.WARNING, SessionLog.WEAVER,
+                        "exception_while_weaving", new Object[] {className, exception.getLocalizedMessage()});
+                if (log.shouldLog(SessionLog.FINEST, SessionLog.WEAVER)) {
+                    log.logThrowable(SessionLog.FINEST, SessionLog.WEAVER, exception);
+                    log.log(SessionLog.FINEST, SessionLog.WEAVER, "transform_existing_class_bytes", className);
+                }
+            }
+        }
+        // Returning null means 'use existing class bytes'.
+        return null;
+    }
+
+    /**
+     * INTERNAL:
+     * Weave the class like {@link #transform}, but let the caller handle errors.
+     * @param loader          The loader which finds the classes the class refers to.
+     * @param className       The name of the class in the internal form of fully qualified class and interface names.
+     * @param classfileBuffer The input byte buffer in class file format (must not be modified).
+     * @return A well-formed class file buffer (the result of the weaving), or {@code null} if there is nothing to weave
+     *         in the class.
+     */
+    public byte[] weave(final ClassLoader loader, final String className, final byte[] classfileBuffer) throws IOException {
         final SessionLog log = AbstractSessionLog.getLog();
         // PERF: Is finest logging on weaving turned on?
         final boolean shouldLogFinest = log.shouldLog(SessionLog.FINEST, SessionLog.WEAVER);
@@ -99,90 +127,80 @@ public class PersistenceWeaver implements ClassTransformer {
         if (classDetailsMap == null) {
             return null;
         }
-        try {
-            /*
-             * The ClassFileTransformer callback - when called by the JVM's
-             * Instrumentation implementation - is invoked for every class loaded.
-             * Thus, we must check the classDetailsMap to see if we are 'interested'
-             * in the class.
-             */
-            final ClassDetails classDetails = classDetailsMap.get(Helper.toSlashedClassName(className));
+        /*
+         * The ClassFileTransformer callback - when called by the JVM's
+         * Instrumentation implementation - is invoked for every class loaded.
+         * Thus, we must check the classDetailsMap to see if we are 'interested'
+         * in the class.
+         */
+        final ClassDetails classDetails = classDetailsMap.get(Helper.toSlashedClassName(className));
 
-            if (classDetails != null) {
-                if (shouldLogFinest) {
-                    log.log(SessionLog.FINEST, SessionLog.WEAVER, "begin_weaving_class", className);
-                }
-                ClassReader classReader = null;
-                try {
-                    classReader = ASMFactory.createClassReader(classfileBuffer);
+        if (classDetails != null) {
+            if (shouldLogFinest) {
+                log.log(SessionLog.FINEST, SessionLog.WEAVER, "begin_weaving_class", className);
+            }
+            ClassReader classReader = null;
+            try {
+                classReader = ASMFactory.createClassReader(classfileBuffer);
 
-                } catch (IllegalArgumentException iae) {
-                    // class was probably compiled with some newer than officially supported and tested JDK
-                    // try to re-read the class without class version check (already logged by MetadataAsmFactory)
-                    classReader = new EclipseLinkClassReader(classfileBuffer);
-                }
-                final String reflectiveIntrospectionProperty =
-                        PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_REFLECTIVE_INTROSPECTION);
-                ClassWriter classWriter = null;
-                if (reflectiveIntrospectionProperty != null) {
-                    classWriter = ASMFactory.createClassWriter(ClassWriter.COMPUTE_FRAMES, loader);
-                } else {
-                    classWriter = new ComputeClassWriter(loader,ClassWriter.COMPUTE_FRAMES);
-                    classWriter.setCustomClassWriterInImpl(classWriter);
-                }
-                final ClassWeaver classWeaver = new ClassWeaver(classWriter, classDetails);
-                final ClassVisitor sv = ASMFactory.createSerialVersionUIDAdder(classWeaver);
-                classReader.accept(sv, 0);
-                if (classWeaver.alreadyWeaved) {
-                    if (shouldLogFinest) {
-                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "end_weaving_class", className);
-                    }
-                    return null;
-                }
-                if (classWeaver.weaved) {
-                    final byte[] bytes = classWriter.toByteArray();
-                    final String outputPath =
-                            PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_OUTPUT_PATH, "");
-
-                    if (!outputPath.isEmpty()) {
-                        Helper.outputClassFile(className, bytes, outputPath);
-                    }
-                    // PERF: Don't execute this set of if statements with logging turned off.
-                    if (shouldLogFinest) {
-                        if (classWeaver.weavedPersistenceEntity) {
-                            log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_persistenceentity", className);
-                        }
-                        if (classWeaver.weavedChangeTracker) {
-                            log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_changetracker", className);
-                        }
-                        if (classWeaver.weavedLazy) {
-                            log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_lazy", className);
-                        }
-                        if (classWeaver.weavedFetchGroups) {
-                            log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_fetchgroups", className);
-                        }
-                        if (classWeaver.weavedRest) {
-                            log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_rest", className);
-                        }
-                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "end_weaving_class", className);
-                    }
-                    return bytes;
-                }
+            } catch (IllegalArgumentException iae) {
+                // class was probably compiled with some newer than officially supported and tested JDK
+                // try to re-read the class without class version check (already logged by MetadataAsmFactory)
+                classReader = new EclipseLinkClassReader(classfileBuffer);
+            }
+            final String reflectiveIntrospectionProperty =
+                    PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_REFLECTIVE_INTROSPECTION);
+            ClassWriter classWriter = null;
+            if (reflectiveIntrospectionProperty != null) {
+                classWriter = ASMFactory.createClassWriter(ClassWriter.COMPUTE_FRAMES, loader);
+            } else {
+                classWriter = new ComputeClassWriter(loader,ClassWriter.COMPUTE_FRAMES);
+                classWriter.setCustomClassWriterInImpl(classWriter);
+            }
+            final ClassWeaver classWeaver = new ClassWeaver(classWriter, classDetails);
+            final ClassVisitor sv = ASMFactory.createSerialVersionUIDAdder(classWeaver);
+            classReader.accept(sv, 0);
+            if (classWeaver.alreadyWeaved) {
                 if (shouldLogFinest) {
                     log.log(SessionLog.FINEST, SessionLog.WEAVER, "end_weaving_class", className);
                 }
-            } else {
-                if (shouldLogFinest) {
-                    log.log(SessionLog.FINEST, SessionLog.WEAVER, "transform_missing_class_details", className);
-                }
+                return null;
             }
-        } catch (Throwable exception) {
-            if (log.shouldLog(SessionLog.WARNING, SessionLog.WEAVER)) {
-                log.log(SessionLog.WARNING, SessionLog.WEAVER,
-                        "exception_while_weaving", new Object[] {className, exception.getLocalizedMessage()});
-                if (shouldLogFinest) {
-                    log.logThrowable(SessionLog.FINEST, SessionLog.WEAVER, exception);
+            if (classWeaver.weaved) {
+                final byte[] bytes = classWriter.toByteArray();
+                final String outputPath =
+                        PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_OUTPUT_PATH, "");
+
+                if (!outputPath.isEmpty()) {
+                    Helper.outputClassFile(className, bytes, outputPath);
                 }
+                // PERF: Don't execute this set of if statements with logging turned off.
+                if (shouldLogFinest) {
+                    if (classWeaver.weavedPersistenceEntity) {
+                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_persistenceentity", className);
+                    }
+                    if (classWeaver.weavedChangeTracker) {
+                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_changetracker", className);
+                    }
+                    if (classWeaver.weavedLazy) {
+                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_lazy", className);
+                    }
+                    if (classWeaver.weavedFetchGroups) {
+                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_fetchgroups", className);
+                    }
+                    if (classWeaver.weavedRest) {
+                        log.log(SessionLog.FINEST, SessionLog.WEAVER, "weaved_rest", className);
+                    }
+                    log.log(SessionLog.FINEST, SessionLog.WEAVER, "end_weaving_class", className);
+                }
+                return bytes;
+            }
+            if (shouldLogFinest) {
+                log.log(SessionLog.FINEST, SessionLog.WEAVER, "end_weaving_class", className);
+            }
+        } else {
+            if (shouldLogFinest) {
+                log.log(SessionLog.FINEST, SessionLog.WEAVER, "transform_missing_class_details", className);
             }
         }
         if (shouldLogFinest) {

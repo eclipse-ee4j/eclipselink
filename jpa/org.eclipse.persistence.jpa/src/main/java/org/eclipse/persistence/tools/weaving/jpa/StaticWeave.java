@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +22,7 @@ import java.io.Writer;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.util.Arrays;
 
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
 import org.eclipse.persistence.logging.AbstractSessionLog;
@@ -39,7 +41,9 @@ import org.eclipse.persistence.logging.SessionLog;
 *&nbsp;&nbsp;-log <br>
 *&nbsp;&nbsp;&nbsp;&nbsp;The path of log file, the standard output will be the default.<br>
 *&nbsp;&nbsp;-loglevel<br>
-*&nbsp;&nbsp;&nbsp;&nbsp;Specify a literal value for eclipselink log level(OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST). The default value is OFF.<br>
+*&nbsp;&nbsp;&nbsp;&nbsp;Specify a literal value for eclipselink log level(OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST). The default value is WARNING.<br>
+*&nbsp;&nbsp;-failonerror<br>
+*&nbsp;&nbsp;&nbsp;&nbsp;Specify true (default) to fail if a managed class of the source could not be woven, or false to log a warning and to copy the class unwoven.<br>
 *&nbsp;&nbsp;-persistenceinfo<br>
 *&nbsp;&nbsp;&nbsp;&nbsp;The path contains META-INF/persistence.xml. This is ONLY required when the source does not include it.
 *&nbsp;The classpath must contain all the classes necessary in oder to perform weaving.<br><br>
@@ -66,7 +70,9 @@ public class StaticWeave {
         // The location path of the target, null if none was given
         private String target;
 
-        private int loglevel=SessionLog.OFF;
+        private int loglevel=SessionLog.WARNING;
+
+        private Boolean failOnError;
 
         private Writer logWriter;
 
@@ -83,7 +89,7 @@ public class StaticWeave {
                 staticweaver.processCommandLine();
                 staticweaver.start();
             } catch (Exception e) {
-                throw StaticWeaveException.exceptionPerformWeaving(e, argv);
+                throw StaticWeaveException.exceptionPerformWeaving(e, Arrays.toString(argv));
             }
         }
 
@@ -112,6 +118,9 @@ public class StaticWeave {
                staticWeaverProcessor.setLog(logWriter);
             }
             staticWeaverProcessor.setLogLevel(loglevel);
+            if (failOnError != null) {
+                staticWeaverProcessor.setFailOnError(failOnError);
+            }
             staticWeaverProcessor.performWeaving();
         }
 
@@ -121,7 +130,7 @@ public class StaticWeave {
          */
         void processCommandLine() throws Exception
         {
-            if (argv.length < 2 || argv.length>12) {
+            if (argv.length < 2 || argv.length>14) {
                 printUsage();
                 System.exit(1);
             }
@@ -187,6 +196,17 @@ public class StaticWeave {
                         printUsage();
                         System.exit(1);
                     }
+                    i++;
+                    continue;
+                }
+
+                if (argv[i].equalsIgnoreCase("-failonerror")) {
+                    if ((i + 1) >= argv.length
+                            || !(argv[i+1].equalsIgnoreCase("true") || argv[i+1].equalsIgnoreCase("false"))) {
+                        printUsage();
+                        System.exit(1);
+                    }
+                    failOnError=Boolean.valueOf(argv[i+1]);
                     i++;
                     continue;
                 }
@@ -260,6 +280,10 @@ public class StaticWeave {
             messageString += ToStringLocalization.buildMessage("staticweave_commandline_help_message_12of19");
             messageString += System.lineSeparator();
             messageString += ToStringLocalization.buildMessage("staticweave_commandline_help_message_13of19");
+            messageString += System.lineSeparator();
+            messageString += ToStringLocalization.buildMessage("staticweave_commandline_help_message_failonerror_1of2");
+            messageString += System.lineSeparator();
+            messageString += ToStringLocalization.buildMessage("staticweave_commandline_help_message_failonerror_2of2");
             messageString += System.lineSeparator() + System.lineSeparator();
             messageString += ToStringLocalization.buildMessage("staticweave_commandline_help_message_14of19");
             messageString += System.lineSeparator();
@@ -280,12 +304,11 @@ public class StaticWeave {
         /*
          * Convert the specified classpath array to URL array where new classloader will build on.
          */
-        @SuppressWarnings("deprecation")
         private ClassLoader getClassLoader() throws MalformedURLException{
             if (classpaths!=null){
                 URL[] urls= new URL[classpaths.length];
                 for(int i=0;i<classpaths.length;i++){
-                   urls[i]=(new File(classpaths[i])).toURL();
+                   urls[i]=(new File(classpaths[i])).toURI().toURL();
                 }
                 return new URLClassLoader(urls, Thread.currentThread().getContextClassLoader());
             }else{

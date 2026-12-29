@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,7 +15,6 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.tools.weaving.jpa;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -26,9 +26,12 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.jpa.deployment.ArchiveFactoryImpl;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
@@ -36,6 +39,7 @@ import org.eclipse.persistence.internal.jpa.weaving.AbstractStaticWeaveOutputHan
 import org.eclipse.persistence.internal.jpa.weaving.StaticWeaveDirectoryOutputHandler;
 import org.eclipse.persistence.internal.jpa.weaving.StaticWeaveJAROutputHandler;
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
+import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.jpa.Archive;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
@@ -47,7 +51,6 @@ import org.eclipse.persistence.logging.SessionLog;
  * <p>
  * <b>Responsibilities</b>: Process the source classes, performs weaving as necessary out outputs to the target
  */
-@SuppressWarnings("deprecation")
 public class StaticWeaveProcessor {
     private URL source;
     private URL target;
@@ -55,9 +58,8 @@ public class StaticWeaveProcessor {
     private String persistenceXMLLocation;
     private Writer logWriter;
     private ClassLoader classLoader;
-    private int logLevel = SessionLog.OFF;
-
-    private static final int NUMBER_OF_BYTES = 1024;
+    private int logLevel = SessionLog.WARNING;
+    private Boolean failOnError;
 
     /**
      * Constructs an instance of StaticWeaveProcessor
@@ -66,10 +68,10 @@ public class StaticWeaveProcessor {
      */
     public StaticWeaveProcessor(String source, String target)throws MalformedURLException{
         if (source != null) {
-            this.source=new File(source).toURL();
+            this.source=new File(source).toURI().toURL();
         }
         if (target != null) {
-            this.target=new File(target).toURL();
+            this.target=new File(target).toURI().toURL();
         }
     }
 
@@ -79,8 +81,8 @@ public class StaticWeaveProcessor {
      * @param target the File object of the target to be weaved to
      */
     public StaticWeaveProcessor(File source, File target)throws MalformedURLException {
-        this.source=source.toURL();
-        this.target=target.toURL();
+        this.source=source.toURI().toURL();
+        this.target=target.toURI().toURL();
     }
 
     /**
@@ -103,10 +105,22 @@ public class StaticWeaveProcessor {
 
     /**
      * The method allows user to define nine levels EclipseLink logging.
-     * @param level - the integer value of log level. default is OFF.
+     * @param level - the integer value of log level. default is WARNING.
      */
     public void setLogLevel(int level){
         this.logLevel = level;
+    }
+
+    /**
+     * Set whether weaving fails if a managed class of the source could not be woven. All classes are processed before
+     * it fails, so that the exception names each of them.
+     * @param failOnError {@code true} to throw a {@link StaticWeaveException}, {@code false} to log a warning and to copy
+     * the class unwoven. The target is written completely in both cases, with the original bytes of these classes.
+     * The default is the system property {@link SystemProperties#WEAVING_STATIC_FAIL_ON_ERROR}, and
+     * {@code true} without it.
+     */
+    public void setFailOnError(boolean failOnError) {
+        this.failOnError = failOnError;
     }
 
     /**
@@ -132,7 +146,7 @@ public class StaticWeaveProcessor {
      */
     public void setPersistenceInfo(String persistenceInfoPath) throws MalformedURLException{
         if (persistenceInfoPath != null){
-            this.persistenceInfo = new File(persistenceInfoPath).toURL();
+            this.persistenceInfo = new File(persistenceInfoPath).toURI().toURL();
         }
     }
 
@@ -155,7 +169,7 @@ public class StaticWeaveProcessor {
      */
     public void setPersistenceInfo(File persistenceInfoFile) throws MalformedURLException{
         if (persistenceInfoFile!=null){
-            this.persistenceInfo=persistenceInfoFile.toURL();
+            this.persistenceInfo=persistenceInfoFile.toURI().toURL();
         }
     }
 
@@ -218,7 +232,7 @@ public class StaticWeaveProcessor {
                 //by outputstream.
 
                 //re-assign URL.
-                target = targetDir.toURL();
+                target = targetDir.toURI().toURL();
             }
         }
     }
@@ -236,95 +250,49 @@ public class StaticWeaveProcessor {
             swoh= new StaticWeaveJAROutputHandler(new JarOutputStream(new FileOutputStream(new File(Helper.toURI(this.target)))));
         }
 
-        // Instantiate classloader.
-        this.classLoader = (this.classLoader == null)? Thread.currentThread().getContextClassLoader():this.classLoader;
-        this.classLoader = new URLClassLoader(getURLs(), this.classLoader);
+        Map<String, Throwable> failures = new LinkedHashMap<>();
 
-        // Instantiate the classtransformer, we check if the persistenceinfo URL has been specified.
-        StaticWeaveClassTransformer classTransformer=null;
-        if (persistenceInfo!=null) {
-            classTransformer = new StaticWeaveClassTransformer(persistenceInfo, persistenceXMLLocation, this.classLoader,this.logWriter,this.logLevel);
-        } else{
-            classTransformer = new StaticWeaveClassTransformer(source, persistenceXMLLocation, this.classLoader,this.logWriter,this.logLevel);
-        }
-
-        // Starting process.
         Archive sourceArchive =(new ArchiveFactoryImpl()).createArchive(source, null, null);
         if (sourceArchive != null) {
             try {
+                // Instantiate classloader.
+                ClassLoader parent = (this.classLoader == null)? Thread.currentThread().getContextClassLoader():this.classLoader;
+                ClassLoader loader = new SourceClassLoader(getURLs(), sourceArchive, parent);
+
+                // Instantiate the classtransformer, we check if the persistenceinfo URL has been specified.
+                URL info = persistenceInfo != null ? persistenceInfo : source;
+                StaticWeaveClassTransformer classTransformer = new StaticWeaveClassTransformer(info, persistenceXMLLocation, loader, this.logWriter, this.logLevel);
+
+                // Starting process.
                 Iterator<String> entries = sourceArchive.getEntries();
                 while (entries.hasNext()){
                     String entryName = entries.next();
-                    InputStream entryInputStream = sourceArchive.getEntry(entryName);
-
                     // Add a directory entry
                     swoh.addDirEntry(getDirectoryFromEntryName(entryName));
 
                     // Add a regular entry
                     JarEntry newEntry = new JarEntry(entryName);
 
-                    // Ignore non-class files.
-                    if (!entryName.endsWith(".class") || "module-info.class".equals(entryName)) {
-                        swoh.addEntry(entryInputStream, newEntry);
-                        continue;
-                    }
-
-                    String className = PersistenceUnitProcessor.buildClassNameFromEntryString(entryName) ;
-
-                    byte[] originalClassBytes=null;
-                    byte[] transferredClassBytes=null;
-                    try {
-                        Class<?> thisClass = this.classLoader.loadClass(className);
-                        // If the class is not in the classpath, we simply copy the entry
-                        // to the target(no weaving).
-                        if (thisClass == null){
+                    try (InputStream entryInputStream = sourceArchive.getEntry(entryName)) {
+                        // Ignore non-class files.
+                        if (!entryName.endsWith(".class") || "module-info.class".equals(entryName)) {
                             swoh.addEntry(entryInputStream, newEntry);
                             continue;
                         }
 
-                        // Try to read the loaded class bytes, the class bytes is required for
-                        // classtransformer to perform transfer. Simply copy entry to the target(no weaving)
-                        // if the class bytes can't be read.
-                        InputStream is = this.classLoader.getResourceAsStream(entryName);
-                        if (is!=null){
-                            ByteArrayOutputStream baos = null;
-                            try{
-                                baos = new ByteArrayOutputStream();
-                                byte[] bytes = new byte[NUMBER_OF_BYTES];
-                                int bytesRead = is.read(bytes, 0, NUMBER_OF_BYTES);
-                                while (bytesRead >= 0){
-                                    baos.write(bytes, 0, bytesRead);
-                                    bytesRead = is.read(bytes, 0, NUMBER_OF_BYTES);
-                                }
-                                originalClassBytes = baos.toByteArray();
-                            } finally {
-                                baos.close();
-                                is.close();
-                            }
-                        } else {
-                            swoh.addEntry(entryInputStream, newEntry);
-                            continue;
+                        // Weave the bytes of the source. Don't load the class: the class loader could find another
+                        // version of it, and a class which is no entity may need classes which are not available.
+                        byte[] classBytes = entryInputStream.readAllBytes();
+                        String className = PersistenceUnitProcessor.buildClassNameFromEntryString(entryName);
+                        byte[] wovenBytes = null;
+                        try {
+                            wovenBytes = classTransformer.weave(className, classBytes);
+                        } catch (Throwable e) {
+                            failures.put(className, e);
                         }
 
-                        // If everything is OK so far, we perform the weaving. we need three parameters in order to
-                        // class to perform weaving for that class, the class name,the class object and class bytes.
-                        transferredClassBytes = classTransformer.transform(className.replace('.', '/'), thisClass, originalClassBytes);
-
-                        // If transferredClassBytes is null means the class dose not get woven.
-                        if (transferredClassBytes!=null){
-                            swoh.addEntry(newEntry, transferredClassBytes);
-                        } else {
-                            swoh.addEntry(entryInputStream, newEntry);
-                        }
-                    } catch (Throwable e) {
-                        AbstractSessionLog.getLog().logThrowable(AbstractSessionLog.WARNING, AbstractSessionLog.WEAVER, e);
-                        // Anything went wrong, we need log a warning message, copy the entry to the target and
-                        // process next entry.
-                        swoh.addEntry(entryInputStream, newEntry);
-                        continue;
-                    } finally {
-                        // Need close the inputstream for current entry before processing next one.
-                        entryInputStream.close();
+                        // If the class was not woven, copy it.
+                        swoh.addEntry(newEntry, wovenBytes != null ? wovenBytes : classBytes);
                     }
                 }
             } finally {
@@ -332,6 +300,29 @@ public class StaticWeaveProcessor {
                 swoh.closeOutputStream();
             }
         }
+        handleFailures(failures);
+    }
+
+    /**
+     * Fail, or only log warnings, if managed classes could not be woven.
+     */
+    private void handleFailures(Map<String, Throwable> failures) {
+        if (failures.isEmpty()) {
+            return;
+        }
+        if (shouldFailOnError()) {
+            throw StaticWeaveException.classesNotWoven(source.toString(), failures);
+        }
+        SessionLog log = AbstractSessionLog.getLog();
+        failures.forEach((className, failure) -> {
+            log.log(SessionLog.WARNING, SessionLog.WEAVER, "exception_while_weaving", className, failure.getLocalizedMessage());
+            log.logThrowable(SessionLog.FINEST, SessionLog.WEAVER, failure);
+        });
+    }
+
+    private boolean shouldFailOnError() {
+        return failOnError != null ? failOnError
+                : !"false".equalsIgnoreCase(PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_STATIC_FAIL_ON_ERROR));
     }
 
     //Extract directory from entry name.
@@ -370,5 +361,35 @@ public class StaticWeaveProcessor {
             return new URL[]{this.persistenceInfo};
         }
         return new URL[]{};
+    }
+
+    /**
+     * Reads the class files of the source from the archive which has the bytes to weave, so that the metadata belongs to
+     * them: the class path can have another version of the class, and the JVM caches the content of jar files.
+     */
+    private static final class SourceClassLoader extends URLClassLoader {
+
+        private final Archive source;
+
+        private SourceClassLoader(URL[] urls, Archive source, ClassLoader parent) {
+            super(urls, parent);
+            this.source = source;
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            if (name.endsWith(".class")) {
+                try {
+                    InputStream stream = source.getEntry(name);
+                    if (stream != null) {
+                        return stream;
+                    }
+                } catch (IOException e) {
+                    // The contract is to return null for a resource which can't be read
+                    return null;
+                }
+            }
+            return super.getResourceAsStream(name);
+        }
     }
 }

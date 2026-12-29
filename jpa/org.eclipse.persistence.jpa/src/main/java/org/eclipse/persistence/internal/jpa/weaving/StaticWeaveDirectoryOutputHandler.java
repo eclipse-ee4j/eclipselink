@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,7 +16,6 @@
 package org.eclipse.persistence.internal.jpa.weaving;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,7 +32,6 @@ import org.eclipse.persistence.logging.AbstractSessionLog;
  * the class handle directory output.
  */
 public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutputHandler{
-    private URL source=null;
     private URL target=null;
 
 
@@ -40,7 +39,6 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      * Construct an instance of StaticWeaveDirectoryOutputHandler.
      */
     public StaticWeaveDirectoryOutputHandler(URL source,URL target){
-        this.source=source;
         this.target=target;
     }
     /**
@@ -48,7 +46,7 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      */
     @Override
     public void addDirEntry(String dirPath)throws IOException {
-       File file = new File(this.target.getPath()+File.separator+dirPath).getAbsoluteFile();
+       File file = getTargetFile(dirPath);
        if (!file.exists()){
            if (!file.mkdirs()) {
                AbstractSessionLog.getLog().log(AbstractSessionLog.FINE, AbstractSessionLog.WEAVER,
@@ -62,19 +60,8 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      */
     @Override
     public void addEntry(JarEntry targetEntry,byte[] entryBytes)throws IOException{
-        FileOutputStream fos = null;
-        try {
-            File target  = new File(this.target.getPath()+targetEntry.getName()).getAbsoluteFile();
-            if(!target.exists()) {
-                if (!target.createNewFile()) {
-                    AbstractSessionLog.getLog().log(AbstractSessionLog.FINE, AbstractSessionLog.WEAVER,
-                            ToStringLocalization.buildMessage("staticweave_processor_file_not_created", new Object[] {target}));
-                }
-            }
-            fos = new FileOutputStream(target);
+        try (FileOutputStream fos = new FileOutputStream(getTargetFile(targetEntry.getName()))) {
             fos.write(entryBytes);
-        } finally {
-            Helper.close(fos);
         }
     }
 
@@ -83,29 +70,15 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      */
     @Override
     public void addEntry(InputStream jis,JarEntry entry) throws IOException,URISyntaxException {
-        File target  = new File(this.target.getPath()+entry.getName()).getAbsoluteFile();
-        if(!target.exists()) {
-            if (!target.createNewFile()) {
-                AbstractSessionLog.getLog().log(AbstractSessionLog.FINE, AbstractSessionLog.WEAVER,
-                        ToStringLocalization.buildMessage("staticweave_processor_file_not_created", new Object[] {target}));
-            }
-        }
-        FileInputStream fis = null;
-        FileOutputStream fos = null;
+        // Source and target can be the same file, so read everything before the target is opened.
+        addEntry(entry, jis.readAllBytes());
+    }
+
+    private File getTargetFile(String name) throws IOException {
         try {
-            if((new File(Helper.toURI(this.source))).isDirectory()){
-                File sourceEntry = new File(this.source.getPath()+entry.getName());
-                fis = new FileInputStream(sourceEntry);
-                byte[] classBytes = new byte[fis.available()];
-                fis.read(classBytes);
-                fos = new FileOutputStream(target);
-                fos.write(classBytes);
-            }else{
-                readwriteStreams(jis,(new FileOutputStream(target)));
-            }
-        } finally {
-            Helper.close(fis);
-            Helper.close(fos);
+            return new File(new File(Helper.toURI(this.target)), name).getAbsoluteFile();
+        } catch (URISyntaxException e) {
+            throw new IOException(e);
         }
     }
 }
