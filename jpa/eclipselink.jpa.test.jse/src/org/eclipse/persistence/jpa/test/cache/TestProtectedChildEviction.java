@@ -19,6 +19,9 @@
 //       - 1728: Protected foreign key is refreshed with the evicted child
 //     12/15/2026 - Jonathan S. Fisher
 //       - 1728: Partial read after eviction, and a NULL foreign key update that PostgreSQL accepts
+//     12/29/2026 - Jonathan S. Fisher
+//       - 1728: Evicted subclass read through a root class query, scenario by Robert Patrick
+//       - 1728: Refresh of a subclass that the client session already holds, through a root class query
 package org.eclipse.persistence.jpa.test.cache;
 
 import javax.persistence.EntityManager;
@@ -42,7 +45,7 @@ import static org.junit.Assume.assumeTrue;
 @RunWith(EmfRunner.class)
 public class TestProtectedChildEviction {
     @Emf(name = "protected-child-eviction", createTables = DDLGen.DROP_CREATE,
-            classes = {EvictionParent.class, EvictionChild.class, IsolatedChild.class, IsolatedTag.class},
+            classes = {EvictionParent.class, EvictionChild.class, IsolatedChild.class, IsolatedTag.class, EvictionBase.class, EvictionSubChild.class},
             properties = @Property(name = "javax.persistence.sharedCache.mode", value = "DISABLE_SELECTIVE"))
     private EntityManagerFactory emf;
 
@@ -131,6 +134,101 @@ public class TestProtectedChildEviction {
         }
 
         assertEquals("updated/51", readChildDirectly(6));
+    }
+
+    @Test
+    public void testEvictedSubclassReadThroughRootQuery() {
+        createSubChildAndTags(7, 120, 121);
+        assertEquals("original/120", readSubChildDirectly(7));
+        updateSubChildRow(7, 121);
+        emf.getCache().evict(EvictionSubChild.class, 7);
+
+        ReadObjectQuery read = new ReadObjectQuery(EvictionBase.class);
+        read.setSelectionId(7);
+
+        ClientSession client = emf.unwrap(JpaEntityManagerFactory.class)
+                .getServerSession().acquireClientSession();
+        try {
+            assertEquals("updated/121", describe((EvictionSubChild) client.executeQuery(read)));
+        } finally {
+            client.release();
+        }
+
+        assertEquals("updated/121", readSubChildDirectly(7));
+    }
+
+    @Test
+    public void testRefreshExistingProtectedSubclassThroughRootQuery() {
+        createSubChildAndTags(8, 130, 131);
+        ClientSession client = emf.unwrap(JpaEntityManagerFactory.class).getServerSession().acquireClientSession();
+        try {
+            ReadObjectQuery read = new ReadObjectQuery(EvictionBase.class);
+            read.setSelectionId(8);
+            assertEquals("original/130", describe((EvictionSubChild) client.executeQuery(read)));
+
+            updateSubChildRow(8, 131);
+            emf.getCache().evict(EvictionSubChild.class, 8);
+            ReadObjectQuery refresh = new ReadObjectQuery(EvictionBase.class);
+            refresh.setSelectionId(8);
+            refresh.refreshIdentityMapResult();
+            assertEquals("updated/131", describe((EvictionSubChild) client.executeQuery(refresh)));
+        } finally {
+            client.release();
+        }
+        assertEquals("updated/131", readSubChildDirectly(8));
+    }
+
+    private void createSubChildAndTags(int childId, int oldTagId, int newTagId) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            IsolatedTag oldTag = new IsolatedTag();
+            oldTag.id = oldTagId;
+            IsolatedTag newTag = new IsolatedTag();
+            newTag.id = newTagId;
+            EvictionSubChild child = new EvictionSubChild();
+            child.id = childId;
+            child.label = "original";
+            child.tag = oldTag;
+            em.persist(oldTag);
+            em.persist(newTag);
+            em.persist(child);
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private void updateSubChildRow(int childId, int newTagId) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            assertEquals(1, em.createNativeQuery(
+                    "UPDATE EVICTIONBASE SET LABEL = 'updated', TAG_ID = ? WHERE ID = ?")
+                    .setParameter(1, newTagId).setParameter(2, childId).executeUpdate());
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    private String readSubChildDirectly(int childId) {
+        EntityManager em = emf.createEntityManager();
+        try {
+            return describe(em.find(EvictionSubChild.class, childId));
+        } finally {
+            em.close();
+        }
+    }
+
+    private static String describe(EvictionSubChild child) {
+        return child.label + "/" + (child.tag == null ? null : child.tag.id);
     }
 
     private void createChildAndTags(int childId, int oldTagId, int newTagId) {

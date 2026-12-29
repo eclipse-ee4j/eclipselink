@@ -34,6 +34,8 @@
 //       - 1728: Refresh the cached protected foreign keys when a protected object is refreshed
 //     12/15/2026 - Jonathan S. Fisher
 //       - 1728: Keep an invalid protected object invalid after a partial refresh
+//     12/29/2026 - Jonathan S. Fisher
+//       - 1728: Cache the protected foreign keys with the concrete class's object builder (correction by Robert Patrick)
 package org.eclipse.persistence.internal.descriptors;
 
 import java.io.*;
@@ -1098,7 +1100,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     cacheHit = refreshObjectIfRequired(concreteDescriptor, cacheKey, cacheKey.getObject(), query, joinManager, databaseRow, session, false);
                     // A refreshed protected object must also refresh the foreign keys that are cached for its non-cacheable mappings.
                     if (isProtected && !cacheHit) {
-                        cacheForeignKeyValues(databaseRow, cacheKey, session);
+                        concreteObjectBuilder.cacheForeignKeyValues(databaseRow, cacheKey, session);
                         // A partial row does not refresh the attributes outside the fetch group, so an invalid object stays invalid.
                         if (isInvalidated && (fetchGroup != null) && (concreteFetchGroupManager != null) && !concreteFetchGroupManager.isFullFetchGroup(fetchGroup)) {
                             cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
@@ -1267,7 +1269,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                     //need to refresh. shared cache instance
                     cacheHit = refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, cachedObject, query, joinManager, databaseRow, session.getParent(), true);
                     if (!cacheHit) {
-                        cacheForeignKeyValues(databaseRow, sharedCacheKey, session.getParent());
+                        concreteDescriptor.getObjectBuilder().cacheForeignKeyValues(databaseRow, sharedCacheKey, session.getParent());
                     }
                     //shared cache was refreshed and a refresh has been requested so lets refresh the protected object as well
                     refreshObjectIfRequired(concreteDescriptor, sharedCacheKey, protectedObject, query, joinManager, databaseRow, session, true);
