@@ -89,6 +89,14 @@ public class PackageAccessor extends MetadataAccessor {
         return annotations;
     }
 
+    /**
+     * Whether the annotation at this index comes from the container. A directly
+     * declared one can stand next to a container, and is the first one.
+     */
+    private boolean isRepeated(String annotation, int index) {
+        return index > 0 || !isAnnotationPresent(annotation);
+    }
+
     protected MetadataAnnotation getAnnotation(String annotation) {
         return this.getAccessibleObject().getAnnotation(annotation);
     }
@@ -106,12 +114,12 @@ public class PackageAccessor extends MetadataAccessor {
     public void process() {
         // A generator with a name belongs to the persistence unit, one without
         // a name describes the default generators of this package.
-        for (TableGeneratorMetadata generator : m_tableGenerators) {
-            getProject().addPackageTableGenerator(generator, getJavaClass().getPackageName(), isAnnotationPresent(JPA_TABLE_GENERATORS));
+        for (int i = 0; i < m_tableGenerators.size(); i++) {
+            getProject().addPackageTableGenerator(m_tableGenerators.get(i), getJavaClass().getPackageName(), isRepeated(JPA_TABLE_GENERATOR, i));
         }
 
-        for (SequenceGeneratorMetadata generator : m_sequenceGenerators) {
-            getProject().addPackageSequenceGenerator(generator, getJavaClass().getPackageName(), isAnnotationPresent(JPA_SEQUENCE_GENERATORS));
+        for (int i = 0; i < m_sequenceGenerators.size(); i++) {
+            getProject().addPackageSequenceGenerator(m_sequenceGenerators.get(i), getJavaClass().getPackageName(), isRepeated(JPA_SEQUENCE_GENERATOR, i));
         }
 
         m_isProcessed = true;

@@ -138,6 +138,7 @@ import org.eclipse.persistence.dynamic.DynamicType;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
@@ -780,9 +781,11 @@ public class MetadataProject {
         if (sequenceGenerator.getName() != null && !sequenceGenerator.getName().isEmpty()) {
             if (isRepeated) {
                 m_repeatedPackageGenerators.add(sequenceGenerator);
+                sequenceGenerator.setUseDelimiters(useDelimitedIdentifier());
             }
             addSequenceGenerator(sequenceGenerator, catalog, schema, null);
         } else {
+            sequenceGenerator.setUseDelimiters(useDelimitedIdentifier());
             sequenceGenerator.setCatalog(MetadataHelper.getName(sequenceGenerator.getCatalog(), catalog, sequenceGenerator.getCatalogContext(), m_logger, sequenceGenerator.getLocation()));
             sequenceGenerator.setSchema(MetadataHelper.getName(sequenceGenerator.getSchema(), schema, sequenceGenerator.getSchemaContext(), m_logger, sequenceGenerator.getLocation()));
             if (sequenceGenerator.shouldOverride(m_packageSequenceGenerators.get(packageName))) {
@@ -803,9 +806,11 @@ public class MetadataProject {
         if (tableGenerator.getGeneratorName() != null && !tableGenerator.getGeneratorName().isEmpty()) {
             if (isRepeated) {
                 m_repeatedPackageGenerators.add(tableGenerator);
+                tableGenerator.setKeepsTableDelimiters(true);
             }
             addTableGenerator(tableGenerator, catalog, schema, null);
         } else {
+            tableGenerator.setKeepsTableDelimiters(true);
             processTable(tableGenerator, "", catalog, schema, tableGenerator);
             if (tableGenerator.shouldOverride(m_packageTableGenerators.get(packageName))) {
                 m_packageTableGenerators.put(packageName, tableGenerator);
@@ -921,8 +926,8 @@ public class MetadataProject {
      * means the current one.
      */
     private static boolean mayBeSameObject(String first, String second) {
-        List<String> firstNames = identifiers(first);
-        List<String> secondNames = identifiers(second);
+        List<String> firstNames = SQLIdentifiers.split(first);
+        List<String> secondNames = SQLIdentifiers.split(second);
         for (int i = 1; i <= Math.min(firstNames.size(), secondNames.size()); i++) {
             if (!mayBeSameIdentifier(firstNames.get(firstNames.size() - i), secondNames.get(secondNames.size() - i))) {
                 return false;
@@ -931,55 +936,15 @@ public class MetadataProject {
         return true;
     }
 
-    /** Split a qualified name at its dots. An identifier with delimiters can contain dots. */
-    private static List<String> identifiers(String name) {
-        List<String> identifiers = new ArrayList<>();
-        char end = 0;
-        int start = 0;
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (end != 0) {
-                end = c == end ? 0 : end;
-            } else if (isStartDelimiter(c)) {
-                end = endDelimiter(c);
-            } else if (c == '.') {
-                identifiers.add(name.substring(start, i));
-                start = i + 1;
-            }
-        }
-        identifiers.add(name.substring(start));
-        return identifiers;
-    }
-
     /**
      * The database platform isn't known yet, so an identifier without
      * delimiters matches any spelling.
      */
     private static boolean mayBeSameIdentifier(String first, String second) {
-        String firstName = withoutDelimiters(first);
-        String secondName = withoutDelimiters(second);
+        String firstName = SQLIdentifiers.withoutDelimiters(first);
+        String secondName = SQLIdentifiers.withoutDelimiters(second);
         return firstName.equals(secondName)
                 || firstName.equalsIgnoreCase(secondName) && (firstName.equals(first) || secondName.equals(second));
-    }
-
-    private static String withoutDelimiters(String identifier) {
-        if (identifier.length() > 1) {
-            char start = identifier.charAt(0);
-            char end = identifier.charAt(identifier.length() - 1);
-            if (isStartDelimiter(start) && end == endDelimiter(start)) {
-                return identifier.substring(1, identifier.length() - 1);
-            }
-        }
-        return identifier;
-    }
-
-    /** The standard delimiter, the one of MySQL and MariaDB, and the one of SQL Server. */
-    private static boolean isStartDelimiter(char c) {
-        return c == '"' || c == '`' || c == '[';
-    }
-
-    private static char endDelimiter(char startDelimiter) {
-        return startDelimiter == '[' ? ']' : startDelimiter;
     }
 
     private record UsedSequence(Sequence sequence, boolean mustBeUnique, Object location) {
@@ -2342,19 +2307,7 @@ public class MetadataProject {
         String schema = MetadataHelper.getName(table.getSchema(), defaultSchema, table.getSchemaContext(), m_logger, owner.getAccessibleObject());
 
         // Build a fully qualified name and set it on the table.
-        // schema, attach it if specified
-        String tableName = name;
-        if (!schema.isEmpty()) {
-            tableName = schema + "." + tableName;
-        }
-
-        // catalog, attach it if specified
-        if (!catalog.isEmpty()) {
-            tableName = catalog + "." + tableName;
-        }
-
-        table.setFullyQualifiedTableName(tableName);
-        table.setQualifier(schema.isEmpty() || catalog.isEmpty() ? catalog + schema : catalog + "." + schema);
+        table.setFullyQualifiedTableName(table.buildQualifiedName(catalog, schema, name));
 
         if (useDelimitedIdentifier()) {
             table.setUseDelimiters(useDelimitedIdentifier());

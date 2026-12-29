@@ -21,13 +21,18 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAsmFactory;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.defaults.DefaultsModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.implicit.ImplicitModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.mixed.MixedModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.names.NamesEntity;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other.OtherModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.qualified.QualifiedEntity;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.repeated.RepeatedModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.schemas.SchemaModels;
-import org.eclipse.persistence.platform.database.DatabasePlatform;
+import org.eclipse.persistence.internal.jpa.metadata.sequencing.TableGeneratorMetadata;
+import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
@@ -46,6 +51,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class PackageGeneratorMetadataTest {
     private static final String SHARED = "org.eclipse.persistence.internal.jpa.metadata.packagegenerators";
     private static final String DEFAULTS = DefaultsModels.class.getPackageName();
+    private static final String MIXED = MixedModels.class.getPackageName();
+    private static final String QUALIFIED = QualifiedEntity.class.getPackageName();
     private static final String SCHEMAS = SchemaModels.class.getPackageName();
     private static final String REPEATED = RepeatedModels.class.getPackageName();
     private static final String IMPLICIT = ImplicitModels.class.getPackageName();
@@ -161,9 +168,115 @@ class PackageGeneratorMetadataTest {
         assertEquals("S1.\"G.EN\"", connectedTableName(session, SchemaModels.DotInTableName.class));
     }
 
+    @Test
+    void schemaInTheNameOfATableIsUsedInsteadOfTheOneOfTheUnit() {
+        ServerSession session = process(List.of(), List.of("META-INF/package-generators-orm.xml"),
+                SchemaModels.SchemaOnlyInTableName.class, SchemaModels.SchemaInTableName.class,
+                SchemaModels.DotInTableName.class);
+        ServerSession packageSession = process(List.of(QUALIFIED), List.of("META-INF/package-generators-orm.xml"), QualifiedEntity.class);
+
+        assertEquals("UNIT", session.getLogin().getTableQualifier());
+        assertEquals("S1.GEN", connectedTableName(session, SchemaModels.SchemaOnlyInTableName.class));
+        assertEquals("CAT.S1.GEN", connectedTableName(session, SchemaModels.SchemaInTableName.class));
+        assertEquals("S1.\"G.EN\"", connectedTableName(session, SchemaModels.DotInTableName.class));
+        assertEquals("PKG.\"Pkg_Ids\"", connectedTableName(packageSession, QualifiedEntity.class));
+    }
+
+    @Test
+    void defaultsOnlyCompleteTheNameOfATable() {
+        assertEquals("C.S.GEN", tableName(null, null, "GEN"));
+        assertEquals("C.S1.GEN", tableName(null, "S1", "GEN"));
+        assertEquals("C1.S.GEN", tableName("C1", null, "GEN"));
+        assertEquals("C.S1.GEN", tableName(null, null, "S1.GEN"));
+        assertEquals("C1.S1.GEN", tableName(null, null, "C1.S1.GEN"));
+        assertEquals("C1.S1.GEN", tableName("C1", null, "S1.GEN"));
+        assertEquals("C1.S1.GEN", tableName(null, "C1", "S1.GEN"));
+        assertEquals("C1.S1.GEN", tableName("C1", "S1", "C1.S1.GEN"));
+        assertEquals("C.S1.GEN", tableName(null, "S1", "S1.GEN"));
+        assertEquals("C.S1.GEN", tableName(null, "s1", "S1.GEN"));
+        assertEquals("\"s1\".\"S1\".GEN", tableName(null, "\"s1\"", "\"S1\".GEN"));
+        assertEquals("C.\"S1\".GEN", tableName(null, "S1", "\"S1\".GEN"));
+        assertEquals("C.GEN", tableName(null, null, "C.GEN"));
+        assertEquals("C1.S2.S1.GEN", tableName("C1", "S2", "S1.GEN"));
+        assertEquals("C.S.\"G.en\"", tableName(null, null, "\"G.en\""));
+        assertEquals("C.\"s.1\".\"G.en\"", tableName(null, null, "\"s.1\".\"G.en\""));
+    }
+
+    private static String tableName(String catalog, String schema, String table) {
+        MetadataLogger logger = new MetadataLogger(new ServerSession(new Project(new DatabaseLogin())));
+        TableGeneratorMetadata generator = generator(logger, catalog, schema, table);
+        project().addTableGenerator(generator, "C", "S", null);
+        return generator.process(logger, null).getQualifiedTableName();
+    }
+
+    private static TableGeneratorMetadata generator(MetadataLogger logger, String catalog, String schema, String table) {
+        TableGeneratorMetadata generator = new TableGeneratorMetadata("ROW");
+        generator.setAccessibleObject(new MetadataClass(
+                new MetadataAsmFactory(logger, PackageGeneratorMetadataTest.class.getClassLoader()), "Entity"));
+        generator.setGeneratorName("generator");
+        generator.setCatalog(catalog);
+        generator.setSchema(schema);
+        generator.setName(table);
+        return generator;
+    }
+
+    @Test
+    void quotedTableIsUsedWithTheDelimitersOfThePlatform() {
+        ServerSession session = process(List.of(QUALIFIED), QualifiedEntity.class);
+        TableSequence sequence = (TableSequence) sequence(session, QualifiedEntity.class);
+        sequence.onConnect(new MySQLPlatform());
+
+        assertEquals("PKG.`Pkg_Ids`", sequence.getQualifiedTableName());
+        assertEquals("PKG.`Pkg_Ids`", sequence.getTableIndexes().get(0).getTargetTable());
+        assertEquals("INDEX_Pkg_Ids_SEQ_COUNT", sequence.getTableIndexes().get(0).getName());
+    }
+
+    @Test
+    void delimitedIdentifiersApplyToPackageGenerators() {
+        ServerSession session = process(List.of(MIXED, QUALIFIED), List.of("META-INF/package-generators-delimited-orm.xml"),
+                MixedModels.ByDirectTable.class, MixedModels.ByPlainTable.class, MixedModels.ByDirectSequence.class,
+                MixedModels.ByRepeatedSequence.class, MixedModels.ByDefaultSequence.class, QualifiedEntity.class);
+
+        assertEquals("\"PKG\".\"Pkg_Ids\"", connectedTableName(session, QualifiedEntity.class));
+        assertEquals("\"own\".\"Plain\"", connectedTableName(session, MixedModels.ByPlainTable.class));
+        assertEquals("\"own\".\"Repeated\"", qualifiedName(sequence(session, MixedModels.ByRepeatedSequence.class)));
+        assertEquals("\"unit\".\"Default\"", qualifiedName(sequence(session, MixedModels.ByDefaultSequence.class)));
+        // These were not ignored before, so existing databases have them without delimiters.
+        assertEquals("unit.Direct", connectedTableName(session, MixedModels.ByDirectTable.class));
+        assertEquals("unit.Direct", qualifiedName(sequence(session, MixedModels.ByDirectSequence.class)));
+    }
+
+    private static String qualifiedName(Sequence sequence) {
+        return sequence.getQualified(sequence.getName());
+    }
+
+    @Test
+    void directGeneratorNextToAContainerIsNotRepeated() {
+        ServerSession session = process(List.of(MIXED), MixedModels.ByDirectTable.class, MixedModels.ByRepeatedTable.class);
+
+        assertEquals("Direct", connectedTableName(session, MixedModels.ByDirectTable.class));
+        assertEquals("\"Repeated\"", connectedTableName(session, MixedModels.ByRepeatedTable.class));
+    }
+
+    // Existing databases have their counters there.
+    @Test
+    void quotedTableOfAClassLevelGeneratorIsStillUsedWithoutDelimiters() {
+        ServerSession session = process(List.of(), SchemaModels.ByQuotedTable.class);
+
+        assertEquals("\"own\".Gen_Ids", connectedTableName(session, SchemaModels.ByQuotedTable.class));
+
+        for (boolean isRepeated : new boolean[] {false, true}) {
+            MetadataLogger logger = new MetadataLogger(new ServerSession(new Project(new DatabaseLogin())));
+            TableGeneratorMetadata generator = generator(logger, null, null, "\"Gen\"");
+            project().addPackageTableGenerator(generator, "package", isRepeated);
+            // Repeated generators of a package were ignored before.
+            assertEquals(isRepeated ? "\"Gen\"" : "Gen", generator.process(logger, null).getQualifiedTableName());
+        }
+    }
+
     private static String connectedTableName(ServerSession session, Class<?> entity) {
         TableSequence sequence = (TableSequence) sequence(session, entity);
-        sequence.onConnect(new DatabasePlatform());
+        sequence.onConnect(session.getLogin().getDatasourcePlatform());
         return sequence.getQualifiedTableName();
     }
 

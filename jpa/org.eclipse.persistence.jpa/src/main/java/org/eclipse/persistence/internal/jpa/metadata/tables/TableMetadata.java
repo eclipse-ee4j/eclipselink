@@ -65,7 +65,6 @@ public class TableMetadata extends ORMetadata {
     private String m_name;
     private String m_schema;
     private String m_catalog;
-    private String m_qualifier;
     private String m_creationSuffix;
     private String m_comment;
     private String m_options;
@@ -253,22 +252,6 @@ public class TableMetadata extends ORMetadata {
 
     /**
      * INTERNAL:
-     * Return the catalog and schema of the processed table as written, that is,
-     * with their delimiters. The database table doesn't keep these.
-     */
-    public String getQualifier() {
-        return m_qualifier;
-    }
-
-    /**
-     * INTERNAL:
-     */
-    public void setQualifier(String qualifier) {
-        m_qualifier = qualifier;
-    }
-
-    /**
-     * INTERNAL:
      * Used for OX mapping.
      */
     public String getSchema() {
@@ -366,6 +349,16 @@ public class TableMetadata extends ORMetadata {
                 m_databaseTable.addUniqueConstraints(uniqueConstraint.getName(), uniqueConstraint.getColumnNames());
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Attach the schema and the catalog to the name, if specified. They can be
+     * the defaults of the table.
+     */
+    public String buildQualifiedName(String catalog, String schema, String name) {
+        String qualifiedName = schema.isEmpty() ? name : schema + "." + name;
+        return catalog.isEmpty() ? qualifiedName : catalog + "." + qualifiedName;
     }
 
     /**

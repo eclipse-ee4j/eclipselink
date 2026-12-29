@@ -61,6 +61,22 @@ public final class SchemaModels {
         int id;
     }
 
+    @Entity(name = "SchemaOnlyInTableName")
+    public static class SchemaOnlyInTableName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "SchemaOnlyInTableName")
+        @TableGenerator(name = "SchemaOnlyInTableName", table = "S1.GEN")
+        int id;
+    }
+
+    @Entity(name = "SchemaQuotedTable")
+    public static class ByQuotedTable {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "QuotedTable")
+        @TableGenerator(name = "QuotedTable", schema = "\"own\"", table = "\"Gen_Ids\"")
+        int id;
+    }
+
     @Entity(name = "SchemaDotInTableName")
     public static class DotInTableName {
         @Id

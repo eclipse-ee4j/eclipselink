@@ -19,6 +19,7 @@ package org.eclipse.persistence.sequencing;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.IndexDefinition;
@@ -228,7 +229,24 @@ public class TableSequence extends QuerySequence {
                 (this.table.getTableQualifier() != null && !this.table.getTableQualifier().isEmpty())) {
             this.qualifier = this.table.getTableQualifier();
         }
+        usePlatformDelimiters();
         super.onConnect();
+    }
+
+    private void usePlatformDelimiters() {
+        this.qualifier = withPlatformDelimiters(this.qualifier);
+        String tableName = withPlatformDelimiters(this.table.getName());
+        if (!tableName.equals(this.table.getName())) {
+            this.table.setName(tableName);
+        }
+        for (IndexDefinition index : getTableIndexes()) {
+            index.setTargetTable(withPlatformDelimiters(index.getTargetTable()));
+            index.setQualifier(withPlatformDelimiters(index.getQualifier()));
+        }
+    }
+
+    private String withPlatformDelimiters(String name) {
+        return SQLIdentifiers.withPlatformDelimiters(getDatasourcePlatform(), name);
     }
 
     @Override
