@@ -123,7 +123,7 @@ public class ReleaseAllAcquiredLocksTest {
     }
 
     @Test
-    public void keyAcquiredByAnotherThread_isLeftAlone() throws InterruptedException {
+    public void keyAddedAfterTransition_isReleasedDirectly() throws InterruptedException {
         MergeManager mergeManager = new MergeManager(null);
         mergeManager.transitionToDeferredLocks();
         CacheKey other = new CacheKey(10L);
@@ -134,10 +134,10 @@ public class ReleaseAllAcquiredLocksTest {
 
         writeLockManager.releaseAllAcquiredLocks(mergeManager);
 
-        assertTrue(other.isAcquired());
-        assertSame(owner, other.getActiveThread());
-        other.setActiveThread(Thread.currentThread());
-        other.release();
+        // Added after the transition index, so cleanup uses release(), as 4.0 does
+        // for a merge that never switched.
+        assertFalse(other.isAcquired());
+        assertNull(other.getActiveThread());
     }
 
     private static CacheKey acquiredKey(Object primaryKey) {

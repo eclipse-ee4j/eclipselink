@@ -635,23 +635,22 @@ public class WriteLockManager {
         List<CacheKey> acquiredLocks = mergeManager.getAcquiredLocks();
         Iterator<CacheKey> locks = acquiredLocks.iterator();
         RuntimeException exception = null;
+        // Keys already on the list at transition stay on releaseDeferredLock.
+        // A manager created later must not release them, and a missing manager
+        // must not release() them again. Appends after that index release directly.
+        int deferredPrefix = mergeManager.getAcquiredLockCountAtDeferredTransition();
+        int index = 0;
         while (locks.hasNext()) {
             try {
                 CacheKey cacheKeyToRemove = locks.next();
+                int position = index++;
                 if (cacheKeyToRemove.getObject() == null) {
                     cacheKeyToRemove.removeFromOwningMap();
                 }
-                if (mergeManager.isTransitionedToDeferredLocks()
-                        && ConcurrencyManager.getDeferredLockManager(Thread.currentThread()) != null) {
+                if (mergeManager.isTransitionedToDeferredLocks() && position < deferredPrefix) {
                     cacheKeyToRemove.releaseDeferredLock();
                 } else {
-                    // No manager: releaseDeferredLock returns without unlocking.
-                    // One release drops only this merge's acquire. An enclosing hold stays.
-                    // A key another thread still owns is not this merge's acquire.
-                    Thread owner = cacheKeyToRemove.getActiveThread();
-                    if (owner == null || owner == Thread.currentThread()) {
-                        cacheKeyToRemove.release();
-                    }
+                    cacheKeyToRemove.release();
                 }
             } catch (RuntimeException e){
                 if (exception == null){

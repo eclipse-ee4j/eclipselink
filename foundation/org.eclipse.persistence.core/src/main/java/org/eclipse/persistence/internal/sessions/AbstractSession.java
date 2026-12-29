@@ -2867,12 +2867,14 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
                        boolean originalIsStillNull = original == null;
                        boolean isToBeStuckIntoDeadlock = false;
                        if (!originalIsStillNull) {
+                           cacheKey.releaseDeferredLock();
                            return cacheKey;
                        }
                        cacheKey.getInstanceLock().lock();
                        try {
                            boolean someOtherThreadCurrentlyOwningTheCacheKey = cacheKey.isAcquiredForWritingAndOwnedByDifferentThread();
                            if (!someOtherThreadCurrentlyOwningTheCacheKey) {
+                               cacheKey.releaseDeferredLock();
                                return cacheKey;
                            }
                            final String cacheKeyToStringOwnedByADifferentThread = ConcurrencyUtil.SINGLETON.createToStringExplainingOwnedCacheKey(cacheKey);
