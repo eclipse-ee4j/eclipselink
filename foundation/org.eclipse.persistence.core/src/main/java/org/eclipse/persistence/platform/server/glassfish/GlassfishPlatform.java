@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,6 +19,9 @@
 //       see <link>http://wiki.eclipse.org/EclipseLink/DesignDocs/316513</link>
 //     04/01/2015 Will Dazey
 //       - 463726: Added DatabaseSession null check
+//     12/29/2026 - Doug Clarke
+//       - #3512: refer to SystemProperties.SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.server.glassfish;
 
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -66,7 +70,7 @@ public class GlassfishPlatform extends JMXServerPlatformBase implements JMXEnabl
         APP_SERVER_CLASSLOADER_APPLICATION_PU_SEARCH_STRING_POSTFIX = "]";
         APP_SERVER_CLASSLOADER_MODULE_EJB_WAR_SEARCH_STRING_POSTFIX = "postfix,match~not;required^";
 
-        // Change the default value of property "eclipselink.security.usedoprivileged".
+        // Change the default value of property SystemProperties.SECURITY_USE_DO_PRIVILEGED.
         PrivilegedAccessHelper.setDefaultUseDoPrivilegedValue(true);
     }
 

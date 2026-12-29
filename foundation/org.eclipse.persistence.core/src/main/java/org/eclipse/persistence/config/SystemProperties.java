@@ -15,6 +15,9 @@
 //     tware - added to allow pluggage archive factory
 //     05/11/2020-2.7.0 Jody Grassel
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
+//     12/29/2026 - Doug Clarke
+//       - #3512: add SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.config;
 
 import java.util.concurrent.TimeUnit;
@@ -316,6 +319,36 @@ public final class SystemProperties {
      * property, and it is not written to the log.
      */
     public static final String SECURITY_ENCRYPTOR_AES_KEY_ENV = "ECLIPSELINK_SECURITY_ENCRYPTOR_AES_KEY";
+
+    /**
+     * <p>
+     * This system property controls whether EclipseLink wraps its reflection, class loading
+     * and system property calls in {@code AccessController.doPrivileged} blocks when a Java
+     * Security Manager is installed. Use it to grant the needed permissions to the EclipseLink
+     * code base only, instead of to the whole application.
+     * <p>
+     * <b>Allowed Values</b> (case-insensitive String)<b>:</b>
+     * <ul>
+     * <li>"{@code true}" - use {@code doPrivileged} blocks.
+     * <li>any other value, such as "{@code false}" - don't use them.
+     * </ul>
+     * <p>
+     * When the property is not set, the default is {@code false}, except with the GlassFish,
+     * WebSphere 7, WebSphere Liberty and WebSphere EJB embeddable server platforms, which
+     * change the default to {@code true}. Setting the property to "{@code false}" overrides
+     * that default.
+     * <p>
+     * The property only has an effect while a Security Manager is installed. Without one,
+     * EclipseLink never uses {@code doPrivileged} blocks, whatever the value. The Security
+     * Manager cannot be enabled on JDK 24 and later
+     * (<a href="https://openjdk.org/jeps/486">JEP 486</a>), so there the property has no effect.
+     * <p>
+     * EclipseLink reads the property the first time it needs it, and again when one of those
+     * server platforms changes the default, so set it on the command line, for example
+     * {@code -Declipselink.security.usedoprivileged=true}.
+     * {@code doPrivileged} blocks slow down reflection, so enable them only when needed.
+     */
+    public static final String SECURITY_USE_DO_PRIVILEGED = "eclipselink.security.usedoprivileged";
 
     private SystemProperties() {
         // no instance please

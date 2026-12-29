@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,9 +13,13 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026 - Doug Clarke
+//       - #3512: use SystemProperties.SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.tests.performance.java;
 
 import org.eclipse.persistence.Version;
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.internal.security.PrivilegedClassForName;
 import org.eclipse.persistence.internal.security.PrivilegedGetClassLoaderForClass;
 import org.eclipse.persistence.internal.security.PrivilegedGetConstructorFor;
@@ -50,8 +55,9 @@ public class DoPrivilegedTest extends PerformanceComparisonTestCase {
         setDescription("This test compares the performance for doPrivileged.");
 
         // check TopLink and OC4j doPrivileged flag.
-        String usePrivileged = System.getProperty("eclipselink.security.usedoprivileged");
-        if ((System.getSecurityManager() == null) || ((usePrivileged == null) || usePrivileged.equalsIgnoreCase("false"))) {
+        String usePrivileged = System.getProperty(SystemProperties.SECURITY_USE_DO_PRIVILEGED);
+        // Same rule as PrivilegedAccessHelper.shouldUsePrivilegedAccess(): only "true" enables it.
+        if ((System.getSecurityManager() == null) || !"true".equalsIgnoreCase(usePrivileged)) {
             addBypassDoPrivilegedTest();
         } else {
             addDoPrivilegedTest();

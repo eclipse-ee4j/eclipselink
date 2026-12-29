@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026 - Doug Clarke
+//       - #3512: document enabling, output and summaries,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.tools.profiler;
 
 import org.eclipse.persistence.internal.localization.ToStringLocalization;
@@ -33,7 +37,86 @@ import java.util.Vector;
 
 /**
  * <p><b>Purpose</b>: A tool used to provide high level performance profiling information.
+ * <p>
+ * The profiler records a {@link Profile} for every query that the session executes, and for
+ * operations that run outside a query, such as preparing a query. Use it to look at a
+ * single query or a simple single-threaded use case. To monitor a server, many threads or
+ * a long-running process, use {@link PerformanceMonitor} instead.
  *
+ * <p><b>Enabling the profiler</b>
+ * <p>
+ * In JPA, set the {@link org.eclipse.persistence.config.PersistenceUnitProperties#PROFILER
+ * eclipselink.profiler} property to
+ * {@link org.eclipse.persistence.config.ProfilerType#PerformanceProfiler PerformanceProfiler}:
+ * {@snippet lang="xml" :
+ * <property name="eclipselink.profiler" value="PerformanceProfiler"/>
+ * }
+ * With the native API, or in a session customizer, set it on the session:
+ * {@snippet :
+ * session.setProfiler(new PerformanceProfiler());
+ * }
+ * To work with the profiler at run time, get it from the session:
+ * {@snippet :
+ * Session session = em.unwrap(JpaEntityManager.class).getServerSession();
+ * PerformanceProfiler profiler = (PerformanceProfiler) session.getProfiler();
+ * profiler.dontLogProfile();      // stop logging each query, keep recording
+ * // ... run the use case ...
+ * profiler.logProfileSummary();   // or logProfileSummaryByQuery(), logProfileSummaryByClass()
+ * session.getLog().flush();
+ * List<Profile> profiles = profiler.getProfiles();
+ * }
+ *
+ * <p><b>Output</b>
+ * <p>
+ * The profiler writes to the log writer of the session ({@link
+ * org.eclipse.persistence.sessions.Session#getLog()}): the console by default, or the file
+ * named by {@link org.eclipse.persistence.config.PersistenceUnitProperties#LOGGING_FILE
+ * eclipselink.logging.file}. It writes whatever the log level is. By default it logs a
+ * profile after each query, as in this profile of a query that read 12 objects:
+ * {@snippet lang="text" :
+ * Begin profile of{ReadAllQuery(name="Employee.findAll" referenceClass=Employee sql="SELECT ID, NAME, MANAGER_ID FROM EMPLOYEE ORDER BY ID")
+ * Profile(ReadAllQuery,
+ *     class=example.Employee,
+ *     number of objects=12,
+ *     total time=15276990,
+ *     local time=15276990,
+ *     profiling time=503773,
+ *     Timer:SqlPrepare=573669,
+ *     Timer:Caching=285140,
+ *     Timer:StatementExecute=660740,
+ *     Timer:Register=223916,
+ *     Timer:RowFetch=859262,
+ *     Timer:ObjectBuilding=7384442,
+ *     time/object=1273082,
+ * )
+ * }End profile
+ * }
+ * All times are in nanoseconds.
+ * <ul>
+ * <li>{@code class} - the entity class that the query reads or writes.
+ * <li>{@code number of objects} - the number of objects that the query returned or wrote.
+ * <li>{@code total time} - the time of the query, including nested queries, such as the
+ * queries that load relationships.
+ * <li>{@code local time} - the time of the query, excluding nested queries.
+ * <li>{@code profiling time} - the time spent in the profiler itself, which is not included
+ * in the other times.
+ * <li>{@code Timer:<operation>} - the time spent in each kind of operation, named by the
+ * constants of {@link org.eclipse.persistence.sessions.SessionProfiler}, for example
+ * {@code SqlPrepare}, {@code StatementExecute}, {@code RowFetch}, {@code ObjectBuilding},
+ * {@code Caching} and {@code Register}. Operations that took no measurable time are left out.
+ * <li>{@code time/object} - the total time divided by the number of objects.
+ * </ul>
+ * The summaries ({@link #logProfileSummary()}, {@link #logProfileSummaryByQuery()},
+ * {@link #logProfileSummaryByClass()}) add up the recorded profiles;
+ * {@code logProfileSummary} and {@code logProfileSummaryByClass} also show the shortest and
+ * longest time. They don't flush the log writer, so call
+ * {@code session.getLog().flush()} after them if you need the output right away.
+ * <p>
+ * The recorded profiles are kept in memory until the profiler is discarded, so don't leave
+ * it enabled in a long-running application.
+ *
+ * @see PerformanceMonitor
+ * @see QueryMonitor
  * @since TopLink 1.0
  * @author James Sutherland
  */
@@ -209,8 +292,9 @@ public class PerformanceProfiler extends SessionProfilerAdapter implements Seria
 
     /**
      * PUBLIC:
-     * Set whether after each query execution the profile result should be logged.
-     * By default, this is false.
+     * Stop logging the profile result after each query execution.
+     * The profiles are still recorded, for the summaries and {@link #getProfiles()}.
+     * By default, the profile is logged after each query execution.
      */
     public void dontLogProfile() {
         setShouldLogProfile(false);
@@ -317,7 +401,8 @@ public class PerformanceProfiler extends SessionProfilerAdapter implements Seria
 
     /**
      * PUBLIC:
-     * Log a profile summary.
+     * Log a summary of all the profiles recorded so far to the session log.
+     * The log writer is not flushed.
      */
     public void logProfileSummary() {
         Writer writer = getSession().getLog();
@@ -330,7 +415,8 @@ public class PerformanceProfiler extends SessionProfilerAdapter implements Seria
 
     /**
      * PUBLIC:
-     * Log a profile summary by class.
+     * Log a summary of the profiles recorded so far for each entity class to the session log.
+     * The log writer is not flushed.
      */
     public void logProfileSummaryByClass() {
         Hashtable<Class<?>, Profile> summaries = buildProfileSummaryByClass();
@@ -348,7 +434,9 @@ public class PerformanceProfiler extends SessionProfilerAdapter implements Seria
 
     /**
      * PUBLIC:
-     * Log a profile summary by query.
+     * Log a summary of the profiles recorded so far for each query class
+     * (such as {@code ReadAllQuery}) to the session log.
+     * The log writer is not flushed.
      */
     public void logProfileSummaryByQuery() {
         Hashtable<Class<?>, Profile> summaries = buildProfileSummaryByQuery();

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026 - Doug Clarke
+//       - #3512: document the parameters and the parameter string,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.expressions.spatial;
 
 import java.io.StringWriter;
@@ -30,9 +34,27 @@ import java.io.StringWriter;
  * <p>
  * Creating an instance of SpatialParameters without configuring it and passing
  * it into the SpatialExpressionFactory call is equivalent to passing in null.
- * The resulting SQL will have NULL written out for the parameters argument to the
+ * The resulting SQL will pass NULL for the parameters argument to the
  * spatial operator.
+ * <p>
+ * The setters return this instance, so they can be chained. {@link #getParameterString()}
+ * writes the values that are set, separated by spaces, in this order: {@code DISTANCE},
+ * {@code MAX_RESOLUTION}, {@code MIN_RESOLUTION}, {@code UNIT}, {@code MASK} (several masks
+ * joined with {@code +}) and {@code QUERYTYPE}. For example:
+ * {@snippet :
+ * new SpatialParameters().setDistance(10).setUnits(Units.M).getParameterString();
+ * // "DISTANCE=10 UNIT=M"
+ * new SpatialParameters().setMasks(new Mask[] {Mask.TOUCH, Mask.OVERLAPBDYINTERSECT}).getParameterString();
+ * // "MASK=TOUCH+OVERLAPBDYINTERSECT"
+ * new SpatialParameters("sdo_num_res=5").getParameterString();
+ * // "sdo_num_res=5"
+ * }
+ * Which parameters an operator accepts, and which it requires, is described on each
+ * method of {@link SpatialExpressionFactory} and in the Oracle Spatial Developer's Guide.
+ * Use {@link #setParams(String)} for parameters that have no setter, such as
+ * {@code sdo_num_res} for {@code SDO_NN}.
  *
+ * @see SpatialExpressionFactory
  * @since Oracle TopLink 11.1.1.0.0
  */
 public class SpatialParameters {
@@ -75,7 +97,8 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the MIN_RESOLUTION parameter
+     * Set the MIN_RESOLUTION parameter: only geometries with at least one side of their
+     * bounding rectangle equal to or greater than this value are considered.
      * @return this instance of SpatialParameters
      */
     public SpatialParameters setMinResolution(Number minResolution) {
@@ -89,7 +112,8 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the MAX_RESOLUTION parameter
+     * Set the MAX_RESOLUTION parameter: only geometries with at least one side of their
+     * bounding rectangle less than or equal to this value are considered.
      * @return this instance of SpatialParameters
      */
     public SpatialParameters setMaxResolution(Number maxResolution) {
@@ -103,7 +127,10 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the UNIT parameter
+     * Set the UNIT parameter: the unit of the distance, for {@code SDO_WITHIN_DISTANCE} and
+     * {@code SDO_NN}. It needs geometries with a georeferenced coordinate system (SRID); for
+     * geometries without one, Oracle Database rejects it ({@code ORA-13293}, or
+     * {@code ORA-13207} when the column has a spatial index).
      * @param units a value from the SpatialParameters.Units enum
      * @return this instance of SpatialParameters
      */
@@ -118,7 +145,8 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the DISTANCE parameter
+     * Set the DISTANCE parameter, required by {@code SDO_WITHIN_DISTANCE}. It is in the units
+     * of the coordinate system of the geometries, or in the {@link #setUnits(Units) unit} set.
      * @return this instance of SpatialParameters
      */
     public SpatialParameters setDistance(Number distance) {
@@ -132,7 +160,11 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the QUERY_TYPE parameter
+     * Set the QUERYTYPE parameter. For {@code SDO_WITHIN_DISTANCE}, {@link QueryType#FILTER}
+     * does only the primary filter, which compares the approximations in the spatial index
+     * and can return geometries that are not within the distance. {@code WINDOW} and
+     * {@code JOIN} are for {@code SDO_RELATE} and {@code SDO_FILTER} on older Oracle Database
+     * releases, which needed them.
      * @param queryType a value from the SpatialParameters.QueryType enum
      * @return this instance of SpatialParameters
      */
@@ -147,7 +179,9 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the MASK parameter
+     * Set the MASK parameter, required by {@code SDO_RELATE}, to several relationships.
+     * A geometry matches if it has any of them. They are written joined with {@code +},
+     * for example {@code MASK=INSIDE+COVEREDBY}.
      * @param masks an array of values from the SpatialParameters.Mask enum
      * @return this instance of SpatialParameters
      */
@@ -158,7 +192,7 @@ public class SpatialParameters {
 
     /**
      * PUBLIC:
-     * Set the MASK parameter
+     * Set the MASK parameter, required by {@code SDO_RELATE}, to one relationship.
      * @param mask a value from the SpatialParameters.Mask enum
      * @return this instance of SpatialParameters
      */
@@ -174,6 +208,8 @@ public class SpatialParameters {
     /**
      * PUBLIC:
      * build a String describing this set of parameters that can be used in conjunction with an Oracle Spatial function
+     * @return the string set with {@link #setParams(String)} if there is one, otherwise the
+     *         values that are set, or {@code null} if none is set
      */
     public String getParameterString() {
         if (getParams() != null) {
@@ -228,6 +264,9 @@ public class SpatialParameters {
     }
 
 
+    /**
+     * Distance units for the {@code UNIT} parameter.
+     */
     public enum Units {
         M, // Meter
         KM, // Kilometer
@@ -239,12 +278,19 @@ public class SpatialParameters {
         INCH // Inch
     }
 
+    /**
+     * Values for the {@code QUERYTYPE} parameter.
+     */
     public enum QueryType {
         WINDOW,
         JOIN,
         FILTER
     }
 
+    /**
+     * Topological relationships for the {@code MASK} parameter of {@code SDO_RELATE}.
+     * {@code ANYINTERACT} matches geometries that are not disjoint.
+     */
     public enum Mask {
         TOUCH,
         OVERLAPBDYDISJOINT,
