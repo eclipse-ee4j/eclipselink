@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -58,7 +59,11 @@ public class ConstructorSelectionImpl<X> extends CompoundSelectionImpl<X> {
     public ConstructorReportItem translate(ReportQuery reportQuery){
         ConstructorReportItem item = new ConstructorReportItem(this.getAlias());
         item.setResultType(this.getJavaType());
-        item.setConstructor(constructor);
+        if (constructor != null && constructorArgTypes != null) {
+            item.setConstructor(constructor, constructorArgTypes);
+        } else {
+            item.setConstructor(constructor);
+        }
         for(Selection<?> selection : this.getCompoundSelectionItems()) {
             if (selection.isCompoundSelection()){
                 item.addItem(((ConstructorSelectionImpl<?>)selection).translate(reportQuery));

@@ -22,6 +22,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedGetConstructorFor;
@@ -79,6 +80,8 @@ public class ConstructorReportItem extends ReportItem  {
     protected List<DatabaseMapping> constructorMappings;
     protected List<ReportItem> reportItems;
     protected Constructor constructor;
+    /** Set if several constructors fit, because the type of an argument is not known exactly. */
+    private transient ConstructorMatcher constructorMatcher;
 
     /**
      * Create a new constructor item.
@@ -142,6 +145,31 @@ public class ConstructorReportItem extends ReportItem  {
      */
     public void setConstructor(Constructor constructor){
         this.constructor = constructor;
+        this.constructorMatcher = null;
+    }
+
+    /**
+     * INTERNAL:
+     * Set the constructor that was found for the types of the arguments. If the types leave a choice,
+     * the values of each row decide.
+     */
+    public void setConstructor(Constructor<?> constructor, Class<?>[] argumentTypes) {
+        this.constructor = constructor;
+        this.constructorMatcher = ConstructorMatcher.byValues(constructor, argumentTypes);
+    }
+
+    /** Use the same constructors as the given item. */
+    void copyConstructor(ConstructorReportItem item) {
+        this.constructor = item.constructor;
+        this.constructorMatcher = item.constructorMatcher;
+    }
+
+    /**
+     * Return the constructor for the values of a row. If there is a choice, the exact arguments are converted for it.
+     * @param exact the arguments that must keep their value
+     */
+    Constructor<?> chooseConstructor(Object[] values, boolean[] exact) {
+        return constructorMatcher == null ? constructor : constructorMatcher.match(values, exact);
     }
 
     public List<ReportItem> getReportItems(){
@@ -213,7 +241,7 @@ public class ConstructorReportItem extends ReportItem  {
                 } else {
                     constructor = PrivilegedAccessHelper.getConstructorFor(getResultType(), constructorArgTypes, true);
                 }
-                setConstructor(constructor);
+                setConstructor(constructor, constructorArgTypes);
             } catch (NoSuchMethodException exception) {
                 throw QueryException.exceptionWhileUsingConstructorExpression(exception, query);
             }
@@ -233,15 +261,20 @@ public class ConstructorReportItem extends ReportItem  {
      * Create the result of this item from the values of its report items.
      */
     public Object buildResult(Object[] values, ReportQuery query) throws QueryException {
+        return buildResult(getConstructor(), values, query);
+    }
+
+    /** Create the result with the given constructor, which was chosen for the values. */
+    Object buildResult(Constructor<?> constructor, Object[] values, ReportQuery query) throws QueryException {
         try {
             if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()) {
                 try {
-                    return AccessController.doPrivileged(new PrivilegedInvokeConstructor<>(getConstructor(), values));
+                    return AccessController.doPrivileged(new PrivilegedInvokeConstructor<>(constructor, values));
                 } catch (PrivilegedActionException exception) {
                     throw QueryException.exceptionWhileUsingConstructorExpression(exception.getException(), query);
                 }
             }
-            return PrivilegedAccessHelper.invokeConstructor(getConstructor(), values);
+            return PrivilegedAccessHelper.invokeConstructor(constructor, values);
         } catch (ReflectiveOperationException exception) {
             throw QueryException.exceptionWhileUsingConstructorExpression(exception, query);
         }

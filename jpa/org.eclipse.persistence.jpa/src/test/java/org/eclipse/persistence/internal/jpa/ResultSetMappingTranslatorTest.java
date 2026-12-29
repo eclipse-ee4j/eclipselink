@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1144,6 +1145,34 @@ class ResultSetMappingTranslatorTest {
         var mapping = constructor(Outer.class,
                 constructor(Inner.class, column("TOTAL", int.class)), column("NAME", String.class));
         assertEquals(new Outer(new Inner(7), "entry"), result(mapping));
+    }
+
+    public static class SeveralConstructors {
+        private final String used;
+
+        public SeveralConstructors(int value) {
+            used = "int " + value;
+        }
+
+        public SeveralConstructors(Object value) {
+            used = "Object " + value;
+        }
+
+        public SeveralConstructors(Number value) {
+            used = "Number " + value;
+        }
+
+        /** The closest one, but it can't be used. */
+        SeveralConstructors(Integer value) {
+            used = "Integer " + value;
+        }
+    }
+
+    @Test
+    void closestConstructorIsUsed() {
+        assertEquals("Number 7", ((SeveralConstructors) result(constructor(SeveralConstructors.class, column("TOTAL", Integer.class)))).used);
+        assertEquals("int 7", ((SeveralConstructors) result(constructor(SeveralConstructors.class, column("TOTAL", int.class)))).used);
+        assertEquals("Object entry", ((SeveralConstructors) result(constructor(SeveralConstructors.class, column("NAME", String.class)))).used);
     }
 
     @Test
