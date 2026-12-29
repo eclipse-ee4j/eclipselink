@@ -173,7 +173,7 @@ public class UpdateAllQuery extends ModifyAllQuery {
      */
     @Override
     public Object executeDatabaseQuery() throws DatabaseException {
-        HistoryPolicy historyPolicy = this.descriptor.getHistoryPolicy();
+        HistoryPolicy historyPolicy = getHistoryPolicyForWrite();
         Object historyState = (historyPolicy == null) ? null : historyPolicy.preModifyAll(this);
         result = getQueryMechanism().updateAll();// fire the SQL to the database
         if (historyPolicy != null) {

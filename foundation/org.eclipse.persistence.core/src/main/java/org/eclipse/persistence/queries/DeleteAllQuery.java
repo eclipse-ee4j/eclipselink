@@ -24,6 +24,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.history.HistoryPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -172,8 +173,9 @@ public class DeleteAllQuery extends ModifyAllQuery {
                 if (this.isInMemoryOnly) {
                     result = 0;
                 } else {
-                    if (this.descriptor.getHistoryPolicy() != null) {
-                        this.descriptor.getHistoryPolicy().preModifyAll(this);
+                    HistoryPolicy historyPolicy = getHistoryPolicyForWrite();
+                    if (historyPolicy != null) {
+                        historyPolicy.preModifyAll(this);
                     }
                     result = this.queryMechanism.deleteAll();
                 }
@@ -213,8 +215,9 @@ public class DeleteAllQuery extends ModifyAllQuery {
             if (this.isInMemoryOnly) {
                 result = 0;
             } else {
-                if (this.descriptor.getHistoryPolicy() != null) {
-                    this.descriptor.getHistoryPolicy().preModifyAll(this);
+                HistoryPolicy historyPolicy = getHistoryPolicyForWrite();
+                if (historyPolicy != null) {
+                    historyPolicy.preModifyAll(this);
                 }
                 result = this.queryMechanism.deleteAll();// fire the SQL to the database
             }
