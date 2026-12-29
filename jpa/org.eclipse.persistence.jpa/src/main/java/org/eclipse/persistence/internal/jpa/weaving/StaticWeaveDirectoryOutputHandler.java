@@ -75,10 +75,17 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
     }
 
     private File getTargetFile(String name) throws IOException {
+        File directory;
         try {
-            return new File(new File(Helper.toURI(this.target)), name).getAbsoluteFile();
+            directory = new File(Helper.toURI(this.target)).getAbsoluteFile();
         } catch (URISyntaxException e) {
             throw new IOException(e);
         }
+        File file = new File(directory, name);
+        // The name of an entry of a jar file can contain ".."
+        if (!file.toPath().normalize().startsWith(directory.toPath().normalize())) {
+            throw new IOException("The entry " + name + " is outside of the target directory " + directory);
+        }
+        return file;
     }
 }

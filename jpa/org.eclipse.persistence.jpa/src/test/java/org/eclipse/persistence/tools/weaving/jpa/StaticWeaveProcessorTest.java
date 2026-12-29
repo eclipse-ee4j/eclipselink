@@ -478,6 +478,35 @@ public class StaticWeaveProcessorTest {
         assertWoven(directory, "m/Owner.class");
     }
 
+    /** The last entry has the path of the target directory as its prefix. */
+    @ParameterizedTest
+    @ValueSource(strings = {"../evil.txt", "m/../../evil.txt", "../evil/evil.txt", "../evil/Evil.class", "../out-evil.txt"})
+    void entriesOutsideOfTheTargetAreRefused(String name) throws Exception {
+        Path source = jarWithEntry(name);
+        Path parent = Files.createDirectory(temp.resolve("parent"));
+
+        IOException e = assertThrows(IOException.class,
+                () -> new StaticWeaveProcessor(source.toFile(), parent.resolve("out").toFile()).performWeaving());
+
+        assertTrue(e.getMessage().contains("outside of the target directory"), e.getMessage());
+        try (Stream<Path> files = Files.list(parent)) {
+            assertEquals(List.of(parent.resolve("out")), files.toList());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a..b/c..d.txt", "..a/b.txt", "m/../inside.txt"})
+    void dotsInNamesAreAllowed(String name) throws Exception {
+        Path source = jarWithEntry(name);
+        // The path of the target contains ".." too
+        Path target = Files.createDirectory(temp.resolve("parent")).resolve("../out");
+
+        new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving();
+
+        assertWoven(target, "m/Owner.class");
+        assertEquals("content", Files.readString(target.resolve(name)));
+    }
+
     @Test
     void targetUrlWithoutTrailingSlash() throws Exception {
         Path source = unit("src", "m.Owner");
@@ -527,6 +556,23 @@ public class StaticWeaveProcessorTest {
         tolerant.setFailOnError(false);
         tolerant.execute();
         assertSame(source, temp.resolve("b"), "m/Broken.class");
+    }
+
+    private Path jarWithEntry(String name) throws IOException {
+        Path classes = unit("classes", "m.Owner");
+        compile(classes, null, OWNER);
+        Path jar = temp.resolve("source.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (String entry : List.of("META-INF/persistence.xml", "m/Owner.class")) {
+                out.putNextEntry(new JarEntry(entry));
+                Files.copy(classes.resolve(entry), out);
+                out.closeEntry();
+            }
+            out.putNextEntry(new JarEntry(name));
+            out.write("content".getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
     }
 
     private Path brokenUnit() throws IOException {
