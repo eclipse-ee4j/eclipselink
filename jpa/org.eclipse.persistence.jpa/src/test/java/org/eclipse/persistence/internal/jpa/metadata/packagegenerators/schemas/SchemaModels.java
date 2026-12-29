@@ -52,4 +52,20 @@ public final class SchemaModels {
         @TableGenerator(name = "catalog", table = "CATALOG_GEN", catalog = "CAT", schema = "\"own\"")
         int id;
     }
+
+    @Entity(name = "SchemaSchemaInTableName")
+    public static class SchemaInTableName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "SchemaInTableName")
+        @TableGenerator(name = "SchemaInTableName", catalog = "CAT", table = "S1.GEN")
+        int id;
+    }
+
+    @Entity(name = "SchemaDotInTableName")
+    public static class DotInTableName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "DotInTableName")
+        @TableGenerator(name = "DotInTableName", schema = "S1", table = "\"G.EN\"")
+        int id;
+    }
 }

@@ -25,7 +25,9 @@ import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.defaults.
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.implicit.ImplicitModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.names.NamesEntity;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other.OtherModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.repeated.RepeatedModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.schemas.SchemaModels;
+import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
@@ -45,6 +47,7 @@ class PackageGeneratorMetadataTest {
     private static final String SHARED = "org.eclipse.persistence.internal.jpa.metadata.packagegenerators";
     private static final String DEFAULTS = DefaultsModels.class.getPackageName();
     private static final String SCHEMAS = SchemaModels.class.getPackageName();
+    private static final String REPEATED = RepeatedModels.class.getPackageName();
     private static final String IMPLICIT = ImplicitModels.class.getPackageName();
 
     @Test
@@ -151,6 +154,20 @@ class PackageGeneratorMetadataTest {
     }
 
     @Test
+    void schemaInTheNameOfATableIsKept() {
+        ServerSession session = process(List.of(), SchemaModels.SchemaInTableName.class, SchemaModels.DotInTableName.class);
+
+        assertEquals("CAT.S1.GEN", connectedTableName(session, SchemaModels.SchemaInTableName.class));
+        assertEquals("S1.\"G.EN\"", connectedTableName(session, SchemaModels.DotInTableName.class));
+    }
+
+    private static String connectedTableName(ServerSession session, Class<?> entity) {
+        TableSequence sequence = (TableSequence) sequence(session, entity);
+        sequence.onConnect(new DatabasePlatform());
+        return sequence.getQualifiedTableName();
+    }
+
+    @Test
     void undeclaredPackageDoesNotProvideDefaultGenerators() {
         ServerSession session = process(List.of(), DefaultsModels.BySequence.class);
 
@@ -199,6 +216,11 @@ class PackageGeneratorMetadataTest {
         assertRefused(sequence("Order_SEQ", "C.S1", 5), sequence("ORDER_SEQ", "s1", 1));
         assertRefused(sequence("S1.ORDER_SEQ", "", 5), sequence("ORDER_SEQ", "S1", 1));
         assertRefused(sequence("\"S.1\".\"ORDER.SEQ\"", "", 5), sequence("\"ORDER.SEQ\"", "\"S.1\"", 1));
+        assertRefused(sequence("Order_SEQ", "REVIEW.\"SHOP\"", 5), sequence("ORDER_SEQ", "REVIEW.SHOP", 1));
+        assertRefused(sequence("Order_SEQ", "\"REVIEW\".Shop", 5), sequence("ORDER_SEQ", "review.\"SHOP\"", 1));
+        assertRefused(sequence("REVIEW.\"SHOP\".Order_SEQ", "", 5), sequence("SHOP.ORDER_SEQ", "REVIEW", 1));
+        assertRefused(sequence("Order_SEQ", "`REVIEW`.[SHOP]", 5), sequence("[ORDER_SEQ]", "review.\"SHOP\"", 1));
+        assertRefused(sequence("`Order.SEQ`", "", 5), sequence("[Order.SEQ]", "", 1));
         assertRefused(sequence("Seq_Gen", "", 5), new DefaultSequence("SEQ_GEN"));
 
         assertAccepted(sequence("Order_SEQ", "", 5), sequence("ORDER_SEQ", "", 5));
@@ -207,9 +229,55 @@ class PackageGeneratorMetadataTest {
         assertAccepted(sequence("Order_SEQ", "S1", 5), sequence("ORDER_SEQ", "S2", 1));
         assertAccepted(sequence("S1.ORDER_SEQ", "", 5), sequence("ORDER_SEQ", "S2", 1));
         assertAccepted(sequence("Order_SEQ", "C1.S1", 5), sequence("ORDER_SEQ", "C2.S1", 1));
+        assertAccepted(sequence("Order_SEQ", "REVIEW.\"Shop\"", 5), sequence("ORDER_SEQ", "REVIEW.\"SHOP\"", 1));
+        assertAccepted(sequence("Order_SEQ", "\"REVIEW.SHOP\"", 5), sequence("ORDER_SEQ", "REVIEW.SHOP", 1));
         // The names are different rows.
         assertAccepted(new TableSequence("Order", 5), new TableSequence("ORDER", 1));
         assertAccepted(new TableSequence("Order", 5), sequence("ORDER", "", 1));
+    }
+
+    @Test
+    void repeatedGeneratorsMustNotReplaceOtherGenerators() {
+        assertRepeatedRefused(RepeatedModels.BookRow.class, RepeatedModels.InvoiceRow.class);
+        assertRepeatedRefused(RepeatedModels.BookSequence.class, RepeatedModels.InvoiceSequence.class);
+        assertRepeatedRefused(RepeatedModels.BookRow.class, RepeatedModels.ClassRow.class);
+        assertRepeatedRefused(RepeatedModels.BookRow.class, RepeatedModels.SequenceOfRow.class);
+        assertRepeatedRefused(RepeatedModels.Implicit.class, RepeatedModels.NamedAuto.class);
+        // The generator SEQ_GEN of the package defines the sequence of AUTO.
+        assertRepeatedRefused(RepeatedModels.Auto.class, RepeatedModels.ClassAuto.class);
+    }
+
+    @Test
+    void repeatedGeneratorsCanShareACounter() {
+        // The conflicting generators of the package are not used.
+        ServerSession session = process(List.of(REPEATED), RepeatedModels.BookRow.class, RepeatedModels.BookRowAgain.class,
+                RepeatedModels.OtherRow.class, RepeatedModels.BookSequence.class, RepeatedModels.BookSequenceAgain.class);
+
+        for (Class<?> entity : List.of(RepeatedModels.BookRow.class, RepeatedModels.BookRowAgain.class, RepeatedModels.OtherRow.class)) {
+            assertEquals("BOOK_IDS", ((TableSequence) sequence(session, entity)).getTableName());
+        }
+        assertEquals("OTHER_ID", sequence(session, RepeatedModels.OtherRow.class).getName());
+        for (Class<?> entity : List.of(RepeatedModels.BookSequence.class, RepeatedModels.BookSequenceAgain.class)) {
+            assertEquals("LIBRARY", sequence(session, entity).getQualifier());
+        }
+    }
+
+    @Test
+    void sequenceWithTheNameOfARowIsOnlyRefusedWithoutARepeatedGenerator() {
+        ServerSession session = process(List.of(REPEATED), RepeatedModels.BookRow.class, RepeatedModels.DeclaresSequence.class);
+        assertEquals("BOOK_IDS", ((TableSequence) sequence(session, RepeatedModels.BookRow.class)).getTableName());
+
+        // Generators of classes are refused even if they are not used.
+        assertThrows(ValidationException.class,
+                () -> process(List.of(), RepeatedModels.ClassRow.class, RepeatedModels.DeclaresSequence.class));
+    }
+
+    @Test
+    void generatorsThatAreNotRepeatedAreNotRefused() {
+        process(List.of(REPEATED), RepeatedModels.ClassRow.class, RepeatedModels.OtherClassRow.class);
+        process(List.of(REPEATED), RepeatedModels.ClassSequence.class, RepeatedModels.OtherClassSequence.class);
+        process(List.of(SHARED + ".single"), RepeatedModels.SingleRow.class, RepeatedModels.ClassRow.class);
+        process(List.of(SHARED + ".single"), RepeatedModels.SingleSequence.class, RepeatedModels.ClassSequence.class);
     }
 
     @Test
@@ -323,6 +391,10 @@ class PackageGeneratorMetadataTest {
             project.useSequence(first, firstIsDefault, "first", login);
             assertThrows(ValidationException.class, () -> project.useSequence(second, !firstIsDefault, "second", login));
         }
+    }
+
+    private static void assertRepeatedRefused(Class<?>... classes) {
+        assertThrows(ValidationException.class, () -> process(List.of(REPEATED), classes));
     }
 
     private static MetadataProject project() {

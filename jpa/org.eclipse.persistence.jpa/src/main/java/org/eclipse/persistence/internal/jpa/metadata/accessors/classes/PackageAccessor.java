@@ -107,11 +107,11 @@ public class PackageAccessor extends MetadataAccessor {
         // A generator with a name belongs to the persistence unit, one without
         // a name describes the default generators of this package.
         for (TableGeneratorMetadata generator : m_tableGenerators) {
-            getProject().addPackageTableGenerator(generator, getJavaClass().getPackageName());
+            getProject().addPackageTableGenerator(generator, getJavaClass().getPackageName(), isAnnotationPresent(JPA_TABLE_GENERATORS));
         }
 
         for (SequenceGeneratorMetadata generator : m_sequenceGenerators) {
-            getProject().addPackageSequenceGenerator(generator, getJavaClass().getPackageName());
+            getProject().addPackageSequenceGenerator(generator, getJavaClass().getPackageName(), isAnnotationPresent(JPA_SEQUENCE_GENERATORS));
         }
 
         m_isProcessed = true;

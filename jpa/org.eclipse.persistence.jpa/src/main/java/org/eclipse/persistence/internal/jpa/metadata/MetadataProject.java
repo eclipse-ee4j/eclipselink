@@ -120,6 +120,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -306,6 +307,8 @@ public class MetadataProject {
     // Generators without a name on a package descriptor, keyed on the package name.
     private Map<String, TableGeneratorMetadata> m_packageTableGenerators;
     private Map<String, SequenceGeneratorMetadata> m_packageSequenceGenerators;
+    // Repeated generators with a name on package descriptors, and their sequences.
+    private final Set<Object> m_repeatedPackageGenerators = Collections.newSetFromMap(new IdentityHashMap<>());
     // Sequences that generated values use.
     private final List<UsedSequence> m_usedSequences = new ArrayList<>();
     private Map<String, UuidGeneratorMetadata> m_uuidGenerators;
@@ -770,11 +773,14 @@ public class MetadataProject {
      * name isn't a generator of the persistence unit, it describes the default
      * generators of generated values that are declared in the package.
      */
-    public void addPackageSequenceGenerator(SequenceGeneratorMetadata sequenceGenerator, String packageName) {
+    public void addPackageSequenceGenerator(SequenceGeneratorMetadata sequenceGenerator, String packageName, boolean isRepeated) {
         String catalog = getPersistenceUnitDefaultCatalog();
         String schema = getPersistenceUnitDefaultSchema();
 
         if (sequenceGenerator.getName() != null && !sequenceGenerator.getName().isEmpty()) {
+            if (isRepeated) {
+                m_repeatedPackageGenerators.add(sequenceGenerator);
+            }
             addSequenceGenerator(sequenceGenerator, catalog, schema, null);
         } else {
             sequenceGenerator.setCatalog(MetadataHelper.getName(sequenceGenerator.getCatalog(), catalog, sequenceGenerator.getCatalogContext(), m_logger, sequenceGenerator.getLocation()));
@@ -788,13 +794,16 @@ public class MetadataProject {
     /**
      * INTERNAL:
      * Add a table generator of a package descriptor.
-     * @see #addPackageSequenceGenerator(SequenceGeneratorMetadata, String)
+     * @see #addPackageSequenceGenerator(SequenceGeneratorMetadata, String, boolean)
      */
-    public void addPackageTableGenerator(TableGeneratorMetadata tableGenerator, String packageName) {
+    public void addPackageTableGenerator(TableGeneratorMetadata tableGenerator, String packageName, boolean isRepeated) {
         String catalog = getPersistenceUnitDefaultCatalog();
         String schema = getPersistenceUnitDefaultSchema();
 
         if (tableGenerator.getGeneratorName() != null && !tableGenerator.getGeneratorName().isEmpty()) {
+            if (isRepeated) {
+                m_repeatedPackageGenerators.add(tableGenerator);
+            }
             addTableGenerator(tableGenerator, catalog, schema, null);
         } else {
             processTable(tableGenerator, "", catalog, schema, tableGenerator);
@@ -829,28 +838,28 @@ public class MetadataProject {
     /**
      * INTERNAL:
      * Register the sequence that a generated value uses. The login keeps its
-     * sequences by name, so a default generator of a package must not replace
-     * a different sequence with the same name, or be replaced by one.
+     * sequences by name, so a default or repeated generator of a package must
+     * not replace a different sequence with the same name, or be replaced by one.
      */
     public void useSequence(Sequence sequence, boolean isPackageDefault, Object location, DatasourceLogin login) {
-        checkUsedSequence(new UsedSequence(sequence, isPackageDefault, location));
+        checkUsedSequence(new UsedSequence(sequence, isPackageDefault || m_repeatedPackageGenerators.contains(sequence), location));
         login.addSequence(sequence);
     }
 
     /**
      * INTERNAL:
      * Remember a sequence that the session creates when it connects. It must
-     * not find a default generator of a package under its name.
+     * not find a default or repeated generator of a package under its name.
      */
     public void useImplicitSequence(Sequence sequence, Object location) {
-        checkUsedSequence(new UsedSequence(sequence, false, location));
+        checkUsedSequence(new UsedSequence(sequence, m_repeatedPackageGenerators.contains(sequence), location));
     }
 
     private void checkUsedSequence(UsedSequence used) {
         for (UsedSequence existing : m_usedSequences) {
-            // Different sequences of named generators may share a name.
-            if ((existing.isPackageDefault() || used.isPackageDefault()) && isConflict(existing.sequence(), used.sequence())) {
-                throw ValidationException.conflictingNamedAnnotations(used.sequence().getName(), existing.sequence(), existing.location(), used.sequence(), used.location());
+            // Other generators could always share a name, so they are not refused.
+            if ((existing.mustBeUnique() || used.mustBeUnique()) && isConflict(existing.sequence(), used.sequence())) {
+                throw ValidationException.conflictingNamedAnnotations(used.sequence().getName(), describe(existing.sequence()), existing.location(), describe(used.sequence()), used.location());
             }
         }
         m_usedSequences.add(used);
@@ -884,23 +893,62 @@ public class MetadataProject {
                         && table.getTable().getQualifiedName().equals(((TableSequence) second).getTable().getQualifiedName())));
     }
 
+    /** The names are often equal, so show what can differ. */
+    private static String describe(Sequence sequence) {
+        if (sequence instanceof DefaultSequence) {
+            // The database platform defines the other values later.
+            return sequence.toString();
+        }
+        String name = sequence instanceof TableSequence table
+                ? table.getTable().getQualifiedName() + ", row " + sequence.getName() : sequence.getQualified(sequence.getName());
+        return sequence.getClass().getSimpleName() + "(" + name + ", allocation size " + sequence.getPreallocationSize()
+                + ", initial value " + sequence.getInitialValue() + ")";
+    }
+
+    /** Repeated generators of a package are checked later, and only if they are used. */
+    private boolean isRepeated(SequenceGeneratorMetadata sequenceGenerator, TableGeneratorMetadata tableGenerator) {
+        return m_repeatedPackageGenerators.contains(sequenceGenerator) || m_repeatedPackageGenerators.contains(tableGenerator);
+    }
+
     /** The database platform decides later whether a default sequence is a sequence object. */
     private static boolean isSequenceObject(Sequence sequence) {
         return sequence instanceof NativeSequence || sequence instanceof DefaultSequence;
     }
 
-    /** The name of a sequence can contain its schema, so compare the full names. */
+    /**
+     * Compare the names from the right, because the name of a sequence can
+     * contain its schema and catalog. A missing one can be any, because it
+     * means the current one.
+     */
     private static boolean mayBeSameObject(String first, String second) {
-        int firstDot = lastSeparator(first);
-        int secondDot = lastSeparator(second);
-        return mayBeSameIdentifier(first.substring(firstDot + 1), second.substring(secondDot + 1))
-                && mayBeSameQualifier(first.substring(0, Math.max(firstDot, 0)), second.substring(0, Math.max(secondDot, 0)));
+        List<String> firstNames = identifiers(first);
+        List<String> secondNames = identifiers(second);
+        for (int i = 1; i <= Math.min(firstNames.size(), secondNames.size()); i++) {
+            if (!mayBeSameIdentifier(firstNames.get(firstNames.size() - i), secondNames.get(secondNames.size() - i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    /** The dot before the last identifier, which can contain dots if it has delimiters. */
-    private static int lastSeparator(String name) {
-        int start = name.endsWith("\"") ? name.lastIndexOf('"', name.length() - 2) : -1;
-        return start < 0 ? name.lastIndexOf('.') : start - 1;
+    /** Split a qualified name at its dots. An identifier with delimiters can contain dots. */
+    private static List<String> identifiers(String name) {
+        List<String> identifiers = new ArrayList<>();
+        char end = 0;
+        int start = 0;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (end != 0) {
+                end = c == end ? 0 : end;
+            } else if (isStartDelimiter(c)) {
+                end = endDelimiter(c);
+            } else if (c == '.') {
+                identifiers.add(name.substring(start, i));
+                start = i + 1;
+            }
+        }
+        identifiers.add(name.substring(start));
+        return identifiers;
     }
 
     /**
@@ -914,19 +962,27 @@ public class MetadataProject {
                 || firstName.equalsIgnoreCase(secondName) && (firstName.equals(first) || secondName.equals(second));
     }
 
-    /** A missing qualifier can be any, because it means the current schema. */
-    private static boolean mayBeSameQualifier(String first, String second) {
-        return first.isEmpty() || second.isEmpty() || mayBeSameIdentifier(first, second)
-                || mayBeSameIdentifier(first.substring(first.lastIndexOf('.') + 1), second.substring(second.lastIndexOf('.') + 1))
-                        && (first.indexOf('.') < 0 || second.indexOf('.') < 0);
-    }
-
     private static String withoutDelimiters(String identifier) {
-        return identifier.length() > 1 && identifier.startsWith("\"") && identifier.endsWith("\"")
-                ? identifier.substring(1, identifier.length() - 1) : identifier;
+        if (identifier.length() > 1) {
+            char start = identifier.charAt(0);
+            char end = identifier.charAt(identifier.length() - 1);
+            if (isStartDelimiter(start) && end == endDelimiter(start)) {
+                return identifier.substring(1, identifier.length() - 1);
+            }
+        }
+        return identifier;
     }
 
-    private record UsedSequence(Sequence sequence, boolean isPackageDefault, Object location) {
+    /** The standard delimiter, the one of MySQL and MariaDB, and the one of SQL Server. */
+    private static boolean isStartDelimiter(char c) {
+        return c == '"' || c == '`' || c == '[';
+    }
+
+    private static char endDelimiter(char startDelimiter) {
+        return startDelimiter == '[' ? ']' : startDelimiter;
+    }
+
+    private record UsedSequence(Sequence sequence, boolean mustBeUnique, Object location) {
     }
 
     /**
@@ -960,7 +1016,7 @@ public class MetadataProject {
         }
 
         for (TableGeneratorMetadata otherTableGenerator : m_tableGenerators.values()) {
-            if ((tableGenerator != otherTableGenerator) && (otherTableGenerator.getPkColumnValue() != null) && otherTableGenerator.getPkColumnValue().equals(sequenceGenerator.getSequenceName())) {                // generator name will be used instead of an empty sequence name / pk column name
+            if ((tableGenerator != otherTableGenerator) && !isRepeated(sequenceGenerator, otherTableGenerator) && (otherTableGenerator.getPkColumnValue() != null) && otherTableGenerator.getPkColumnValue().equals(sequenceGenerator.getSequenceName())) {                // generator name will be used instead of an empty sequence name / pk column name
                 // generator name will be used instead of an empty sequence name / pk column name
                 if (!otherTableGenerator.getPkColumnValue().isEmpty()) {
                     throw ValidationException.conflictingSequenceNameAndTablePkColumnValueSpecified(sequenceGenerator.getSequenceName(), sequenceGenerator.getLocation(), otherTableGenerator.getLocation());
@@ -1045,7 +1101,7 @@ public class MetadataProject {
         }
 
         for (SequenceGeneratorMetadata sequenceGenerator : m_sequenceGenerators.values()) {
-            if ((otherSequenceGenerator != sequenceGenerator) && (sequenceGenerator.getSequenceName() != null) && sequenceGenerator.getSequenceName().equals(tableGenerator.getPkColumnValue())) {
+            if ((otherSequenceGenerator != sequenceGenerator) && !isRepeated(sequenceGenerator, tableGenerator) && (sequenceGenerator.getSequenceName() != null) && sequenceGenerator.getSequenceName().equals(tableGenerator.getPkColumnValue())) {
                 // generator name will be used instead of an empty sequence name / pk column name
                 if (!sequenceGenerator.getSequenceName().isEmpty()) {
                     throw ValidationException.conflictingSequenceNameAndTablePkColumnValueSpecified(sequenceGenerator.getSequenceName(), sequenceGenerator.getLocation(), tableGenerator.getLocation());
@@ -2017,7 +2073,12 @@ public class MetadataProject {
             Hashtable<String, Sequence> sequences = new Hashtable<>();
 
             for (String key: m_sequenceGenerators.keySet()) {
-                sequences.put(key, m_sequenceGenerators.get(key).process(m_logger, key));
+                SequenceGeneratorMetadata generator = m_sequenceGenerators.get(key);
+                Sequence sequence = generator.process(m_logger, key);
+                sequences.put(key, sequence);
+                if (m_repeatedPackageGenerators.contains(generator)) {
+                    m_repeatedPackageGenerators.add(sequence);
+                }
             }
 
             for (UuidGeneratorMetadata uuidGenerator : m_uuidGenerators.values()) {
@@ -2025,7 +2086,11 @@ public class MetadataProject {
             }
 
             for (Map.Entry<String, TableGeneratorMetadata>entry: m_tableGenerators.entrySet()) {
-                sequences.put(entry.getKey(), entry.getValue().process(m_logger, entry.getKey()));
+                Sequence sequence = entry.getValue().process(m_logger, entry.getKey());
+                sequences.put(entry.getKey(), sequence);
+                if (m_repeatedPackageGenerators.contains(entry.getValue())) {
+                    m_repeatedPackageGenerators.add(sequence);
+                }
             }
 
             // 2 - Check if the user defined default generators, otherwise

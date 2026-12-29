@@ -255,7 +255,11 @@ public class TableGeneratorMetadata extends TableMetadata {
 
         // Without a qualifier of its own, the sequence uses the default schema
         // of the persistence unit, also if the table is in another schema.
-        sequence.setQualifier(getQualifier());
+        // If the name of the table contains the schema or a dot, the sequence takes
+        // the qualifier from the table when it connects.
+        if (getName() == null || getName().indexOf('.') < 0) {
+            sequence.setQualifier(getQualifier());
+        }
 
         // Process the pk column name
         if (m_pkColumnName != null && !m_pkColumnName.isEmpty()) {
