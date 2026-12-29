@@ -49,6 +49,21 @@ final class SpecializedAttributeFactory {
             long.class, Long.class, float.class, Float.class,
             double.class, Double.class, char.class, Character.class);
 
+    /**
+     * The check of a type like {@code Order implements Comparable<Comparable<? super Order>>} never ends. It is not
+     * comparable then, as for the Java compiler. The type arguments of an attribute are hardly nested that deep.
+     */
+    private static final int MAX_DEPTH = 20;
+
+    /** With several bounds, each level can multiply the number of checks. */
+    private static final int MAX_CHECKS = 100_000;
+
+    /** The nested and all checks of an attribute type so far. */
+    private static final class Limit {
+        private int depth;
+        private int checks;
+    }
+
     private SpecializedAttributeFactory() {
     }
 
@@ -94,10 +109,10 @@ final class SpecializedAttributeFactory {
             return Kind.SINGULAR;
         }
         Type comparableType = parameterized.getActualTypeArguments()[0];
-        if (Number.class.isAssignableFrom(type) && isEquivalent(domainType, comparableType)) {
+        if (Number.class.isAssignableFrom(type) && isEquivalent(domainType, comparableType, new Limit())) {
             return Kind.NUMERIC;
         }
-        if (!isAssignable(domainType, comparableType)) {
+        if (!isAssignable(domainType, comparableType, new Limit())) {
             return Kind.SINGULAR;
         }
         return Temporal.class.isAssignableFrom(type) ? Kind.TEMPORAL : Kind.COMPARABLE;
@@ -212,7 +227,7 @@ final class SpecializedAttributeFactory {
     }
 
     /** Compare corresponding type arguments of a captured type; concrete arguments are invariant, even when nested. */
-    private static boolean containsArgument(Type actual, Type expected) {
+    private static boolean containsArgument(Type actual, Type expected, Limit limit) {
         if (actual == null || expected == null) {
             return actual == expected;
         }
@@ -220,34 +235,45 @@ final class SpecializedAttributeFactory {
             return false;
         }
         if (expected instanceof WildcardType wildcard) {
-            return Arrays.stream(wildcard.getUpperBounds()).allMatch(bound -> isAssignable(actual, bound))
-                    && Arrays.stream(wildcard.getLowerBounds()).allMatch(bound -> isAssignable(bound, actual));
+            return Arrays.stream(wildcard.getUpperBounds()).allMatch(bound -> isAssignable(actual, bound, limit))
+                    && Arrays.stream(wildcard.getLowerBounds()).allMatch(bound -> isAssignable(bound, actual, limit));
         }
-        return isEquivalent(actual, expected);
+        return isEquivalent(actual, expected, limit);
     }
 
     /**
      * The same type can be written in different ways, as {@code Code<?>} and {@code Code<? extends Number>} for
      * {@code Code<T extends Number>}.
      */
-    private static boolean isEquivalent(Type first, Type second) {
-        return first.equals(second) || isAssignable(first, second) && isAssignable(second, first);
+    private static boolean isEquivalent(Type first, Type second, Limit limit) {
+        return first.equals(second) || isAssignable(first, second, limit) && isAssignable(second, first, limit);
     }
 
-    private static boolean isAssignable(Type actual, Type bound) {
+    private static boolean isAssignable(Type actual, Type bound, Limit limit) {
+        if (limit.depth > MAX_DEPTH || limit.checks >= MAX_CHECKS) {
+            return false;
+        }
+        limit.depth++;
+        limit.checks++;
+        boolean result = isAssignableType(actual, bound, limit);
+        limit.depth--;
+        return result;
+    }
+
+    private static boolean isAssignableType(Type actual, Type bound, Limit limit) {
         if (actual instanceof TypeVariable<?> || bound instanceof TypeVariable<?>
                 || actual instanceof WildcardType || bound instanceof WildcardType) {
             return false;
         }
         if (actual instanceof Capture || bound instanceof Capture) {
             return actual == bound
-                    || bound instanceof Capture target && target.lower.stream().anyMatch(lower -> isAssignable(actual, lower))
-                    || actual instanceof Capture source && source.upper.stream().anyMatch(upper -> isAssignable(upper, bound));
+                    || bound instanceof Capture target && target.lower.stream().anyMatch(lower -> isAssignable(actual, lower, limit))
+                    || actual instanceof Capture source && source.upper.stream().anyMatch(upper -> isAssignable(upper, bound, limit));
         }
         Type actualComponent = component(actual);
         Type boundComponent = component(bound);
         if (actualComponent != null && boundComponent != null) {
-            return isAssignable(actualComponent, boundComponent);
+            return isAssignable(actualComponent, boundComponent, limit);
         }
         Class<?> actualClass = rawClass(actual);
         Class<?> boundClass = rawClass(bound);
@@ -256,13 +282,13 @@ final class SpecializedAttributeFactory {
         }
         if (bound instanceof ParameterizedType expected) {
             if (!(asSupertype(capture(actual), boundClass) instanceof ParameterizedType source)
-                    || !matchesOwner(source.getOwnerType(), expected.getOwnerType())) {
+                    || !matchesOwner(source.getOwnerType(), expected.getOwnerType(), limit)) {
                 return false;
             }
             Type[] actualArguments = source.getActualTypeArguments();
             Type[] expectedArguments = expected.getActualTypeArguments();
             for (int i = 0; i < actualArguments.length; i++) {
-                if (!containsArgument(actualArguments[i], expectedArguments[i])) {
+                if (!containsArgument(actualArguments[i], expectedArguments[i], limit)) {
                     return false;
                 }
             }
@@ -270,8 +296,8 @@ final class SpecializedAttributeFactory {
         return true;
     }
 
-    private static boolean matchesOwner(Type actual, Type expected) {
-        return actual == null || expected == null ? actual == expected : isAssignable(actual, expected);
+    private static boolean matchesOwner(Type actual, Type expected, Limit limit) {
+        return actual == null || expected == null ? actual == expected : isAssignable(actual, expected, limit);
     }
 
     private static Type component(Type type) {

@@ -704,6 +704,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             // This case hits when the user defines something like:
             // @BasicCollection public Collection responsibilities;
             return TypeVisitor.GENERIC_TYPE;
+        } else if (type.startsWith("[")) {
+            return getUnqualifiedArrayType(type, imports, canonicalpackage, element);
         } else if (type.indexOf('<') > -1) {
             // Type arguments are not used, they may be nested.
             return getUnqualifiedType(type.replaceAll("<[^<>]*>", ""), imports, canonicalpackage, element);
@@ -726,8 +728,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 type = type.replace("$", ".");
                 typeElement = processingEnv.getElementUtils().getTypeElement(type);
             }
-            if (typeElement != null && !isAccessible(typeElement, canonicalpackage)) {
-                return TypeVisitor.GENERIC_TYPE;
+            if (typeElement != null) {
+                if (!isAccessible(typeElement, canonicalpackage)) {
+                    return TypeVisitor.GENERIC_TYPE;
+                }
+                // The Eclipse compiler finds a nested class by its binary name too.
+                type = typeElement.getQualifiedName().toString();
             }
             if (type.indexOf('.') > -1) {
                 return importType(type, imports);
@@ -738,6 +744,31 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             String other = imports.putIfAbsent(type, type);
             return other == null || other.equals(type) ? type : TypeVisitor.GENERIC_TYPE;
         }
+    }
+
+    /**
+     * Return the type for the binary name of an array, e.g. [B or [Ljava.lang.String; from a mapping file.
+     */
+    private String getUnqualifiedArrayType(String type, Map<String, String> imports, String canonicalpackage, Element element) {
+        String component = getComponentName(type);
+        if (component == null) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ("The mappings of the class [%s] use the type \"%s\","
+                    + " which is not a valid class name.").formatted(element, type), element);
+            return "Object";
+        }
+        return getUnqualifiedType(component + "[]".repeat(type.lastIndexOf('[') + 1), imports, canonicalpackage, element);
+    }
+
+    /**
+     * Return the name of the innermost component type of an array with the given binary name, or null if the name is not valid.
+     */
+    private static String getComponentName(String arrayName) {
+        String component = arrayName.substring(arrayName.lastIndexOf('[') + 1);
+        if (component.startsWith("L") && component.endsWith(";")) {
+            String name = component.substring(1, component.length() - 1);
+            return SourceVersion.isName(name) ? name : null;
+        }
+        return component.length() == 1 && "BCDFIJSZ".contains(component) ? ClassDesc.ofDescriptor(component).displayName() : null;
     }
 
     /**
@@ -982,9 +1013,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 return importType(processingEnv.getTypeUtils().boxedClass(primitive).getQualifiedName().toString(), imports);
             }
         }
-        // The metadata has the binary name of an array of primitives, e.g. [B.
-        String name = type.getName().startsWith("[") ? ClassDesc.ofDescriptor(type.getName()).displayName() : type.getName();
-        return getUnqualifiedType(name, imports, canonicalpackage, element);
+        return getUnqualifiedType(type.getName(), imports, canonicalpackage, element);
     }
 
     private void logMissingClasses(MetadataMirrorFactory factory) {

@@ -12,6 +12,7 @@
  */
 package org.eclipse.persistence.jpa.test.modelgen;
 
+import org.eclipse.jdt.internal.compiler.tool.EclipseCompiler;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.modelgen.MetadataMirrorFactory;
@@ -331,6 +332,132 @@ public class TestProcessor40 extends ProcessorTestBase {
                 "SingularAttribute<Virtual, Long> key", "SingularAttribute<Virtual, String> name",
                 "SingularAttribute<Virtual, String> transformed"),
                 getFields(result, "org/basic/Virtual", "public static volatile "));
+    }
+
+    /** The type of the elements is unknown, so the attribute is no relationship. */
+    @Test
+    public void testCollectionsOfUnknownType() throws Exception {
+        TestFO entity = new TestFO("org.basic.Wildcards", """
+                package org.basic;
+                import java.util.*;
+                import jakarta.persistence.*;
+                @Entity
+                public class Wildcards {
+                    @Id int id; List<?> list; Set<?> set; Collection<?> collection; Map<?, ?> map; Map<String, ?> values;
+                    Map<?, String> keys; Map<String, List<?>> nested; List<Wildcards> entities;
+                    @ElementCollection(targetClass = String.class) List<?> elements;
+                }
+                """);
+        TestFO property = new TestFO("org.basic.WildcardProperty", """
+                package org.basic;
+                import java.util.List;
+                import jakarta.persistence.*;
+                @Entity
+                public class WildcardProperty {
+                    @Id public int getId() { return 0; }
+                    public void setId(int id) { }
+                    public List<?> getList() { return null; }
+                    public void setList(List<?> list) { }
+                }
+                """);
+        Result result = runProject("collectionsOfUnknownType", getFullJavacOptions(), List.of(entity, property), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Wildcards> class_", "ListAttribute<Wildcards, String> elements",
+                "ListAttribute<Wildcards, Wildcards> entities", "NumericAttribute<Wildcards, Integer> id",
+                "SingularAttribute<Wildcards, Collection<?>> collection", "SingularAttribute<Wildcards, List<?>> list",
+                "SingularAttribute<Wildcards, Map<?, ?>> map", "SingularAttribute<Wildcards, Map<?, String>> keys",
+                "SingularAttribute<Wildcards, Map<String, ?>> values", "SingularAttribute<Wildcards, Map<String, List<?>>> nested",
+                "SingularAttribute<Wildcards, Set<?>> set"),
+                getFields(result, "org/basic/Wildcards", "public static volatile "));
+        Assert.assertEquals(List.of("EntityType<WildcardProperty> class_", "NumericAttribute<WildcardProperty, Integer> id",
+                "SingularAttribute<WildcardProperty, List<?>> list"),
+                getFields(result, "org/basic/WildcardProperty", "public static volatile "));
+    }
+
+    /** A mapping file can use the binary name of an array, and the metadata has it for an array of a primitive type. */
+    @Test
+    public void testBinaryNamesOfArrays() throws Exception {
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="org.named.Arrays">
+                        <named-query name="objects" result-class="[Ljava.lang.Object;"><query>SELECT a.id, a.id FROM Arrays a</query></named-query>
+                        <named-native-query name="strings" result-class="[[Ljava.lang.String;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="nested" result-class="[Lorg.named.Arrays$Nested;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="longs" result-class="[[J"><query>SELECT 1</query></named-native-query>
+                        <sql-result-set-mapping name="column"><column-result name="C" class="[Ljava.lang.Integer;"/></sql-result-set-mapping>
+                        <attributes>
+                            <id name="id"/>
+                            <element-collection name="names" target-class="[Ljava.lang.String;"/>
+                        </attributes>
+                    </entity>
+                </entity-mappings>
+                """;
+        TestFO entity = new TestFO("org.named.Arrays", """
+                package org.named;
+                import java.util.List;
+                import jakarta.persistence.*;
+                @Entity
+                public class Arrays {
+                    @Id int id; List names; @ElementCollection(targetClass = byte[].class) List data;
+                    public static class Nested { }
+                }
+                """);
+        Result result = runProject("binaryNamesOfArrays", getFullJavacOptions(), List.of(entity), PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, String[]> names", "ListAttribute<Arrays, byte[]> data",
+                "NumericAttribute<Arrays, Integer> id", "ResultSetMapping<Integer[]> _column",
+                "TypedQueryReference<Nested[]> _nested_", "TypedQueryReference<Object[]> _objects_",
+                "TypedQueryReference<String[][]> _strings_", "TypedQueryReference<long[][]> _longs_"),
+                getFields(result, "org/named/Arrays", "public static volatile "));
+    }
+
+    /** The Eclipse compiler also finds a nested class by its binary name, but it can't be used in the metamodel class. */
+    @Test
+    public void testBinaryNamesOfNestedClassesWithEclipseCompiler() throws Exception {
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="org.named.Item">
+                        <named-native-query name="array" result-class="[Lorg.named.Item$Nested;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="nested" result-class="org.named.Item$Nested"><query>SELECT 1</query></named-native-query>
+                    </entity>
+                </entity-mappings>
+                """;
+        // This compiler only reads files.
+        var sources = getSources(Files.writeString(workDir.toPath().resolve("Item.java"), """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                public class Item {
+                    @Id int id;
+                    public static class Nested { }
+                }
+                """));
+        compiler = new EclipseCompiler();
+        List<String> options = List.of("--release", "21",
+                "-Aeclipselink.canonicalmodel.use_static_factory=false", "-Aeclipselink.logging.level.processor=OFF");
+        Result result = runProject("eclipseCompiler", options, sources, PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Item> class_", "NumericAttribute<Item, Integer> id",
+                "TypedQueryReference<Nested> _nested_", "TypedQueryReference<Nested[]> _array_"),
+                getFields(result, "org/named/Item", "public static volatile "));
+    }
+
+    @Test
+    public void testInvalidNamesOfArrays() throws Exception {
+        TestFO entity = new TestFO("org.named.Item", "package org.named; import jakarta.persistence.*; @Entity public class Item { @Id int id; }");
+        for (String name : List.of("[", "[X", "[Ljava.lang.Object", "[L;")) {
+            String oxml = """
+                    <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                        <entity class="org.named.Item">
+                            <named-native-query name="q" result-class="%s"><query>SELECT 1</query></named-native-query>
+                        </entity>
+                    </entity-mappings>
+                    """.formatted(name);
+            Result result = runProject("invalidNamesOfArrays" + name.length(), getFullJavacOptions(), List.of(entity), PXML32, oxml);
+            Assert.assertFalse(name, result.success);
+            Assert.assertEquals(List.of("The mappings of the class [org.named.Item] use the type \"" + name + "\", which is not a valid class name."),
+                    result.messages);
+        }
     }
 
     @Test
