@@ -37,6 +37,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -189,10 +190,22 @@ public class ConstructorResult extends SQLResult {
             constructorArgs[columnResultsSize + i] = getEntityResults().get(i).getValueFromRecord(record, query);
         }
 
-        Constructor<?> constructor = constructorMatcher == null ? this.constructor : constructorMatcher.match(constructorArgs);
+        Constructor<?> constructor = this.constructor;
+        Class<?>[] conversionTypes = constructorArgTypes;
+        if (constructorMatcher != null) {
+            constructor = constructorMatcher.matchExactly(constructorArgs);
+            if (constructor == null) {
+                throw new IllegalArgumentException("No constructor of " + targetClass.getName() + " takes the values of the row without a loss, their types are "
+                        + Arrays.stream(constructorArgs).map(value -> value == null ? "null" : value.getClass().getName()).toList());
+            }
+            conversionTypes = constructor.getParameterTypes();
+        }
         for (int i = 0; i < columnResultsSize; i++) {
-            Class<?> type = ConstructorMatcher.getConversionType(constructorArgTypes[i], constructor.getParameterTypes()[i]);
-            constructorArgs[i] = ConversionManager.getDefaultManager().convertResult(constructorArgs[i], type);
+            Class<?> type = ConstructorMatcher.getConversionType(constructorArgTypes[i], conversionTypes[i]);
+            // A value that the parameter takes as it is stays, a conversion could cut it, for example a Timestamp for a Date
+            if (type == constructorArgTypes[i] || !type.isInstance(constructorArgs[i])) {
+                constructorArgs[i] = ConversionManager.getDefaultManager().convertResult(constructorArgs[i], type);
+            }
         }
 
         try {

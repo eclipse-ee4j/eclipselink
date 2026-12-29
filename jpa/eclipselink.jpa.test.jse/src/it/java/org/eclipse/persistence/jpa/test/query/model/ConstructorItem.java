@@ -18,11 +18,30 @@ import jakarta.persistence.Id;
 import jakarta.persistence.SqlResultSetMapping;
 import jakarta.persistence.Table;
 
+import java.time.LocalDate;
+import java.util.Date;
+
 /** An entity whose values are passed to constructors that only differ in the type of a parameter. */
 @Entity
 @Table(name = "CONSTRUCTOR_ITEM")
 @SqlResultSetMapping(name = "ConstructorItem.anyType", classes = @ConstructorResult(targetClass = ConstructorItem.Choice.class,
         columns = {@ColumnResult(name = "NAME", type = String.class), @ColumnResult(name = "AMOUNT", type = Object.class)}))
+@SqlResultSetMapping(name = "ConstructorItem.date", classes = @ConstructorResult(targetClass = ConstructorItem.DateOnly.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
+@SqlResultSetMapping(name = "ConstructorItem.number", classes = @ConstructorResult(targetClass = ConstructorItem.NumberOnly.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
+@SqlResultSetMapping(name = "ConstructorItem.integer", classes = @ConstructorResult(targetClass = ConstructorItem.IntegerOnly.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
+@SqlResultSetMapping(name = "ConstructorItem.declaredInteger", classes = @ConstructorResult(targetClass = ConstructorItem.IntegerOnly.class,
+        columns = @ColumnResult(name = "V", type = Integer.class)))
+@SqlResultSetMapping(name = "ConstructorItem.declaredNumber", classes = @ConstructorResult(targetClass = ConstructorItem.NumberOnly.class,
+        columns = @ColumnResult(name = "V", type = Number.class)))
+@SqlResultSetMapping(name = "ConstructorItem.integerOrClass", classes = @ConstructorResult(targetClass = ConstructorItem.IntegerOrClass.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
+@SqlResultSetMapping(name = "ConstructorItem.dateOrNumber", classes = @ConstructorResult(targetClass = ConstructorItem.DateOrNumber.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
+@SqlResultSetMapping(name = "ConstructorItem.dayOrDouble", classes = @ConstructorResult(targetClass = ConstructorItem.DayOrDouble.class,
+        columns = @ColumnResult(name = "V", type = Object.class)))
 public class ConstructorItem {
 
     @Id
@@ -116,6 +135,67 @@ public class ConstructorItem {
 
         public String getValue() {
             return value;
+        }
+    }
+
+    /** Base of the classes for native queries, whose constructors only differ in the type of the value. */
+    public abstract static class Holder {
+        private final Object value;
+
+        Holder(Object value) {
+            this.value = value;
+        }
+
+        public Object getValue() {
+            return value;
+        }
+    }
+
+    public static class DateOnly extends Holder {
+        public DateOnly(Date value) {
+            super(value);
+        }
+    }
+
+    public static class NumberOnly extends Holder {
+        public NumberOnly(Number value) {
+            super(value);
+        }
+    }
+
+    public static class IntegerOnly extends Holder {
+        public IntegerOnly(Integer value) {
+            super(value);
+        }
+    }
+
+    public static class IntegerOrClass extends Holder {
+        public IntegerOrClass(Integer value) {
+            super(value);
+        }
+
+        public IntegerOrClass(Class<?> value) {
+            super(value);
+        }
+    }
+
+    public static class DateOrNumber extends Holder {
+        public DateOrNumber(Date value) {
+            super(value);
+        }
+
+        public DateOrNumber(Number value) {
+            super(value);
+        }
+    }
+
+    public static class DayOrDouble extends Holder {
+        public DayOrDouble(LocalDate value) {
+            super(value);
+        }
+
+        public DayOrDouble(Double value) {
+            super(value);
         }
     }
 }

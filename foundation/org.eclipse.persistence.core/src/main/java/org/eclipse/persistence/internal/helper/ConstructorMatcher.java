@@ -16,15 +16,21 @@ import org.eclipse.persistence.exceptions.ConversionException;
 import java.lang.reflect.Constructor;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.OffsetTime;
+import java.time.Year;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -69,7 +75,7 @@ public final class ConstructorMatcher {
      * Return the public constructor that fits the types best, or null if there is none.
      */
     public static <T> Constructor<T> find(Class<T> javaClass, Class<?>[] types) {
-        return best(candidates(javaClass, types), types, null);
+        return best(candidates(javaClass, types), types, null, false);
     }
 
     /**
@@ -98,7 +104,17 @@ public final class ConstructorMatcher {
      * @param values the arguments before their conversion to the parameter types
      */
     public Constructor<?> match(Object[] values) {
-        return best(constructors, types, values);
+        return best(constructors, types, values, false);
+    }
+
+    /**
+     * Return the constructor that fits the values best, or null if each of them can only take a part of a value or needs
+     * a conversion that is not possible.
+     * @param values the arguments before their conversion to the parameter types
+     */
+    public Constructor<?> matchExactly(Object[] values) {
+        Fit fit = bestFit(constructors, types, values, true);
+        return fit.worst() < LOSES_VALUE ? fit.constructor() : null;
     }
 
     /**
@@ -113,26 +129,33 @@ public final class ConstructorMatcher {
      * Return the constructor whose parameters are the closest to the types, or null if there is no constructor.
      */
     public static Constructor<?> mostSpecific(List<Constructor<?>> constructors, Class<?>[] types) {
-        return best(constructors, types, null);
+        return best(constructors, types, null, false);
     }
 
-    /** The values are null if only the types are known. */
-    private static <C extends Constructor<?>> C best(List<C> constructors, Class<?>[] types, Object[] values) {
-        C best = null;
+    /**
+     * The values are null if only the types are known.
+     * @param exact whether a conversion that changes the value counts as a loss for all types, not only for whole numbers
+     */
+    @SuppressWarnings("unchecked")
+    private static <C extends Constructor<?>> C best(List<C> constructors, Class<?>[] types, Object[] values, boolean exact) {
+        Fit fit = bestFit(constructors, types, values, exact);
+        return fit == null ? null : (C) fit.constructor();
+    }
+
+    private static Fit bestFit(List<? extends Constructor<?>> constructors, Class<?>[] types, Object[] values, boolean exact) {
         Fit bestFit = null;
         boolean direct = values != null && constructors.stream().anyMatch(constructor -> takes(constructor, types, values));
-        for (C constructor : constructors) {
+        for (Constructor<?> constructor : constructors) {
             if (direct && !takes(constructor, types, values)) {
                 // It needs a conversion of a value, which is always worse and expensive to try
                 continue;
             }
-            Fit fit = Fit.of(constructor, types, values);
-            if (best == null || fit.compareTo(bestFit) < 0) {
-                best = constructor;
+            Fit fit = Fit.of(constructor, types, values, exact);
+            if (bestFit == null || fit.compareTo(bestFit) < 0) {
                 bestFit = fit;
             }
         }
-        return best;
+        return bestFit;
     }
 
     /** Whether the parameters take the values as they are, or after the conversion to the declared types. */
@@ -178,7 +201,7 @@ public final class ConstructorMatcher {
      */
     private record Fit(int worst, int sum, int preference, Constructor<?> constructor) implements Comparable<Fit> {
 
-        static Fit of(Constructor<?> constructor, Class<?>[] types, Object[] values) {
+        static Fit of(Constructor<?> constructor, Class<?>[] types, Object[] values, boolean exact) {
             Class<?>[] parameterTypes = constructor.getParameterTypes();
             int worst = 0;
             int sum = 0;
@@ -194,6 +217,8 @@ public final class ConstructorMatcher {
                     rank = rank(boxed(parameterType), boxed(types[index]), value);
                     if (rank == DECLARED_TYPE && parameterType.isPrimitive() && !types[index].isPrimitive()) {
                         rank = UNBOXED;
+                    } else if (exact && (rank == SAME_KIND || rank == CONVERTED) && !isKept(value, boxed(parameterType))) {
+                        rank = LOSES_VALUE;
                     }
                 }
                 worst = Math.max(worst, rank);
@@ -302,6 +327,66 @@ public final class ConstructorMatcher {
         } catch (ConversionException exception) {
             return false;
         }
+    }
+
+    /** Whether the converted value is still the same. A conversion that can't be checked counts as a loss. */
+    private static boolean isKept(Object value, Class<?> parameterType) {
+        ConversionManager manager = ConversionManager.getDefaultManager();
+        try {
+            Object converted = manager.convertObject(value, parameterType);
+            if (value instanceof Number number) {
+                return converted instanceof Boolean flag ? isEqual(number, flag ? 1 : 0)
+                        : converted instanceof Year year ? isEqual(number, year.getValue())
+                        : converted instanceof Number other && isEqual(number, other);
+            }
+            if (converted instanceof Instant instant) {
+                // The same point in time, a date and time without an offset names none
+                return value instanceof Timestamp timestamp ? instant.equals(timestamp.toInstant())
+                        : value instanceof OffsetDateTime dateTime && instant.equals(dateTime.toInstant());
+            }
+            if (isTemporal(value.getClass())) {
+                LocalDateTime dateTime = toDateTime(value);
+                return isTime(value.getClass()) == isTime(parameterType) && (dateTime != null && dateTime.equals(toDateTime(converted))
+                        || isTemporal(parameterType) && value.equals(manager.convertObject(converted, value.getClass())));
+            }
+            return Objects.deepEquals(value, manager.convertObject(converted, value.getClass()));
+        } catch (ConversionException exception) {
+            return false;
+        }
+    }
+
+    /** A float or double stands for its exact value and for its shortest text, 0.1 is the same number in all types. */
+    private static boolean isEqual(Number first, Number second) {
+        if (Double.isNaN(first.doubleValue()) || Double.isInfinite(first.doubleValue()) || Double.isInfinite(second.doubleValue())) {
+            return first.toString().equals(second.toString());
+        }
+        BigDecimal firstText = new BigDecimal(first.toString());
+        BigDecimal secondText = new BigDecimal(second.toString());
+        return firstText.compareTo(secondText) == 0 || exact(first, firstText).compareTo(exact(second, secondText)) == 0;
+    }
+
+    private static BigDecimal exact(Number number, BigDecimal text) {
+        return number instanceof Double || number instanceof Float ? new BigDecimal(number.doubleValue()) : text;
+    }
+
+    /** Return the date and time, or null for a type with an offset, which most of the other types can't keep. */
+    private static LocalDateTime toDateTime(Object value) {
+        if (value instanceof Timestamp timestamp) {
+            return timestamp.toLocalDateTime();
+        } else if (value instanceof java.sql.Date date) {
+            return date.toLocalDate().atStartOfDay();
+        } else if (value instanceof java.sql.Time time) {
+            return new Timestamp(time.getTime()).toLocalDateTime().toLocalTime().atDate(LocalDate.EPOCH);
+        } else if (value instanceof Date date) {
+            return new Timestamp(date.getTime()).toLocalDateTime();
+        } else if (value instanceof Calendar calendar) {
+            return LocalDateTime.ofInstant(calendar.toInstant(), calendar.getTimeZone().toZoneId());
+        } else if (value instanceof LocalDate date) {
+            return date.atStartOfDay();
+        } else if (value instanceof LocalTime time) {
+            return time.atDate(LocalDate.EPOCH);
+        }
+        return value instanceof LocalDateTime dateTime ? dateTime : null;
     }
 
     private static boolean isTemporal(Class<?> type) {

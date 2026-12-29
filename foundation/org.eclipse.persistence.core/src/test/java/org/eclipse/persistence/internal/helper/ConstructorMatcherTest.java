@@ -18,10 +18,16 @@ import java.lang.reflect.Constructor;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Date;
+import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.Year;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
 
@@ -115,6 +121,31 @@ public class ConstructorMatcherTest {
     public static class Classes {
         public Classes(Class<?> value) {}
         public Classes(Integer value) {}
+    }
+
+    public static class Calendars {
+        public Calendars(Calendar value) {}
+        public Calendars(java.sql.Time value) {}
+    }
+
+    public static class Instants {
+        public Instants(Instant value) {}
+        public Instants(Year value) {}
+    }
+
+    public static class Times {
+        public Times(LocalTime value) {}
+        public Times(Integer value) {}
+    }
+
+    public static class Floats {
+        public Floats(Float value) {}
+        public Floats(LocalDate value) {}
+    }
+
+    public static class OnlyPrimitives {
+        public OnlyPrimitives(int value) {}
+        public OnlyPrimitives(short value) {}
     }
 
     private static Class<?>[] types(Class<?>... types) {
@@ -280,6 +311,63 @@ public class ConstructorMatcherTest {
                 assertEquals(expected, ConstructorMatcher.mostSpecific(constructors, argument));
             }
         }
+    }
+
+    /** The parameter of the constructor that takes the value without a loss, or null. */
+    private static Class<?> chooseExactly(Class<?> javaClass, Object value) {
+        Class<?>[] types = types(Object.class);
+        Constructor<?> constructor = ConstructorMatcher.byValues(ConstructorMatcher.find(javaClass, types), types).matchExactly(new Object[] {value});
+        return constructor == null ? null : constructor.getParameterTypes()[0];
+    }
+
+    @Test
+    public void exactMatch() {
+        assertSame(Long.class, chooseExactly(Numbers.class, 1L));
+        assertSame(Double.class, chooseExactly(Numbers.class, new BigDecimal("0.10")));
+        assertSame(Double.class, chooseExactly(Numbers.class, 0.1f));
+        assertSame(LocalDate.class, chooseExactly(DateOnly.class, Timestamp.valueOf("2026-02-03 00:00:00")));
+        assertSame(LocalDateTime.class, chooseExactly(Dates.class, Timestamp.valueOf("2026-02-03 04:05:06.123456")));
+        assertSame(Boolean.class, chooseExactly(Flags.class, 1));
+        assertSame(Boolean.class, chooseExactly(Flags.class, new BigDecimal("0")));
+        assertSame(Double.class, chooseExactly(Numbers.class, BigInteger.TWO.pow(70)));
+        assertSame(Double.class, chooseExactly(Numbers.class, Float.NaN));
+        assertSame(Integer.class, chooseExactly(Classes.class, "7"));
+        // Another constructor takes the whole value
+        assertSame(String.class, chooseExactly(DateOnly.class, Timestamp.valueOf("2026-02-03 04:05:06")));
+        assertSame(String.class, chooseExactly(Numbers.class, new BigDecimal("0.12345678901234567890")));
+        assertSame(String.class, chooseExactly(Numbers.class, new BigDecimal("1E+400")));
+        assertSame(String.class, chooseExactly(Flags.class, 5));
+    }
+
+    @Test
+    public void exactMatchOfPointsInTime() {
+        Timestamp timestamp = Timestamp.valueOf("2026-02-03 04:05:06.123456");
+        assertSame(Instant.class, chooseExactly(Instants.class, timestamp));
+        assertSame(Instant.class, chooseExactly(Instants.class, OffsetDateTime.parse("2026-02-03T04:05:06.123456+05:00")));
+        assertSame(Year.class, chooseExactly(Instants.class, 2026));
+        // The calendar rules differ before 1900
+        assertSame(Calendar.class, chooseExactly(Calendars.class, Timestamp.valueOf("1753-01-01 00:00:00")));
+        assertSame(LocalTime.class, chooseExactly(Times.class, Time.valueOf("04:05:06")));
+        assertNull(chooseExactly(Times.class, new Time(Time.valueOf("04:05:06").getTime() + 123)));
+        assertNull(chooseExactly(Times.class, timestamp));
+    }
+
+    @Test
+    public void exactMatchOfInfinity() {
+        assertSame(Float.class, chooseExactly(Floats.class, Double.POSITIVE_INFINITY));
+        assertNull(chooseExactly(Floats.class, 1e300));
+    }
+
+    @Test
+    public void noExactMatch() {
+        assertNull(chooseExactly(Classes.class, 4294967297L));
+        assertNull(chooseExactly(Classes.class, "java.lang.String"));
+        assertNull(chooseExactly(Classes.class, "007"));
+        assertNull(chooseExactly(Calendars.class, Timestamp.valueOf("2026-02-03 04:05:06.123456")));
+        assertSame(Calendar.class, chooseExactly(Calendars.class, Timestamp.valueOf("2026-02-03 04:05:06.123")));
+        assertNull(chooseExactly(OnlyPrimitives.class, null));
+        assertNull(chooseExactly(OnlyPrimitives.class, 4294967297L));
+        assertSame(int.class, chooseExactly(OnlyPrimitives.class, 70000L));
     }
 
     @Test

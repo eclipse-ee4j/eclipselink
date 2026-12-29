@@ -13,6 +13,7 @@ package org.eclipse.persistence.jpa.test.query;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -21,6 +22,8 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Root;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.util.List;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -28,6 +31,7 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.Choice;
+import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.Holder;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.TextOnly;
 import org.eclipse.persistence.jpa.test.query.model.ExactNumberEntity;
 import org.junit.Before;
@@ -37,6 +41,7 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 
 /**
  * The type of an argument is not always known before the query runs, then its value has to choose the constructor.
@@ -226,5 +231,55 @@ public class TestConstructorChoice {
                     "ConstructorItem.anyType").getResultList();
             assertText("a", texts.get(0));
         }
+    }
+
+    /** Returns the argument that the only row passes to the constructor. */
+    private Object nativeValue(String mapping, String expression) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return ((Holder) em.createNativeQuery("SELECT " + expression + " AS V FROM CONSTRUCTOR_ITEM WHERE ID = 1",
+                    "ConstructorItem." + mapping).getSingleResult()).getValue();
+        }
+    }
+
+    private void assertRejected(String mapping, String expression) {
+        PersistenceException exception = assertThrows(PersistenceException.class, () -> nativeValue(mapping, expression));
+        assertEquals(IllegalArgumentException.class, exception.getCause().getClass());
+    }
+
+    /** A value that the constructor takes as it is must not be converted, that could lose a part of it. */
+    @Test
+    public void nativeValueIsKept() {
+        for (String mapping : List.of("date", "dateOrNumber")) {
+            assertEquals(Timestamp.valueOf("2026-02-03 04:05:06.123456"),
+                    nativeValue(mapping, "CAST('2026-02-03 04:05:06.123456' AS TIMESTAMP)"));
+        }
+        for (String mapping : List.of("number", "dateOrNumber")) {
+            assertEquals(new BigDecimal("1.2300"), nativeValue(mapping, "CAST(1.23 AS DECIMAL(10, 4))"));
+            assertEquals(4294967297L, nativeValue(mapping, "CAST(4294967297 AS BIGINT)"));
+        }
+    }
+
+    @Test
+    public void nativeValueIsNotCut() {
+        for (String mapping : List.of("integer", "integerOrClass")) {
+            assertEquals(1, nativeValue(mapping, "CAST(1 AS INTEGER)"));
+            assertRejected(mapping, "CAST(4294967297 AS BIGINT)");
+        }
+        // No other constructor takes these values, and the conversion would lose a part of them
+        assertRejected("dayOrDouble", "CAST(9007199254740993 AS BIGINT)");
+        assertRejected("dayOrDouble", "CAST('2026-02-03 04:05:06' AS TIMESTAMP)");
+        assertEquals(LocalDate.of(2026, 2, 3), nativeValue("dayOrDouble", "CAST('2026-02-03 00:00:00' AS TIMESTAMP)"));
+        assertEquals(1.23d, nativeValue("dayOrDouble", "CAST(1.23 AS DECIMAL(10, 4))"));
+    }
+
+    @Test
+    public void nativeTextIsNoClassName() {
+        assertRejected("integerOrClass", "'java.lang.String'");
+    }
+
+    @Test
+    public void nativeDeclaredTypeIsConverted() {
+        assertEquals(7, nativeValue("declaredInteger", "CAST(7 AS BIGINT)"));
+        assertEquals(new BigDecimal("1.23"), nativeValue("declaredNumber", "CAST(1.23 AS DECIMAL(10, 4))"));
     }
 }
