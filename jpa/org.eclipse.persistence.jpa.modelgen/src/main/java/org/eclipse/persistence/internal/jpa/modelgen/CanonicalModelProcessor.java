@@ -30,6 +30,7 @@ package org.eclipse.persistence.internal.jpa.modelgen;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.annotation.Repeatable;
 import java.lang.constant.ClassDesc;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -56,11 +57,15 @@ import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.MappedSuperclass;
@@ -115,6 +120,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private boolean isActive;
     private boolean isPersistenceUsed;
 
+    // These are names, because the Persistence API may be missing.
+    private static final String DISCOVERABLE = "jakarta.persistence.spi.Discoverable";
+    private static final String STATIC_METAMODEL = "jakarta.persistence.metamodel.StaticMetamodel";
     private static final String TYPE_TEMPLATE = "    public static volatile %s<%s> class_;%n";
     private static final String ATTRIBUTE_NAME_TEMPLATE = "    public static final String %s = \"%s\";%n";
     private static final String FIELD_TEMPLATE = "    public static volatile %s %s;%n";
@@ -187,8 +195,11 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
         // Once there was something to do, the classes of the following rounds are needed too.
         isPersistenceUsed |= annotations.stream().anyMatch(CanonicalModelProcessor::isPersistence);
-        isActive |= isPersistenceUsed || annotations.stream().anyMatch(MetadataMirrorFactory::isDiscoverable);
+        isActive |= isPersistenceUsed || annotations.stream().anyMatch(CanonicalModelProcessor::isDiscoverable)
+                // The metamodel class of a Jakarta Data repository needs the Persistence API, the repository itself does not.
+                && roundEnv.getRootElements().stream().anyMatch(element -> isVisible(STATIC_METAMODEL, element));
         if (!isActive) {
+            // No class which needs the Persistence API may be loaded before, a project without it can have the processor on its path.
             return false;
         }
         if (! roundEnv.processingOver() && ! roundEnv.errorRaised()) {
@@ -292,6 +303,43 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     /**
      * INTERNAL:
+     * Return true if the annotation makes a class of the persistence unit discoverable.
+     */
+    static boolean isDiscoverable(TypeElement annotation) {
+        // Repeated annotations are in their container, which is not always discoverable itself.
+        return annotation.getQualifiedName().contentEquals(MetadataConstants.DATA_REPOSITORY) || hasDiscoverable(annotation)
+                || ElementFilter.methodsIn(annotation.getEnclosedElements()).stream().filter(method -> method.getSimpleName().contentEquals("value"))
+                        .anyMatch(method -> method.getReturnType() instanceof ArrayType array && array.getComponentType() instanceof DeclaredType type
+                                && hasDiscoverable(type.asElement()) && isContainer(annotation, type.asElement()));
+    }
+
+    private static boolean hasDiscoverable(Element annotation) {
+        return getAnnotationTypes(annotation).anyMatch(type -> type.getQualifiedName().contentEquals(DISCOVERABLE));
+    }
+
+    private static boolean isContainer(TypeElement annotation, Element repeated) {
+        // The class of the container is available as an element only.
+        return repeated.getAnnotationMirrors().stream().filter(mirror -> ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().contentEquals(Repeatable.class.getName()))
+                .flatMap(mirror -> mirror.getElementValues().values().stream())
+                .anyMatch(value -> value.getValue() instanceof DeclaredType container && container.asElement().equals(annotation));
+    }
+
+    static Stream<TypeElement> getAnnotationTypes(Element element) {
+        return element.getAnnotationMirrors().stream().map(annotation -> (TypeElement) annotation.getAnnotationType().asElement());
+    }
+
+    /**
+     * Return true if the class with the given name can be used in the module of the element.
+     */
+    private boolean isVisible(String className, Element element) {
+        Elements elements = processingEnv.getElementUtils();
+        ModuleElement module = elements.getModuleOf(element);
+        // There are no modules in Java 8.
+        return (module == null ? elements.getTypeElement(className) : elements.getTypeElement(module, className)) != null;
+    }
+
+    /**
+     * INTERNAL:
      * Generate the metamodel class of a top level class. It contains the ones of the nested classes in the same
      * structure, e.g. {@code Outer_.Inner_} for {@code Outer.Inner}.
      *
@@ -310,16 +358,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         // All the classes of the file share the imports. The simple names of these classes are always used.
         Map<String, String> imports = new HashMap<>(Map.of("Object", "java.lang.Object", "String", "java.lang.String",
                 "SuppressWarnings", "java.lang.SuppressWarnings"));
-        if (generateGenerated) {
-            if (isNewJava) {
-                imports.put("Generated", "javax.annotation.processing.Generated");
-            } else {
-                imports.put("Generated", "jakarta.annotation.Generated");
-            }
-        }
-
+        String generated = isNewJava ? "javax.annotation.processing.Generated" : "jakarta.annotation.Generated";
+        // A module does not have to read the one of the annotation.
+        boolean isGenerated = generateGenerated && isVisible(generated, element);
         StringBuilder body = new StringBuilder();
-        if (generateGenerated) {
+        if (isGenerated) {
+            imports.put("Generated", generated);
             // Write out the generation annotations.
             String elVersion = "EclipseLink-" + Version.getVersion() + ".v" + Version.getBuildDate() + "-r" + Version.getBuildRevision();
             body.append("@Generated(value=\"");
@@ -441,7 +485,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     attributes.add(System.lineSeparator());
                 }
             }
-            body.append("@").append(importType("jakarta.persistence.metamodel.StaticMetamodel", imports))
+            body.append("@").append(importType(STATIC_METAMODEL, imports))
                     .append("(").append(className).append(".class)").append(System.lineSeparator());
         } else {
             modifier = 0;

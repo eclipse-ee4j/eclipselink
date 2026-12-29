@@ -15,19 +15,26 @@ package org.eclipse.persistence.jpa.test.modelgen;
 import org.eclipse.jdt.internal.compiler.tool.EclipseCompiler;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProcessor;
 import org.eclipse.persistence.internal.jpa.modelgen.MetadataMirrorFactory;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnitReader;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.logging.SessionLog;
 import org.junit.Assert;
 import org.junit.Test;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.Processor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.TypeElement;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler.CompilationTask;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -38,9 +45,9 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +58,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import jakarta.persistence.Entity;
 import jakarta.persistence.metamodel.StaticMetamodel;
 
 /**
@@ -895,6 +903,94 @@ public class TestProcessor40 extends ProcessorTestBase {
         Assert.assertTrue(String.join("\n", result.messages), result.success);
         Assert.assertEquals(Set.of(), getGeneratedClasses(result).keySet());
         Assert.assertFalse(String.join("\n", result.messages), result.messages.stream().anyMatch(message -> message.contains("Creating")));
+    }
+
+    /**
+     * A project without the Persistence API can have the processor on its path, as a part of eclipselink.jar for example.
+     */
+    @Test
+    public void testNoPersistenceApi() throws Exception {
+        TestFO plain = new TestFO("org.eligible.Plain", "package org.eligible; public class Plain { }");
+        TestFO annotated = new TestFO("org.eligible.Annotated", """
+                package org.eligible;
+                @Deprecated public class Annotated { @Override public String toString() { return ""; } }
+                """);
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        // The processor, the metadata and the core of EclipseLink, but no API.
+        URL[] urls = Stream.of(CanonicalModelProcessor.class, MetadataClass.class, SessionLog.class)
+                .map(type -> type.getProtectionDomain().getCodeSource().getLocation()).toArray(URL[]::new);
+        for (List<TestFO> sources : List.of(List.of(plain), List.of(annotated), List.of(REPOSITORY, repository))) {
+            try (URLClassLoader loader = new NoPersistenceApiLoader(urls)) {
+                Processor processor = (Processor) loader.loadClass(CanonicalModelProcessor.class.getName()).getConstructor().newInstance();
+                DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+                CompilationTask task = ToolProvider.getSystemJavaCompiler().getTask(null, null, diagnostics,
+                        List.of("-proc:full", "-classpath", workDir.getPath(), "-d", workDir.getPath()), null, sources);
+                task.setProcessors(List.of(processor));
+                Assert.assertTrue(diagnostics.getDiagnostics().toString(), task.call());
+            }
+        }
+        Assert.assertFalse(new File(workDir, "org/eligible/Library_.class").exists());
+    }
+
+    private static final class NoPersistenceApiLoader extends URLClassLoader {
+        private NoPersistenceApiLoader(URL[] urls) {
+            super(urls, ClassLoader.getPlatformClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            // The platform class loader finds the classes of all modules, if the tests run as a module.
+            if (name.startsWith("jakarta.")) {
+                throw new ClassNotFoundException(name);
+            }
+            if (!name.startsWith("org.eclipse.persistence.")) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                return loaded == null ? findClass(name) : loaded;
+            }
+        }
+    }
+
+    /**
+     * The module of a repository may not read the Persistence API, or the module of the Generated annotation.
+     */
+    @Test
+    public void testEligibleTypeInModule() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        String api = Path.of(Entity.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        List<String> options = Stream.concat(getFullJavacOptions().stream(),
+                Stream.of("--module-path", api, "--add-modules", "jakarta.persistence")).toList();
+        Map<String, Set<String>> expected = Map.of("", Set.of(), "requires jakarta.persistence;", Set.of("org.eligible.Library_"));
+        for (Map.Entry<String, Set<String>> module : expected.entrySet()) {
+            TestFO info = new TestFO("module-info", "module eligible { " + module.getKey() + " }");
+            Result result = runProject("module" + module.getValue().size(), options, List.of(info, REPOSITORY, repository), PXML32, OXML32);
+            Assert.assertTrue(String.join("\n", result.messages), result.success);
+            Assert.assertEquals(module.getValue(), getGeneratedClasses(result).keySet());
+        }
+    }
+
+    /**
+     * There are no modules in Java 8.
+     */
+    @Test
+    public void testEligibleTypeWithJava8() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        List<String> options = Stream.concat(getJavacOptions("-Aeclipselink.logging.level.processor=OFF").stream(), Stream.of("--release", "8")).toList();
+        Result result = runProject("java8", options, List.of(REPOSITORY, repository), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        String generated = Files.readString(result.srcOut.toPath().resolve("org/eligible/Library_.java"));
+        Assert.assertTrue(generated, generated.contains("import jakarta.annotation.Generated;"));
     }
 
     /**

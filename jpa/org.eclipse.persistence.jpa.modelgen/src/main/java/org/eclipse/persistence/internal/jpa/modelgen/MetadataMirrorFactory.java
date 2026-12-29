@@ -28,20 +28,17 @@
 //       - 531305: Canonical model generator fails to run on JDK9
 package org.eclipse.persistence.internal.jpa.modelgen;
 
-import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.DATA_REPOSITORY;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_JAKARTA_QUERY;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_JAKARTA_STATEMENT;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NATIVE_QUERY;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NATIVE_STATEMENT;
 
-import java.lang.annotation.Repeatable;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
@@ -51,12 +48,8 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
-import javax.lang.model.type.ArrayType;
-import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
-
-import jakarta.persistence.spi.Discoverable;
 
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
@@ -320,36 +313,13 @@ public class MetadataMirrorFactory extends MetadataFactory {
 
     /**
      * INTERNAL:
-     * Return true if the annotation makes a class of the persistence unit discoverable.
-     */
-    static boolean isDiscoverable(TypeElement annotation) {
-        // Repeated annotations are in their container, which is not always discoverable itself.
-        return annotation.getQualifiedName().contentEquals(DATA_REPOSITORY) || annotation.getAnnotation(Discoverable.class) != null
-                || ElementFilter.methodsIn(annotation.getEnclosedElements()).stream().filter(method -> method.getSimpleName().contentEquals("value"))
-                        .anyMatch(method -> method.getReturnType() instanceof ArrayType array && array.getComponentType() instanceof DeclaredType type
-                                && type.asElement().getAnnotation(Discoverable.class) != null && isContainer(annotation, type.asElement()));
-    }
-
-    private static boolean isContainer(TypeElement annotation, Element repeated) {
-        // The class of the container is available as an element only.
-        return repeated.getAnnotationMirrors().stream().filter(mirror -> ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().contentEquals(Repeatable.class.getName()))
-                .flatMap(mirror -> mirror.getElementValues().values().stream())
-                .anyMatch(value -> value.getValue() instanceof DeclaredType container && container.asElement().equals(annotation));
-    }
-
-    /**
-     * INTERNAL:
      * Return true if the type has a metamodel class although it may not be managed. It has a discoverable annotation,
      * or a method which declares a static query or statement.
      */
     public static boolean isEligible(TypeElement element) {
-        return getAnnotationTypes(element).anyMatch(MetadataMirrorFactory::isDiscoverable)
-                || ElementFilter.methodsIn(element.getEnclosedElements()).stream().flatMap(MetadataMirrorFactory::getAnnotationTypes)
+        return CanonicalModelProcessor.getAnnotationTypes(element).anyMatch(CanonicalModelProcessor::isDiscoverable)
+                || ElementFilter.methodsIn(element.getEnclosedElements()).stream().flatMap(CanonicalModelProcessor::getAnnotationTypes)
                         .anyMatch(annotation -> STATIC_QUERIES.contains(annotation.getQualifiedName().toString()));
-    }
-
-    private static Stream<TypeElement> getAnnotationTypes(Element element) {
-        return element.getAnnotationMirrors().stream().map(annotation -> (TypeElement) annotation.getAnnotationType().asElement());
     }
 
     /**
