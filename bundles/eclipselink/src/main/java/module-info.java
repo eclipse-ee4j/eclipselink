@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2021, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -62,6 +63,7 @@ module eclipselink {
 
     exports org.eclipse.persistence;
     exports org.eclipse.persistence.annotations;
+    exports org.eclipse.persistence.asm;
     exports org.eclipse.persistence.config;
     exports org.eclipse.persistence.core.descriptors;
     exports org.eclipse.persistence.core.mappings;
@@ -309,6 +311,8 @@ module eclipselink {
     uses org.eclipse.persistence.jpa.rs.PersistenceContextFactoryProvider;
     uses org.eclipse.persistence.mappings.converters.spi.ConverterProvider;
     uses org.eclipse.persistence.internal.databaseaccess.spi.JsonPlatformProvider;
+    // not needed to find the provider, but it adds the library to the module graph if it is on the module path
+    uses org.eclipse.persistence.asm.ASMProvider;
 
     provides jakarta.persistence.spi.PersistenceProvider with org.eclipse.persistence.jpa.PersistenceProvider;
     provides jakarta.xml.bind.JAXBContextFactory with org.eclipse.persistence.jaxb.XMLBindingContextFactory;

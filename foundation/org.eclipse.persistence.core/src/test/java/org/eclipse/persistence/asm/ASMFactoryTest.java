@@ -13,16 +13,28 @@
 package org.eclipse.persistence.asm;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import java.util.zip.CRC32;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Constants which are copied from ASM.
+ * Selection of the bytecode library, and constants which are copied from ASM. Needs ASM on the class path.
  */
 class ASMFactoryTest {
 
@@ -43,5 +55,66 @@ class ASMFactoryTest {
     @Test
     void asmIsTheDefault() {
         assertEquals(ASMFactory.ASM_SERVICE_OW2, ASMFactory.getAsmService());
+    }
+
+    /** EclipseLink 4 had the value {@code eclipselink}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"eclipselink", "other", ""})
+    void unknownServiceIsIgnored(String service) {
+        assertEquals(ASMFactory.ASM_SERVICE_OW2, ASMFactory.getName(ASMFactory.findProvider(service)));
+    }
+
+    /** The standard policy does not allow to read the system property. */
+    @Test
+    @EnabledForJreRange(max = JRE.JAVA_23, disabledReason = "There is no security manager since Java SE 24")
+    void worksWithSecurityManager() throws Exception {
+        Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Djava.security.manager", "-cp", System.getProperty("java.class.path"), PrintService.class.getName())
+                .redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertEquals(0, process.waitFor(), output);
+        assertTrue(output.contains("[ow2] with " + SecurityManager.class.getName()), output);
+    }
+
+    public static final class PrintService {
+        public static void main(String[] args) {
+            System.out.println("[" + ASMFactory.getAsmService() + "] with " + System.getSecurityManager().getClass().getName());
+        }
+    }
+
+    @Test
+    void providerWithAnotherApiVersionIsRejected() {
+        ASMFactory.checkApiVersion(provider(ASMProvider.API_VERSION));
+
+        assertTrue(rejected(ASMProvider.API_VERSION - 1).contains("use a newer library"));
+        assertTrue(rejected(ASMProvider.API_VERSION + 1).contains("use an older library"));
+    }
+
+    private static String rejected(int version) {
+        return assertThrows(IllegalStateException.class, () -> ASMFactory.checkApiVersion(provider(version))).getMessage();
+    }
+
+    private static ASMProvider provider(int version) {
+        return (ASMProvider) Proxy.newProxyInstance(ASMProvider.class.getClassLoader(), new Class<?>[] {ASMProvider.class},
+                (proxy, method, args) -> version);
+    }
+
+    /**
+     * If this fails, increase {@link ASMProvider#API_VERSION} and enter the new values here.
+     */
+    @Test
+    void changedApiHasANewVersion() {
+        String members = Stream.of(ASMProvider.class, AnnotationVisitor.class, Attribute.class, ClassReader.class, ClassVisitor.class,
+                        ClassWriter.class, FieldVisitor.class, Label.class, MethodVisitor.class, SerialVersionUIDAdder.class, Type.class)
+                .flatMap(type -> Stream.of(type.getDeclaredFields(), type.getDeclaredConstructors(), type.getDeclaredMethods())
+                        .flatMap(Stream::of))
+                .map(Member.class::cast)
+                .filter(member -> !member.isSynthetic() && !Modifier.isPrivate(member.getModifiers()))
+                .map(Objects::toString).sorted().collect(Collectors.joining("\n"));
+        CRC32 checksum = new CRC32();
+        checksum.update(members.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("version 1, checksum 273434522", "version " + ASMProvider.API_VERSION + ", checksum " + checksum.getValue(), members);
     }
 }

@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.dynamic.DynamicClassLoader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,9 +48,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 /**
- * Reads and generates classes with {@code org.eclipse.persistence.asm}.
+ * Reads and generates classes. This runs here with ASM, and in the build of the library
+ * {@code org.eclipse.persistence.classfile} with the ClassFile API, without ASM, with a part of it and next to it.
  */
 public class BytecodeServiceTest {
+
+    @Test
+    void usesTheAvailableService() {
+        String expected = System.getProperty(SystemProperties.ASM_SERVICE,
+                isAvailable("org/objectweb/asm/commons/SerialVersionUIDAdder")
+                        ? ASMFactory.ASM_SERVICE_OW2 : ASMFactory.ASM_SERVICE_CLASSFILE);
+        assertEquals(expected, ASMFactory.getAsmService());
+    }
+
+    /** The other library is used if the requested one is missing. */
+    @ParameterizedTest
+    @ValueSource(strings = {ASMFactory.ASM_SERVICE_OW2, ASMFactory.ASM_SERVICE_CLASSFILE})
+    void findsTheRequestedServiceOrTheOtherOne(String requested) {
+        boolean asm = isAvailable("org/objectweb/asm/ClassVisitor");
+        boolean both = asm && isAvailable("org/eclipse/persistence/classfile/ClassFileProvider");
+        String expected = both ? requested : asm ? ASMFactory.ASM_SERVICE_OW2 : ASMFactory.ASM_SERVICE_CLASSFILE;
+        assertEquals(expected, ASMFactory.getName(ASMFactory.findProvider(requested)));
+    }
+
+    private static boolean isAvailable(String className) {
+        return BytecodeServiceTest.class.getClassLoader().getResource(className + ".class") != null;
+    }
 
     @Test
     void copiedClassStillWorks() throws Exception {
@@ -156,7 +180,7 @@ public class BytecodeServiceTest {
 
         @Override
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-            if (!name.startsWith("org.eclipse.persistence.asm.")) {
+            if (!name.startsWith("org.eclipse.persistence.asm.") && !name.startsWith("org.eclipse.persistence.classfile.")) {
                 return super.loadClass(name, resolve);
             }
             synchronized (getClassLoadingLock(name)) {
@@ -200,7 +224,7 @@ public class BytecodeServiceTest {
 
     private static byte[] rewrite(String className, boolean addSerialVersionUID) {
         ClassLoader loader = BytecodeServiceTest.class.getClassLoader();
-        ClassWriter writer = ASMFactory.createClassWriter(ClassWriter.COMPUTE_FRAMES);
+        ClassWriter writer = ASMFactory.createClassWriter(ClassWriter.COMPUTE_FRAMES, loader);
         ClassVisitor visitor = new ForwardingVisitor(writer);
         ClassVisitor target = addSerialVersionUID ? ASMFactory.createSerialVersionUIDAdder(visitor) : visitor;
         try (InputStream stream = loader.getResourceAsStream(className.replace('.', '/') + ".class")) {

@@ -17,6 +17,8 @@
 //       - 538296: Wrong month is returned if OffsetDateTime is used in JPA 2.2 code
 package org.eclipse.persistence.config;
 
+import org.eclipse.persistence.asm.ASMFactory;
+
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,6 +55,24 @@ public final class SystemProperties {
      * the ASM-based weaving introspection
      */
     public static final String WEAVING_REFLECTIVE_INTROSPECTION = "eclipselink.weaving.reflective-introspection";
+
+    /**
+     * This property selects the library which reads and generates bytecode, for example for weaving. It is only needed
+     * if both libraries are available and the default is not wanted.
+     * <p>
+     * Allowed values are:
+     * <ul>
+     *     <li>{@code ow2} (default) - the ASM library from OW2</li>
+     *     <li>{@code classfile} - the {@code java.lang.classfile} API of the running JVM, which needs Java SE 24 or
+     *     newer and the library {@code org.eclipse.persistence.classfile}</li>
+     * </ul>
+     * If only one of them is available, EclipseLink uses it, and logs a warning if this property selects the other one.
+     * Another value is ignored with a warning.
+     * Without this property, an ASM without {@code asm-commons} or older than version 9.0 does not count as available if
+     * the other library is.
+     * The property is read once and is valid for the whole JVM. It has no effect in {@code persistence.xml}.
+     */
+    public static final String ASM_SERVICE = ASMFactory.ASM_SERVICE;
 
     /**
      * This property is used in conjunction with

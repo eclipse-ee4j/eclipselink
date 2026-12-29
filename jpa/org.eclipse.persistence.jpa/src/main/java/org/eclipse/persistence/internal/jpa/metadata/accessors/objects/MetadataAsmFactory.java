@@ -114,7 +114,9 @@ public class MetadataAsmFactory extends MetadataFactory {
             SessionLog log = getLogger().getSession() != null ? getLogger().getSession().getSessionLog() : AbstractSessionLog.getLog();
             if (log.shouldLog(SessionLog.SEVERE, SessionLog.METADATA)) {
                 String sessionId = getLogger().getSession() != null ? getLogger().getSession().getSessionId() : null;
-                log.log(new SessionLogEntry(SessionLog.SEVERE, SessionLog.METADATA, sessionId, ExceptionLocalization.buildMessage("unsupported_classfile_version", new Object[] {className, ASMFactory.JAVA_LATEST_VERSION}), iae));
+                String message = ASMFactory.ASM_SERVICE_CLASSFILE.equals(ASMFactory.getAsmService())
+                        ? "unsupported_classfile_version_jdk" : "unsupported_classfile_version";
+                log.log(new SessionLogEntry(SessionLog.SEVERE, SessionLog.METADATA, sessionId, ExceptionLocalization.buildMessage(message, new Object[] {className, ASMFactory.JAVA_LATEST_VERSION}), iae));
             }
             addMetadataClass(getVirtualMetadataClass(className));
         } catch (Exception exception) {

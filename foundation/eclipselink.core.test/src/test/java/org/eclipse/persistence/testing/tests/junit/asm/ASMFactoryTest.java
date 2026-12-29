@@ -17,20 +17,23 @@ package org.eclipse.persistence.testing.tests.junit.asm;
 
 import org.eclipse.persistence.asm.ASMFactory;
 import org.eclipse.persistence.asm.ClassVisitor;
+import org.eclipse.persistence.config.SystemProperties;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assume.assumeTrue;
 
 public class ASMFactoryTest {
 
     @Test
     public void getAsmServiceTest() {
         String asmService = ASMFactory.getAsmService();
-        assertEquals(ASMFactory.ASM_SERVICE_OW2, asmService);
+        assertEquals(System.getProperty(SystemProperties.ASM_SERVICE, ASMFactory.ASM_SERVICE_OW2), asmService);
     }
 
     @Test
     public void createClassVisitorTest() {
+        assumeTrue(ASMFactory.ASM_SERVICE_OW2.equals(ASMFactory.getAsmService()));
         ClassVisitor classVisitor = ASMFactory.createClassVisitor(ASMFactory.ASM_API_SELECTED);
         assertEquals(org.eclipse.persistence.asm.internal.platform.ow2.ClassVisitorImpl.class, classVisitor.getClass());
     }

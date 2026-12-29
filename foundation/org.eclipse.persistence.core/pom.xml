@@ -221,6 +221,7 @@
                                 </Export-Package>
                                 <Import-Package>
                                     org.objectweb.asm*;version=!;resolution:=optional,
+                                    org.eclipse.persistence.classfile;version=!;resolution:=optional,
                                     javax.rmi;version=!;resolution:=optional,
                                     javax.rmi.CORBA;version=!;resolution:=optional,
                                     org.omg.CORBA;version=!;resolution:=optional,

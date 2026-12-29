@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2021, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -226,4 +227,6 @@ module org.eclipse.persistence.core {
             org.eclipse.persistence.oracle;
 
     uses org.eclipse.persistence.internal.databaseaccess.spi.JsonPlatformProvider;
+    // not needed to find the provider, but it adds the library to the module graph if it is on the module path
+    uses org.eclipse.persistence.asm.ASMProvider;
 }
