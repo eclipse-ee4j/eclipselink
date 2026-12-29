@@ -303,10 +303,13 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                                 setupImpl.mergeWithExistingMap(properties));
                     }
 
-                    // the call to setupImpl.deploy() finishes the session creation
-                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties);
+                    // The session may not know the source, because another factory can deploy this version first.
+                    boolean usesOwnMetadataSource = metadataSource != null && metadataSource.equals(setupImpl.getMetadataSource());
 
-                    if (metadataSource != null && metadataSource.equals(tempSession.getProperty(PersistenceUnitProperties.METADATA_SOURCE))) {
+                    // the call to setupImpl.deploy() finishes the session creation
+                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, usesOwnMetadataSource);
+
+                    if (usesOwnMetadataSource) {
                         schemaGenerationProperties = EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties,
                                 setupImpl.getMetadataSourceSchemaGeneration());
                     }

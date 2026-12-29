@@ -23,10 +23,13 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -35,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
@@ -980,6 +984,178 @@ public class TestRefreshMetadataSchemaGeneration {
             factory.refreshMetadata(metadataSource(Map.of()));
             second.createEntityManager().close();
             assertEquals(1, countRows());
+        }
+    }
+
+    /** EclipseLink never asks the metadata source of the second factory, so this one does not know its drop script. */
+    @Test
+    public void factoryWithAnUnusedMetadataSourceInheritsTheDropScript() throws Exception {
+        Map<String, Object> script = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Map<String, Object> firstProperties = new HashMap<>(DROP_AND_CREATE);
+        firstProperties.putAll(script);
+        Map<String, Object> secondProperties = new HashMap<>(DROP_AND_CREATE);
+        secondProperties.putAll(metadataSource(script));
+        for (boolean refreshSecond : new boolean[] {false, true}) {
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                    EntityManagerFactoryImpl second = createLazyFactory(secondProperties)) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                insertRow(factory);
+                (refreshSecond ? second : factory).refreshMetadata(null);
+                second.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** The metadata source of the first factory returns only the action or only a load script. The second factory uses neither. */
+    @Test
+    public void factoryInUseDoesNotDeleteRowsForTheMetadataSourceOfAnotherOne() throws Exception {
+        Map<String, Object> source = metadataSource(DROP_AND_CREATE);
+        Map<String, Object> sourceAndScript = new HashMap<>(source);
+        sourceAndScript.put(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Path loadScript = folder.newFile("load.sql").toPath();
+        Files.writeString(loadScript, "DELETE FROM REFRESHED_ROW");
+        Map<String, Object> loadScriptFromSource = new HashMap<>(DROP_AND_CREATE);
+        loadScriptFromSource.putAll(metadataSource(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                loadScript.toUri().toString())));
+        for (Map<String, Object> firstProperties : List.of(source, sourceAndScript, loadScriptFromSource)) {
+            for (boolean refreshSecond : new boolean[] {false, true}) {
+                execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+                try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                        EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                    factory.createEntityManager().close();
+                    second.createEntityManager().close();
+                    insertRow(factory);
+                    (refreshSecond ? second : factory).refreshMetadata(null);
+                    second.createEntityManager().close();
+                    assertEquals(1, countRows());
+                }
+                execute("DROP TABLE REFRESHED_ROW");
+            }
+        }
+    }
+
+    /** The second factory does not inherit drop-and-create, but uses its own source, and the one of the first factory if it only creates. */
+    @Test
+    public void factoryInUseCreatesAMissingTableForAMetadataSource() throws SQLException {
+        for (boolean refreshSecond : new boolean[] {false, true}) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                if (refreshSecond) {
+                    second.refreshMetadata(metadataSource(DROP_AND_CREATE));
+                } else {
+                    factory.refreshMetadata(metadataSource(CREATE));
+                }
+                insertRow(second);
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /**
+     * Two factories use and refresh the unit in all orders. The factory that uses the last version first must keep at
+     * least the rows that it keeps if it is alone in the unit.
+     */
+    @Test
+    public void factoryKeepsTheSameRowsAsAlone() throws Exception {
+        // Each version searches this folder, so it is much faster without the test classes.
+        unit.setPersistenceUnitRootUrl(folder.getRoot().toURI().toURL());
+        Map<String, Object> dropScript = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Map<String, Object> dropAndCreateWithScript = new HashMap<>(DROP_AND_CREATE);
+        dropAndCreateWithScript.putAll(dropScript);
+        Map<String, Object> dropAndCreateWithSource = new HashMap<>(DROP_AND_CREATE);
+        dropAndCreateWithSource.putAll(metadataSource(dropScript));
+        Map<String, Map<String, Object>> properties = Map.of("no", Map.of(), "create", CREATE, "drop", DROP_AND_CREATE,
+                "dropScript", dropAndCreateWithScript, "dropSource", dropAndCreateWithSource);
+        Map<String, Map<String, Object>> refreshes = Map.of("no", Map.of(), "drop", DROP_AND_CREATE,
+                "emptySource", metadataSource(Map.of()), "dropSource", metadataSource(dropScript));
+        Map<String, Integer> rowsAlone = new HashMap<>();
+        for (String a : List.of("no", "create", "drop", "dropSource")) {
+            for (String b : List.of("no", "create", "drop", "dropScript")) {
+                for (String firstRefresh : List.of("a:no", "a:drop", "a:dropSource", "b:no", "b:drop", "b:dropSource")) {
+                    for (String uses : List.of("", "a", "b", "a b", "b a")) {
+                        for (String secondRefresh : List.of("a:no", "a:emptySource", "b:no", "b:emptySource")) {
+                            String secondFactory = secondRefresh.substring(0, 1);
+                            if (!firstRefresh.startsWith(secondFactory) && !uses.contains(secondFactory)) {
+                                // The factory would refresh a replaced version.
+                                continue;
+                            }
+                            for (String last : List.of("a", "b")) {
+                                List<String> steps = Stream.of("a", "b", firstRefresh, uses, secondRefresh, last)
+                                        .flatMap(step -> Stream.of(step.split(" "))).filter(step -> !step.isEmpty()).toList();
+                                Map<String, String> factories = Map.of("a", a, "b", b);
+                                List<String> stepsAlone = stepsOfOneFactory(steps, last);
+                                String keyAlone = factories.get(last) + stepsAlone.toString().replace(last, "x");
+                                Integer alone = rowsAlone.get(keyAlone);
+                                if (alone == null) {
+                                    alone = countRowsAfter(stepsAlone, Map.of(last, properties.get(factories.get(last))), refreshes);
+                                    rowsAlone.put(keyAlone, alone);
+                                }
+                                int rows = countRowsAfter(steps, Map.of("a", properties.get(a), "b", properties.get(b)), refreshes);
+                                assertTrue(factories + " " + steps + ": " + rows + " rows, alone " + alone, rows >= alone);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Unlike a reader, all versions can read the file. */
+    private String harmlessScriptFile() throws IOException {
+        Path script = folder.newFile("drop.sql").toPath();
+        Files.writeString(script, "DELETE FROM REFRESHED_ROW WHERE ID = 99");
+        return script.toUri().toString();
+    }
+
+    /** A refresh of the other factory becomes one without properties when this factory uses the unit again. */
+    private static List<String> stepsOfOneFactory(List<String> steps, String factory) {
+        List<String> ownSteps = new ArrayList<>();
+        boolean refreshedByOther = false;
+        for (String step : steps) {
+            if (!step.startsWith(factory)) {
+                refreshedByOther |= step.contains(":");
+            } else {
+                if (refreshedByOther && !step.contains(":")) {
+                    ownSteps.add(factory + ":no");
+                }
+                refreshedByOther = false;
+                ownSteps.add(step);
+            }
+        }
+        return ownSteps;
+    }
+
+    /** A step is a use such as "a", or a refresh such as "a:drop". Return the rows after the last one, before it are two. */
+    private int countRowsAfter(List<String> steps, Map<String, Map<String, Object>> properties, Map<String, Map<String, Object>> refreshes) throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        Map<String, EntityManagerFactoryImpl> factories = new TreeMap<>();
+        for (String factory : new TreeSet<>(properties.keySet())) {
+            factories.put(factory, createLazyFactory(properties.get(factory)));
+        }
+        try {
+            for (String step : steps.subList(0, steps.size() - 1)) {
+                EntityManagerFactoryImpl factory = factories.get(step.substring(0, 1));
+                if (step.contains(":")) {
+                    factory.refreshMetadata(refreshes.get(step.substring(2)));
+                } else {
+                    factory.createEntityManager().close();
+                }
+            }
+            execute("DELETE FROM REFRESHED_ROW");
+            execute("INSERT INTO REFRESHED_ROW (ID) VALUES (1), (99)");
+            factories.get(steps.get(steps.size() - 1)).createEntityManager().close();
+            return countRows();
+        } finally {
+            factories.values().forEach(EntityManagerFactoryImpl::close);
+            execute("DROP TABLE REFRESHED_ROW");
         }
     }
 
