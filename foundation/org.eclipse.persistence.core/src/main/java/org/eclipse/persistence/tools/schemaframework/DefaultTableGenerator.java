@@ -34,6 +34,9 @@
 //     12/03/2026: Doug Clarke
 //       - #3076: delimit the table qualifier in DDL as runtime SQL does
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/29/2026: Doug Clarke
+//       - #3455: document the class and its public methods, replacing the removed user guide page
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.sql.Connection;
@@ -91,35 +94,37 @@ import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
 /**
- * DefaultTableGenerator is a utility class used to generate a default table schema for a EclipseLink project object.
+ * Build the {@link TableDefinition}s for the tables that a project's relational descriptors map, and return them
+ * in a {@link TableCreator}.
  * <p>
- * The utility can be used in EclipseLink CMP for OC4J to perform the table auto creation process, which can be triggered
- * at deployment time when EclipseLink project descriptor is absent (default mapping) or present.
+ * The generator covers direct and relationship mappings, join tables, element collection (direct collection and
+ * map) tables, inheritance, secondary tables, version and timestamp locking columns, multitenant columns, and
+ * large object columns. Column types come from the Java types of the mapped attributes, or from the column
+ * definitions and sizes in the mappings; the database platform of the session that later runs the table creator
+ * turns them into that database's types. Foreign key constraints are generated from the mappings when the
+ * platform supports them, unless {@code generateFKConstraints} is {@code false}.
  * <p>
- * The utility can also be used to any EclipseLink application to perform the table drop/creation at runtime.
+ * Only relational projects are supported. If the project has an XML, EIS or object-relational data type
+ * descriptor, a warning is logged and the returned table creator is incomplete: it holds only the main tables of
+ * the descriptors before that one, without join tables or foreign keys.
  * <p>
- * The utility handles all direct/relational mappings, inheritance, multiple tables, interface with/without tables,
- * optimistic version/timestamp lockings, nested relationships, BLOB/CLOB generation.
- * <p>
- * The utility is platform-agnostic.
- * <p>
- * Usage:
- * - CMP
- *  1. set "autocreate-tables=true|false, autodelete-tables=true|false" in oc4j application deployment
- *     descriptor files (config/system-application.xml, config/application.xml, or orion-application.xml in an .ear)
- * <p>
- *  2. Default Mapping: the same as CMP, plus system properties setting -Declipselink.defaultmapping.autocreate-tables='true|false'
- *     and  -Declipselink.defaultmapping.autodelete-tables='true|false'
- * <p>
- * - Non-CMP:
- *  1.  Configuration: through sessions.xml
- *  2.  Directly runtime call through schema framework:
- *      SchemaManager mgr = new SchemaManager(session);
- *      mgr.replaceDefaultTables(); //drop and create
- *        mgr.createDefaultTables(); //create only
- * <p>
- * The utility currently only supports relational project.
+ * {@link SchemaManager} uses this class for its {@code ...DefaultTables} methods, which is the simplest way to
+ * create the tables of a project:
+ * <pre>{@code
+ * new SchemaManager(session).createDefaultTables(true);
+ * }</pre>
+ * Use the generator directly to look at or change the table definitions before they are created, or to write
+ * them out:
+ * <pre>{@code
+ * TableCreator tables = new DefaultTableGenerator(session.getProject(), true).generateDefaultTableCreator();
+ * tables.getTableDefinitions().forEach(table -> table.setComment("Generated"));
+ * tables.createTables(session);
+ * }</pre>
+ * Jakarta Persistence schema generation uses the same generator, configured with persistence unit properties
+ * instead.
  *
+ * @see TableCreator
+ * @see SchemaManager
  * @author King Wang
  * @since Oracle TopLink 10.1.3
  */
@@ -156,7 +161,10 @@ public class DefaultTableGenerator {
     protected boolean generateFKConstraints;
 
     /**
-     * Default constructor
+     * Create a generator for the project. Foreign key constraints are generated if the project login's database
+     * platform supports them.
+     *
+     * @param project the project whose descriptors map the tables
      */
     public DefaultTableGenerator(Project project) {
         this.project = project;
@@ -170,8 +178,10 @@ public class DefaultTableGenerator {
     }
 
     /**
-     * This constructor will create a DefaultTableGenerator that can be set to create fk
-     * constraints
+     * Create a generator for the project.
+     *
+     * @param project the project whose descriptors map the tables
+     * @param generateFKConstraints whether to generate foreign key constraints from the mappings
      */
     public DefaultTableGenerator(Project project, boolean generateFKConstraints){
         this(project);
@@ -179,7 +189,9 @@ public class DefaultTableGenerator {
     }
 
     /**
-     * Generate a default TableCreator object from the EclipseLink project object.
+     * Build a table creator holding a definition for each table that the project maps. The database is not read.
+     *
+     * @return a new table creator
      */
     public TableCreator generateDefaultTableCreator() {
         TableCreator tblCreator = new TableCreator();
@@ -226,9 +238,18 @@ public class DefaultTableGenerator {
     }
 
     /**
-     * Generate a default TableCreator object from the EclipseLink project object,
-     * and perform the table existence check through jdbc table metadata, and filter out
-     * tables which are already in the database.
+     * Build a table creator as {@link #generateDefaultTableCreator()} does, then leave out the tables that the
+     * database already has.
+     * <p>
+     * Existing tables are found with JDBC metadata, in the schema whose name is the connection's user name
+     * ({@code DatabaseMetaData.getUserName()}), and are compared by their unqualified name, as given, with the
+     * full name of each definition. On a database whose default schema has another name, or with tables that
+     * have a schema, nothing is left out. {@link TableCreator#createTables(org.eclipse.persistence.sessions.DatabaseSession)}, which checks each
+     * table on the database, is usually the better choice.
+     *
+     * @param session a logged in database or server session
+     * @return a new table creator
+     * @throws DatabaseException if the metadata cannot be read
      */
     public TableCreator generateFilteredDefaultTableCreator(AbstractSession session) throws DatabaseException {
         TableCreator tblCreator = generateDefaultTableCreator();

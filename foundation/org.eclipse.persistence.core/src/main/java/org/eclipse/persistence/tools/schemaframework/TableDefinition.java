@@ -28,6 +28,9 @@
 //       - #3076: delimit the schema name in CREATE/DROP SCHEMA as runtime SQL does;
 //         track created schemas by that name
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/29/2026: Doug Clarke
+//       - #3455: document the class and its public methods, replacing the removed user guide page
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -51,8 +54,57 @@ import org.eclipse.persistence.queries.SQLCall;
 
 /**
  * <p>
- * <b>Purpose</b>: Allow a generic way of creating tables on the different platforms.
+ * <b>Purpose</b>: Describe a database table in a database-independent way, so that the same definition creates
+ * the table on any supported database.
  * </p>
+ * <p>
+ * A table definition has a name ({@link #setName(String)}), an optional schema or other qualifier
+ * ({@link #setQualifier(String)}), its columns ({@link FieldDefinition}), and its primary key, unique, foreign key
+ * and check constraints and indexes. Column types are given as Java classes, such as {@code String.class},
+ * {@code Long.class} or {@code java.time.LocalDate.class}. When the table is created, the session's database
+ * platform turns each class into a column type of that database, for example {@code String} into
+ * {@code VARCHAR2} on Oracle and {@code VARCHAR} elsewhere, and {@code Boolean} into {@code BOOLEAN} on H2 and
+ * PostgreSQL and {@code SMALLINT} on Derby. To use a database type directly, give its name with
+ * {@link #addField(String, String)} or {@link FieldDefinition#setTypeDefinition(String)}.
+ * </p>
+ * <p>
+ * Names are written into the DDL as given, so a name that needs delimiting (quoting) must be given with the
+ * database's delimiters. Sizes are optional: a column without a size gets the platform's default, for example
+ * {@code VARCHAR(255)} for a {@code String} on Derby and PostgreSQL.
+ * </p>
+ * <p>
+ * Create the table with {@link SchemaManager#createObject(DatabaseObjectDefinition)}, or add the definition to a
+ * {@link TableCreator} to create several tables and the constraints between them in the right order.
+ * {@link DefaultTableGenerator} builds table definitions from the mappings of a project.
+ * </p>
+ * <p>
+ * <b>Example</b>:
+ * </p>
+ * <pre>{@code
+ * TableDefinition table = new TableDefinition("PRODUCT");
+ * table.addPrimaryKeyField("ID", Long.class);
+ * table.addField("NAME", String.class, 80);
+ * table.addField("PRICE", java.math.BigDecimal.class, 10, 2);   // NUMERIC(10,2) or DECIMAL(10,2)
+ * table.addField("CREATED", java.time.LocalDateTime.class);
+ *
+ * FieldDefinition code = new FieldDefinition("CODE", String.class, 8);
+ * code.setShouldAllowNull(false);
+ * code.setUnique(true);
+ * table.addField(code);
+ *
+ * table.addField("CATEGORY_ID", Long.class);
+ * table.addForeignKeyConstraint("FK_PRODUCT_CATEGORY", "CATEGORY_ID", "ID", "CATEGORY");
+ *
+ * new SchemaManager(session).createObject(table);
+ * }</pre>
+ * <p>
+ * A foreign key is only created by {@link TableCreator} or {@link SchemaManager#createConstraints(TableDefinition)},
+ * after the tables exist; {@code createObject} creates the table without it.
+ * </p>
+ *
+ * @see FieldDefinition
+ * @see TableCreator
+ * @see SchemaManager
  */
 public class TableDefinition extends DatabaseObjectDefinition {
     protected List<FieldDefinition> fields; //FieldDefinitions
@@ -72,10 +124,18 @@ public class TableDefinition extends DatabaseObjectDefinition {
     protected DatabaseTable table;
     protected boolean hasUserDefinedForeignKeyConstraints;
 
+    /**
+     * Create a table definition without a name. Set one with {@link #setName(String)} before using it.
+     */
     public TableDefinition() {
         this("");
     }
 
+    /**
+     * Create a table definition.
+     *
+     * @param name the table name, without a qualifier; written into the DDL as given
+     */
     public TableDefinition(String name) {
         super(name);
         createVPDCalls = false;
@@ -91,39 +151,55 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add the field to the table, default sizes are used.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a nullable column whose database type the platform chooses for the Java type, with the platform's default
+     * size.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values, such as {@code String.class} or {@code Integer.class}
      */
     public void addField(String fieldName, Class<?> type) {
         this.addField(new FieldDefinition(fieldName, type));
     }
 
     /**
-     * Add the field to the table.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a nullable column with a size, such as the length of a {@code VARCHAR} or the precision of a number.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values
+     * @param fieldSize the size; ignored by types that take none
      */
     public void addField(String fieldName, Class<?> type, int fieldSize) {
         this.addField(new FieldDefinition(fieldName, type, fieldSize));
     }
 
     /**
-     * Add the field to the table.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a nullable column with a size and a sub-size, such as the precision and scale of a decimal number.
+     * The sub-size is only written for types and databases that take one.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values
+     * @param fieldSize the size, or precision
+     * @param fieldSubSize the sub-size, or scale
      */
     public void addField(String fieldName, Class<?> type, int fieldSize, int fieldSubSize) {
         this.addField(new FieldDefinition(fieldName, type, fieldSize, fieldSubSize));
     }
 
     /**
-     * Add the field to the type to a nested type.
-     * @param typeName is the name of the nested type.
+     * Add a nullable column whose type is given by its database name, such as {@code "CLOB"} or the name of a
+     * user-defined type. The name is written into the DDL as given, so it is not portable between databases.
+     *
+     * @param fieldName the column name
+     * @param typeName the database type name
      */
     public void addField(String fieldName, String typeName) {
         addField(new FieldDefinition(fieldName, typeName));
     }
 
     /**
-     * Add the field to the table.
+     * Add a column defined in full, for example one that is not nullable, unique, or has a column constraint.
+     *
+     * @param field the column definition
      */
     public void addField(FieldDefinition field) {
         getFields().add(field);
@@ -187,8 +263,15 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add a foreign key constraint to the table.
-     * If there is a same name foreign key constraint already, nothing will happen.
+     * Add a single-column foreign key constraint. It is created with the other constraints, after the tables (see
+     * {@link TableCreator#createTables(org.eclipse.persistence.sessions.DatabaseSession)}), and is dropped before the tables. If the table already has
+     * a foreign key of that name, or its foreign keys were set with
+     * {@link #setUserDefinedForeignKeyConstraints(Map)}, nothing is added.
+     *
+     * @param name the constraint name
+     * @param sourceField the column of this table
+     * @param targetField the column it refers to, normally the primary key of the target table
+     * @param targetTable the table it refers to, qualified with its schema if it has one
      */
     public void addForeignKeyConstraint(String name, String sourceField, String targetField, String targetTable) {
         ForeignKeyConstraint foreignKey = new ForeignKeyConstraint(name, sourceField, targetField, targetTable);
@@ -196,7 +279,11 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add a unique key constraint to the table.
+     * Add a single-column unique constraint. It is created with the other constraints, after the tables, or
+     * within {@code CREATE TABLE} on databases that require that.
+     *
+     * @param name the constraint name
+     * @param sourceField the column
      */
     public void addUniqueKeyConstraint(String name, String sourceField) {
         UniqueKeyConstraint uniqueKey = new UniqueKeyConstraint(name, sourceField);
@@ -204,7 +291,10 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add a unique key constraint to the table.
+     * Add a unique constraint on several columns. See {@link #addUniqueKeyConstraint(String, String)}.
+     *
+     * @param name the constraint name
+     * @param sourceFields the columns, in order
      */
     public void addUniqueKeyConstraint(String name, String[] sourceFields) {
         UniqueKeyConstraint uniqueKey = new UniqueKeyConstraint(name, sourceFields);
@@ -212,8 +302,10 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add a foreign key constraint to the table.
-     * If there is a same name foreign key constraint already, nothing will happen.
+     * Add a foreign key constraint, which may have several columns or an {@code ON DELETE} action. See
+     * {@link #addForeignKeyConstraint(String, String, String, String)}.
+     *
+     * @param foreignKey the constraint
      */
     public void addForeignKeyConstraint(ForeignKeyConstraint foreignKey) {
         if (! hasUserDefinedForeignKeyConstraints) {
@@ -224,12 +316,19 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add a unique key constraint to the table.
+     * Add a unique constraint. See {@link #addUniqueKeyConstraint(String, String)}.
+     *
+     * @param uniqueKey the constraint
      */
     public void addUniqueKeyConstraint(UniqueKeyConstraint uniqueKey) {
         getUniqueKeys().add(uniqueKey);
     }
 
+    /**
+     * Add a check constraint, which is written into {@code CREATE TABLE}.
+     *
+     * @param checkConstraint the constraint
+     */
     public void addCheckConstraint(CheckConstraint checkConstraint) {
         getCheckConstraints().add(checkConstraint);
     }
@@ -239,17 +338,24 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add an index to the table.
+     * Add an index. Indexes are created right after the table and dropped before it.
+     *
+     * @param index the index
      */
     public void addIndex(IndexDefinition index) {
         getIndexes().add(index);
     }
 
     /**
-     * Add the field to the table, default sizes are used.
-     * Identity fields are used on Sybase for native sequencing,
-     * The field must be of number type and cannot have a subsize.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a primary key column that the database may fill in on insert (an identity or auto-increment column),
+     * with the platform's default size. The type must be a whole number type.
+     * <p>
+     * The identity clause (such as {@code GENERATED BY DEFAULT AS IDENTITY} or {@code AUTO_INCREMENT}) is only
+     * written when the platform supports identity columns and a descriptor of the session's project uses native
+     * sequencing that reads the value after insert for this column. Otherwise this adds a plain primary key column.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values, such as {@code Long.class}
      */
     public void addIdentityField(String fieldName, Class<?> type) {
         FieldDefinition fieldDef = new FieldDefinition(fieldName, type);
@@ -259,10 +365,12 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add the field to the table, default sizes are used.
-     * Identity fields are used on Sybase for native sequencing,
-     * The field must be of number type and cannot have a subsize.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a primary key column that the database may fill in on insert, with a size.
+     * See {@link #addIdentityField(String, Class)}.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values, such as {@code Long.class}
+     * @param fieldSize the size, or precision
      */
     public void addIdentityField(String fieldName, Class<?> type, int fieldSize) {
         FieldDefinition fieldDef = new FieldDefinition(fieldName, type, fieldSize);
@@ -272,9 +380,11 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add the field to the table, default sizes are used.
-     * This field is set as part of the primary key.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a primary key column, which is not nullable, with the platform's default size. Call this once for each
+     * column of a composite primary key; the columns form the key in the order they were added.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values
      */
     public void addPrimaryKeyField(String fieldName, Class<?> type) {
         FieldDefinition fieldDef = new FieldDefinition(fieldName, type);
@@ -283,9 +393,11 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Add the field to the table, default sizes are used.
-     * This field is set as part of the primary key.
-     * @param type is the Java class type corresponding to the database type.
+     * Add a primary key column with a size. See {@link #addPrimaryKeyField(String, Class)}.
+     *
+     * @param fieldName the column name
+     * @param type the Java type of the values
+     * @param fieldSize the size, such as the length of a {@code VARCHAR}
      */
     public void addPrimaryKeyField(String fieldName, Class<?> type, int fieldSize) {
         FieldDefinition fieldDef = new FieldDefinition(fieldName, type, fieldSize);
@@ -1171,7 +1283,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
-     * Return the field the corresponds to the name.
+     * Return the column with the given name, or {@code null}. The name must match exactly, including case.
      */
     public FieldDefinition getField(String fieldName) {
         for (FieldDefinition field : getFields()) {
@@ -1183,6 +1295,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
+     * Return the columns, in the order they are written. The list is live.
      */
     public List<FieldDefinition> getFields() {
         return fields;
@@ -1196,6 +1309,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
+     * Return the unique constraints. The list is live.
      */
     public List<UniqueKeyConstraint> getUniqueKeys() {
         return uniqueKeys;
@@ -1215,12 +1329,14 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
+     * Return the indexes. The list is live.
      */
     public List<IndexDefinition> getIndexes() {
         return indexes;
     }
 
     /**
+     * Return the names of the primary key columns, in key order.
      */
     public List<String> getPrimaryKeyFieldNames() {
         List<String> keyNames = new ArrayList<>();
@@ -1257,6 +1373,7 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
+     * Replace the columns. The list is used as it is, not copied.
      */
     public void setFields(List<FieldDefinition> fields) {
         this.fields = fields;
@@ -1276,13 +1393,18 @@ public class TableDefinition extends DatabaseObjectDefinition {
     }
 
     /**
+     * Replace the unique constraints. The list is used as it is, not copied.
      */
     public void setUniqueKeys(List<UniqueKeyConstraint> uniqueKeys) {
         this.uniqueKeys = uniqueKeys;
     }
 
     /**
-     * Set the foreign key constraints for this table.
+     * Set the foreign key constraints for this table, replacing any it has. After this call,
+     * {@code addForeignKeyConstraint} adds nothing, so foreign keys that would otherwise be derived from the
+     * mappings are not added either.
+     *
+     * @param foreignKeyConstraints the constraints, keyed by name
      */
     public void setUserDefinedForeignKeyConstraints(Map<String, ForeignKeyConstraint> foreignKeyConstraints) {
         foreignKeyMap = foreignKeyConstraints;
@@ -1330,6 +1452,11 @@ public class TableDefinition extends DatabaseObjectDefinition {
         this.table = table;
     }
 
+    /**
+     * Set a comment, which is written as an SQL comment before {@code CREATE TABLE}.
+     *
+     * @param comment the comment, without comment delimiters
+     */
     public void setComment(String comment) {
         this.comment = comment;
     }

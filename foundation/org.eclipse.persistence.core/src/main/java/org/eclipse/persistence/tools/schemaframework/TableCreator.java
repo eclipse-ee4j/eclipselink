@@ -21,6 +21,9 @@
 //     12/22/2026: Doug Clarke
 //       - #3103: truncate and its DELETE fallback use the schema-qualified, delimited table name
 //         (with Claude Code (Anthropic) AI assistance)
+//     12/29/2026: Doug Clarke
+//       - #3455: document the class and its operations, replacing the removed user guide page
+//         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
@@ -50,39 +53,113 @@ import org.eclipse.persistence.sessions.DatabaseSession;
 import org.eclipse.persistence.sessions.Session;
 
 /**
- * <b>Purpose</b>: This class is responsible for creating the tables defined in the project.
- * A specific subclass of this class is created for each project.  The specific table information
- * is defined in the subclass.
+ * <b>Purpose</b>: Create, drop, replace, extend and validate a set of tables, with their constraints, in an order
+ * that respects the foreign keys between them.
+ * <p>
+ * A table creator holds one {@link TableDefinition} for each table. It gets them in one of two ways:
+ * <ul>
+ * <li>{@link DefaultTableGenerator#generateDefaultTableCreator()} builds them from the mappings of a project. The
+ * {@code ...DefaultTables} methods of {@link SchemaManager} do this for you.
+ * <li>You add them yourself with {@link #addTableDefinition(TableDefinition)}, for example in a subclass whose
+ * constructor adds one definition per table, or for tables that no descriptor maps.
+ * </ul>
+ * Each operation takes the {@link DatabaseSession} to run on, which decides the database platform and therefore
+ * the column types and DDL syntax, and optionally the {@link SchemaManager} to use. Pass a schema manager that
+ * writes to a file or writer (see {@link SchemaManager#outputDDLToWriter(java.io.Writer)}) to produce a script
+ * instead of changing the database.
+ * <p>
+ * The operations:
+ * <ul>
+ * <li>{@link #createTables(DatabaseSession)} creates the tables that do not exist yet, then their unique and
+ * foreign key constraints, then the sequences of the session's project. Tables that already exist are skipped
+ * and keep their rows and constraints.
+ * <li>{@link #dropTables(DatabaseSession)} drops the foreign key constraints, then the tables.
+ * <li>{@link #replaceTables(DatabaseSession)} drops the tables, ignoring failures, then creates them, so all their
+ * rows are lost.
+ * <li>{@link #extendTables(DatabaseSession, SchemaManager)} creates missing tables and adds missing columns to
+ * existing tables. It never removes or changes a column.
+ * <li>{@link #validateTables(DatabaseSession, SchemaManager, Consumer, boolean)} reports missing tables and
+ * missing, surplus or different columns.
+ * </ul>
+ * The default sequence table (see {@link TableSequence}) is never created or dropped as one of the definitions:
+ * it is handled with the sequences, which keep their counters.
+ * <p>
+ * By default a {@link DatabaseException} from a statement is thrown and stops the operation. After
+ * {@link #setIgnoreDatabaseException(boolean) setIgnoreDatabaseException(true)} failed statements are skipped and the
+ * operation goes on. The table creators that {@link SchemaManager} builds for its {@code ...DefaultTables} methods
+ * ignore database exceptions.
+ * <p>
+ * <b>Example</b>: a table creator for two tables and a foreign key between them.
+ * <pre>{@code
+ * public class OrderTables extends TableCreator {
+ *     public OrderTables() {
+ *         setName("OrderTables");
  *
+ *         TableDefinition customer = new TableDefinition("CUSTOMER");
+ *         customer.addPrimaryKeyField("ID", Long.class);
+ *         customer.addField("NAME", String.class, 80);
+ *         addTableDefinition(customer);
+ *
+ *         TableDefinition order = new TableDefinition("PURCHASE_ORDER");
+ *         order.addPrimaryKeyField("ID", Long.class);
+ *         order.addField("CUSTOMER_ID", Long.class);
+ *         order.addField("TOTAL", java.math.BigDecimal.class, 12, 2);
+ *         order.addForeignKeyConstraint("FK_ORDER_CUSTOMER", "CUSTOMER_ID", "ID", "CUSTOMER");
+ *         addTableDefinition(order);
+ *     }
+ * }
+ *
+ * new OrderTables().replaceTables(session);   // drop if present, then create
+ * new OrderTables().dropTables(session);
+ * }</pre>
+ *
+ * @see SchemaManager
+ * @see DefaultTableGenerator
  * @since TopLink 2.0
  * @author Peter Krogh
  */
 public class TableCreator {
-    /** Flag to disable table existence check before create. */
+    /**
+     * Whether {@code createTables} and {@code extendTables} check that a table exists before creating it.
+     * When {@code false}, every table is created, and creating one that exists fails.
+     * This is a global setting for all table creators.
+     */
     public static boolean CHECK_EXISTENCE = true;
 
     protected List<TableDefinition> tableDefinitions;
     protected String name;
     protected boolean ignoreDatabaseException; //if true, DDL generation will continue even if exceptions occur
 
+    /**
+     * Create a table creator with no tables. Add them with {@link #addTableDefinition(TableDefinition)}.
+     */
     public TableCreator() {
         this(new ArrayList<>());
     }
 
+    /**
+     * Create a table creator for the given tables. The list is used as it is, not copied.
+     *
+     * @param tableDefinitions the tables, in any order
+     */
     public TableCreator(List<TableDefinition> tableDefinitions) {
         super();
         this.tableDefinitions = tableDefinitions;
     }
 
     /**
-     * Add the table.
+     * Add a table. Tables can be added in any order: constraints are created after all the tables.
+     *
+     * @param tableDefinition the table to add
      */
     public void addTableDefinition(TableDefinition tableDefinition) {
         this.tableDefinitions.add(tableDefinition);
     }
 
     /**
-     * Add a set of tables.
+     * Add several tables.
+     *
+     * @param tableDefs the tables to add
      */
     public void addTableDefinitions(Collection<TableDefinition> tableDefs) {
         this.tableDefinitions.addAll(tableDefs);
@@ -90,7 +167,10 @@ public class TableCreator {
 
 
     /**
-     * Create constraints.
+     * Create the unique and foreign key constraints of all the tables, which must already exist.
+     * Unique constraints are created first, because a foreign key can refer to one.
+     *
+     * @param session the session to run on
      */
     public void createConstraints(DatabaseSession session) {
         //CR2612669
@@ -98,21 +178,35 @@ public class TableCreator {
     }
 
     /**
-     * Create constraints.
+     * Create the unique and foreign key constraints of all the tables, which must already exist.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
      */
     public void createConstraints(DatabaseSession session, SchemaManager schemaManager) {
         createConstraints(session, schemaManager, true);
     }
 
     /**
-     * Create constraints.
+     * Create the unique and foreign key constraints of all the tables, which must already exist.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields
+     *              ({@link FieldDefinition#setForeignKeyFieldName(String)}) into constraints
      */
     public void createConstraints(DatabaseSession session, SchemaManager schemaManager, boolean build) {
         createConstraints(getTableDefinitions(), session, schemaManager, build);
     }
 
     /**
-     * Create constraints.
+     * Create the unique and foreign key constraints of the given tables, which must already exist.
+     *
+     * @param tables the tables whose constraints to create
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields of all this creator's tables
+     *              into constraints
      */
     public void createConstraints(List<TableDefinition> tables, DatabaseSession session, SchemaManager schemaManager, boolean build) {
         buildConstraints(schemaManager, build);
@@ -141,8 +235,15 @@ public class TableCreator {
     }
 
     /**
-     * This creates the tables on the database.
-     * If the table already exists this will fail.
+     * Create the tables that do not exist yet, their constraints, and the sequences of the session's project.
+     * <p>
+     * Each table is first checked for on the database (unless {@link #CHECK_EXISTENCE} is {@code false}). Tables
+     * that exist are skipped, keep their rows, and do not get constraints added. Sequence tables are created if
+     * missing, and existing sequence counters are kept. When the schema manager writes to a script, nothing is
+     * checked and every table is written.
+     *
+     * @param session the session to run on
+     * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
     public void createTables(DatabaseSession session) {
         //CR2612669
@@ -150,30 +251,45 @@ public class TableCreator {
     }
 
     /**
-     * This creates the tables on the database.
-     * If the table already exists this will fail.
+     * Create the tables that do not exist yet, their constraints, and the sequences of the session's project.
+     * See {@link #createTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
     public void createTables(DatabaseSession session, SchemaManager schemaManager) {
         createTables(session, schemaManager, true);
     }
 
     /**
-     * This creates the tables on the database.
-     * If the table already exists this will fail.
+     * Create the tables that do not exist yet, their constraints, and the sequences of the session's project.
+     * See {@link #createTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields into constraints
+     * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
     public void createTables(DatabaseSession session, SchemaManager schemaManager, boolean build) {
         createTables(session, schemaManager, build, true, true, true);
     }
 
     /**
-     * This creates the tables on the database.
-     * If the table already exists this will fail.
-     * @param session Active database session.
-     * @param schemaManager Database schema manipulation manager.
-     * @param build Whether to build constraints.
-     * @param check Whether to check for tables existence.
-     * @param createSequenceTables Whether to create sequence tables.
-     * @param createSequences Whether to create sequences.
+     * Create the tables, their constraints, and the sequences of the session's project.
+     * See {@link #createTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields into constraints
+     * @param check whether to skip tables that already exist; when {@code false}, creating a table that exists
+     *              fails
+     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     *                             {@code false} to drop and recreate them
+     * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
+     *                        {@code false} to drop and create them again, which resets them to their initial
+     *                        values (for a table sequence, its row is deleted and inserted again)
+     * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
     public void createTables(final DatabaseSession session, final SchemaManager schemaManager, final boolean build,
             final boolean check, final boolean createSequenceTables, final boolean createSequences) {
@@ -210,7 +326,10 @@ public class TableCreator {
     }
 
     /**
-     * Drop the table constraints from the database.
+     * Drop the foreign key constraints of all the tables. A constraint that cannot be dropped, for example because
+     * its table does not exist, is skipped.
+     *
+     * @param session the session to run on
      */
     public void dropConstraints(DatabaseSession session) {
         //CR2612669
@@ -218,14 +337,21 @@ public class TableCreator {
     }
 
     /**
-     * Drop the table constraints from the database.
+     * Drop the foreign key constraints of all the tables, skipping any that cannot be dropped.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
      */
     public void dropConstraints(DatabaseSession session, SchemaManager schemaManager) {
         dropConstraints(session, schemaManager, true);
     }
 
     /**
-     * Drop the table constraints from the database.
+     * Drop the foreign key constraints of all the tables, skipping any that cannot be dropped.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields into constraints
      */
     public void dropConstraints(DatabaseSession session, SchemaManager schemaManager, boolean build) {
         buildConstraints(schemaManager, build);
@@ -240,7 +366,17 @@ public class TableCreator {
     }
 
     /**
-     * Drop the tables from the database.
+     * Drop the foreign key constraints of the tables, then the tables. The default sequence table and the
+     * sequences are not dropped.
+     * <p>
+     * When {@link SchemaManager#FORCE_DROP} is {@code true} (the default) and database exceptions are ignored,
+     * tables that fail to drop are tried again, up to five times, for references from tables dropped later. While
+     * dropping, the session log stops printing stack traces, and logs nothing below {@code SEVERE} unless its level
+     * is {@code FINE} or lower.
+     *
+     * @param session the session to run on
+     * @throws DatabaseException if a table cannot be dropped, for example because it does not exist, and database
+     *                           exceptions are not ignored
      */
     public void dropTables(DatabaseSession session) {
         //CR2612669
@@ -248,17 +384,23 @@ public class TableCreator {
     }
 
     /**
-     * Drop the tables from the database.
+     * Drop the foreign key constraints of the tables, then the tables. See {@link #dropTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @throws DatabaseException if a table cannot be dropped and database exceptions are not ignored
      */
     public void dropTables(DatabaseSession session, SchemaManager schemaManager) {
         dropTables(session, schemaManager, true);
     }
 
     /**
-     * Drop the tables from the database.
-     * @param session Active database session.
-     * @param schemaManager Database schema manipulation manager.
-     * @param build Whether to build constraints.
+     * Drop the foreign key constraints of the tables, then the tables. See {@link #dropTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param build whether to first turn the foreign keys declared on fields into constraints
+     * @throws DatabaseException if a table cannot be dropped and database exceptions are not ignored
      */
     public void dropTables(final DatabaseSession session, final SchemaManager schemaManager, final boolean build) {
         buildConstraints(schemaManager, build);
@@ -313,46 +455,68 @@ public class TableCreator {
     }
 
     /**
-     * Return the name.
+     * Return the name of this table creator, for information only.
      */
     public String getName() {
         return name;
     }
 
     /**
-     * Return the tables.
+     * Return the tables. The list is live: changes to it change this table creator.
      */
     public List<TableDefinition> getTableDefinitions() {
         return tableDefinitions;
     }
 
     /**
-     * Recreate the tables on the database.
-     * This will drop the tables if they exist and recreate them.
+     * Drop the tables and create them again, with their constraints. All rows in the tables are lost.
+     * <p>
+     * Failures while dropping are ignored, so tables that do not exist yet are simply created. Sequence tables
+     * and sequences are created if missing, and existing ones keep their values.
+     *
+     * @param session the session to run on
+     * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session) {
         replaceTables(session, new SchemaManager(session));
     }
 
     /**
-     * Recreate the tables on the database.
-     * This will drop the tables if they exist and recreate them.
+     * Drop the tables and create them again. See {@link #replaceTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session, SchemaManager schemaManager) {
         replaceTables(session, schemaManager, true, true);
     }
 
     /**
-     * Recreate the tables on the database.
-     * This will drop the tables if they exist and recreate them.
+     * Drop the tables and create them again. See {@link #replaceTables(DatabaseSession)}.
+     * Sequences are dropped and created again, which resets them to their initial values.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     *                             {@code false} to drop and recreate them
+     * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session, SchemaManager schemaManager, boolean createSequenceTables) {
         replaceTables(session, schemaManager, createSequenceTables, false);
     }
 
     /**
-     * Recreate the tables on the database.
-     * This will drop the tables if they exist and recreate them.
+     * Drop the tables and create them again. See {@link #replaceTables(DatabaseSession)}.
+     *
+     * @param session the session to run on
+     * @param schemaManager the schema manager that runs or writes the statements
+     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     *                             {@code false} to drop and recreate them
+     * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
+     *                        {@code false} to drop and create them again, which resets them to their initial
+     *                        values (for a table sequence, its row is deleted and inserted again)
+     * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session, SchemaManager schemaManager, boolean createSequenceTables, boolean createSequences) {
         replaceTablesAndConstraints(schemaManager, session, createSequenceTables, createSequences);
@@ -450,28 +614,30 @@ public class TableCreator {
     }
 
     /**
-     * Set the name.
+     * Set the name of this table creator, for information only.
      */
     public void setName(String name) {
         this.name = name;
     }
 
     /**
-     * Set the tables.
+     * Replace the tables. The list is used as it is, not copied.
      */
     public void setTableDefinitions(List<TableDefinition> tableDefinitions) {
         this.tableDefinitions = tableDefinitions;
     }
 
     /**
-     * Return true if DatabaseException is to be ignored.
+     * Return whether a failed statement is skipped instead of stopping the operation with a
+     * {@link DatabaseException}. The default is {@code false}.
      */
     public boolean shouldIgnoreDatabaseException() {
         return ignoreDatabaseException;
     }
 
     /**
-     * Set flag whether DatabaseException should be ignored.
+     * Set whether a failed statement is skipped instead of stopping the operation with a
+     * {@link DatabaseException}. Skipped failures are still logged by the session.
      */
     public void setIgnoreDatabaseException(boolean ignoreDatabaseException) {
         this.ignoreDatabaseException = ignoreDatabaseException;
@@ -493,9 +659,21 @@ public class TableCreator {
     }
 
     /**
-     * Create or extend the tables on the database.
-     * This will alter existing tables to add missing fields or create the table otherwise.
-     * It will also create Sequences tables and objects.
+     * Create the tables that do not exist, and add the missing columns to the tables that do, then create the
+     * constraints and the sequences of the session's project. Existing columns are not removed or changed, and
+     * failed statements are skipped.
+     * <p>
+     * Columns are matched by name, as the database's JDBC metadata reports them. The unique and foreign key
+     * constraints of all the tables are then created; those that already exist fail and are skipped. Indexes are
+     * only created with new tables.
+     * <p>
+     * Column names are compared with the names the database reports, which on PostgreSQL are in lower case for
+     * unquoted names. With upper case names in the definitions, call
+     * {@link org.eclipse.persistence.sessions.DatabaseLogin#setShouldForceFieldNamesToUpperCase(boolean)
+     * setShouldForceFieldNamesToUpperCase(true)} on the login, or every column is taken to be missing.
+     *
+     * @param session the session to run on, which must be connected to the database
+     * @param schemaManager the schema manager that runs the statements
      */
     public void extendTables(DatabaseSession session, SchemaManager schemaManager) {
         extendTablesAndConstraints(schemaManager, session);
@@ -514,12 +692,21 @@ public class TableCreator {
     }
 
     /**
-     * Validate tables in the database.
-     * Found issues are passed as {@link List} of {@link TableValidationException} to provided consumer
-     * when validation failed.
+     * Compare the tables with the database, using its JDBC metadata. A table that does not exist is reported as
+     * {@link TableValidationException.MissingTable}. With an existing table, columns that the definition has and
+     * the table lacks, and columns the table has and the definition lacks, are reported as
+     * {@link TableValidationException.MissingColumns} and {@link TableValidationException.SurplusColumns}. A full
+     * validation also compares the type and nullability of each column
+     * ({@link TableValidationException.DifferentColumns}). Constraints and indexes are not compared.
+     * This always reads the database, even if the schema manager writes to a script.
+     * <p>
+     * Column names are compared with the names the database reports, which on PostgreSQL are in lower case for
+     * unquoted names. With upper case names in the definitions, call
+     * {@link org.eclipse.persistence.sessions.DatabaseLogin#setShouldForceFieldNamesToUpperCase(boolean)
+     * setShouldForceFieldNamesToUpperCase(true)} on the login, or every column is taken to be missing.
      *
-     * @param session Active database session.
-     * @param schemaManager Database schema manipulation manager.
+     * @param session the session to run on
+     * @param schemaManager the schema manager to check table existence with
      * @param onFailed optional {@link Consumer} to accept {@link List} of {@link TableValidationException}
      *                 containing validation failures. Consumer is called <b>only</b> when validation failed
      *                 and {@code onFailed} is not null.
@@ -582,10 +769,14 @@ public class TableCreator {
     }
 
     /**
-     * This creates/extends the tables on the database.
-     * @param session Active database session.
-     * @param schemaManager Database schema manipulation manager.
-     * @param build Whether to build constraints.
+     * Create the tables that do not exist, and add the missing columns to the tables that do.
+     * See {@link #extendTables(DatabaseSession, SchemaManager)}; unlike that method, this one follows
+     * {@link #shouldIgnoreDatabaseException()} when a statement fails. With the default setting it therefore
+     * throws on an existing table whose constraints exist already, so most callers want the two-argument method.
+     *
+     * @param session the session to run on, which must be connected to the database
+     * @param schemaManager the schema manager that runs the statements
+     * @param build whether to first turn the foreign keys declared on fields into constraints
      */
     public void extendTables(final DatabaseSession session, final SchemaManager schemaManager, final boolean build) {
         buildConstraints(schemaManager, build);
