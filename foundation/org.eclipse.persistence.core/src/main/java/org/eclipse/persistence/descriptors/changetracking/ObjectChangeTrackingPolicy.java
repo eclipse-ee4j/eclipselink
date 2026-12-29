@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -113,6 +114,11 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
      */
     @Override
     public void setAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor, String mappingAttribute) {
+        if (((ChangeTracker)parent)._persistence_getPropertyChangeListener() == null) {
+            // The parent compares, for example a child entity whose parent entity tracks changes.
+            ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(null);
+            return;
+        }
         ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(new AggregateObjectChangeListener((ObjectChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener(), mappingAttribute));
     }
 
