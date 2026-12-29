@@ -315,15 +315,12 @@ public class ClientSession extends AbstractSession {
         boolean shouldReleaseConnection = false;
         if (query.getAccessors() == null) {
             // First check for a partitioning policy.
-            // An exclusive session will always use a single connection once allocated.
-            if (!hasWriteConnection()  || !isExclusiveIsolatedClientSession()) {
-                Collection<Accessor> accessors = getAccessors(call, translationRow, query);
-                if (accessors != null && !accessors.isEmpty()) {
-                    query.setAccessors(oncePerPool(accessors));
-                    // the session has been already released and this query is likely instantiates a ValueHolder -
-                    // release exclusive connection immediately after the query is executed, otherwise it may never be released.
-                    shouldReleaseConnection = !this.isActive;
-                }
+            Collection<Accessor> accessors = getPartitionAccessors(call, translationRow, query);
+            if (accessors != null) {
+                query.setAccessors(accessors);
+                // the session has been already released and this query is likely instantiates a ValueHolder -
+                // release exclusive connection immediately after the query is executed, otherwise it may never be released.
+                shouldReleaseConnection = !this.isActive;
             }
         }
         if (query.getAccessors() == null) {
@@ -828,6 +825,20 @@ public class ClientSession extends AbstractSession {
             this.uncertainConnections.addAll(getWriteConnections().values());
             throw failure;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the connections that a partitioning policy selects for the query, or null if the query uses the
+     * connection of the session. In a transaction, the session keeps the connections until its end.
+     */
+    public Collection<Accessor> getPartitionAccessors(Call call, AbstractRecord translationRow, DatabaseQuery query) {
+        // An exclusive session will always use a single connection once allocated.
+        if (hasWriteConnection() && isExclusiveIsolatedClientSession()) {
+            return null;
+        }
+        Collection<Accessor> accessors = getAccessors(call, translationRow, query);
+        return accessors == null || accessors.isEmpty() ? null : oncePerPool(accessors);
     }
 
     /**

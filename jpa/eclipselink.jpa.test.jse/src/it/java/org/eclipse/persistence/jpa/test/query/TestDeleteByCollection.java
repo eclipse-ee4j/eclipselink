@@ -21,11 +21,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ConstraintMode;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EmbeddedId;
@@ -33,6 +36,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
@@ -57,10 +61,12 @@ import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
 import org.eclipse.persistence.queries.DeleteAllQuery;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.UnitOfWork;
+import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.After;
@@ -70,6 +76,8 @@ import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
@@ -167,11 +175,13 @@ public class TestDeleteByCollection {
     public static class DeleteProduct {
         @Id
         int id;
-        @Column(name = "PRODUCT_CODE", unique = true)
+        /** It can be null, some databases don't allow that for a column with a unique or foreign key. */
+        @Column(name = "PRODUCT_CODE")
         String code;
         DeleteProductInfo info = new DeleteProductInfo();
         @ElementCollection
-        @CollectionTable(name = "DELETE_LABEL", joinColumns = @JoinColumn(name = "LABEL_CODE", referencedColumnName = "PRODUCT_CODE"))
+        @CollectionTable(name = "DELETE_LABEL", joinColumns = @JoinColumn(name = "LABEL_CODE", referencedColumnName = "PRODUCT_CODE"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         Set<String> labels = new HashSet<>();
     }
 
@@ -187,7 +197,7 @@ public class TestDeleteByCollection {
     @Table(name = "DELETE_COUNTRY")
     public static class DeleteCountry {
         @Id
-        @Column(name = "COUNTRY_CODE", columnDefinition = "CHAR(5)")
+        @Column(name = "COUNTRY_CODE", columnDefinition = "CHAR(5) NOT NULL")
         String code;
         @ElementCollection
         @CollectionTable(name = "DELETE_LANGUAGE")
@@ -261,6 +271,33 @@ public class TestDeleteByCollection {
         Set<String> loads = new HashSet<>();
     }
 
+    @Entity(name = "DeleteAnimal")
+    @Table(name = "DELETE_ANIMAL")
+    public static class DeleteAnimal {
+        @Id
+        int id;
+        String name;
+        @ElementCollection
+        @CollectionTable(name = "DELETE_FOOD")
+        Set<String> foods = new HashSet<>();
+    }
+
+    @Entity(name = "DeleteMammal")
+    public static class DeleteMammal extends DeleteAnimal {
+        int legs;
+    }
+
+    /** A subclass in the same table as the other classes, only its collections have tables of their own. */
+    @Entity(name = "DeleteDog")
+    public static class DeleteDog extends DeleteMammal {
+        @ElementCollection
+        @CollectionTable(name = "DELETE_TRICK")
+        Set<String> tricks = new HashSet<>();
+        @ManyToMany
+        @JoinTable(name = "DELETE_FRIEND")
+        List<DeleteCity> friends = new ArrayList<>();
+    }
+
     /** Another tenant may have a note with the same id. */
     @Entity(name = "DeleteNote")
     @Table(name = "DELETE_NOTE")
@@ -278,7 +315,8 @@ public class TestDeleteByCollection {
     @Emf(name = "deleteByCollection", createTables = DDLGen.DROP_CREATE, classes = {DeletePerson.class, DeleteStudent.class,
             DeleteCity.class, DeleteOrderId.class, DeleteOrder.class, DeleteProduct.class,
             DeleteProductInfo.class, DeleteCountry.class, DeleteDocument.class, DeletePlace.class, DeleteBuilding.class, DeleteSchool.class,
-            DeleteVehicle.class, DeleteMotorVehicle.class, DeleteCar.class, DeleteTruck.class})
+            DeleteVehicle.class, DeleteMotorVehicle.class, DeleteCar.class, DeleteTruck.class,
+            DeleteAnimal.class, DeleteMammal.class, DeleteDog.class})
     private EntityManagerFactory emf;
 
     @Emf(name = "deleteByCollectionTenant", createTables = DDLGen.DROP_CREATE, classes = DeleteNote.class,
@@ -322,7 +360,7 @@ public class TestDeleteByCollection {
     @After
     public void tearDown() {
         emf.runInTransaction(em -> {
-            for (String table : List.of("TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
+            for (String table : List.of("FOOD", "TRICK", "FRIEND", "ANIMAL", "TAG", "PHONE", "VISIT", "FOLLOWER", "COURSE", "STUDENT", "PERSON", "CITY", "ITEM", "ORDER",
                     "LABEL", "PRODUCT", "SCHOOL", "ADDRESS", "BUILDING", "PLACE", "LOAD", "ENGINE", "VEHICLE",
                     "LANGUAGE", "COUNTRY", "PAGE", "DOCUMENT")) {
                 em.createNativeQuery("DELETE FROM DELETE_" + table).executeUpdate();
@@ -487,6 +525,7 @@ public class TestDeleteByCollection {
     /** The keys are read again to compare them, two byte[] with the same contents are the same key. */
     @Test
     public void testUnchangedUuidKeys() {
+        assumeFalse("The UUID columns can't be created", emf.unwrap(ServerSession.class).getPlatform().isHSQL());
         emf.runInTransaction(em -> {
             for (int i = 1; i <= 3; i++) {
                 DeleteDocument document = new DeleteDocument();
@@ -546,6 +585,166 @@ public class TestDeleteByCollection {
         }
         inRolledBackTransaction(em -> assertEquals(List.of(4, 5, 6),
                 em.createQuery("SELECT p.id FROM DeletePerson p ORDER BY p.id", Integer.class).getResultList()));
+    }
+
+    /** The transaction of the query must not be the one of a client session, which may use the same connection. */
+    @Test
+    public void testServerSession() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        ClientSession client = server.acquireClientSession();
+        client.beginTransaction();
+        client.executeNonSelectingCall(new SQLCall("INSERT INTO DELETE_CITY (ID) VALUES (2)"));
+        assertEquals(0, server.executeQuery(deleteQuery(builder -> builder.notEmpty("tags").and(builder.get("id").equal(99)))));
+        assertTrue(client.isInTransaction());
+        client.rollbackTransaction();
+        client.release();
+        inRolledBackTransaction(em -> assertEquals(1, count(em, "DELETE_CITY")));
+    }
+
+    /** The transaction of the server session goes on, and its rollback restores the rows. */
+    @Test
+    public void testTransactionOfServerSession() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        server.beginTransaction();
+        server.executeNonSelectingCall(new SQLCall("INSERT INTO DELETE_CITY (ID) VALUES (2)"));
+        assertEquals(3, server.executeQuery(deleteQuery(builder -> builder.notEmpty("tags"))));
+        // The other thread may get the same connection from the pool, and must not commit it.
+        CompletableFuture.supplyAsync(() -> server.executeQuery(deleteQuery(builder -> builder.isEmpty("tags").and(builder.get("id").equal(99))))).join();
+        assertTrue(server.isInTransaction());
+        server.rollbackTransaction();
+        inRolledBackTransaction(em -> {
+            assertEquals(1, count(em, "DELETE_CITY"));
+            assertEquals(6, count(em, "DELETE_PERSON"));
+        });
+    }
+
+    /** The statements are executed on the server session that has the class. */
+    @Test
+    public void testSessionBroker() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        SessionBroker broker = new SessionBroker();
+        broker.registerSession("server", server);
+        try {
+            ClientSession client = server.acquireClientSession();
+            client.beginTransaction();
+            client.executeNonSelectingCall(new SQLCall("INSERT INTO DELETE_CITY (ID) VALUES (2)"));
+            assertEquals(0, broker.executeQuery(deleteQuery(builder -> builder.notEmpty("tags").and(builder.get("id").equal(99)))));
+            client.rollbackTransaction();
+            client.release();
+            inRolledBackTransaction(em -> assertEquals(1, count(em, "DELETE_CITY")));
+            assertEquals(3, broker.executeQuery(deleteQuery(builder -> builder.notEmpty("tags"))));
+        } finally {
+            server.setBroker(null);
+        }
+    }
+
+    /** If the query fails, all of its deletes are rolled back, but not the changes of a client session. */
+    @Test
+    public void testFailureOnServerSession() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        assumeNoTemporaryTables(emf);
+        ClientSession client = server.acquireClientSession();
+        client.beginTransaction();
+        client.executeNonSelectingCall(new SQLCall("INSERT INTO DELETE_CITY (ID) VALUES (2)"));
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            @Override
+            public void preExecuteCall(SessionEvent event) {
+                if (event.getCall() instanceof DatabaseCall call && call.getSQLString().startsWith("DELETE FROM DELETE_PERSON")) {
+                    throw new IllegalStateException("expected");
+                }
+            }
+        };
+        server.getEventManager().addListener(listener);
+        try {
+            assertThrows(IllegalStateException.class, () -> server.executeQuery(deleteQuery(builder -> builder.notEmpty("tags"))));
+        } finally {
+            server.getEventManager().removeListener(listener);
+        }
+        client.commitTransaction();
+        client.release();
+        inRolledBackTransaction(em -> {
+            assertEquals(2, count(em, "DELETE_CITY"));
+            assertEquals(6, count(em, "DELETE_TAG"));
+            assertEquals(6, count(em, "DELETE_PERSON"));
+        });
+        assertEquals(3, server.executeQuery(deleteQuery(builder -> builder.notEmpty("tags"))));
+    }
+
+    /** An exception while the connection is released must not hide the one of the statement. */
+    @Test
+    public void testFailureOfRelease() {
+        assumeNoTemporaryTables(emf);
+        ServerSession server = emf.unwrap(ServerSession.class);
+        IllegalStateException failure = new IllegalStateException("statement");
+        boolean[] failed = new boolean[1];
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            @Override
+            public void preExecuteCall(SessionEvent event) {
+                if (event.getCall() instanceof DatabaseCall call && call.getSQLString().startsWith("DELETE FROM DELETE_PERSON")) {
+                    failed[0] = true;
+                    throw failure;
+                }
+            }
+
+            @Override
+            public void preReleaseConnection(SessionEvent event) {
+                if (failed[0]) {
+                    failed[0] = false;
+                    throw new IllegalStateException("release");
+                }
+            }
+        };
+        server.beginTransaction();
+        server.getEventManager().addListener(listener);
+        try {
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> server.executeQuery(deleteQuery(builder -> builder.notEmpty("tags")))));
+            assertEquals(1, failure.getSuppressed().length);
+        } finally {
+            server.getEventManager().removeListener(listener);
+            server.rollbackTransaction();
+        }
+    }
+
+    private static DeleteAllQuery deleteQuery(Function<ExpressionBuilder, Expression> criteria) {
+        DeleteAllQuery query = new DeleteAllQuery(DeletePerson.class);
+        query.setSelectionCriteria(criteria.apply(query.getExpressionBuilder()));
+        return query;
+    }
+
+    /** The collection tables of a subclass must be emptied, too, if it has no other table of its own. */
+    @Test
+    public void testSingleTableSubclass() {
+        emf.runInTransaction(em -> {
+            for (int i = 1; i <= 4; i++) {
+                DeleteAnimal animal = i == 4 ? new DeleteAnimal() : new DeleteDog();
+                animal.id = i;
+                animal.name = "name" + i;
+                if (i != 3) {
+                    animal.foods.add("food");
+                }
+                if (animal instanceof DeleteDog dog) {
+                    dog.tricks.add("trick");
+                    dog.friends.add(em.find(DeleteCity.class, 1));
+                }
+                em.persist(animal);
+            }
+        });
+        assertDeleteAnimals("DELETE FROM DeleteAnimal a WHERE a.foods IS NOT EMPTY", 1, 0, 1);
+        assertDeleteAnimals("DELETE FROM DeleteMammal a WHERE a.foods IS NOT EMPTY", 2, 1, 1);
+        assertDeleteAnimals("DELETE FROM DeleteDog a WHERE a.tricks IS NOT EMPTY", 1, 1, 0);
+        assertDeleteAnimals("DELETE FROM DeleteAnimal a WHERE a.name = 'name1'", 3, 2, 2);
+        assertDeleteAnimals("DELETE FROM DeleteAnimal", 0, 0, 0);
+        assertDeleteAnimals("DELETE FROM DeleteMammal", 1, 1, 0);
+    }
+
+    private void assertDeleteAnimals(String jpql, int animals, int foods, int tricks) {
+        inRolledBackTransaction(em -> {
+            assertEquals(jpql, 4 - animals, em.createQuery(jpql).executeUpdate());
+            assertEquals(jpql, animals, count(em, "DELETE_ANIMAL"));
+            assertEquals(jpql, foods, count(em, "DELETE_FOOD"));
+            assertEquals(jpql, tricks, count(em, "DELETE_TRICK"));
+            assertEquals(jpql, tricks, count(em, "DELETE_FRIEND"));
+        });
     }
 
     /** The keys must have the blanks at the end, some databases don't find the rows without them. */

@@ -44,6 +44,9 @@ import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.UpdateAllQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
+import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
+import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.io.Serial;
 import java.util.ArrayList;
@@ -183,9 +186,44 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
      */
     Integer executeInTransaction(java.util.function.Supplier<Integer> statements) {
         AbstractSession session = this.query.getSession();
-        if (session.isInTransaction()) {
-            return statements.get();
+        if (session instanceof ServerSession server) {
+            // The connection of its transaction is also in the pool, a client session could get and commit it.
+            return server.isInTransaction() ? statements.get() : executeInClientSession(server, statements);
         }
+        return session.isInTransaction() ? statements.get() : executeInNewTransaction(session, statements);
+    }
+
+    /**
+     * Run the statements in a client session of their own. A server session has no connection for a transaction:
+     * it executes each statement on any connection of a pool, and would begin the transaction on one that another
+     * client may use.
+     */
+    private Integer executeInClientSession(ServerSession server, java.util.function.Supplier<Integer> statements) {
+        AbstractSession session = this.query.getSession();
+        // An exclusive session uses a single connection, but a partitioning policy may need several.
+        ConnectionPolicy policy = (ConnectionPolicy) server.getDefaultConnectionPolicy().clone();
+        policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Transactional);
+        ClientSession client = server.acquireClientSession(policy);
+        Integer result;
+        try {
+            result = executeInNewTransaction(client, statements);
+        } catch (RuntimeException | Error exception) {
+            try {
+                client.release();
+            } catch (RuntimeException | Error releaseException) {
+                if (releaseException != exception) {
+                    exception.addSuppressed(releaseException);
+                }
+            }
+            throw exception;
+        } finally {
+            this.query.setSession(session);
+        }
+        client.release();
+        return result;
+    }
+
+    private Integer executeInNewTransaction(AbstractSession session, java.util.function.Supplier<Integer> statements) {
         try {
             session.beginTransaction();
             // The query may have cached the execution session from before the transaction, for instance

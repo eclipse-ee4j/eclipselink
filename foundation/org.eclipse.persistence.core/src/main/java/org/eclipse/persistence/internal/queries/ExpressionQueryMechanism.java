@@ -34,6 +34,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
@@ -91,6 +92,8 @@ import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.queries.UpdateAllQuery;
+import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.io.Serial;
 import java.io.Serializable;
@@ -1847,16 +1850,17 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
                 getSQLStatements().addAll(deleteStatementsForMappings);
             }
+        } else if (!buildDeleteAllStatementsForMappings(null, null, false).isEmpty()) {
+            // A subclass without a table of its own has mappings with a collection or join table.
+            SQLSelectStatement selectStatementForExist = createSQLSelectStatementForModifyAll(getSelectionCriteria());
+            getSQLStatements().addAll(buildDeleteAllStatementsForMappings(selectStatementForExist.buildCallForModifyAll(getSession()), selectStatementForExist, false));
         }
-
-        // Indicates whether the descriptor has children using extra tables.
-        boolean hasChildrenWithExtraTables = hasInheritance && descriptor.getInheritancePolicy().hasChildren() && descriptor.getInheritancePolicy().hasMultipleTableChild();
 
         // TBD: should we ignore subclasses in case descriptor doesn't want us to read them in?
         //** Currently in this code we do ignore.
         //** If it will be decided that we need to handle children in all cases
-        //** the following statement should be changed to: boolean shouldHandleChildren = hasChildrenWithExtraTables;
-        boolean shouldHandleChildren = hasChildrenWithExtraTables && descriptor.getInheritancePolicy().shouldReadSubclasses();
+        //** the following statement should be changed to: boolean shouldHandleChildren = hasInheritance && descriptor.getInheritancePolicy().hasChildren();
+        boolean shouldHandleChildren = hasInheritance && descriptor.getInheritancePolicy().hasChildren() && descriptor.getInheritancePolicy().shouldReadSubclasses();
 
         // Perform a nested method call for each child
         if (shouldHandleChildren) {
@@ -1884,8 +1888,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 // Therefore each delete operation should be executed in such a database platform instead of delegating delete cascade constraints.
                 boolean supportForeignKeyConstraints = getSession().getPlatform().supportsForeignKeyConstraints();
                 boolean supportCascadeOnDelete = supportForeignKeyConstraints && childDescriptor.isCascadeOnDeleteSetOnDatabaseOnSecondaryTables();
-                // Need to process only "multiple tables" child descriptors
-                if (((!supportCascadeOnDelete) && childDescriptor.getTables().size() > descriptor.getTables().size()) ||
+                // The database deletes the rows of the additional tables if it cascades
+                if (!supportCascadeOnDelete || childDescriptor.getTables().size() == descriptor.getTables().size() ||
                     (childDescriptor.getInheritancePolicy().hasMultipleTableChild()))
                 {
                     DeleteAllQuery childQuery = new DeleteAllQuery();
@@ -2071,18 +2075,75 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
      */
     @Override
     public Integer deleteAll() throws DatabaseException {
-        return this.deletesByKeys == null ? super.deleteAll() : executeInTransaction(this::deleteAllByKeys);
+        return this.deletesByKeys == null ? super.deleteAll() : executeInTransaction(this::deleteAllOnEachConnection);
+    }
+
+    /**
+     * With partitioning, the statements may be executed on several connections. Each has its own rows, so the keys
+     * of one must not be used on another one, and the criteria can still be right on one but not on another one.
+     */
+    private Integer deleteAllOnEachConnection() {
+        DatabaseQuery query = getQuery();
+        if (getExecutionSession() instanceof ServerSession server) {
+            // It is in a transaction, otherwise a client session is used.
+            Collection<Accessor> connections = server.acquireAccessors(null, query.getTranslationRow(), query);
+            Integer result;
+            try {
+                result = deleteAllOnEachConnection(connections);
+            } catch (RuntimeException | Error exception) {
+                query.setAccessors(connections);
+                try {
+                    server.releaseConnectionAfterCall(query);
+                } catch (RuntimeException releaseException) {
+                    if (releaseException != exception) {
+                        exception.addSuppressed(releaseException);
+                    }
+                }
+                throw exception;
+            }
+            query.setAccessors(connections);
+            server.releaseConnectionAfterCall(query);
+            return result;
+        }
+        Collection<Accessor> connections = getExecutionSession() instanceof ClientSession client
+                ? client.getPartitionAccessors(null, query.getTranslationRow(), query) : null;
+        return connections == null ? deleteAllByKeys(null) : deleteAllOnEachConnection(connections);
+    }
+
+    private Integer deleteAllOnEachConnection(Collection<Accessor> connections) {
+        Integer result = null;
+        try {
+            for (Accessor connection : connections) {
+                int rowCount = deleteAllByKeys(connection);
+                // Not the sum, the databases may be replicas. Zero would mean that nothing was deleted at all.
+                if (result == null || rowCount != 0) {
+                    result = rowCount;
+                }
+            }
+        } finally {
+            getQuery().setAccessors(null);
+        }
+        return result;
+    }
+
+    /** Execute the call on the connection, or on the connection of the session if it is null. */
+    private Object executeCall(DatasourceCall call, Accessor connection) {
+        if (connection != null) {
+            // The session resets it after each call.
+            getQuery().setAccessors(List.of(connection));
+        }
+        return executeCall(call);
     }
 
     /**
      * Read the keys, and delete the rows with the criteria as long as they select the same objects, then with the keys.
      * The keys are read again to find out, but only if rows were deleted that the criteria read.
      */
-    private Integer deleteAllByKeys() {
+    private Integer deleteAllByKeys(Accessor connection) {
         int size = this.deletesByKeys.size();
         List<List<AbstractRecord>> keyRows = new ArrayList<>();
         for (DatasourceCall keyCall : getCalls().subList(size, getCalls().size())) {
-            keyRows.add(readKeys(keyCall));
+            keyRows.add(readKeys(keyCall, connection));
         }
         int[] rowCounts = new int[size];
         // The indexes of the calls that don't return the same keys any more.
@@ -2094,8 +2155,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 int keyCallIndex = delete.keyCallIndex();
                 List<AbstractRecord> rows = keyRows.get(keyCallIndex - size);
                 if (!changedKeyCalls.contains(keyCallIndex)) {
-                    if (hasSameValues(rows, readKeys(getCalls().get(keyCallIndex)))) {
-                        rowCounts[index] = (Integer) executeCall(getCalls().get(index));
+                    if (hasSameValues(rows, readKeys(getCalls().get(keyCallIndex), connection))) {
+                        rowCounts[index] = (Integer) executeCall(getCalls().get(index), connection);
                         continue;
                     }
                     changedKeyCalls.add(keyCallIndex);
@@ -2104,10 +2165,10 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 // The rows may refer to each other, several statements could violate the foreign key.
                 int maxKeys = getMaxKeysInDelete(delete);
                 for (int start = 0; start < keys.size(); start += maxKeys) {
-                    rowCounts[index] += deleteRows(delete, keys.subList(start, Math.min(start + maxKeys, keys.size())));
+                    rowCounts[index] += deleteRows(delete, keys.subList(start, Math.min(start + maxKeys, keys.size())), connection);
                 }
             } else {
-                rowCounts[index] = (Integer) executeCall(getCalls().get(index));
+                rowCounts[index] = (Integer) executeCall(getCalls().get(index), connection);
             }
         }
         // Return the number of rows removed from the first table in insert order.
@@ -2115,8 +2176,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
     }
 
     @SuppressWarnings("unchecked")
-    private List<AbstractRecord> readKeys(DatasourceCall keyCall) {
-        return (List<AbstractRecord>) executeCall(keyCall);
+    private List<AbstractRecord> readKeys(DatasourceCall keyCall, Accessor connection) {
+        return (List<AbstractRecord>) executeCall(keyCall, connection);
     }
 
     private static boolean hasSameValues(List<AbstractRecord> rows, List<AbstractRecord> otherRows) {
@@ -2168,7 +2229,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 && descriptor.getInheritancePolicy().getChildDescriptors().stream().anyMatch(child -> hasReferenceToTable(child, table));
     }
 
-    private int deleteRows(DeleteByKeys delete, List<List<Object>> keys) {
+    private int deleteRows(DeleteByKeys delete, List<List<Object>> keys, Accessor connection) {
         SQLDeleteStatement statement = buildDeleteStatementForDeleteAllQuery(delete.table());
         statement.setWhereClause(buildKeyExpression(new ExpressionBuilder(), delete.keyFields(), keys));
         DatabaseCall deleteCall = statement.buildCall(getSession());
@@ -2176,7 +2237,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         deleteCall.returnNothing();
         configureDatabaseCall(deleteCall);
         deleteCall.prepare(getExecutionSession());
-        return (Integer) executeCall(deleteCall);
+        return (Integer) executeCall(deleteCall, connection);
     }
 
     /**
@@ -3440,21 +3501,18 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     break;
                 }
             }
-
-            // Add statements for ManyToMany and DirectCollection mappings
-            List<SQLDeleteAllStatementForTempTable> deleteStatementsForMappings
-                = buildDeleteAllStatementsForMappingsWithTempTable(descriptor, rootTable, tablesToIgnore == null);
-            statements.addAll(deleteStatementsForMappings);
         }
 
-        // Indicates whether the descriptor has children using extra tables.
-        boolean hasChildrenWithExtraTables = descriptor.hasInheritance() && descriptor.getInheritancePolicy().hasChildren() && descriptor.getInheritancePolicy().hasMultipleTableChild();
+        // Add statements for ManyToMany and DirectCollection mappings, also of a subclass without a table of its own
+        List<SQLDeleteAllStatementForTempTable> deleteStatementsForMappings
+            = buildDeleteAllStatementsForMappingsWithTempTable(descriptor, rootTable, tablesToIgnore == null);
+        statements.addAll(deleteStatementsForMappings);
 
         // TBD: should we ignore subclasses in case descriptor doesn't want us to read them in?
         //** Currently in this code we do ignore.
         //** If it will be decided that we need to handle children in all cases
-        //** the following statement should be changed to: boolean shouldHandleChildren = hasChildrenWithExtraTables;
-        boolean shouldHandleChildren = hasChildrenWithExtraTables && descriptor.getInheritancePolicy().shouldReadSubclasses();
+        //** the following statement should be changed to: boolean shouldHandleChildren = descriptor.hasInheritance() && descriptor.getInheritancePolicy().hasChildren();
+        boolean shouldHandleChildren = descriptor.hasInheritance() && descriptor.getInheritancePolicy().hasChildren() && descriptor.getInheritancePolicy().shouldReadSubclasses();
 
         // Perform a nested method call for each child
         if (shouldHandleChildren) {
@@ -3476,14 +3534,9 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             while (it.hasNext()) {
                 ClassDescriptor childDescriptor = it.next();
 
-                // Need to process only "multiple tables" child descriptors
-                if ((childDescriptor.getTables().size() > descriptor.getTables().size()) ||
-                    (childDescriptor.getInheritancePolicy().hasMultipleTableChild()))
-                {
-                    //recursively build for child desciptors
-                    List<SQLDeleteAllStatementForTempTable> childStatements = buildDeleteAllStatementsForTempTable(childDescriptor, rootTable, rootTablePrimaryKeyFields, tablesToIgnoreForChildren);
-                    statements.addAll(childStatements);
-                }
+                //recursively build for child descriptors
+                List<SQLDeleteAllStatementForTempTable> childStatements = buildDeleteAllStatementsForTempTable(childDescriptor, rootTable, rootTablePrimaryKeyFields, tablesToIgnoreForChildren);
+                statements.addAll(childStatements);
             }
         }
 
