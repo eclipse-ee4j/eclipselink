@@ -148,6 +148,15 @@ class PackageDescriptorDiscoveryTest {
         }
     }
 
+    @Test
+    void repeatedGeneratorsEnrollTheirPackage() throws Exception {
+        String resource = PREFIX.replace('.', '/') + "generators/package-info.class";
+        try (InputStream stream = getClass().getClassLoader().getResourceAsStream(resource)) {
+            URL jar = packageJar(false, Map.of(resource, stream.readAllBytes()));
+            assertEquals(List.of(PREFIX + "generators"), jarUnit(jar, getClass().getClassLoader()).getAllPackageDescriptors());
+        }
+    }
+
     private SEPersistenceUnitInfo jarUnit(URL jar, ClassLoader loader) {
         SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
         info.setPersistenceXMLSchemaVersion("4.0");

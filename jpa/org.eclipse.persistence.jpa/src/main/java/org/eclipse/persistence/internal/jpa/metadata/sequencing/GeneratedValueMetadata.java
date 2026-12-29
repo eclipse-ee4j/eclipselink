@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle, IBM and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -31,7 +32,9 @@ import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataField;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataMethod;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 
@@ -127,7 +130,8 @@ public class GeneratedValueMetadata extends ORMetadata {
             m_generator = "";
         }
 
-        Sequence sequence = (sequences.get(m_generator) != null) ? sequences.get(m_generator) : sequences.get(descriptor.getEntityAccessor().getEntityName());
+        Sequence sequence = (sequences.get(m_generator) != null) ? sequences.get(m_generator) : sequences.get(getDefaultGeneratorName(descriptor));
+        boolean isPackageDefault = false;
 
         if (sequence == null) {
             // A null strategy will default to AUTO.
@@ -146,14 +150,22 @@ public class GeneratedValueMetadata extends ORMetadata {
                 }
             } else if (m_strategy.equals(JPA_GENERATION_TABLE)) {
                 if (m_generator.isEmpty()) {
-                    sequence = sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR);
+                    sequence = getProject().getPackageTableSequence(getDeclaringPackage(descriptor), getDefaultGeneratorName(descriptor));
+                    isPackageDefault = sequence != null;
+                    if (sequence == null) {
+                        sequence = sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR);
+                    }
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR).clone();
                     sequence.setName(m_generator);
                 }
             } else if (m_strategy.equals(JPA_GENERATION_SEQUENCE)) {
                 if (m_generator.isEmpty()) {
-                    sequence = sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR);
+                    sequence = getProject().getPackageSequence(getDeclaringPackage(descriptor), getDefaultGeneratorName(descriptor));
+                    isPackageDefault = sequence != null;
+                    if (sequence == null) {
+                        sequence = sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR);
+                    }
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR).clone();
                     sequence.setName(m_generator);
@@ -177,7 +189,7 @@ public class GeneratedValueMetadata extends ORMetadata {
 
        if (sequence != null) {
            descriptor.setSequenceNumberName(sequence.getName());
-           login.addSequence(sequence);
+           getProject().useSequence(sequence, isPackageDefault, descriptor.getJavaClass(), login);
        } else {
            String seqName;
 
@@ -193,6 +205,29 @@ public class GeneratedValueMetadata extends ORMetadata {
 
            descriptor.setSequenceNumberName(seqName);
        }
+    }
+
+    /**
+     * Return the name of the root entity. The entities of a hierarchy share
+     * their ids, also if each of them has a table of its own.
+     */
+    private String getDefaultGeneratorName(MetadataDescriptor descriptor) {
+        MetadataDescriptor root = descriptor.isInheritanceSubclass() ? descriptor.getInheritanceRootDescriptor() : descriptor;
+        return root.getEntityAccessor().getEntityName();
+    }
+
+    /**
+     * Return the package that declares the generated value. For an inherited
+     * id this is the package of the superclass, not the one of the entity.
+     */
+    private String getDeclaringPackage(MetadataDescriptor descriptor) {
+        MetadataClass declaringClass = null;
+        if (getAccessibleObject() instanceof MetadataField field) {
+            declaringClass = field.getDeclaringClass();
+        } else if (getAccessibleObject() instanceof MetadataMethod method) {
+            declaringClass = method.getMetadataClass();
+        }
+        return (declaringClass == null ? descriptor.getJavaClass() : declaringClass).getPackageName();
     }
 
     /**

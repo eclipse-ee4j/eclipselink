@@ -124,6 +124,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -173,6 +174,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.dynamic.JPADynamicTypeBuilder;
 import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.sequencing.Sequence;
+import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 import org.eclipse.persistence.sessions.Project;
 
@@ -299,6 +301,11 @@ public class MetadataProject {
     private Map<MetadataClass, GeneratedValueMetadata> m_generatedValues;
     private Map<String, TableGeneratorMetadata> m_tableGenerators;
     private Map<String, SequenceGeneratorMetadata> m_sequenceGenerators;
+    // Generators without a name on a package descriptor, keyed on the package name.
+    private Map<String, TableGeneratorMetadata> m_packageTableGenerators;
+    private Map<String, SequenceGeneratorMetadata> m_packageSequenceGenerators;
+    // Sequences that generated values use, keyed on the sequence name.
+    private final Map<String, List<UsedSequence>> m_usedSequences = new HashMap<>();
     private Map<String, UuidGeneratorMetadata> m_uuidGenerators;
 
     // Metadata converters, that is, EclipseLink converters.
@@ -374,6 +381,8 @@ public class MetadataProject {
         m_generatedValues = new HashMap<>();
         m_tableGenerators = new HashMap<>();
         m_sequenceGenerators = new HashMap<>();
+        m_packageTableGenerators = new HashMap<>();
+        m_packageSequenceGenerators = new HashMap<>();
         m_uuidGenerators = new HashMap<>();
         m_converters = new HashMap<>();
         m_converterAccessors = new HashMap<>();
@@ -753,6 +762,94 @@ public class MetadataProject {
         m_packageAccessors.put(packageAccessor.getName(), packageAccessor);
     }
 
+    /**
+     * INTERNAL:
+     * Add a sequence generator of a package descriptor. A generator without a
+     * name isn't a generator of the persistence unit, it describes the default
+     * generators of generated values that are declared in the package.
+     */
+    public void addPackageSequenceGenerator(SequenceGeneratorMetadata sequenceGenerator, String packageName) {
+        String catalog = getPersistenceUnitDefaultCatalog();
+        String schema = getPersistenceUnitDefaultSchema();
+
+        if (sequenceGenerator.getName() != null && !sequenceGenerator.getName().isEmpty()) {
+            addSequenceGenerator(sequenceGenerator, catalog, schema, null);
+        } else {
+            sequenceGenerator.setCatalog(MetadataHelper.getName(sequenceGenerator.getCatalog(), catalog, sequenceGenerator.getCatalogContext(), m_logger, sequenceGenerator.getLocation()));
+            sequenceGenerator.setSchema(MetadataHelper.getName(sequenceGenerator.getSchema(), schema, sequenceGenerator.getSchemaContext(), m_logger, sequenceGenerator.getLocation()));
+            if (sequenceGenerator.shouldOverride(m_packageSequenceGenerators.get(packageName))) {
+                m_packageSequenceGenerators.put(packageName, sequenceGenerator);
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Add a table generator of a package descriptor.
+     * @see #addPackageSequenceGenerator(SequenceGeneratorMetadata, String)
+     */
+    public void addPackageTableGenerator(TableGeneratorMetadata tableGenerator, String packageName) {
+        String catalog = getPersistenceUnitDefaultCatalog();
+        String schema = getPersistenceUnitDefaultSchema();
+
+        if (tableGenerator.getGeneratorName() != null && !tableGenerator.getGeneratorName().isEmpty()) {
+            addTableGenerator(tableGenerator, catalog, schema, null);
+        } else {
+            processTable(tableGenerator, "", catalog, schema, tableGenerator);
+            if (tableGenerator.shouldOverride(m_packageTableGenerators.get(packageName))) {
+                m_packageTableGenerators.put(packageName, tableGenerator);
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return a new default sequence with the given generator name, as described
+     * by the package, or null if the package doesn't describe one. The name of
+     * the database sequence gets a suffix, because the plain entity name can be
+     * the name of a table or a reserved word.
+     */
+    public Sequence getPackageSequence(String packageName, String generatorName) {
+        SequenceGeneratorMetadata generator = m_packageSequenceGenerators.get(packageName);
+        return generator == null ? null : generator.process(m_logger, generatorName + "_SEQ");
+    }
+
+    /**
+     * INTERNAL:
+     * Return a new default table sequence with the given generator name, as
+     * described by the package, or null if the package doesn't describe one.
+     */
+    public Sequence getPackageTableSequence(String packageName, String generatorName) {
+        TableGeneratorMetadata generator = m_packageTableGenerators.get(packageName);
+        return generator == null ? null : generator.process(m_logger, generatorName);
+    }
+
+    /**
+     * INTERNAL:
+     * Register the sequence that a generated value uses. The login keeps its
+     * sequences by name, so a default generator of a package must not replace
+     * a different sequence with the same name, or be replaced by one.
+     */
+    public void useSequence(Sequence sequence, boolean isPackageDefault, Object location, DatasourceLogin login) {
+        // Different sequences of named generators may share a name, so compare with all of them.
+        List<UsedSequence> used = m_usedSequences.computeIfAbsent(sequence.getName(), name -> new ArrayList<>());
+        for (UsedSequence existing : used) {
+            if ((existing.isPackageDefault() || isPackageDefault) && !isSameSequence(existing.sequence(), sequence)) {
+                throw ValidationException.conflictingNamedAnnotations(sequence.getName(), existing.sequence(), existing.location(), sequence, location);
+            }
+        }
+        used.add(new UsedSequence(sequence, isPackageDefault, location));
+        login.addSequence(sequence);
+    }
+
+    private static boolean isSameSequence(Sequence first, Sequence second) {
+        return first.equals(second) && first.getInitialValue() == second.getInitialValue()
+                && Objects.equals(first.getQualifier(), second.getQualifier())
+                && (!(first instanceof TableSequence table) || table.getTable().getQualifiedName().equals(((TableSequence) second).getTable().getQualifiedName()));
+    }
+
+    private record UsedSequence(Sequence sequence, boolean isPackageDefault, Object location) {
+    }
 
     /**
      * INTERNAL:

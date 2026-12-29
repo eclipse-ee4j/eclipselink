@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -57,6 +58,8 @@ import java.util.StringTokenizer;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
+import jakarta.persistence.SequenceGenerators;
+import jakarta.persistence.TableGenerators;
 import jakarta.persistence.spi.PersistenceUnitInfo;
 import jakarta.persistence.spi.Discoverable;
 
@@ -273,8 +276,11 @@ public class PersistenceUnitProcessor {
                 for (String annotation : getClassAnnotations(candidate, loader)) {
                     Boolean discoverable = discoverableAnnotations.get(annotation);
                     if (discoverable == null) {
-                        discoverable = getClassAnnotations(annotation, loader)
-                                .contains(Discoverable.class.getName());
+                        // The API marks the generators as discoverable, but not
+                        // their containers, which repeated generators end up in.
+                        discoverable = annotation.equals(SequenceGenerators.class.getName())
+                                || annotation.equals(TableGenerators.class.getName())
+                                || getClassAnnotations(annotation, loader).contains(Discoverable.class.getName());
                         discoverableAnnotations.put(annotation, discoverable);
                     }
                     if (discoverable) {

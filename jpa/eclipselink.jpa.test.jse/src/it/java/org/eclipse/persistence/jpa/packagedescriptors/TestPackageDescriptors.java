@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -46,6 +47,7 @@ import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.QueryFlushMode;
+import jakarta.persistence.StoredProcedureQuery;
 import jakarta.persistence.spi.PersistenceUnitInfo;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
@@ -56,6 +58,7 @@ import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.metadata.ProjectCache;
+import org.eclipse.persistence.jpa.packagedescriptors.generators.DefaultGenerated;
 import org.eclipse.persistence.jpa.packagedescriptors.model.PackageModels.DiscoveredListener;
 import org.eclipse.persistence.jpa.packagedescriptors.model.PackageModels.Excluded;
 import org.eclipse.persistence.jpa.packagedescriptors.model.PackageModels.Generated;
@@ -92,7 +95,7 @@ public class TestPackageDescriptors {
     private static final List<String> ENTITY_EVENTS = List.of("declared-pre", "entity-pre");
 
     @Emf(name = "package-descriptor-fixture", createTables = DDLGen.DROP_CREATE,
-            classes = {Record.class, Excluded.class, Generated.class}, properties = {
+            classes = {Record.class, Excluded.class, Generated.class, DefaultGenerated.class}, properties = {
             @Property(name = "jakarta.persistence.validation.mode", value = "NONE"),
             @Property(name = "eclipselink.weaving", value = "false")})
     private EntityManagerFactory fixture;
@@ -104,6 +107,7 @@ public class TestPackageDescriptors {
             manager.createStatement("delete from PackageDescriptorRecord").execute();
             manager.createStatement("delete from PackageDescriptorExcluded").execute();
             manager.createStatement("delete from PackageDescriptorGenerated").execute();
+            manager.createStatement("delete from PackageDescriptorDefault").execute();
         });
         DiscoveredListener.FACTORIES.set(0);
     }
@@ -341,6 +345,44 @@ public class TestPackageDescriptors {
         try (Unit unit = new Unit(Generated.class)) {
             unit.packages(MODEL_PACKAGE);
             verifyGeneratedIdentity(unit.create());
+        }
+    }
+
+    @Test
+    public void unnamedPackageGeneratorCreatesTheKeysOfItsPackage() {
+        try (Unit unit = new Unit(DefaultGenerated.class)) {
+            unit.packages(DefaultGenerated.class.getPackageName());
+            try (EntityManager manager = unit.create().createEntityManager()) {
+                manager.getTransaction().begin();
+                try {
+                    DefaultGenerated first = new DefaultGenerated();
+                    DefaultGenerated second = new DefaultGenerated();
+                    manager.persist(first);
+                    manager.persist(second);
+                    manager.flush();
+                    assertTrue(String.valueOf(first.id), first.id > 100);
+                    assertEquals(first.id + 1, second.id.intValue());
+                    Object value = manager.createNativeQuery(
+                            "select SEQ_VALUE from JPA_PD_DEFAULT_SEQ where SEQ_NAME = 'PackageDescriptorDefault'")
+                            .getSingleResult();
+                    assertEquals(second.id.intValue(), ((Number) value).intValue());
+                } finally {
+                    manager.getTransaction().rollback();
+                }
+            }
+        }
+    }
+
+    @Test
+    public void packageStoredProcedureQueryKeepsItsParameters() {
+        try (Unit unit = new Unit(Record.class)) {
+            unit.packages(DefaultGenerated.class.getPackageName());
+            try (EntityManager manager = unit.create().createEntityManager()) {
+                StoredProcedureQuery query = manager.createNamedStoredProcedureQuery("packageProcedure");
+                assertEquals(2, query.getParameters().size());
+                assertEquals(Integer.class, query.getParameter("first").getParameterType());
+                assertEquals(String.class, query.getParameter("second").getParameterType());
+            }
         }
     }
 

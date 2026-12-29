@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -233,7 +234,7 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     public TableSequence process(MetadataLogger logger, String generatedName) {
         TableSequence sequence = new TableSequence();
-        String name = (m_generatorName != null) ? m_generatorName : generatedName;
+        String name = (m_generatorName != null && !m_generatorName.isEmpty()) ? m_generatorName : generatedName;
 
         // Process the sequence name.
         if (m_pkColumnValue == null || m_pkColumnValue.isEmpty()) {

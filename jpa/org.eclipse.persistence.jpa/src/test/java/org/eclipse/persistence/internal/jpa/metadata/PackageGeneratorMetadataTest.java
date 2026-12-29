@@ -1,0 +1,285 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+package org.eclipse.persistence.internal.jpa.metadata;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
+import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.defaults.DefaultsModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.names.NamesEntity;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other.OtherModels;
+import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sequencing.NativeSequence;
+import org.eclipse.persistence.sequencing.Sequence;
+import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.server.ServerSession;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** Generators and stored procedure queries declared on package descriptors. */
+class PackageGeneratorMetadataTest {
+    private static final String SHARED = "org.eclipse.persistence.internal.jpa.metadata.packagegenerators";
+    private static final String DEFAULTS = DefaultsModels.class.getPackageName();
+
+    @Test
+    void repeatedNamedGeneratorsAreSharedByTheUnit() {
+        ServerSession session = process(List.of(SHARED), OtherModels.BySharedSequence.class,
+                OtherModels.BySharedTable.class);
+
+        Sequence sequence = sequence(session, OtherModels.BySharedSequence.class);
+        assertInstanceOf(NativeSequence.class, sequence);
+        assertEquals("SECOND_SEQ", sequence.getName());
+        assertEquals(7, sequence.getInitialValue());
+
+        TableSequence table = assertInstanceOf(TableSequence.class, sequence(session, OtherModels.BySharedTable.class));
+        assertEquals("FIRST_GEN", table.getTableName());
+        assertEquals("firstTable", table.getName());
+        assertEquals(3, table.getPreallocationSize());
+    }
+
+    @Test
+    void unnamedSequenceGeneratorIsTheDefaultOfItsPackage() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.BySequence.class,
+                DefaultsModels.ByOtherSequence.class);
+
+        assertDefaultSequence("DefaultSequence_SEQ", sequence(session, DefaultsModels.BySequence.class));
+        assertDefaultSequence("OtherDefaultSequence_SEQ", sequence(session, DefaultsModels.ByOtherSequence.class));
+    }
+
+    @Test
+    void unnamedTableGeneratorIsTheDefaultOfItsPackage() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.ByTable.class);
+
+        TableSequence table = assertInstanceOf(TableSequence.class, sequence(session, DefaultsModels.ByTable.class));
+        assertEquals("DefaultTable", table.getName());
+        assertEquals("PACKAGE_GEN", table.getTableName());
+        assertEquals("GEN_KEY", table.getNameFieldName());
+        assertEquals("GEN_VALUE", table.getCounterFieldName());
+        assertEquals(3, table.getPreallocationSize());
+    }
+
+    @Test
+    void defaultGeneratorBelongsToThePackageOfTheGeneratedValue() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.Base.class, OtherModels.Inheriting.class,
+                OtherModels.BySequence.class);
+
+        assertDefaultSequence("InheritedGeneratedValue_SEQ", sequence(session, OtherModels.Inheriting.class));
+        assertEquals(MetadataProject.DEFAULT_SEQUENCE_GENERATOR, sequence(session, OtherModels.BySequence.class).getName());
+
+        session = process(List.of(DEFAULTS), DefaultsModels.PropertyBase.class, OtherModels.InheritingProperty.class);
+        assertDefaultSequence("InheritedProperty_SEQ", sequence(session, OtherModels.InheritingProperty.class));
+    }
+
+    @Test
+    void defaultGeneratorOnlyReplacesTheProviderDefaultOfItsStrategy() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.ByName.class,
+                DefaultsModels.WithOwnGenerator.class, DefaultsModels.ByIdentity.class, DefaultsModels.ByAuto.class);
+
+        Sequence named = sequence(session, DefaultsModels.ByName.class);
+        assertEquals("undeclared", named.getName());
+        assertEquals(50, named.getPreallocationSize());
+        Sequence own = sequence(session, DefaultsModels.WithOwnGenerator.class);
+        assertEquals("OWN_SEQ", own.getName());
+        assertEquals(2, own.getPreallocationSize());
+        assertEquals(MetadataProject.DEFAULT_IDENTITY_GENERATOR, sequence(session, DefaultsModels.ByIdentity.class).getName());
+        assertEquals(MetadataProject.DEFAULT_AUTO_GENERATOR,
+                session.getDescriptor(DefaultsModels.ByAuto.class).getSequenceNumberName());
+    }
+
+    @Test
+    void schemaOfTheUnitAppliesToPackageGenerators() {
+        ServerSession session = process(List.of(SHARED, DEFAULTS), List.of("META-INF/package-generators-orm.xml"),
+                DefaultsModels.BySequence.class, OtherModels.BySharedSequence.class, OtherModels.BySharedTable.class);
+
+        assertEquals("UNIT", sequence(session, OtherModels.BySharedSequence.class).getQualifier());
+        assertEquals("UNIT.FIRST_GEN", ((TableSequence) sequence(session, OtherModels.BySharedTable.class)).getTable().getQualifiedName());
+        assertDefaultSequence("DefaultSequence_SEQ", sequence(session, DefaultsModels.BySequence.class));
+        // The generated value of this entity is declared in XML.
+        TableSequence table = assertInstanceOf(TableSequence.class, sequence(session, DefaultsModels.ByTable.class));
+        assertEquals("MappedInXml", table.getName());
+        assertEquals("UNIT.PACKAGE_GEN", table.getTable().getQualifiedName());
+    }
+
+    @Test
+    void undeclaredPackageDoesNotProvideDefaultGenerators() {
+        ServerSession session = process(List.of(), DefaultsModels.BySequence.class);
+
+        assertEquals(MetadataProject.DEFAULT_SEQUENCE_GENERATOR, sequence(session, DefaultsModels.BySequence.class).getName());
+    }
+
+    @Test
+    void differentUnnamedGeneratorsOfOnePackageConflict() {
+        assertThrows(ValidationException.class,
+                () -> process(List.of(SHARED + ".conflict"), OtherModels.BySequence.class));
+    }
+
+    @Test
+    void sequenceAndRowOfDefaultGeneratorsMustHaveDifferentNames() {
+        assertThrows(ValidationException.class, () -> process(List.of(SHARED + ".names"), NamesEntity.class, NamesEntity.Row.class));
+    }
+
+    @Test
+    void defaultGeneratorsMustNotShareANameWithOtherGenerators() {
+        assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
+                DefaultsModels.WithSequenceOfRow.class));
+        assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.BySequence.class,
+                DefaultsModels.WithRowOfSequence.class));
+        assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
+                DefaultsModels.WithRowInOtherTable.class));
+        assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
+                DefaultsModels.WithSequenceByGeneratorName.class));
+    }
+
+    @Test
+    void sequencesWithTheNameOfADefaultMustBeEqualToIt() {
+        assertAccepted(table("GEN", "S1"), table("GEN", "S1"));
+        assertRefused(table("GEN", "S1"), table("GEN", ""));
+        assertRefused(table("GEN", "S1"), table("OTHER", "S1"));
+
+        assertAccepted(sequence("S1", 5, 1), sequence("S1", 5, 1));
+        assertRefused(sequence("S1", 5, 1), sequence("", 5, 1));
+        assertRefused(sequence("S1", 5, 1), sequence("S1", 6, 1));
+        assertRefused(sequence("S1", 5, 1), sequence("S1", 5, 2));
+        assertRefused(sequence("S1", 5, 1), table("GEN", "S1"));
+    }
+
+    @Test
+    void defaultIsComparedWithAllSequencesOfItsName() {
+        MetadataProject project = project();
+        DatabaseLogin login = new DatabaseLogin();
+        // Generators with names of their own could always replace each other.
+        project.useSequence(table("GEN", ""), false, "first", login);
+        project.useSequence(table("OTHER", ""), false, "second", login);
+
+        assertThrows(ValidationException.class, () -> project.useSequence(table("GEN", ""), true, "default", login));
+    }
+
+    @Test
+    void unusedGeneratorsDoNotConflictWithDefaultGenerators() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.ByTable.class, DefaultsModels.OnlyDeclaring.class);
+
+        assertEquals("PACKAGE_GEN", ((TableSequence) sequence(session, DefaultsModels.ByTable.class)).getTableName());
+    }
+
+    @Test
+    void tablesOfOneHierarchyShareTheDeclaredGeneratorOfTheRoot() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.TableRoot.class, DefaultsModels.TableChild.class,
+                DefaultsModels.OnlyDeclaring.class);
+
+        for (Class<?> entity : List.of(DefaultsModels.TableRoot.class, DefaultsModels.TableChild.class)) {
+            assertEquals("ROOT_GEN", ((TableSequence) sequence(session, entity)).getTableName());
+        }
+    }
+
+    @Test
+    void tablesOfOneHierarchyShareTheDefaultGenerator() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.Base.class, DefaultsModels.TableRoot.class,
+                DefaultsModels.TableChild.class, DefaultsModels.SequenceRoot.class, DefaultsModels.SequenceChild.class);
+
+        assertEquals("TableRoot", sequence(session, DefaultsModels.TableRoot.class).getName());
+        assertEquals("TableRoot", sequence(session, DefaultsModels.TableChild.class).getName());
+        assertDefaultSequence("SequenceRoot_SEQ", sequence(session, DefaultsModels.SequenceRoot.class));
+        assertDefaultSequence("SequenceRoot_SEQ", sequence(session, DefaultsModels.SequenceChild.class));
+    }
+
+    @Test
+    void repeatedStoredProcedureQueriesAreRegistered() {
+        ServerSession session = process(List.of(SHARED));
+
+        assertEquals(Set.of("packageProcedure", "otherPackageProcedure"), session.getProject().getJPAQueries().stream()
+                .map(DatabaseQuery::getName).collect(Collectors.toSet()));
+    }
+
+    /** The order in which the generated values are processed must not matter. */
+    private static void assertAccepted(Sequence first, Sequence second) {
+        for (boolean firstIsDefault : new boolean[] {true, false}) {
+            MetadataProject project = project();
+            DatabaseLogin login = new DatabaseLogin();
+            project.useSequence(first, firstIsDefault, "first", login);
+            project.useSequence(second, !firstIsDefault, "second", login);
+        }
+    }
+
+    private static void assertRefused(Sequence first, Sequence second) {
+        for (boolean firstIsDefault : new boolean[] {true, false}) {
+            MetadataProject project = project();
+            DatabaseLogin login = new DatabaseLogin();
+            project.useSequence(first, firstIsDefault, "first", login);
+            assertThrows(ValidationException.class, () -> project.useSequence(second, !firstIsDefault, "second", login));
+        }
+    }
+
+    private static MetadataProject project() {
+        return new MetadataProject(new SEPersistenceUnitInfo(), new ServerSession(new Project(new DatabaseLogin())),
+                false, false, false, false, false);
+    }
+
+    private static Sequence table(String table, String schema) {
+        TableSequence sequence = new TableSequence("SAME", 5);
+        sequence.setTable(new DatabaseTable(table, schema));
+        return sequence;
+    }
+
+    private static Sequence sequence(String schema, int allocationSize, int initialValue) {
+        NativeSequence sequence = new NativeSequence("SAME", allocationSize, initialValue, false);
+        sequence.setQualifier(schema);
+        return sequence;
+    }
+
+    private static void assertDefaultSequence(String name, Sequence sequence) {
+        assertInstanceOf(NativeSequence.class, sequence);
+        assertEquals(name, sequence.getName());
+        assertEquals("PKG", sequence.getQualifier());
+        assertEquals(5, sequence.getPreallocationSize());
+        assertEquals(11, sequence.getInitialValue());
+    }
+
+    private static Sequence sequence(ServerSession session, Class<?> entity) {
+        return session.getLogin().getSequence(session.getDescriptor(entity).getSequenceNumberName());
+    }
+
+    private static ServerSession process(List<String> packages, Class<?>... classes) {
+        return process(packages, List.of(), classes);
+    }
+
+    private static ServerSession process(List<String> packages, List<String> mappingFiles, Class<?>... classes) {
+        SEPersistenceUnitInfo unit = new SEPersistenceUnitInfo();
+        unit.setPersistenceUnitName("package-generators");
+        unit.setPersistenceXMLSchemaVersion("4.0");
+        unit.setClassLoader(PackageGeneratorMetadataTest.class.getClassLoader());
+        unit.setExcludeUnlistedClasses(true);
+        unit.setManagedPackageDescriptors(packages);
+        unit.setMappingFileNames(mappingFiles);
+        unit.setManagedClassNames(Arrays.stream(classes).map(Class::getName).toList());
+        ServerSession session = new ServerSession(new Project(new DatabaseLogin()));
+        MetadataProcessor processor = new MetadataProcessor(unit, session, unit.getClassLoader(),
+                false, false, false, false, false, Map.of(), null);
+        processor.loadMappingFiles(true);
+        processor.processEntityMappings(PersistenceUnitProcessor.Mode.ALL);
+        processor.processORMMetadata(PersistenceUnitProcessor.Mode.ALL);
+        processor.addNamedQueries();
+        session.getProject().convertClassNamesToClasses(unit.getClassLoader());
+        return session;
+    }
+}
