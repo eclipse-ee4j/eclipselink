@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,7 @@ import jakarta.persistence.FindOption;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceConfiguration;
@@ -57,6 +59,8 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.FetchGroup;
@@ -209,9 +213,33 @@ public class TestEntityAgentUnitProperties {
         }
     }
 
+    /** A lock timeout without a time unit has the one of the session, from the property or for example from a customizer. */
+    @Test
+    public void lockTimeoutUnit() {
+        createFactory(Map.of(PersistenceUnitProperties.PESSIMISTIC_LOCK_TIMEOUT_UNIT, "SECONDS"));
+        AbstractSession session = (AbstractSession) JpaHelper.getEntityManagerFactory(emf).getDatabaseSession();
+        List<Integer> timeouts = new ArrayList<>();
+        session.getEventManager().addListener(new SessionEventAdapter() {
+            @Override
+            public void postExecuteCall(SessionEvent event) {
+                ObjectLevelReadQuery query = (ObjectLevelReadQuery) ((DatabaseCall) event.getCall()).getQuery();
+                timeouts.add(query.getLockingClause().getWaitTimeout());
+            }
+        });
+        for (int i = 1; i <= 2; i++) {
+            try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 6))) {
+                agent.getTransaction().begin();
+                assertNotNull(agent.find(Item.class, 1, LockModeType.PESSIMISTIC_WRITE));
+                agent.getTransaction().rollback();
+            }
+            session.setPessimisticLockTimeoutUnitDefault(TimeUnit.MINUTES);
+        }
+        assertEquals(List.of(6, 360), timeouts);
+    }
+
     /**
      * Hints of the agent itself are options of its find operations, also with a name that a unit property has too.
-     * A find operation without the hint for binding uses the prepared query of the entity, which has its own timeout.
+     * With the hint for binding, a find operation does not use the prepared query of the entity.
      */
     @Test
     public void hintsOfAgent() {
@@ -565,7 +593,6 @@ public class TestEntityAgentUnitProperties {
                 assertEquals("Agent " + i, 6, query.getQueryTimeout());
                 assertEquals("Agent " + i, TimeUnit.SECONDS, query.getQueryTimeoutUnit());
                 assertEquals("Agent " + i, Integer.valueOf(4), query.getWaitTimeout());
-                assertEquals("Agent " + i, TimeUnit.SECONDS, query.getWaitTimeoutUnit());
                 agent.setProperty(QueryHints.QUERY_TIMEOUT_UNIT, TimeUnit.MINUTES);
                 assertEquals("Agent " + i, TimeUnit.MINUTES, findCall(agent, Item.class).getQuery().getQueryTimeoutUnit());
             }

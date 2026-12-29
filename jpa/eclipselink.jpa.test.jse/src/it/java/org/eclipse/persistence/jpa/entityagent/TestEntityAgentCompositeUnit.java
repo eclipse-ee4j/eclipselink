@@ -27,10 +27,12 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
@@ -66,10 +68,12 @@ import org.eclipse.persistence.descriptors.DescriptorEventAdapter;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
@@ -115,8 +119,12 @@ public class TestEntityAgentCompositeUnit {
 
     /** Creates the factory. The member of the orders uses the given platform, or the detected one if it is null. */
     private EntityManagerFactory createFactory(Class<? extends H2Platform> orderPlatform) throws IOException {
+        return createFactory(orderPlatform, Map.of());
+    }
+
+    private EntityManagerFactory createFactory(Class<? extends H2Platform> orderPlatform, Map<String, Object> unitProperties) throws IOException {
         SEPersistenceUnitInfo info = compositeUnit(jar, PersistenceUnitTransactionType.RESOURCE_LOCAL);
-        Map<String, Object> properties = new HashMap<>();
+        Map<String, Object> properties = new HashMap<>(unitProperties);
         properties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
         properties.put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
         properties.put(PersistenceUnitProperties.WEAVING, "false");
@@ -503,6 +511,60 @@ public class TestEntityAgentCompositeUnit {
             agent.getTransaction().commit();
             assertEquals("third", agent.get(Order.class, 1).name);
         }
+    }
+
+    /** A timeout without a time unit has the one of the member that maps the entity. */
+    @Test
+    public void timeoutUnitOfTheMember() throws Exception {
+        execute(orderDatabase, "insert into EA_CU_ITEM values (1, 'item')");
+        List<TimeUnit> units = new ArrayList<>();
+        AbstractSession member = ((SessionBroker) emf.unwrap(AbstractSession.class)).getSessionForClass(Item.class);
+        member.setQueryTimeoutUnitDefault(TimeUnit.SECONDS);
+        member.getEventManager().addListener(new SessionEventAdapter() {
+            @Override
+            public void postExecuteCall(SessionEvent event) {
+                DatabaseCall call = (DatabaseCall) event.getCall();
+                if (call.getQueryTimeout() == 6) {
+                    units.add(call.getQuery().getQueryTimeoutUnit());
+                }
+            }
+        });
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.QUERY_TIMEOUT, 6, QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS));
+                EntityManager manager = emf.createEntityManager()) {
+            agent.refresh(agent.get(Item.class, 1));
+            manager.refresh(manager.find(Item.class, 1), Map.of(QueryHints.QUERY_TIMEOUT, 6));
+        }
+        assertEquals(List.of(TimeUnit.SECONDS, TimeUnit.SECONDS, TimeUnit.SECONDS), units);
+    }
+
+    /** The members do not have the time units that are set on the composite unit, but the agent does. */
+    @Test
+    public void timeoutUnitsOfTheCompositeUnit() throws Exception {
+        emf.close();
+        emf = createFactory(null, Map.of(PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS",
+                PersistenceUnitProperties.PESSIMISTIC_LOCK_TIMEOUT_UNIT, "SECONDS"));
+        execute(orderDatabase, "insert into EA_CU_ITEM values (1, 'item')");
+        List<TimeUnit> units = new ArrayList<>();
+        List<Integer> lockTimeouts = new ArrayList<>();
+        ((SessionBroker) emf.unwrap(AbstractSession.class)).getSessionForClass(Item.class).getEventManager().addListener(new SessionEventAdapter() {
+            @Override
+            public void postExecuteCall(SessionEvent event) {
+                ObjectLevelReadQuery query = (ObjectLevelReadQuery) ((DatabaseCall) event.getCall()).getQuery();
+                units.add(query.getQueryTimeoutUnit());
+                if (query.getLockingClause() != null && query.getLockingClause().getWaitTimeout() != null) {
+                    lockTimeouts.add(query.getLockingClause().getWaitTimeout());
+                }
+            }
+        });
+        try (EntityAgent agent = emf.createEntityAgent(Map.of(QueryHints.QUERY_TIMEOUT, 6, QueryHints.PESSIMISTIC_LOCK_TIMEOUT, 6,
+                QueryHints.CACHE_RETRIEVE_MODE, CacheRetrieveMode.BYPASS))) {
+            agent.refresh(agent.get(Item.class, 1));
+            agent.getTransaction().begin();
+            agent.get(Item.class, 1, LockModeType.PESSIMISTIC_WRITE);
+            agent.getTransaction().rollback();
+        }
+        assertEquals(List.of(TimeUnit.SECONDS, TimeUnit.SECONDS, TimeUnit.SECONDS), units);
+        assertEquals(List.of(6), lockTimeouts);
     }
 
     @Test

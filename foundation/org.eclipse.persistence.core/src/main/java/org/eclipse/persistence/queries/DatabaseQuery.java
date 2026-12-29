@@ -867,8 +867,13 @@ public abstract class DatabaseQuery implements Cloneable, Serializable {
                     detachedRead.dontMaintainCache();
                 }
                 queryToExecute = detachedRead;
-            } else {
+            } else if (queryToExecute.isPrepared()) {
                 queryToExecute = (DatabaseQuery) queryToExecute.clone();
+            } else {
+                // Another thread can prepare the original at the same time. Do not copy its timeout without the unit.
+                synchronized (queryToExecute) {
+                    queryToExecute = (DatabaseQuery) queryToExecute.clone();
+                }
             }
             Map<Object, Object> operationProperties = new HashMap<>(queryToExecute.getProperties());
             operationProperties.putAll(getProperties());
