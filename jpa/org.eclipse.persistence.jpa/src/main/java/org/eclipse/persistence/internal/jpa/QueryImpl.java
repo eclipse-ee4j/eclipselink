@@ -573,6 +573,7 @@ public class QueryImpl {
                     // have to continually prepare on each usage
                     try {
                         this.databaseQuery.checkPrepare(this.executionContext.getSession(), new DatabaseRecord());
+                        OptionUtils.setDefaultQueryTimeoutUnit(this.databaseQuery, this.executionContext.getSession());
                     } catch(RuntimeException re){
                         throw new IllegalArgumentException(re);
                     }

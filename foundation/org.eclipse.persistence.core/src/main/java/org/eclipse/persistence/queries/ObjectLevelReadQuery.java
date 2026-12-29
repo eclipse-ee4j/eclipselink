@@ -592,30 +592,46 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         ObjectLevelReadQuery customQuery;
         if (useCustomQuery != null && useCustomQuery) {
             customQuery = getReadQuery();
-            boolean replaceTimeout = this.queryTimeout != DescriptorQueryManager.DefaultTimeout
-                    && (this.queryTimeout != customQuery.queryTimeout || this.queryTimeoutUnit != customQuery.queryTimeoutUnit);
-            if (this.accessors != null || replaceTimeout) {
-                // The query of the descriptor is shared, so set the values of this execution on a copy.
-                // Other threads can prepare it at the same time, and the preparation of the copy changes its expressions.
-                synchronized (customQuery) {
-                    customQuery = replaceTimeout ? customQuery.cloneForSharedQuery() : (ObjectLevelReadQuery) customQuery.clone();
-                }
-                customQuery.setIsExecutionClone(true);
-                if (this.accessors != null) {
-                    customQuery.setAccessors(this.accessors);
-                }
-                if (replaceTimeout) {
-                    customQuery.setQueryTimeout(this.queryTimeout);
-                    customQuery.setQueryTimeoutUnit(this.queryTimeoutUnit);
-                    // The prepared call contains the timeout.
-                    customQuery.setIsPrepared(false);
-                }
+            boolean hasTimeout = this.queryTimeout != DescriptorQueryManager.DefaultTimeout;
+            if (this.accessors != null || hasTimeout) {
+                customQuery = copyCustomQuery(customQuery, hasTimeout);
             }
         } else {
             customQuery = null;
         }
         isCustomQueryUsed = useCustomQuery;
         return customQuery;
+    }
+
+    /**
+     * INTERNAL:
+     * The query of the descriptor is shared, so set the values of this execution on a copy.
+     * Return the query itself if it has the same timeout already and nothing else has to be set.
+     */
+    private ObjectLevelReadQuery copyCustomQuery(ObjectLevelReadQuery customQuery, boolean hasTimeout) {
+        ObjectLevelReadQuery copy;
+        boolean replaceTimeout;
+        // Another thread can prepare the query at the same time. This sets its timeout and the unit one after the other,
+        // and changes its expressions, which the preparation of the copy does as well.
+        synchronized (customQuery) {
+            replaceTimeout = hasTimeout
+                    && (this.queryTimeout != customQuery.queryTimeout || this.queryTimeoutUnit != customQuery.queryTimeoutUnit);
+            if (this.accessors == null && !replaceTimeout) {
+                return customQuery;
+            }
+            copy = replaceTimeout ? customQuery.cloneForSharedQuery() : (ObjectLevelReadQuery) customQuery.clone();
+        }
+        copy.setIsExecutionClone(true);
+        if (this.accessors != null) {
+            copy.setAccessors(this.accessors);
+        }
+        if (replaceTimeout) {
+            copy.setQueryTimeout(this.queryTimeout);
+            copy.setQueryTimeoutUnit(this.queryTimeoutUnit);
+            // The prepared call contains the timeout.
+            copy.setIsPrepared(false);
+        }
+        return copy;
     }
 
     /**

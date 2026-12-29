@@ -19,7 +19,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import jakarta.persistence.CacheRetrieveMode;
@@ -30,8 +35,10 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.NamedQuery;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
+import jakarta.persistence.QueryHint;
 import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.Table;
 import jakarta.persistence.Timeout;
@@ -54,6 +61,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * A timeout passed to an operation that reads by primary key reaches the database call. Without joins and graphs
@@ -211,6 +219,143 @@ public class TestFindTimeout {
         assertEquals(List.of(TimeUnit.SECONDS, TimeUnit.SECONDS), units);
     }
 
+    /** The unit of the session replaces the one of the property, for a timeout of the persistence unit and of the agent. */
+    @Test
+    public void timeUnitOfTheSessionReplacesProperty() {
+        emf.close();
+        createFactory(Map.of(PersistenceUnitProperties.QUERY_TIMEOUT, "6", PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS"));
+        session().setQueryTimeoutUnitDefault(TimeUnit.MINUTES);
+        for (String timeout : List.of(QueryHints.QUERY_TIMEOUT, QueryHints.JDBC_TIMEOUT)) {
+            assertAgentTimeouts(agent -> {
+                Item item = agent.find(Item.class, 1);
+                agent.setProperty(timeout, 6);
+                agent.find(Item.class, 1);
+                agent.refresh(item);
+                agent.find(Item.class, 1, TIMEOUT);
+                agent.setProperty(QueryHints.QUERY_TIMEOUT_UNIT, TimeUnit.HOURS);
+                agent.find(Item.class, 1);
+                agent.refresh(item);
+            }, 6, 6, 6, 3000, 6, 6);
+            assertEquals(timeout, List.of(TimeUnit.MINUTES, TimeUnit.MINUTES, TimeUnit.MINUTES, TimeUnit.MILLISECONDS, TimeUnit.HOURS, TimeUnit.HOURS), units);
+        }
+    }
+
+    /** The unit of the entity has priority over the one of the persistence unit. */
+    @Test
+    public void timeUnitOfTheEntity() {
+        emf.close();
+        createFactory(Map.of(PersistenceUnitProperties.QUERY_TIMEOUT, "6", PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS"));
+        session().getDescriptor(Item.class).getQueryManager().setQueryTimeoutUnit(TimeUnit.MINUTES);
+        assertAgentTimeouts(agent -> {
+            agent.find(Item.class, 1);
+            agent.setProperty(QueryHints.QUERY_TIMEOUT, 6);
+            agent.refresh(agent.find(Item.class, 1));
+        }, 6, 6, 6);
+        assertEquals(List.of(TimeUnit.MINUTES, TimeUnit.MINUTES, TimeUnit.MINUTES), units);
+        assertManagerTimeouts(manager -> {
+            Item item = manager.find(Item.class, 1);
+            manager.refresh(item);
+            manager.refresh(item, Map.of(QueryHints.QUERY_TIMEOUT, 6));
+            manager.getTransaction().begin();
+            manager.lock(item, LockModeType.PESSIMISTIC_WRITE, Map.of(QueryHints.QUERY_TIMEOUT, 6));
+            manager.getTransaction().rollback();
+        }, 6, 6, 6, 6);
+        assertEquals(List.of(TimeUnit.MINUTES, TimeUnit.MINUTES, TimeUnit.MINUTES, TimeUnit.MINUTES), units);
+    }
+
+    /** A query for a fixed primary key is not prepared itself. */
+    @Test
+    public void timeUnitOfQueryByFixedPrimaryKey() {
+        emf.close();
+        createFactory(Map.of(PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS"));
+        Consumer<EntityHandler> work = handler -> {
+            for (int i = 1; i <= 2; i++) {
+                handler.createQuery("select i from FindTimeoutItem i where i.id = 1", Item.class)
+                        .setCacheRetrieveMode(CacheRetrieveMode.BYPASS).setHint(QueryHints.QUERY_TIMEOUT, 6).getSingleResult();
+                handler.createNamedQuery("FindTimeoutItem.two", Item.class)
+                        .setCacheRetrieveMode(CacheRetrieveMode.BYPASS).setHint(QueryHints.QUERY_TIMEOUT, 6).getSingleResult();
+            }
+        };
+        assertAgentTimeouts(work::accept, 6, 6, 6, 6);
+        assertEquals(Collections.nCopies(4, TimeUnit.SECONDS), units);
+        assertManagerTimeouts(work::accept, 6, 6, 6, 6);
+        assertEquals(Collections.nCopies(4, TimeUnit.SECONDS), units);
+    }
+
+    @Test
+    public void ownTimeUnitOfQueryByFixedPrimaryKey() {
+        emf.close();
+        createFactory(Map.of(PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS"));
+        Consumer<EntityHandler> work = handler -> {
+            for (String name : List.of("FindTimeoutItem.minutes", "FindTimeoutItem.milliseconds")) {
+                handler.createNamedQuery(name, Item.class)
+                        .setCacheRetrieveMode(CacheRetrieveMode.BYPASS).setHint(QueryHints.QUERY_TIMEOUT, 6).getSingleResult();
+            }
+        };
+        assertAgentTimeouts(work::accept, 6, 6);
+        assertEquals(List.of(TimeUnit.MINUTES, TimeUnit.MILLISECONDS), units);
+        assertManagerTimeouts(work::accept, 6, 6);
+        assertEquals(List.of(TimeUnit.MINUTES, TimeUnit.MILLISECONDS), units);
+    }
+
+    /** While the shared query is prepared, it can have the timeout of the unit already, but not its time unit yet. */
+    @Test
+    public void managerRefreshDuringPreparation() throws Exception {
+        readDuringPreparation(() -> {
+            try (EntityManager manager = emf.createEntityManager()) {
+                // Not by primary key, because that would wait for the preparation.
+                Item item = manager.createQuery("select i from FindTimeoutItem i where i.name = 'one'", Item.class).getSingleResult();
+                timeouts.clear();
+                units.clear();
+                manager.refresh(item, Map.of(QueryHints.QUERY_TIMEOUT, 30, QueryHints.QUERY_TIMEOUT_UNIT, TimeUnit.MILLISECONDS));
+            }
+        }, TimeUnit.MILLISECONDS);
+    }
+
+    @Test
+    public void agentFindDuringPreparation() throws Exception {
+        readDuringPreparation(() -> {
+            try (EntityAgent agent = emf.createEntityAgent()) {
+                agent.setCacheRetrieveMode(CacheRetrieveMode.BYPASS);
+                agent.find(Item.class, 1);
+            }
+        }, TimeUnit.SECONDS);
+    }
+
+    /** Reads while another thread prepares the shared query and has set only the timeout, but not the unit. */
+    private void readDuringPreparation(Runnable read, TimeUnit expected) throws Exception {
+        emf.close();
+        createFactory(Map.of(PersistenceUnitProperties.QUERY_TIMEOUT, "30", PersistenceUnitProperties.QUERY_TIMEOUT_UNIT, "SECONDS"));
+        PausingQuery query = new PausingQuery();
+        session().getDescriptor(Item.class).getQueryManager().setReadObjectQuery(query);
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> preparation = threads.submit(() -> {
+                query.preparing = Thread.currentThread();
+                query.checkPrepare((AbstractSession) session(), null);
+            });
+            assertTrue(query.paused.await(30, TimeUnit.SECONDS));
+            AtomicReference<Thread> reader = new AtomicReference<>();
+            Future<?> reading = threads.submit(() -> {
+                reader.set(Thread.currentThread());
+                read.run();
+            });
+            // The read either finishes or waits for the preparation.
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!reading.isDone() && System.nanoTime() < end && (reader.get() == null || reader.get().getState() != Thread.State.BLOCKED)) {
+                Thread.sleep(5);
+            }
+            query.resume.countDown();
+            preparation.get(30, TimeUnit.SECONDS);
+            reading.get(30, TimeUnit.SECONDS);
+        } finally {
+            query.resume.countDown();
+            threads.shutdownNow();
+        }
+        assertEquals(List.of(30), timeouts);
+        assertEquals(List.of(expected), units);
+    }
+
     /** The same number with another unit is another timeout. */
     @Test
     public void sameNumberWithOtherUnit() {
@@ -334,8 +479,38 @@ public class TestFindTimeout {
         });
     }
 
+    private static class PausingQuery extends ReadObjectQuery {
+        private final transient CountDownLatch paused = new CountDownLatch(1);
+        private final transient CountDownLatch resume = new CountDownLatch(1);
+        private transient volatile Thread preparing;
+
+        PausingQuery() {
+            super(Item.class);
+            setSelectionCriteria(getExpressionBuilder().getField("FIND_TIMEOUT_ITEM.ID")
+                    .equal(getExpressionBuilder().getParameter("FIND_TIMEOUT_ITEM.ID")));
+        }
+
+        @Override
+        public void setQueryTimeoutUnit(TimeUnit unit) {
+            if (Thread.currentThread() == preparing) {
+                paused.countDown();
+                try {
+                    resume.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            super.setQueryTimeoutUnit(unit);
+        }
+    }
+
     @Entity(name = "FindTimeoutItem")
     @Table(name = "FIND_TIMEOUT_ITEM")
+    @NamedQuery(name = "FindTimeoutItem.two", query = "select i from FindTimeoutItem i where i.id = 2")
+    @NamedQuery(name = "FindTimeoutItem.minutes", query = "select i from FindTimeoutItem i where i.id = 2",
+            hints = @QueryHint(name = QueryHints.QUERY_TIMEOUT_UNIT, value = "MINUTES"))
+    @NamedQuery(name = "FindTimeoutItem.milliseconds", query = "select i from FindTimeoutItem i where i.id = 2",
+            hints = @QueryHint(name = QueryHints.QUERY_TIMEOUT_UNIT, value = "MILLISECONDS"))
     public static class Item {
         @Id
         public int id;

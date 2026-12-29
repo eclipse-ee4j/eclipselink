@@ -93,6 +93,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -1734,7 +1735,7 @@ public class EntityManagerImpl implements JpaEntityManager {
      * Build a selection query for the primary key values.
      */
     protected ReadObjectQuery getReadObjectQuery(Class<?> referenceClass, Object primaryKey, Map properties) {
-        ReadObjectQuery query = getReadObjectQuery(properties, this.databaseSession.getSessionForClass(referenceClass));
+        ReadObjectQuery query = getReadObjectQuery(properties, OptionUtils.defaultQueryTimeoutUnit(this.databaseSession, referenceClass));
         query.setReferenceClass(referenceClass);
         query.setSelectionId(primaryKey);
         return query;
@@ -1744,13 +1745,12 @@ public class EntityManagerImpl implements JpaEntityManager {
      * Build a selection query using the given properties.
      */
     protected ReadObjectQuery getReadObjectQuery(Map properties) {
-        return getReadObjectQuery(properties, this.databaseSession);
+        return getReadObjectQuery(properties, this.databaseSession.getQueryTimeoutUnitDefault());
     }
 
-    private ReadObjectQuery getReadObjectQuery(Map properties, AbstractSession entitySession) {
+    private ReadObjectQuery getReadObjectQuery(Map properties, TimeUnit defaultTimeoutUnit) {
         ReadObjectQuery query = new ReadObjectQuery();
-        // A timeout without an own unit has the one of the persistence unit.
-        query.setQueryTimeoutUnit(entitySession.getQueryTimeoutUnitDefault());
+        query.setQueryTimeoutUnit(defaultTimeoutUnit);
 
         // Apply the properties if there are some.
         QueryHintsHandler.apply(properties, query, this.databaseSession.getDatasourcePlatform().getConversionManager().getLoader(), this.databaseSession);
@@ -1762,7 +1762,7 @@ public class EntityManagerImpl implements JpaEntityManager {
      * Build a selection query for the given entity.
      */
     protected ReadObjectQuery getReadObjectQuery(Object entity, Map properties) {
-        ReadObjectQuery query = getReadObjectQuery(properties, this.databaseSession.getSessionForClass(entity.getClass()));
+        ReadObjectQuery query = getReadObjectQuery(properties, OptionUtils.defaultQueryTimeoutUnit(this.databaseSession, entity.getClass()));
         query.setSelectionObject(entity);
         return query;
     }

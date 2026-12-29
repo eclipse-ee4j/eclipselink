@@ -713,32 +713,30 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         // With an explicit setting, the query does not use the prepared query of the entity, which gets only the timeout of these hints.
         // Without any of them, keep the prepared query, because it can be a custom one of the application.
         if (known.stream().anyMatch(Timeout.class::isInstance) || !CACHE_MODES.containsAll(hints.keySet())) {
-            addUnitProperty(defaults, QueryHints.BIND_PARAMETERS);
+            Object binding = properties.get(QueryHints.BIND_PARAMETERS);
+            if (binding != null) {
+                defaults.put(QueryHints.BIND_PARAMETERS, binding);
+            }
         }
-        addTimeoutUnit(defaults, QueryHints.QUERY_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
-        addTimeoutUnit(defaults, QueryHints.JDBC_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
-        addTimeoutUnit(defaults, QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT);
+        if (session.isBroker()) {
+            // The members do not know the time units that are set on the composite unit.
+            addTimeoutUnit(defaults, QueryHints.QUERY_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
+            addTimeoutUnit(defaults, QueryHints.JDBC_TIMEOUT, QueryHints.QUERY_TIMEOUT_UNIT);
+            addTimeoutUnit(defaults, QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT);
+        }
         return FindOptionUtils.parse(defaults, known.toArray(FindOption[]::new));
     }
 
-    /** A timeout of the agent without a time unit has the time unit of the persistence unit. */
     private void addTimeoutUnit(Map<String, Object> defaults, String timeout, String unit) {
-        if (defaults.containsKey(timeout)) {
-            addUnitProperty(defaults, unit);
-        }
-    }
-
-    private void addUnitProperty(Map<String, Object> defaults, String name) {
-        if (properties.get(name) != null) {
-            defaults.put(name, properties.get(name));
+        if (defaults.containsKey(timeout) && properties.get(unit) != null) {
+            defaults.put(unit, properties.get(unit));
         }
     }
 
     private ReadObjectQuery readObjectQuery(Class<?> type, Object primaryKey) {
         ReadObjectQuery query = new ReadObjectQuery(type);
         query.setSelectionId(primaryKey);
-        // A timeout without an own unit has the one of the persistence unit.
-        query.setQueryTimeoutUnit(session.getSessionForClass(type).getQueryTimeoutUnitDefault());
+        query.setQueryTimeoutUnit(OptionUtils.defaultQueryTimeoutUnit(session, type));
         return query;
     }
 

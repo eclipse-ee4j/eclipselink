@@ -503,6 +503,7 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                 // Prepare query as hint may cause cloning (but not un-prepare
                 // as in read-only).
                 databaseQuery.checkPrepare(session, new DatabaseRecord());
+                OptionUtils.setDefaultQueryTimeoutUnit(databaseQuery, session);
                 session.getProject().getJPQLParseCache().put(jpqlQuery, databaseQuery);
             }
         }
