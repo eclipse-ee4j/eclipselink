@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - listed the native sessions examples, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -122,3 +127,14 @@
 * xref:{relativedir}/nonrelational_db002.adoc#sthref235[21-7 MongoDB Native Query]
 * xref:{relativedir}/nonrelational_db002.adoc#sthref236[21-8 Oracle NoSQL persistence.xml Example]
 * xref:{relativedir}/nonrelational_db002.adoc#sthref237[21-9 MongoDB persistence.xml Example]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX1[24-1 A sessions.xml File with a Server Session]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX2[24-2 Loading a Session with Default Settings]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX3[24-3 Loading a Session from Another File]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX4[24-4 Building a Server Session in Java]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX5[24-5 Using a Client Session]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX6[24-6 Client Sessions with a Connection Policy]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS_EX7[24-7 Setting a Database Context on an Exclusive Connection]
+* xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS_EX8[24-8 RMI Cache Coordination for a Session Built in Java]
+* xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS_EX9[24-9 RMI Cache Coordination in sessions.xml]
+* xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS_EX10[24-10 JMS Cache Coordination in sessions.xml]
+* xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS_EX11[24-11 A Broadcast Transport]

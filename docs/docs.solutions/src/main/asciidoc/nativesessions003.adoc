@@ -1,0 +1,427 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVESESSIONS003]]
+=== Coordinating the Caches of Native Sessions
+
+Cache coordination sends the changes of each committed transaction from
+one session to the other sessions in a cluster, so that they update or
+invalidate the objects in their shared caches. For the concepts, the
+synchronization types and the JPA persistence properties, see
+xref:{relativedir}/scaling002.adoc#CEGBAIIH["Using Cache Coordination"].
+This section shows how to set up cache coordination for native sessions,
+how the RMI transport finds the other sessions, and how to write your
+own transport.
+
+Every session that takes part needs:
+
+* a `RemoteCommandManager` (RCM) with a transport,
+* the same channel name as the other sessions. Sessions on other
+channels ignore the messages, so one network can carry several clusters,
+* change propagation turned on, so that the session sends its changes.
+
+The `RemoteCommandManager` starts when the session logs in and stops
+when it logs out, so configure it before login.
+
+[[NATIVESESSIONS003_TRANSPORTS]]
+
+==== Transports
+
+[cols="1,2,3",options="header"]
+|===
+|Transport |Class |Notes
+|RMI (default) |`org.eclipse.persistence.sessions.coordination.rmi.RMITransportManager`
+|Each session exports an RMI object and finds the others through multicast
+discovery. Names are bound in JNDI (default) or in an RMI registry.
+Needs only the JDK.
+|JMS |`org.eclipse.persistence.sessions.coordination.jms.JMSTopicTransportManager`
+|Publishes to a JMS topic and subscribes to it. Needs a JMS provider and
+JNDI names for the topic and its connection factory. The topic should
+not be JTA-enabled and should not use persistent messages.
+|JMS publishing |`org.eclipse.persistence.sessions.coordination.jms.JMSPublishingTransportManager`
+|Only publishes. A message-driven bean that you deploy receives the
+messages, for application servers that require an MDB.
+|JGroups |`org.eclipse.persistence.sessions.coordination.jgroups.JGroupsTransportManager`
+|Joins a JGroups cluster named after the channel. Needs the
+`org.eclipse.persistence.extension` module and the JGroups library.
+|Custom |A subclass of `org.eclipse.persistence.sessions.coordination.TransportManager`
+|See xref:#NATIVESESSIONS003_CUSTOM[Writing a Custom Transport].
+|===
+
+[[NATIVESESSIONS003_JAVA]]
+
+==== Configuring Cache Coordination in Java
+
+[[NATIVESESSIONS_EX8]]
+
+*_Example 24-8 RMI Cache Coordination for a Session Built in Java_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
+import org.eclipse.persistence.sessions.coordination.TransportManager;
+import org.eclipse.persistence.sessions.server.ServerSession;
+
+ServerSession server = (ServerSession) project.createServerSession();
+
+RemoteCommandManager rcm = new RemoteCommandManager(server); // RMI by default
+rcm.setChannel("EmployeeChannel");
+
+// Bind in an RMI registry on this host instead of in JNDI.
+rcm.getTransportManager().setNamingServiceType(TransportManager.REGISTRY_NAMING_SERVICE);
+rcm.setUrl("rmi://$HOST:1099");
+
+// Discovery (see below); these are the defaults except for the group.
+rcm.getDiscoveryManager().setMulticastGroupAddress("239.192.0.10");
+rcm.getDiscoveryManager().setMulticastPort(3121);
+rcm.getDiscoveryManager().setAnnouncementDelay(1000);
+rcm.getDiscoveryManager().setPacketTimeToLive(2);
+
+server.setShouldPropagateChanges(true);
+server.login();
+----
+
+The `RemoteCommandManager` constructor registers itself with the
+session, and its constructor takes a `CommandProcessor`, which the
+session implementation classes (`ServerSession`, `DatabaseSessionImpl`)
+are, but the `Server` and `DatabaseSession` interfaces are not. To use
+another transport, call `rcm.setTransportManager(...)` with a new
+transport instance before login, for example
+`new JGroupsTransportManager()` or `new JMSTopicTransportManager(rcm)`.
+
+Other settings of the `RemoteCommandManager` and its transport:
+
+* `setShouldPropagateAsynchronously(boolean)`: by default (`true`), a
+commit sends its changes on another thread and returns at once. With
+`false`, the commit returns only after every other session has received
+and applied the changes.
+* `getTransportManager().setShouldRemoveConnectionOnError(boolean)`: by
+default (`true`), the connection to a session that fails to receive a
+message is dropped. See xref:#NATIVESESSIONS003_DISCOVERY[How RMI
+Discovery Works].
+* `setSerializer(Serializer)`: how commands are serialized. The default
+is Java serialization.
+* `getTransportManager().setUserName(...)`, `setPassword(...)` and
+`setInitialContextFactoryName(...)`: the JNDI settings used to look up
+other sessions (RMI with JNDI naming) or the JMS topic.
+
+Which changes a class sends is set on its descriptor, for example
+`descriptor.setCacheSynchronizationType(ClassDescriptor.INVALIDATE_CHANGED_OBJECTS)`.
+The types are described in xref:{relativedir}/scaling002.adoc#CEGBAIIH["Using Cache Coordination"].
+
+[[NATIVESESSIONS003_XML]]
+
+==== Configuring Cache Coordination in sessions.xml
+
+Add a `remote-command` element to each session, after `name` and
+`server-platform`. Set `cache-sync` to `true` so that the session sends
+its changes: the default is `false`. A session with `cache-sync` set to
+`false` still receives and applies the changes that other sessions on
+its channel send.
+
+[[NATIVESESSIONS_EX9]]
+
+*_Example 24-9 RMI Cache Coordination in sessions.xml_*
+
+[source,xml]
+----
+<session xsi:type="server-session">
+    <name>node1</name>
+    <remote-command>
+        <channel>EmployeeChannel</channel>
+        <commands>
+            <cache-sync>true</cache-sync>
+        </commands>
+        <transport xsi:type="rmi-transport">
+            <on-connection-error>KeepConnection</on-connection-error>
+            <send-mode>Synchronous</send-mode>
+            <discovery>
+                <multicast-group-address>239.192.0.10</multicast-group-address>
+                <multicast-port>3122</multicast-port>
+                <announcement-delay>2000</announcement-delay>
+                <packet-time-to-live>4</packet-time-to-live>
+            </discovery>
+            <rmi-registry-naming-service>
+                <url>rmi://$HOST:1099</url>
+            </rmi-registry-naming-service>
+        </transport>
+    </remote-command>
+    <!-- logging, primary-project, login and so on -->
+</session>
+----
+
+[[NATIVESESSIONS_EX10]]
+
+*_Example 24-10 JMS Cache Coordination in sessions.xml_*
+
+[source,xml]
+----
+<remote-command>
+    <channel>EmployeeChannel</channel>
+    <commands>
+        <cache-sync>true</cache-sync>
+    </commands>
+    <transport xsi:type="jms-topic-transport">
+        <topic-host-url>t3://myserver:7001</topic-host-url>
+        <topic-connection-factory-name>jms/EmployeeTopicConnectionFactory</topic-connection-factory-name>
+        <topic-name>jms/EmployeeTopic</topic-name>
+        <jndi-naming-service>
+            <user-name>jmsuser</user-name>
+            <password>secret</password>
+        </jndi-naming-service>
+    </transport>
+</remote-command>
+----
+
+The transport types are `rmi-transport`, `jms-topic-transport` and
+`user-defined-transport`. With
+`user-defined-transport`, the `transport-class` element names a
+`TransportManager` subclass with a public no-argument constructor:
+
+[source,xml]
+----
+<transport xsi:type="user-defined-transport">
+    <transport-class>example.InMemoryTransportManager</transport-class>
+</transport>
+----
+
+There is no transport type for JGroups in `sessions.xml`. Use
+`user-defined-transport` with
+`org.eclipse.persistence.sessions.coordination.jgroups.JGroupsTransportManager`,
+which uses the default JGroups configuration, or set up the JGroups
+transport in a session customizer to pass a configuration file with
+`setConfig`.
+
+[[NATIVESESSIONS003_DISCOVERY]]
+
+==== How RMI Discovery Works
+
+The JMS, JGroups and custom broadcast transports rely on the messaging
+system to reach the other sessions. The RMI transport instead keeps a
+direct connection to each other session, and uses a `DiscoveryManager`
+to find them:
+
+. At login, the session exports its RMI connection object and binds it
+under its URL, in JNDI or in the RMI registry.
+. After the announcement delay, the session sends an announcement with
+its channel and URL to the multicast group.
+. Each session on the same channel that receives the announcement looks
+up the new session by its URL, connects to it, and asks it to connect
+back.
+. When sending a message to a session fails, the connection to that
+session is dropped. A session announces itself only when it logs in, so
+the connection comes back only after that session logs in again. With
+`on-connection-error` set to `KeepConnection` (or
+`setShouldRemoveConnectionOnError(false)`), the connection is kept and
+the error goes to the session's exception handler instead.
+
+The discovery settings are:
+
+[cols="2,1,3",options="header"]
+|===
+|Setting (`DiscoveryManager` method / sessions.xml element / persistence property) |Default |Notes
+|`setMulticastGroupAddress` / `multicast-group-address` / `eclipselink.cache.coordination.rmi.multicast-group`
+|`226.10.12.64`
+|Use the same group on every session of the cluster. An address in the
+administratively scoped range (`239.0.0.0` to `239.255.255.255`) keeps
+the traffic inside your network.
+|`setMulticastPort` / `multicast-port` / `eclipselink.cache.coordination.rmi.multicast-group.port`
+|`3121`
+|
+|`setAnnouncementDelay` / `announcement-delay` / `eclipselink.cache.coordination.rmi.announcement-delay`
+|`1000` ms
+|How long to wait after login before announcing. Increase it when the
+RMI object or JNDI binding takes longer to become reachable.
+|`setPacketTimeToLive` / `packet-time-to-live` / `eclipselink.cache.coordination.rmi.packet-time-to-live`
+|`2`
+|How many network hops (routers) the announcement can cross. `0` keeps
+it on the local host.
+|===
+
+The URL is the address that other sessions use to reach this one, for
+example `rmi://appserver1:1099` for an RMI registry or `t3://appserver1:7001`
+for WebLogic JNDI. The `$HOST` token in the URL is replaced with the IP
+address of the local host when the session logs in. When JNDI is
+replicated across the cluster, as in a WebLogic cluster, you don't need
+to set a URL.
+
+Multicast must be allowed between the hosts. Where it is not, for
+example in many cloud networks, use JMS, JGroups with a TCP
+configuration, or a custom transport.
+
+[[NATIVESESSIONS003_CUSTOM]]
+
+==== Writing a Custom Transport
+
+A custom transport lets cache coordination use a messaging system that
+EclipseLink does not support directly. The simplest kind is a broadcast
+transport: one connection publishes each message to every member of the
+channel and receives the messages of the other members, like the JMS and
+JGroups transports.
+
+Extend `org.eclipse.persistence.sessions.coordination.broadcast.BroadcastTransportManager`
+for the transport and
+`org.eclipse.persistence.internal.sessions.coordination.broadcast.BroadcastRemoteConnection`
+for the connection. The connection class is in an internal package, so
+it can change between releases: test a custom transport again when you
+upgrade.
+
+The example below delivers the messages to the other sessions in the
+same JVM, which makes it easy to try. To use a real messaging system,
+publish the bytes in `executeCommandInternal`, and call `onMessage` from
+the messaging system's listener.
+
+[[NATIVESESSIONS_EX11]]
+
+*_Example 24-11 A Broadcast Transport_*
+
+[source,java]
+----
+package example;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
+
+import org.eclipse.persistence.internal.sessions.coordination.broadcast.BroadcastRemoteConnection;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
+import org.eclipse.persistence.sessions.coordination.broadcast.BroadcastTransportManager;
+import org.eclipse.persistence.sessions.serializers.JavaSerializer;
+import org.eclipse.persistence.sessions.serializers.Serializer;
+
+public class InMemoryTransportManager extends BroadcastTransportManager {
+
+    /** Channel name to the connections that listen on it. */
+    static final Map<String, Set<MemberConnection>> BUS = new ConcurrentHashMap<>();
+
+    public InMemoryTransportManager() {
+    }
+
+    @Override
+    public void createLocalConnection() {
+        if (localConnection == null) {
+            localConnection = new MemberConnection(rcm);
+        }
+    }
+
+    @Override
+    public void createConnections() {
+        createLocalConnection();
+        // The one connection both sends and receives, so it is also the
+        // connection used to send commands to the other members.
+        connectionsToExternalServices.put(rcm.getServiceId().getId(), localConnection);
+    }
+
+    @Override
+    public void removeLocalConnection() {
+        // discardConnections() has already closed it as an external connection.
+        localConnection = null;
+    }
+
+    static class MemberConnection extends BroadcastRemoteConnection {
+        private final String channel;
+
+        MemberConnection(RemoteCommandManager rcm) {
+            super(rcm);
+            this.channel = rcm.getChannel();
+            BUS.computeIfAbsent(channel, c -> new CopyOnWriteArraySet<>()).add(this);
+        }
+
+        /** Publishes the serialized command to the other members. */
+        @Override
+        protected Object executeCommandInternal(Object command) {
+            byte[] bytes = (byte[]) command;
+            for (MemberConnection member : BUS.getOrDefault(channel, Set.of())) {
+                if (member != this) {
+                    member.onMessage(bytes);
+                }
+            }
+            return null;
+        }
+
+        /** Called by the messaging system when a message arrives. */
+        void onMessage(byte[] bytes) {
+            Object command;
+            try {
+                Serializer serializer = rcm.getSerializer();
+                if (serializer == null) {
+                    serializer = JavaSerializer.instance;
+                }
+                // Applies EclipseLink's deserialization filter for commands.
+                command = JavaSerializer.deserializeRemoteCommand(
+                        serializer, bytes, (Session) rcm.getCommandProcessor());
+            } catch (Exception exception) {
+                failDeserializeMessage(null, exception);
+                return;
+            }
+            processReceivedObject(command, null);
+        }
+
+        @Override
+        protected void closeInternal() {
+            Set<MemberConnection> members = BUS.get(channel);
+            if (members != null) {
+                members.remove(this);
+            }
+        }
+    }
+}
+----
+
+How the parts fit together:
+
+* At login the `RemoteCommandManager` calls `createConnections`. A
+broadcast transport has no discovery; its one connection goes into
+`connectionsToExternalServices`, the map that the RCM sends commands
+through.
+* On commit, the RCM serializes the command with its serializer and
+passes the bytes to `executeCommandInternal` of each connection in that
+map.
+* When a message arrives, deserialize it with
+`JavaSerializer.deserializeRemoteCommand`, which checks the classes in
+the stream against EclipseLink's deserialization filter, then pass the
+result to `processReceivedObject`. That method ignores messages from
+other channels and hands the command to the session. Never deserialize
+the bytes with a plain `ObjectInputStream`: a message from the network
+is untrusted input.
+* At logout the RCM calls `discardConnections`, which closes the
+connections (`closeInternal`).
+
+If your application sends its own `Command` subclasses with
+`rcm.propagateCommand(...)` (an advanced use: `Command.executeWithSession`
+takes an internal session class), register them on every JVM with
+`JavaSerializer.registerRemoteCommandClass(MyCommand.class)`, and any
+application value classes they carry with `registerRemoteDataClass`,
+or the receiving sessions reject them.
+
+To use the transport:
+
+* In JPA, set `eclipselink.cache.coordination.protocol` to the class
+name, for example `example.InMemoryTransportManager`. The class needs a
+public no-argument constructor. The other `eclipselink.cache.coordination.*`
+properties, such as `channel`, still apply.
+* In `sessions.xml`, use `user-defined-transport` with the class name
+(see xref:#NATIVESESSIONS003_XML[Configuring Cache Coordination in
+sessions.xml]).
+* In Java, call `rcm.setTransportManager(new InMemoryTransportManager())`
+before login.

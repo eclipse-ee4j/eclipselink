@@ -1,0 +1,452 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVESESSIONS002]]
+=== Implementing the Solution
+
+To use native sessions, perform these tasks:
+
+* xref:#NATIVESESSIONS_T1[Task 1: Define the Sessions in sessions.xml]
+* xref:#NATIVESESSIONS_T2[Task 2: Load Sessions with the SessionManager]
+* xref:#NATIVESESSIONS_T3[Task 3: Build a Session in Java (Optional)]
+* xref:#NATIVESESSIONS_T4[Task 4: Acquire and Release Client Sessions]
+* xref:#NATIVESESSIONS_T5[Task 5: Listen to Session Events]
+* xref:#NATIVESESSIONS_T6[Task 6: Log Out and Destroy Sessions]
+
+The examples use an `Employee` class mapped by an `EmployeeProject`
+class, a subclass of `org.eclipse.persistence.sessions.Project` that
+builds its descriptors in Java. A project read from a `project.xml` file
+works the same way.
+
+[[NATIVESESSIONS_T1]]
+
+==== Task 1: Define the Sessions in sessions.xml
+
+A `sessions.xml` file lists one or more named sessions. The
+`SessionManager` validates the file against the
+`eclipselink_sessions_2.2.xsd` schema, which is in the
+`org.eclipse.persistence.core` JAR file. The elements of a session must
+appear in the order the schema defines: `name`, `server-platform`,
+`remote-command`, `event-listener-classes`, `profiler`,
+`exception-handler-class`, `logging`, `session-customizer-class`,
+`primary-project`, `additional-project`, `login`, and, for a server
+session, `connection-pools` and `connection-policy`.
+
+[[NATIVESESSIONS_EX1]]
+
+*_Example 24-1 A sessions.xml File with a Server Session_*
+
+[source,xml]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<sessions version="2.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <session xsi:type="server-session">
+        <name>employee</name>
+        <event-listener-classes>
+            <event-listener-class>example.AuditListener</event-listener-class>
+        </event-listener-classes>
+        <logging xsi:type="eclipselink-log">
+            <log-level>warning</log-level>
+        </logging>
+        <session-customizer-class>example.Customizer</session-customizer-class>
+        <primary-project xsi:type="class">example.EmployeeProject</primary-project>
+        <login xsi:type="database-login">
+            <platform-class>org.eclipse.persistence.platform.database.H2Platform</platform-class>
+            <user-name>sa</user-name>
+            <password></password>
+            <driver-class>org.h2.Driver</driver-class>
+            <connection-url>jdbc:h2:mem:employee;DB_CLOSE_DELAY=-1</connection-url>
+        </login>
+        <connection-pools>
+            <read-connection-pool>
+                <name>read</name>
+                <max-connections>10</max-connections>
+                <min-connections>2</min-connections>
+            </read-connection-pool>
+            <write-connection-pool>
+                <name>default</name>
+                <max-connections>10</max-connections>
+                <min-connections>2</min-connections>
+            </write-connection-pool>
+            <connection-pool>
+                <name>reports</name>
+                <max-connections>4</max-connections>
+                <min-connections>1</min-connections>
+            </connection-pool>
+        </connection-pools>
+    </session>
+</sessions>
+----
+
+The main elements are:
+
+* `session xsi:type`: `server-session`, `database-session` or
+`session-broker`. A session broker lists the names of the sessions it
+combines in `session-name` elements.
+* `primary-project`: the project that maps the classes. Use
+`xsi:type="class"` with the name of a `Project` subclass, or
+`xsi:type="xml"` with the resource path of a `project.xml` file. Use
+`additional-project` elements to add the descriptors of more projects
+to the same session.
+* `login`: `xsi:type="database-login"` for JDBC. Give either
+`driver-class` and `connection-url`, or a `datasource` element with the
+JNDI name of a data source. Set `external-connection-pooling` to `true`
+when the data source pools the connections, and
+`external-transaction-controller` to `true` when the session runs in
+JTA transactions.
+* `connection-pools`: the read, write and sequence pools of a server
+session, and any number of named pools.
+* `event-listener-classes`: classes that implement
+`SessionEventListener`. Each class needs a public no-argument
+constructor. See xref:#NATIVESESSIONS_T5[Task 5: Listen to Session
+Events].
+* `logging`: `eclipselink-log` for the EclipseLink logger (with
+`log-level` and an optional `file-name`), `java-log` for
+`java.util.logging`, or `server-log` for the logger of the server
+platform.
+* `session-customizer-class`: a class that implements
+`org.eclipse.persistence.sessions.SessionCustomizer`. It runs after the
+session is built and before it logs in, so it can change anything that
+the XML file cannot express.
+* `remote-command`: cache coordination. See
+xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS003[Coordinating
+the Caches of Native Sessions].
+
+Avoid storing production database passwords in `sessions.xml`. Leave the
+password out of the file and pass it at login, or set it in a session
+customizer, as described in xref:#NATIVESESSIONS_T2[Task 2].
+
+[[NATIVESESSIONS_T2]]
+
+==== Task 2: Load Sessions with the SessionManager
+
+The `org.eclipse.persistence.sessions.factories.SessionManager` loads
+sessions from `sessions.xml` and keeps each one by name. Get the session
+manager with the static `getManager` method, then ask it for a session.
+
+[[NATIVESESSIONS_EX2]]
+
+*_Example 24-2 Loading a Session with Default Settings_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.factories.SessionManager;
+import org.eclipse.persistence.sessions.server.Server;
+
+SessionManager manager = SessionManager.getManager();
+Server server = (Server) manager.getSession("employee");
+----
+
+With `getSession(String)`, the session manager:
+
+* finds the resource `sessions.xml`, then `META-INF/sessions.xml`,
+* uses EclipseLink's default class loader to find the file and to load
+the classes that it names. By default, that is the class loader that
+loaded EclipseLink itself,
+* builds the session and logs in to it, and
+* returns the same session to every later call with the same name. It
+does not read the file again.
+
+When EclipseLink and the application have different class loaders, for
+example when EclipseLink is a shared library of an application server,
+pass the application's class loader as in
+xref:#NATIVESESSIONS_EX3[Example 24-3].
+
+The session name must be unique within the session manager. In an
+application server, one session manager can serve several applications,
+so choose names that do not clash.
+
+To read another file, pass an `XMLSessionConfigLoader` with the resource
+path of the file. Resource paths use forward slashes. A file system path
+also works.
+
+[[NATIVESESSIONS_EX3]]
+
+*_Example 24-3 Loading a Session from Another File_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.factories.XMLSessionConfigLoader;
+
+Server node1 = (Server) manager.getSession(
+        new XMLSessionConfigLoader("META-INF/coordinated-sessions.xml"),
+        "node1",
+        MyApplication.class.getClassLoader());
+----
+
+The longest form of `getSession` takes these arguments:
+
+[source,java]
+----
+Server server = (Server) manager.getSession(
+        new XMLSessionConfigLoader("META-INF/coordinated-sessions.xml"),
+        "node1",                               // session name
+        MyApplication.class.getClassLoader(),  // class loader
+        false,   // log in: false returns the session before login
+        false,   // refresh: true reads the file again and replaces the session
+        true);   // check class loader: refresh if the class loader changed
+----
+
+* Log in: pass `false` to configure the session in code before you call
+`login()` yourself. This is also the way to supply the password at run
+time: call `login(userName, password)`, or set it on
+`server.getLogin()` before `login()`.
+* Refresh: pass `true` only when you know that no thread is using the
+existing session, for example when an application is redeployed. The
+session manager logs out of the old session before it replaces it.
+* Check class loader: pass `true` in an application server that
+redeploys applications without a restart. When the class loader passed
+in differs from the one the session was built with, the session manager
+builds the session again.
+
+[[NATIVESESSIONS_T3]]
+
+==== Task 3: Build a Session in Java (Optional)
+
+You can create a session without `sessions.xml`. Set a login on the
+project, create the session, configure it, then log in.
+
+[[NATIVESESSIONS_EX4]]
+
+*_Example 24-4 Building a Server Session in Java_*
+
+[source,java]
+----
+import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.sessions.DatabaseLogin;
+import org.eclipse.persistence.sessions.server.ServerSession;
+
+DatabaseLogin login = new DatabaseLogin();
+login.setPlatform(new H2Platform());
+login.setDriverClassName("org.h2.Driver");
+login.setConnectionString("jdbc:h2:mem:employee;DB_CLOSE_DELAY=-1");
+login.setUserName("sa");
+login.setPassword("");
+
+EmployeeProject project = new EmployeeProject();
+project.setLogin(login);
+ServerSession server = (ServerSession) project.createServerSession();
+server.setName("employee-java");
+server.login();
+
+// Optional: let other code find the session by name.
+SessionManager.getManager().addSession("employee-java", server);
+----
+
+`createServerSession` returns the `Server` interface. Cast it to
+`ServerSession` when you need methods of the implementation class, for
+example to create a `RemoteCommandManager` (see
+xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS003[Coordinating
+the Caches of Native Sessions]). Use `createDatabaseSession()` for a
+single-threaded `DatabaseSession`.
+
+[[NATIVESESSIONS_T4]]
+
+==== Task 4: Acquire and Release Client Sessions
+
+Each request or transaction acquires a client session from the server
+session, does its work through a unit of work, and releases the client
+session when it is done.
+
+[[NATIVESESSIONS_EX5]]
+
+*_Example 24-5 Using a Client Session_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.UnitOfWork;
+
+Session client = server.acquireClientSession();
+try {
+    UnitOfWork uow = client.acquireUnitOfWork();
+    uow.registerNewObject(new Employee(1, "Ada", 100));
+    uow.commit();
+} finally {
+    client.release();
+}
+----
+
+By default a client session borrows a write connection from the
+default write pool only when a transaction begins, and returns it when
+the transaction ends. Reads that are not in a transaction use the read
+pool of the server session. To change this, pass a
+`org.eclipse.persistence.sessions.server.ConnectionPolicy`:
+
+[[NATIVESESSIONS_EX6]]
+
+*_Example 24-6 Client Sessions with a Connection Policy_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.server.ConnectionPolicy;
+
+// Write connections from the named pool "reports" (defined in sessions.xml).
+Session reports = server.acquireClientSession(new ConnectionPolicy("reports"));
+
+// Acquire the write connection now instead of at the first transaction.
+ConnectionPolicy eager = new ConnectionPolicy();
+eager.setIsLazy(false);
+Session eagerClient = server.acquireClientSession(eager);
+
+// Keep one connection for the life of the client session, and pass a
+// value to the session event listeners.
+ConnectionPolicy exclusive = new ConnectionPolicy();
+exclusive.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+exclusive.setProperty("userLevel", 5);
+Session exclusiveClient = server.acquireClientSession(exclusive);
+----
+
+The `ExclusiveMode` values are:
+
+* `Transactional` (the default): the client session holds a write
+connection only during a transaction.
+* `Isolated`: the client session holds one connection from its first use
+until it is released, and reads of isolated classes use that
+connection. A class is isolated when its descriptor has
+`setCacheIsolation(CacheIsolationType.ISOLATED)` (or
+`@Cache(isolation=CacheIsolationType.ISOLATED)` in JPA). If the project
+has no isolated classes, `acquireClientSession` throws a
+`ValidationException` (error 7115).
+* `Always`: the client session holds one connection from its first use
+until it is released, and uses it for all reads and writes.
+
+An exclusive connection is still acquired lazily, at the first query,
+unless the policy also sets `setIsLazy(false)`. Always release a client
+session that holds an exclusive connection, because the connection
+returns to the pool only on `release()`. Do not rely on garbage
+collection to release it.
+
+Objects of isolated classes are cached only in the client session that
+read them, not in the shared cache. Load every relationship that you need
+before you release the client session, because the lazy relationships of
+those objects read through that client session and its connection.
+
+[[NATIVESESSIONS_T5]]
+
+==== Task 5: Listen to Session Events
+
+A session raises events at points in its life cycle. To handle them,
+extend `org.eclipse.persistence.sessions.SessionEventAdapter` (or
+implement `SessionEventListener`) and add the listener to the server
+session, either in `sessions.xml` (see
+xref:#NATIVESESSIONS_EX1[Example 24-1]) or in code:
+
+[source,java]
+----
+server.getEventManager().addListener(new AuditListener());
+----
+
+Add listeners to the server session, not to a client session. The
+server session passes the events of its client sessions and units of
+work to its listeners. In JPA, register the listener class with the
+`eclipselink.session-event-listener` persistence property.
+
+The events, all methods of `SessionEventListener`, fall into these
+groups:
+
+[cols="1,3",options="header"]
+|===
+|Group |Events
+|Login and logout |`preLogin`, `postLogin`, `preLogout`, `postLogout`, `postConnect`
+|Client sessions |`postAcquireClientSession`, `preReleaseClientSession`, `postReleaseClientSession`
+|Connections |`postAcquireConnection`, `preReleaseConnection`, `postAcquireExclusiveConnection`, `preReleaseExclusiveConnection`
+|Units of work |`postAcquireUnitOfWork`, `preCommitUnitOfWork`, `prepareUnitOfWork`, `postCommitUnitOfWork`, `postResumeUnitOfWork`, `preReleaseUnitOfWork`, `postReleaseUnitOfWork`, `preCalculateUnitOfWorkChangeSet`, `postCalculateUnitOfWorkChangeSet`, `preFlushUnitOfWork`, `postFlushUnitOfWork`
+|Merges, including changes received through cache coordination |`preMergeUnitOfWorkChangeSet`, `postMergeUnitOfWorkChangeSet`, `preDistributedMergeUnitOfWorkChangeSet`, `postDistributedMergeUnitOfWorkChangeSet`
+|Database transactions |`preBeginTransaction`, `postBeginTransaction`, `preCommitTransaction`, `postCommitTransaction`, `preRollbackTransaction`, `postRollbackTransaction`
+|Queries and calls |`preExecuteQuery`, `postExecuteQuery`, `preExecuteCall`, `postExecuteCall`, `outputParametersDetected`, `moreRowsDetected`, `noRowsModified`, `missingDescriptor`
+|===
+
+===== Exclusive Connection Events
+
+EclipseLink raises `postAcquireExclusiveConnection` right after a client
+session with an exclusive connection (`ExclusiveMode.Isolated` or
+`Always`) gets its connection, and `preReleaseExclusiveConnection`
+right before that connection goes back to the pool. Use them to prepare
+the connection for one user and to clean it up afterwards, for example
+to set the application context that an Oracle Virtual Private Database
+(VPD) policy reads. With Oracle proxy authentication, the database sets
+the user for you and you don't need these events for that.
+
+`event.getSession()` returns the client session. SQL that the listener
+runs through that session uses the exclusive connection.
+
+[[NATIVESESSIONS_EX7]]
+
+*_Example 24-7 Setting a Database Context on an Exclusive Connection_*
+
+[source,java]
+----
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
+import org.eclipse.persistence.sessions.server.ClientSession;
+
+public class VpdListener extends SessionEventAdapter {
+
+    @Override
+    public void postAcquireExclusiveConnection(SessionEvent event) {
+        ClientSession client = (ClientSession) event.getSession();
+        Integer userLevel = (Integer) client.getConnectionPolicy().getProperty("userLevel");
+        // On Oracle, call the package that sets your VPD context, for example
+        // client.executeNonSelectingSQL("BEGIN app_ctx.set_level(" + userLevel + "); END;");
+        client.executeNonSelectingSQL("SET @USER_LEVEL = " + userLevel);
+    }
+
+    @Override
+    public void preReleaseExclusiveConnection(SessionEvent event) {
+        event.getSession().executeNonSelectingSQL("SET @USER_LEVEL = NULL");
+    }
+}
+----
+
+With the listener added to the server session and the `exclusive`
+policy of xref:#NATIVESESSIONS_EX6[Example 24-6], the first query of
+the client session raises `postAcquireExclusiveConnection` once, every
+query and commit of that client session then runs on the same
+connection, and `release()` raises `preReleaseExclusiveConnection`.
+
+In JPA, set `eclipselink.jdbc.exclusive-connection.mode` to `Always` or
+`Isolated`. The properties that you pass to `createEntityManager` are
+session properties, not connection policy properties, so read them with
+`client.getProperty("userLevel")`. Build SQL only from trusted values,
+or use a stored procedure call with parameters.
+
+Other events help with VPD too: `noRowsModified` is raised when an
+update or delete changes no rows, which can mean that a VPD policy hid
+the row rather than that another user changed it.
+
+[[NATIVESESSIONS_T6]]
+
+==== Task 6: Log Out and Destroy Sessions
+
+Release each client session when its request ends. When the application
+stops, log out of each server, database or broker session, or let the
+session manager do it:
+
+[source,java]
+----
+manager.destroySession("employee");   // logs out and removes one session
+manager.destroyAllSessions();         // logs out and removes all of them
+----
+
+`destroySession` throws a `ValidationException` (error 7033) when no
+session has that name. Destroy a session only when no thread is using
+it, for example when the application is undeployed.

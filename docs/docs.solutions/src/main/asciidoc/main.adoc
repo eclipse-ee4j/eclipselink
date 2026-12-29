@@ -21,6 +21,8 @@
         Eclipse Foundation generative AI policy.
         Doug Clarke - added the security manager and static metamodel chapters, written with assistance from
         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 include::header.adoc[]
@@ -117,6 +119,8 @@ include::{rootdir}/oracledb.adoc[]
 
 //Using the Native Query and Unit of Work APIs
 include::{rootdir}/nativeapi.adoc[]
+//Using EclipseLink Native Sessions
+include::{rootdir}/nativesessions.adoc[]
 
 //Running EclipseLink with a Java Security Manager
 include::{rootdir}/security.adoc[]

@@ -1,0 +1,45 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVESESSIONS004]]
+=== Additional Resources
+
+See the following APIs in _Java API Reference for EclipseLink_:
+
+* `org.eclipse.persistence.sessions.factories.SessionManager`
+* `org.eclipse.persistence.sessions.factories.XMLSessionConfigLoader`
+* `org.eclipse.persistence.sessions.server.Server`,
+`ServerSession`, `ClientSession` and `ConnectionPolicy`
+* `org.eclipse.persistence.sessions.DatabaseSession` and `UnitOfWork`
+* `org.eclipse.persistence.sessions.SessionEventListener`,
+`SessionEventAdapter` and `SessionEvent`
+* `org.eclipse.persistence.sessions.coordination.RemoteCommandManager`,
+`TransportManager` and `DiscoveryManager`
+* `org.eclipse.persistence.sessions.coordination.broadcast.BroadcastTransportManager`
+* `org.eclipse.persistence.sessions.coordination.jgroups.JGroupsTransportManager`
+* `org.eclipse.persistence.sessions.serializers.JavaSerializer`
+
+The `sessions.xml` schema, `eclipselink_sessions_2.2.xsd`, is in the
+`org/eclipse/persistence` folder of the `org.eclipse.persistence.core`
+JAR file.
+
+For the cache coordination persistence properties, see
+_Jakarta Persistence API (JPA) Extensions Reference for EclipseLink_.
