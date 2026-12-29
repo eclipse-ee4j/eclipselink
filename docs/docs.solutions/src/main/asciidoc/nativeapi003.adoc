@@ -1,0 +1,343 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI003]]
+=== Redirect Queries, In-Memory Queries and Cursors
+
+This section describes three ways to control how a query runs: handing
+it to your own code, running it against the cache instead of the
+database, and reading its result through a database cursor.
+
+This section includes the following topics:
+
+* link:#NATIVEAPI003A[Redirect Queries]
+* link:#NATIVEAPI003B[In-Memory Queries and Conforming]
+* link:#NATIVEAPI003C[Cursors and Streams]
+
+[[NATIVEAPI003A]]
+
+==== Redirect Queries
+
+A query redirector is code that runs in place of a query. Whoever runs
+the query by name passes the arguments as usual, and the redirector
+decides what to do with them and what to return. Use a redirector to
+choose the query at run time, to combine several queries, or to return
+a result that does not come from the database.
+
+A redirector implements `org.eclipse.persistence.queries.QueryRedirector`,
+whose only method is:
+
+[source,java]
+----
+Object invokeQuery(DatabaseQuery query, DataRecord arguments, Session session);
+----
+
+`arguments` holds the argument values by name. If you prefer a static
+method, use `MethodBaseQueryRedirector`, which calls a public static
+method with the same parameters:
+
+[source,java]
+----
+public static class EmployeeRedirectors {
+    /** Returns the employee or, when none matches, a placeholder that is never stored. */
+    public static Object findOrDefault(DatabaseQuery query, DataRecord arguments, Session session) {
+        ReadObjectQuery lookup = new ReadObjectQuery(Employee.class);
+        ExpressionBuilder emp = lookup.getExpressionBuilder();
+        lookup.setSelectionCriteria(emp.get("lastName").equal(arguments.get("lastName")));
+        Object found = session.executeQuery(lookup);
+        return found != null ? found : new Employee("Unknown", (String) arguments.get("lastName"), 0);
+    }
+}
+----
+
+[source,java]
+----
+ReadObjectQuery query = new ReadObjectQuery(Employee.class);
+query.addArgument("lastName");
+query.setRedirector(new MethodBaseQueryRedirector(EmployeeRedirectors.class, "findOrDefault"));
+session.getDescriptor(Employee.class).getQueryManager().addQuery("findOrDefault", query);
+
+Employee smith = (Employee) session.executeQuery("findOrDefault", Employee.class, "Smith");
+Employee nobody = (Employee) session.executeQuery("findOrDefault", Employee.class, "Nobody");
+----
+
+Because `QueryRedirector` has a single method, you can also write a
+redirector as a lambda:
+
+[source,java]
+----
+ReadAllQuery highEarners = new ReadAllQuery(Employee.class);
+highEarners.setRedirector((DatabaseQuery q, DataRecord args, Session s) -> {
+    ReadAllQuery real = new ReadAllQuery(Employee.class);
+    real.setSelectionCriteria(real.getExpressionBuilder().get("salary").greaterThanEqual(70000));
+    return s.executeQuery(real);
+});
+List<?> rich = (List<?>) session.executeQuery(highEarners);
+----
+
+A descriptor can also have default redirectors, which run for every
+query of one kind on its class: `setDefaultReadObjectQueryRedirector`,
+`setDefaultReadAllQueryRedirector`, `setDefaultReportQueryRedirector`,
+`setDefaultInsertObjectQueryRedirector`,
+`setDefaultUpdateObjectQueryRedirector`,
+`setDefaultDeleteObjectQueryRedirector`, or `setDefaultQueryRedirector`
+for all of them. To run the original query from a default redirector,
+copy it and call `setDoNotRedirect(true)` on the copy. Otherwise the
+copy is redirected again. In this example, `descriptor` is the
+descriptor of `Employee`:
+
+[source,java]
+----
+descriptor.setDefaultReadAllQueryRedirector((DatabaseQuery q, DataRecord args, Session s) -> {
+    // run the original query without the redirector
+    ReadAllQuery copy = (ReadAllQuery) q.clone();
+    copy.setDoNotRedirect(true);
+    List<Object> values = new ArrayList<>();
+    for (String name : q.getArguments()) {
+        values.add(args.get(name));
+    }
+    return s.executeQuery(copy, values);
+});
+----
+
+In JPA, set a redirector with the `@QueryRedirectors` annotation or the
+`eclipselink.query.redirector` query hint.
+
+Keep the following in mind:
+
+* A redirected query does not check the cache first. Call
+`QueryRedirectorHelper.checkEclipseLinkCache(query, arguments, session)`
+from the redirector if you want the normal cache check.
+* A redirector that runs inside a Unit of Work gets the Unit of Work as
+its `session` argument. Run its queries on that session, so that the
+results are clones that the Unit of Work tracks.
+
+[[NATIVEAPI003B]]
+
+==== In-Memory Queries and Conforming
+
+By default, a read query by primary key checks the cache first, and
+every other query goes to the database. You can make a query look in the
+cache instead, and inside a Unit of Work you can make it take the
+transaction's own changes into account.
+
+[[NATIVEAPI003B1]]
+
+===== Querying the Cache
+
+Use these methods on the query, or the matching `ObjectLevelReadQuery`
+constants with `setCacheUsage`.
+
+On `ReadObjectQuery` only:
+
+* `checkCacheByPrimaryKey()`, the default: if the criteria include the
+primary key, look for the object in the cache first.
+* `checkCacheByExactPrimaryKey()`: use the cache only if the criteria
+compare the primary key and nothing else.
+* `checkCacheThenDatabase()`: evaluate the criteria against all cached
+objects of the class, and go to the database only if none matches.
+
+On `ReadObjectQuery` and `ReadAllQuery`:
+
+* `checkCacheOnly()`: evaluate the criteria against the cache and never
+go to the database. A `ReadAllQuery` returns only the matching objects
+that are already cached.
+* `dontCheckCache()`: always go to the database.
+* `conformResultsInUnitOfWork()`: see
+link:#NATIVEAPI003B2[Conforming in a Unit of Work].
+
+[source,java]
+----
+ReadAllQuery cached = new ReadAllQuery(Employee.class);
+cached.setSelectionCriteria(cached.getExpressionBuilder().get("salary").greaterThan(60000));
+cached.checkCacheOnly();
+List<Employee> fromCache = (List<Employee>) session.executeQuery(cached);
+----
+
+[source,java]
+----
+ReadObjectQuery byName = new ReadObjectQuery(Employee.class);
+byName.setSelectionCriteria(byName.getExpressionBuilder().get("lastName").equal("May"));
+byName.checkCacheThenDatabase();
+Employee jill = (Employee) session.executeQuery(byName);
+----
+
+In JPA, use the `eclipselink.cache-usage` query hint for the same
+settings.
+
+An in-memory query evaluates the expression in Java, so keep the
+following in mind:
+
+* Most comparisons, `and`, `or`, `not`, `like`, `in`, `between`,
+`isNull` and the common string and number functions work in memory. A function that EclipseLink cannot evaluate in memory, such as
+one added with `getFunction`, makes the query fail with
+`QueryException` 6074.
+* Ordering is not applied to the result of an in-memory query.
+* A path across a relationship works only if the relationship is loaded.
+If a lazy relationship is not loaded, the query fails with
+`QueryException` 6092. Set an `InMemoryQueryIndirectionPolicy` to
+change this: `SHOULD_TRIGGER_INDIRECTION` loads the relationship,
+`SHOULD_IGNORE_EXCEPTION_RETURN_CONFORMED` treats the object as a match,
+and `SHOULD_IGNORE_EXCEPTION_RETURN_NOT_CONFORMED` treats it as not a
+match. The policy applies only to relationships that are not loaded, not
+to functions that cannot be evaluated in memory.
+
+[source,java]
+----
+ReadAllQuery salesStaff = new ReadAllQuery(Employee.class);
+salesStaff.setSelectionCriteria(salesStaff.getExpressionBuilder().get("department").get("name").equal("Sales"));
+salesStaff.checkCacheOnly();
+salesStaff.setInMemoryQueryIndirectionPolicyState(InMemoryQueryIndirectionPolicy.SHOULD_TRIGGER_INDIRECTION);
+List<Employee> sales = (List<Employee>) session.executeQuery(salesStaff);
+----
+
+In this example, `department` is a lazy one-to-one relationship from
+`Employee` to `Department`. In JPA, the
+`eclipselink.cache-usage.indirection-policy` query hint sets the policy.
+
+[[NATIVEAPI003B2]]
+
+===== Conforming in a Unit of Work
+
+A query that you run in a Unit of Work normally returns what is in the
+database, so it does not see objects that the Unit of Work has created,
+changed or deleted but not yet written. A conforming query also checks
+the objects registered in the Unit of Work: it adds new and changed
+objects that match the criteria, and removes deleted objects and
+objects that no longer match.
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee newHire = (Employee) uow.registerObject(new Employee("Ann", "Lee", 90000));
+Employee bob = (Employee) uow.readObject(Employee.class,
+        new ExpressionBuilder().get("lastName").equal("Smith"));
+bob.setSalary(95000);
+
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+query.setSelectionCriteria(query.getExpressionBuilder().get("salary").greaterThan(85000));
+query.conformResultsInUnitOfWork();
+List<Employee> wellPaid = (List<Employee>) uow.executeQuery(query);
+// wellPaid holds Sarah (from the database), Ann (new) and Bob (changed)
+uow.release();
+----
+
+To conform every query on a class, set it on the descriptor:
+
+[source,java]
+----
+session.getDescriptor(Employee.class).setShouldAlwaysConformResultsInUnitOfWork(true);
+----
+
+Conforming evaluates the criteria in memory against the registered
+objects, so the limits listed in link:#NATIVEAPI003B1[Querying the
+Cache] apply, and it adds work to every query. Use it only for the
+queries that need it. JPA queries in a transaction see your changes in a
+different way: with the default flush mode (`AUTO`), EclipseLink writes
+the pending changes to the database before the query runs. Conforming
+lets a query see the changes without writing them first.
+
+[[NATIVEAPI003C]]
+
+==== Cursors and Streams
+
+A cursor reads a large result in parts instead of building the whole
+list at once. EclipseLink has two kinds, both returned by `executeQuery`
+in place of a `List`:
+
+* A `ScrollableCursor` is a JDBC scrollable result set. You can move
+forward and backward and jump to a row.
+* A `CursoredStream` reads forward only, a page of objects at a time.
+
+Both hold a database connection and an open result set until you close
+them, so always close them in a `finally` block.
+
+[source,java]
+----
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+query.addAscendingOrdering("id");
+query.useScrollableCursor();
+ScrollableCursor cursor = (ScrollableCursor) session.executeQuery(query);
+try {
+    cursor.afterLast();
+    while (cursor.hasPrevious()) {
+        Employee employee = (Employee) cursor.previous();
+        // process from the last row to the first
+    }
+    cursor.absolute(1);                 // position on row 1 (rows are 1-based)
+    Employee second = (Employee) cursor.next();
+} finally {
+    cursor.close();
+}
+----
+
+`ScrollableCursor` positions work like those of a JDBC `ResultSet`:
+`absolute(n)` and `relative(n)` move the cursor onto a row, and `next()`
+returns the row after the current one. `beforeFirst()` and `afterLast()`
+move to either end, and `size()` returns the number of rows.
+
+[source,java]
+----
+ReadAllQuery all = new ReadAllQuery(Employee.class);
+all.addAscendingOrdering("id");
+all.useCursoredStream(100, 50);      // initial read size, then page size
+all.dontMaintainCache();
+CursoredStream stream = (CursoredStream) session.executeQuery(all);
+try {
+    while (!stream.atEnd()) {
+        Employee employee = (Employee) stream.read();
+        // process, then let the stream drop what it has already returned
+        stream.releasePrevious();
+    }
+} finally {
+    stream.close();
+}
+----
+
+For a `CursoredStream`, the first number is how many objects to read
+when the query runs and the second how many to read each time more are
+needed. `useCursoredStream()` with no arguments uses 10 and 5.
+`releasePrevious()` frees the objects that the stream has already
+returned. `dontMaintainCache()` keeps the objects out of the cache, which
+suits batch jobs that read many objects once. Without it, every object
+read stays in the cache as usual.
+
+Cursors also work for `ReportQuery`, whose rows are then
+`ReportQueryResult` objects, and inside a Unit of Work, where they
+return registered clones.
+
+From JPA, set the `eclipselink.cursor.scrollable` or `eclipselink.cursor`
+query hint and call `getSingleResult()` to get the cursor:
+
+[source,java]
+----
+Query cursorQuery = em.createQuery("SELECT c FROM Customer c ORDER BY c.id");
+cursorQuery.setHint(QueryHints.SCROLLABLE_CURSOR, true);
+ScrollableCursor cursor = (ScrollableCursor) cursorQuery.getSingleResult();
+try {
+    while (cursor.hasNext()) {
+        Customer customer = (Customer) cursor.next();
+    }
+} finally {
+    cursor.close();
+}
+----

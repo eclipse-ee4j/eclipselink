@@ -1,0 +1,181 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI001]]
+=== Introduction to the Solution
+
+JPA is built on the EclipseLink native API. An `EntityManager` is backed
+by an EclipseLink `UnitOfWork`, an `EntityManagerFactory` by a
+`ServerSession`, and every JPQL or Criteria query is translated into a
+`DatabaseQuery`. You can use the same objects directly when JPA does not
+offer what you need.
+
+This section includes the following topics:
+
+* link:#NATIVEAPI001A[When to Use the Native API]
+* link:#NATIVEAPI001B[Sessions and the Unit of Work]
+* link:#NATIVEAPI001C[Using the Native API from JPA]
+* link:#NATIVEAPI001D[The Example Model]
+
+[[NATIVEAPI001A]]
+
+==== When to Use the Native API
+
+Use JPA for new code where you can. Use the native API for features that
+have no JPA equivalent, for example:
+
+* Query by example, where a partly filled-in object supplies the
+selection criteria. See link:#NATIVEAPI002C[Query by Example].
+* Report queries that mix objects, attributes and aggregate functions
+and return named result rows. See link:#NATIVEAPI002B[Report Queries].
+* Query redirectors, which run your own code in place of a query. See
+link:#NATIVEAPI003A[Redirect Queries].
+* In-memory queries against the cache, and conforming, where a query in
+a transaction also sees the objects that the transaction has created,
+changed or deleted. See link:#NATIVEAPI003B[In-Memory Queries and
+Conforming].
+* Database cursors over large results. See link:#NATIVEAPI003C[Cursors
+and Streams].
+* Unit of Work operations such as `commitAndResume`, `revertObject` and
+the merge variants. See link:#NATIVEAPI004[Using the Unit of Work API].
+
+Many of these features are also available to JPA queries through query
+hints such as `eclipselink.query-type`, `eclipselink.cache-usage`,
+`eclipselink.cursor` and `eclipselink.cursor.scrollable`. See "Query
+Hints" in _Jakarta Persistence API (JPA) Extensions Reference for
+EclipseLink_.
+
+[[NATIVEAPI001B]]
+
+==== Sessions and the Unit of Work
+
+An EclipseLink session is the main interface to the database. There are
+three kinds that matter here:
+
+* A `DatabaseSession` is a single-user session with one connection.
+* A `ServerSession` is shared by many threads. Each thread acquires a
+`ClientSession` from it with `acquireClientSession()`. All of them share
+the server session's object cache.
+* A `UnitOfWork` is a transaction. You acquire one from any session with
+`acquireUnitOfWork()`. It returns working copies (clones) of the objects
+you read or register through it, tracks the changes you make to them,
+and on `commit()` writes only those changes to the database in one
+transaction, and then merges them into the shared cache.
+
+Queries that you run on a session return the shared cached objects,
+which you must treat as read-only. To change data, read or register the
+objects through a Unit of Work and change the clones it returns.
+
+[[NATIVEAPI001C]]
+
+==== Using the Native API from JPA
+
+The `EntityManager` gives you the native objects behind it with
+`unwrap`:
+
+* `em.unwrap(Session.class)` returns the session of the entity manager.
+Queries on it read through the shared cache, outside the persistence
+context.
+* `em.unwrap(UnitOfWork.class)` returns the Unit of Work that is the
+persistence context. Objects returned by `em.find` and by JPA queries are
+registered in it, so native queries that you run on it see them. Its
+changes are written when the entity manager's transaction commits, so do
+not call `commit` or `release` on it yourself.
+
+The following example runs a native `ReadAllQuery` on the session of an
+entity manager:
+
+[source,java]
+----
+Session session = em.unwrap(Session.class);
+ReadAllQuery query = new ReadAllQuery(Customer.class);
+query.setSelectionCriteria(query.getExpressionBuilder().get("city").equal("Ottawa"));
+List<Customer> ottawa = (List<Customer>) session.executeQuery(query);
+----
+
+The following example uses the persistence context as a Unit of Work.
+The conforming query (see link:#NATIVEAPI003B[In-Memory Queries and
+Conforming]) finds the entity under its new name before the transaction
+commits:
+
+[source,java]
+----
+em.getTransaction().begin();
+UnitOfWork uow = em.unwrap(UnitOfWork.class);   // the persistence context
+Customer acme = em.find(Customer.class, 1L);
+boolean registered = uow.isObjectRegistered(acme);
+acme.setName("Acme Corp");
+ReadAllQuery renamed = new ReadAllQuery(Customer.class);
+renamed.setSelectionCriteria(renamed.getExpressionBuilder().get("name").equal("Acme Corp"));
+renamed.conformResultsInUnitOfWork();
+List<Customer> conformed = (List<Customer>) uow.executeQuery(renamed);
+em.getTransaction().commit();
+----
+
+To return the results of a native query as managed entities, wrap the
+query in a JPA `Query` with `JpaHelper.createQuery`:
+
+[source,java]
+----
+Customer example = new Customer();
+example.setName("Globex");
+ReadAllQuery byExample = new ReadAllQuery(Customer.class);
+byExample.setExampleObject(example);
+Query jpaQuery = JpaHelper.createQuery(byExample, em);
+List<Customer> found = jpaQuery.getResultList();   // managed by the entity manager
+----
+
+The `org.eclipse.persistence.jpa.JpaHelper` class also returns the
+`DatabaseQuery` behind a JPA query (`getDatabaseQuery`) and the server
+session behind an entity manager factory (`getServerSession`).
+
+[[NATIVEAPI001D]]
+
+==== The Example Model
+
+Unless noted otherwise, the examples in this chapter use the following
+classes, mapped with native descriptors:
+
+* `Employee`, with `id`, `firstName`, `lastName`, `salary` and a
+`version` field used for optimistic locking.
+* `Employee.address`: a privately owned one-to-one relationship to
+`Address`, which has `city` and `country`.
+* `Employee.phoneNumbers`: a privately owned one-to-many relationship to
+`PhoneNumber`, which has `type`, `number` and an `owner` back reference.
+* `Employee.manager`: a one-to-one relationship to another `Employee`.
+* `Employee.department`: a lazy one-to-one relationship to
+`Department`, which has `name`.
+
+The variable `session` is a client session, acquired from a server
+session that is created from the `Project` that holds the descriptors:
+
+[source,java]
+----
+Server server = project.createServerSession();
+server.login();
+Session session = server.acquireClientSession();
+----
+
+The same code works on a `DatabaseSession` or on the session of a JPA
+entity manager. For the classes used to define a project and log in
+without JPA, see `Project`, `DatabaseLogin`, `DatabaseSession` and
+`Server` in _Java API Reference for EclipseLink_.

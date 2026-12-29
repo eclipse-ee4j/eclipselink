@@ -1,0 +1,302 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI005]]
+=== Configuring Descriptors in Java
+
+Most descriptor settings can be made with JPA annotations or
+`eclipselink-orm.xml`, and the rest with the descriptor API in a
+`DescriptorCustomizer` (see "Understanding Descriptors" in
+_Understanding EclipseLink_). This section describes the descriptor
+features that are only available through the native API.
+
+This section includes the following topics:
+
+* link:#NATIVEAPI005A[Querying on Interfaces]
+* link:#NATIVEAPI005B[Amendment Methods]
+* link:#NATIVEAPI005C[Object-Relational Data Type Descriptors]
+* link:#NATIVEAPI005D[EIS Interactions]
+
+[[NATIVEAPI005A]]
+
+==== Querying on Interfaces
+
+If several classes implement the same interface, you can query on the
+interface and get instances of all the implementing classes, even if
+they are stored in different tables. Define a descriptor for the
+interface, with an abstract query key for each attribute that you want
+to use in queries, and add the interface as a parent interface of each
+implementing class's descriptor:
+
+[source,java]
+----
+RelationalDescriptor vehicle = new RelationalDescriptor();
+vehicle.setJavaInterface(Vehicle.class);
+vehicle.addAbstractQueryKey("id");
+vehicle.addAbstractQueryKey("name");
+
+RelationalDescriptor car = new RelationalDescriptor();
+car.setJavaClass(Car.class);
+car.setTableName("CAR");
+car.setPrimaryKeyFieldName("ID");
+car.addDirectMapping("id", "ID");
+car.addDirectMapping("name", "NAME");
+car.getInterfacePolicy().addParentInterface(Vehicle.class);
+// Truck is mapped to the TRUCK table in the same way
+----
+
+[source,java]
+----
+List<?> vehicles = session.readAllObjects(Vehicle.class);           // a Car and a Truck
+Vehicle civic = (Vehicle) session.readObject(Vehicle.class,
+        new ExpressionBuilder().get("name").equal("Civic"));        // a Car
+----
+
+EclipseLink runs one query for each implementing class and combines the
+results. Each implementing class needs a mapping for every abstract
+query key that a query uses. `ReadObjectQuery` and `ReadAllQuery` work
+on an interface descriptor; report queries do not.
+
+An interface descriptor is also the target of a variable one-to-one
+mapping (`@VariableOneToOne` in JPA), which refers to any of the
+implementing classes.
+
+[[NATIVEAPI005B]]
+
+==== Amendment Methods
+
+An amendment method is a static method that EclipseLink calls with a
+descriptor, so that the method can change the descriptor with the Java
+API. It is the native counterpart of a JPA `DescriptorCustomizer`, and is
+used with projects that are read from a `project.xml` file, to add
+settings that the file cannot express:
+
+[source,java]
+----
+public class NoteAmendments {
+    public static void amend(ClassDescriptor descriptor) {
+        descriptor.setProperty(XMLFilePlatform.FILE_NAME, "NOTE.xml");
+        XQueryInteraction insert = new XQueryInteraction();
+        insert.setFunctionName("insert");
+        insert.setXQueryString("NOTE");
+        descriptor.getQueryManager().setInsertCall(insert);
+    }
+}
+----
+
+[source,xml]
+----
+<class-mapping-descriptor xsi:type="eis-class-mapping-descriptor">
+   <class>example.Note</class>
+   <amendment>
+      <amendment-class>example.NoteAmendments</amendment-class>
+      <amendment-method>amend</amendment-method>
+   </amendment>
+   ...
+</class-mapping-descriptor>
+----
+
+Keep the following in mind:
+
+* The method must be `static` and take one `ClassDescriptor` parameter.
+Otherwise reading the project fails with `DescriptorException` 98.
+* `XMLProjectReader` calls the method while it reads the project. If you
+build the descriptor in Java and call `setAmendmentClass` and
+`setAmendmentMethodName` yourself, nothing calls the method: call
+`applyAmendmentMethod()` on the descriptor, or change the descriptor
+directly.
+* Change descriptors only before the session logs in.
+
+[[NATIVEAPI005C]]
+
+==== Object-Relational Data Type Descriptors
+
+On Oracle Database, an object type (`CREATE TYPE ... AS OBJECT`) can be
+mapped to a Java class with an `ObjectRelationalDataTypeDescriptor`. The
+descriptor names the database type and lists its attributes in the order
+in which the type defines them. A `StructureMapping` stores such an
+object in a column of a table, and an `ArrayMapping` maps a `VARRAY` of
+simple values. In JPA, the same mappings are made with the `@Struct`,
+`@Structure` and `@Array` annotations, described in _Jakarta Persistence
+API (JPA) Extensions Reference for EclipseLink_.
+
+For these database types:
+
+[source,sql]
+----
+CREATE TYPE LOCATION_T AS OBJECT (CITY VARCHAR2(40), COUNTRY VARCHAR2(40));
+CREATE TYPE NICKNAME_LIST AS VARRAY(10) OF VARCHAR2(30);
+CREATE TABLE PERSON (ID NUMBER PRIMARY KEY, NAME VARCHAR2(40),
+                     LOCATION LOCATION_T, NICKNAMES NICKNAME_LIST);
+----
+
+the descriptors are:
+
+[source,java]
+----
+ObjectRelationalDataTypeDescriptor location = new ObjectRelationalDataTypeDescriptor();
+location.setJavaClass(Location.class);
+location.setStructureName("LOCATION_T");
+location.descriptorIsAggregate();
+location.addFieldOrdering("CITY");             // the order of the type's attributes
+location.addFieldOrdering("COUNTRY");
+location.addDirectMapping("city", "CITY");
+location.addDirectMapping("country", "COUNTRY");
+
+RelationalDescriptor person = new RelationalDescriptor();
+person.setJavaClass(Person.class);
+person.setTableName("PERSON");
+person.setPrimaryKeyFieldName("ID");
+person.addDirectMapping("id", "ID");
+person.addDirectMapping("name", "NAME");
+
+StructureMapping locationMapping = new StructureMapping();
+locationMapping.setAttributeName("location");
+locationMapping.setReferenceClass(Location.class);
+locationMapping.setFieldName("LOCATION");
+person.addMapping(locationMapping);
+
+ArrayMapping nicknames = new ArrayMapping();
+nicknames.setAttributeName("nicknames");
+nicknames.setFieldName("NICKNAMES");
+nicknames.setStructureName("NICKNAME_LIST");
+nicknames.useCollectionClass(ArrayList.class);
+person.addMapping(nicknames);
+----
+
+Queries can use the attributes of the structure, for example
+`builder.get("location").get("city").equal("Ottawa")`. Other mappings
+for object types are `ObjectArrayMapping` (a `VARRAY` of objects),
+`NestedTableMapping` and `ReferenceMapping` (a `REF`); see the
+`org.eclipse.persistence.mappings.structures` package in _Java API
+Reference for EclipseLink_.
+
+[[NATIVEAPI005D]]
+
+==== EIS Interactions
+
+An EIS descriptor (`EISDescriptor`) maps a class to records of a
+non-relational data source that is reached through a Jakarta Connectors
+(JCA) resource adapter. Because such a data source has no SQL, you tell
+EclipseLink how to read and write each class with interactions, which
+are the native counterpart of SQL calls:
+
+* `XMLInteraction` and `XQueryInteraction` for adapters that exchange XML
+records.
+* `MappedInteraction` for adapters that exchange `MappedRecord` objects,
+such as the MongoDB and Oracle NoSQL support.
+* `IndexedInteraction` for adapters that exchange `IndexedRecord`
+objects.
+* `QueryStringInteraction` for adapters that take a query string.
+
+Set an interaction for each operation on the descriptor's query manager
+(`setInsertCall`, `setUpdateCall`, `setDeleteCall`, `setReadObjectCall`,
+`setReadAllCall`), or as the call of a single query with `setCall`. The
+JPA `@NoSql` support builds these interactions for you; see
+"Understanding Non-relational Data Sources" in _Understanding
+EclipseLink_ and xref:{relativedir}/nonrelational_db.adoc#NOSQL[Using
+EclipseLink with NoSQL Databases].
+
+The following example uses the XML file adapter that ships with
+EclipseLink (`org.eclipse.persistence.eis.adapters.xmlfile`), which
+stores records in XML files and is useful for trying out EIS mappings
+and for tests. The descriptor maps a `Note` class to `NOTE` elements:
+
+[source,java]
+----
+EISDescriptor descriptor = new EISDescriptor();
+descriptor.setJavaClass(Note.class);
+descriptor.setDataTypeName("NOTE");
+descriptor.setPrimaryKeyFieldName("@id");
+
+EISDirectMapping id = new EISDirectMapping();
+id.setAttributeName("id");
+id.setXPath("@id");
+descriptor.addMapping(id);
+EISDirectMapping text = new EISDirectMapping();
+text.setAttributeName("text");
+text.setXPath("TEXT/text()");
+descriptor.addMapping(text);
+
+// The XML file adapter reads the file name from a descriptor property.
+descriptor.setProperty(XMLFilePlatform.FILE_NAME, "NOTE.xml");
+
+XQueryInteraction insert = new XQueryInteraction();
+insert.setFunctionName("insert");
+insert.setXQueryString("NOTE");
+descriptor.getQueryManager().setInsertCall(insert);
+
+XQueryInteraction update = new XQueryInteraction();
+update.setFunctionName("update");
+update.setXQueryString("NOTE[@id='#@id']");
+descriptor.getQueryManager().setUpdateCall(update);
+
+XQueryInteraction readObject = new XQueryInteraction();
+readObject.setFunctionName("read");
+readObject.setXQueryString("NOTE[@id='#@id']");
+readObject.setOutputResultPath("result");
+descriptor.getQueryManager().setReadObjectCall(readObject);
+
+XQueryInteraction readAll = new XQueryInteraction();
+readAll.setFunctionName("read-all");
+readAll.setXQueryString("NOTE");
+readAll.setOutputResultPath("result");
+descriptor.getQueryManager().setReadAllCall(readAll);
+----
+
+In an interaction's query string, `#` followed by a field name, such as
+`#@id`, is replaced by that field's value. The project uses an
+`EISLogin` with the adapter's platform and connection specification. In
+this example, `dir` is the directory that holds the XML files:
+
+[source,java]
+----
+Project project = new Project();
+EISLogin login = new EISLogin(new XMLFilePlatform());
+login.setConnectionSpec(new XMLFileEISConnectionSpec());
+login.setProperty(XMLFileEISConnectionSpec.DIRECTORY, dir.toString());
+project.setDatasourceLogin(login);
+project.addDescriptor(descriptor);
+DatabaseSession session = project.createDatabaseSession();
+session.login();
+----
+
+After that, the Unit of Work and the queries in this chapter work as
+they do for a relational class. A query can also run its own
+interaction:
+
+[source,java]
+----
+XQueryInteraction byText = new XQueryInteraction();
+byText.setFunctionName("read-all");
+byText.setProperty(XMLFilePlatform.FILE_NAME, "NOTE.xml");
+byText.setXQueryString("NOTE[TEXT='second']");
+byText.setOutputResultPath("result");
+
+ReadAllQuery query = new ReadAllQuery(Note.class);
+query.setCall(byText);
+List<Note> notes = (List<Note>) session.executeQuery(query);
+----
+
+The interaction types, record formats and properties that a data source
+supports depend on its resource adapter; see the adapter's
+documentation.

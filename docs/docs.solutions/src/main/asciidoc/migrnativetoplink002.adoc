@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -14,9 +15,17 @@
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
 
+    Contributors:
+        Doug Clarke - linked the native query and Unit of Work chapter,
+        written with assistance from Claude Code (Anthropic), per the
+        Eclipse Foundation generative AI policy.
+
 ///////////////////////////////////////////////////////////////////////////////
 [[MIGRATETOPLINK002]]
 === Additional Resources
 
 See the following resources for more information about the technologies
 and tools used to implement the solutions in this chapter:
+
+* xref:{relativedir}/nativeapi.adoc#NATIVEAPI[Using the Native Query and Unit of Work APIs]
+* _Java API Reference for EclipseLink_
