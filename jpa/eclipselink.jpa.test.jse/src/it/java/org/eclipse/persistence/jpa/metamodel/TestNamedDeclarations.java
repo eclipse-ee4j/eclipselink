@@ -20,18 +20,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityGraph;
+import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.PessimisticLockScope;
 import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Reference;
+import jakarta.persistence.RollbackException;
 import jakarta.persistence.StatementReference;
 import jakarta.persistence.TransactionRequiredException;
 import jakarta.persistence.Tuple;
@@ -39,6 +43,7 @@ import jakarta.persistence.TypedQuery;
 import jakarta.persistence.TypedQueryReference;
 import jakarta.persistence.ValidationMode;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.MapAttribute;
@@ -57,6 +62,7 @@ import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Other;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Other_;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Row;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Size;
+import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Versioned;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -267,6 +273,157 @@ public class TestNamedDeclarations {
                 assertEquals(QueryFlushMode.NO_FLUSH, query.getQueryFlushMode());
                 assertThrows(TransactionRequiredException.class, query::getResultList);
             }
+        }
+    }
+
+    /** The version is checked or changed for an entity which is selected together with another value. */
+    @Test
+    public void versionLockOfEntityInArray() {
+        openVersioned();
+        for (LockModeType mode : LockModeType.values()) {
+            int increment = increment(mode);
+            for (Function<EntityHandler, TypedQuery<Object[]>> query : versionedRows(mode)) {
+                if (mode != LockModeType.NONE) {
+                    try (EntityManager manager = factory.createEntityManager(); EntityAgent agent = factory.createEntityAgent()) {
+                        for (EntityHandler handler : List.of(manager, agent)) {
+                            assertThrows(TransactionRequiredException.class, () -> query.apply(handler).getResultList());
+                        }
+                    }
+                }
+                int version = version();
+                Consumer<EntityHandler> work = handler -> {
+                    TypedQuery<Object[]> rows = query.apply(handler);
+                    assertEquals(mode, rows.getLockMode());
+                    assertEquals("one", rows.getSingleResult()[1]);
+                };
+                factory.runInTransaction(EntityManager.class, work::accept);
+                assertEquals(mode + " of the manager", version + increment, version());
+                factory.runInTransaction(EntityAgent.class, work::accept);
+                assertEquals(mode + " of the agent", version + 2 * increment, version());
+            }
+        }
+    }
+
+    @Test
+    public void versionOfEntityInArrayIsChecked() {
+        openVersioned();
+        for (LockModeType mode : List.of(LockModeType.READ, LockModeType.OPTIMISTIC)) {
+            for (Function<EntityHandler, TypedQuery<Object[]>> query : versionedRows(mode)) {
+                verifyVersionIsChecked(query::apply);
+            }
+        }
+    }
+
+    /** Another transaction changes the entity after the query. */
+    private void verifyVersionIsChecked(Function<EntityManager, TypedQuery<?>> query) {
+        try (EntityManager manager = factory.createEntityManager()) {
+            manager.getTransaction().begin();
+            query.apply(manager).getResultList();
+            factory.runInTransaction(EntityManager.class,
+                    other -> other.lock(other.find(Versioned.class, 1), LockModeType.OPTIMISTIC_FORCE_INCREMENT));
+            RollbackException failure = assertThrows(RollbackException.class, () -> manager.getTransaction().commit());
+            assertTrue(String.valueOf(failure.getCause()), failure.getCause() instanceof OptimisticLockException);
+        }
+    }
+
+    /** The same for a tuple. An agent does not execute an augmented reference with a tuple. */
+    @Test
+    public void versionLockOfEntityInTuple() {
+        openVersioned();
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        CriteriaQuery<Tuple> criteria = builder.createTupleQuery();
+        Root<Versioned> selected = criteria.from(Versioned.class);
+        criteria.select(builder.tuple(selected, selected.get("name")));
+        for (LockModeType mode : LockModeType.values()) {
+            TypedQueryReference<Tuple> reference = builder.augment(versioned(mode), Tuple.class, augmented -> {
+                Root<?> root = augmented.getRoots().iterator().next();
+                augmented.select(builder.tuple(root, root.get("name")));
+            });
+            int increment = increment(mode);
+            int version = version();
+            factory.runInTransaction(EntityManager.class, manager -> verifyTuple(mode, manager.createQuery(reference)));
+            assertEquals(mode + " of the reference", version + increment, version());
+            factory.runInTransaction(EntityManager.class, manager -> verifyTuple(mode, manager.createQuery(criteria).setLockMode(mode)));
+            assertEquals(mode + " of the manager", version + 2 * increment, version());
+            factory.runInTransaction(EntityAgent.class, agent -> verifyTuple(mode, agent.createQuery(criteria).setLockMode(mode)));
+            assertEquals(mode + " of the agent", version + 3 * increment, version());
+            if (mode == LockModeType.READ || mode == LockModeType.OPTIMISTIC) {
+                verifyVersionIsChecked(manager -> manager.createQuery(reference));
+                verifyVersionIsChecked(manager -> manager.createQuery(criteria).setLockMode(mode));
+            }
+        }
+    }
+
+    private static void verifyTuple(LockModeType mode, TypedQuery<Tuple> query) {
+        assertEquals(mode, query.getLockMode());
+        assertEquals("one", query.getSingleResult().get(1));
+    }
+
+    private static int increment(LockModeType mode) {
+        return switch (mode) {
+            case WRITE, OPTIMISTIC_FORCE_INCREMENT, PESSIMISTIC_FORCE_INCREMENT -> 1;
+            default -> 0;
+        };
+    }
+
+    /** Every selected entity needs a version, also the one of a second root. */
+    @Test
+    public void versionLockOfEntityWithoutVersion() {
+        openVersioned();
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        for (LockModeType mode : List.of(LockModeType.READ, LockModeType.WRITE, LockModeType.OPTIMISTIC,
+                LockModeType.OPTIMISTIC_FORCE_INCREMENT, LockModeType.PESSIMISTIC_FORCE_INCREMENT)) {
+            TypedQueryReference<Versioned> reference = versioned(mode);
+            assertThrows(PersistenceException.class, () -> builder.augment(reference, Object[].class,
+                    criteria -> criteria.select(builder.array(criteria.getRoots().iterator().next(), criteria.from(Other.class)))));
+            CriteriaQuery<Object[]> criteria = builder.createQuery(Object[].class);
+            criteria.select(builder.array(criteria.from(Versioned.class), criteria.from(Other.class)));
+            try (EntityManager manager = factory.createEntityManager()) {
+                manager.getTransaction().begin();
+                TypedQuery<Object[]> query = manager.createQuery(criteria).setLockMode(mode);
+                PersistenceException failure = assertThrows(PersistenceException.class, query::getResultList);
+                assertNull(failure.getCause());
+                manager.getTransaction().rollback();
+            }
+        }
+    }
+
+    private void openVersioned() {
+        factory.close();
+        factory = configure("named-declarations-versioned").managedClass(Versioned.class).managedClass(Other.class)
+                .createEntityManagerFactory();
+        factory.runInTransaction(manager -> {
+            Versioned entity = new Versioned();
+            entity.id = 1;
+            entity.name = "one";
+            manager.persist(entity);
+        });
+    }
+
+    private TypedQueryReference<Versioned> versioned(LockModeType mode) {
+        try (EntityManager manager = factory.createEntityManager()) {
+            factory.addNamedQuery(mode.name(), manager.createQuery("SELECT v FROM NdVersioned v", Versioned.class).setLockMode(mode));
+        }
+        return factory.getNamedQueries(Versioned.class).get(mode.name());
+    }
+
+    /** The entity and its name, as augmented reference and as ordinary criteria query. */
+    private List<Function<EntityHandler, TypedQuery<Object[]>>> versionedRows(LockModeType mode) {
+        CriteriaBuilder builder = factory.getCriteriaBuilder();
+        TypedQueryReference<Object[]> reference = builder.augment(versioned(mode), Object[].class, augmented -> {
+            Root<?> root = augmented.getRoots().iterator().next();
+            augmented.select(builder.array(root, root.get("name")));
+        });
+        CriteriaQuery<Object[]> criteria = builder.createQuery(Object[].class);
+        Root<Versioned> root = criteria.from(Versioned.class);
+        criteria.select(builder.array(root, root.get("name")));
+        return List.of(handler -> handler.createQuery(reference), handler -> handler.createQuery(criteria).setLockMode(mode));
+    }
+
+    /** The version in the database, without the caches. */
+    private int version() {
+        try (EntityManager manager = factory.createEntityManager()) {
+            return ((Number) manager.createNativeQuery("SELECT VERSION FROM JPA_ND_VERSIONED").getSingleResult()).intValue();
         }
     }
 

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +16,7 @@
 //
 package org.eclipse.persistence.internal.jpa.querydef;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.List;
 
@@ -23,9 +25,14 @@ import jakarta.persistence.TupleElement;
 import jakarta.persistence.criteria.Selection;
 
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
+import org.eclipse.persistence.internal.queries.ResultRow;
 import org.eclipse.persistence.queries.ReportQueryResult;
 
-public class TupleImpl implements Tuple, Serializable{
+public class TupleImpl implements Tuple, ResultRow, Serializable {
+    /** The value which was computed before the class became a ResultRow. */
+    @Serial
+    private static final long serialVersionUID = -278574543440086044L;
+
     protected List<? super Selection<?>> selections;
     protected ReportQueryResult rqr;
     private final List<TupleElement<?>> elements;

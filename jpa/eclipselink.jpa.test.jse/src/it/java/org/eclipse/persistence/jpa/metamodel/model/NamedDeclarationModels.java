@@ -37,6 +37,7 @@ import jakarta.persistence.SqlResultSetMapping;
 import jakarta.persistence.StatementReference;
 import jakarta.persistence.Table;
 import jakarta.persistence.TypedQueryReference;
+import jakarta.persistence.Version;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.StaticMetamodel;
 import jakarta.persistence.sql.ResultSetMapping;
@@ -127,6 +128,17 @@ public final class NamedDeclarationModels {
     public static class Other {
         @Id
         public int id;
+    }
+
+    /** Is not in the persistence unit of the other entities, its queries are added by the tests. */
+    @Entity(name = "NdVersioned")
+    @Table(name = "JPA_ND_VERSIONED")
+    public static class Versioned {
+        @Id
+        public int id;
+        public String name;
+        @Version
+        public int version;
     }
 
     public record Row(Integer id, String name) {
