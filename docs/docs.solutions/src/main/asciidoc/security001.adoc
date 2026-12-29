@@ -52,7 +52,9 @@ true:
 * The `eclipselink.security.usedoprivileged` system property is `true`.
 
 The property is a Java system property, not a persistence unit
-property, so set it on the command line:
+property; its name is also available as the constant
+`org.eclipse.persistence.config.SystemProperties.SECURITY_USE_DO_PRIVILEGED`.
+Set it on the command line:
 
 [source,oac_no_warn]
 ----

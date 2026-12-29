@@ -129,7 +129,8 @@ the profiles for the summaries. |`dontLogProfile`
 shortest and longest times, the total time, the number of objects and
 the total time spent in each kind of operation |`logProfileSummary`
 
-|Log a summary for each query class |`logProfileSummaryByQuery`
+|Log a summary for each query class. It doesn't include the shortest
+and longest times. |`logProfileSummaryByQuery`
 
 |Log a summary for each entity class |`logProfileSummaryByClass`
 
@@ -138,7 +139,8 @@ the total time spent in each kind of operation |`logProfileSummary`
 
 The summary methods don't flush the log writer, so call
 `session.getLog().flush()` after them if you need the output right
-away.
+away. For the details of each method, see the Javadoc of
+`org.eclipse.persistence.tools.profiler.PerformanceProfiler`.
 
 ===== Accessing and Interpreting Profiler Results
 
