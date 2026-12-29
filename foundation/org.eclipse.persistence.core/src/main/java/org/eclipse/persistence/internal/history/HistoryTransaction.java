@@ -17,6 +17,7 @@
 package org.eclipse.persistence.internal.history;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -40,6 +41,9 @@ public class HistoryTransaction {
 
     /** Join and collection history tables that this transaction inserted rows into. */
     private Set<String> startedMappingTables;
+
+    /** Join and collection table rows (history table and the row's values) that this transaction inserted. */
+    private Set<MappingRowKey> startedMappingRows;
 
     public HistoryTransaction() {
     }
@@ -109,6 +113,28 @@ public class HistoryTransaction {
         return (startedMappingTables != null) && startedMappingTables.contains(historyTable);
     }
 
+    /**
+     * Record that this transaction inserted this row, given by the values that identify it,
+     * into this join or collection history table.
+     */
+    public void addStartedMappingRow(String historyTable, List<Object> values) {
+        addStartedMappingTable(historyTable);
+        if (startedMappingRows == null) {
+            startedMappingRows = new HashSet<>();
+        }
+        startedMappingRows.add(new MappingRowKey(historyTable, values));
+    }
+
+    /**
+     * Forget that this transaction inserted this row, and return true if it did.
+     */
+    public boolean removeStartedMappingRow(String historyTable, List<Object> values) {
+        return (startedMappingRows != null) && startedMappingRows.remove(new MappingRowKey(historyTable, values));
+    }
+
     private record VersionKey(String historyTable, Object primaryKey) {
+    }
+
+    private record MappingRowKey(String historyTable, List<Object> values) {
     }
 }

@@ -107,9 +107,11 @@ CREATE TABLE EMP_NICKNAME_HIST (
 pattern.
 
 Use a timestamp type that keeps fractions of a second, such as
-`TIMESTAMP(6)`, or `DATETIME(6)` on MySQL. With whole seconds, two
-changes to the same row within one second have the same start and the
-second one fails on the primary key.
+`TIMESTAMP(6)`, `DATETIME(6)` on MySQL, or `DATETIME2` on SQL Server.
+With whole seconds, two transactions that change the same row within
+one second give it the same start, and the second one fails on the
+primary key. Changes within one transaction are not affected, as they
+share one version.
 
 EclipseLink schema generation does not create history tables. Create
 them with your database migration tool, or add them to the schema

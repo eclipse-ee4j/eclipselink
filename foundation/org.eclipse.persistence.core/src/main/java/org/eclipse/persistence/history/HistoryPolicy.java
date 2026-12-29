@@ -849,11 +849,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
             }
             String key = historyTableKey(table);
             if ((transaction != null) && transaction.isStartedVersion(key, primaryKey)) {
-                updateStartedVersion(writeQuery, i, row, time);
+                updateStartedVersion(writeQuery, i, row);
                 continue;
             }
             int closed = closeVersion(writeQuery, i, time);
-            if ((closed == 0) && !hasVersionEndingAt(writeQuery, i, time)) {
+            if ((closed == 0) && !hasVersion(writeQuery, i)) {
                 if (previousRow == null) {
                     previousRow = buildPreviousRow(writeQuery, row);
                 }
@@ -928,8 +928,43 @@ public class HistoryPolicy implements Cloneable, Serializable {
 
         HistoryTransaction transaction = getHistoryTransaction(session);
         if (transaction != null) {
-            transaction.addStartedMappingTable(historyTableKey(histTable));
+            List<Object> values = mappingRowValues(arguments, modifyRow);
+            if (values == null) {
+                transaction.addStartedMappingTable(historyTableKey(histTable));
+            } else {
+                transaction.addStartedMappingRow(historyTableKey(histTable), values);
+            }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the values that identify a join or collection table row (the source and target keys,
+     * or the source key and the value), or null if the arguments do not have them all.
+     */
+    protected List<Object> mappingRowValues(AbstractRecord arguments, AbstractRecord modifyRow) {
+        List<DatabaseField> fields = new ArrayList<>();
+        DatabaseMapping mapping = getMapping();
+        if (mapping instanceof ManyToManyMapping manyToMany) {
+            fields.addAll(manyToMany.getSourceRelationKeyFields());
+            fields.addAll(manyToMany.getTargetRelationKeyFields());
+        } else if (mapping instanceof DirectCollectionMapping directCollection) {
+            fields.addAll(directCollection.getReferenceKeyFields());
+            fields.add(directCollection.getDirectField());
+        } else {
+            return null;
+        }
+        List<Object> values = new ArrayList<>(fields.size());
+        for (DatabaseField field : fields) {
+            if (arguments.containsKey(field)) {
+                values.add(arguments.get(field));
+            } else if ((modifyRow != null) && modifyRow.containsKey(field)) {
+                values.add(modifyRow.get(field));
+            } else {
+                return null;
+            }
+        }
+        return values;
     }
 
     /**
@@ -971,12 +1006,12 @@ public class HistoryPolicy implements Cloneable, Serializable {
             DatabaseTable table = getHistoricalTables().get(i);
             String key = historyTableKey(table);
             if ((transaction != null) && transaction.isStartedVersion(key, primaryKey)) {
-                removeStartedVersion(deleteQuery, i, time);
+                removeStartedVersion(deleteQuery, i);
                 transaction.removeStartedVersion(key, primaryKey);
                 continue;
             }
             int closed = closeVersion(deleteQuery, i, time);
-            if ((closed == 0) && !hasVersionEndingAt(deleteQuery, i, time)) {
+            if ((closed == 0) && !hasVersion(deleteQuery, i)) {
                 if (previousRow == null) {
                     AbstractRecord row = getDescriptor().getObjectBuilder().buildRow(deleteQuery.getObject(), session, WriteType.UPDATE);
                     previousRow = buildPreviousRow(deleteQuery, row);
@@ -1023,23 +1058,26 @@ public class HistoryPolicy implements Cloneable, Serializable {
         HistoryTransaction transaction = getHistoryTransaction(session);
         if ((transaction != null) && transaction.hasStartedMappingTable(historyTableKey(histTable))) {
             // Rows inserted and removed by this transaction now start and end at the same time.
+            // The two columns are compared with each other, not with the time, which a column can hold with
+            // less precision than the clock gives. A version that starts where it ends is never read as of
+            // any time, so removing one another transaction left is harmless.
             DataModifyQuery removeQuery = new DataModifyQuery();
             SQLDeleteStatement removeStatement = new SQLDeleteStatement();
             removeStatement.setTable(histTable);
             Expression removeWhere = originalStatement.getWhereClause().clone();
             ExpressionBuilder builder = removeWhere.getBuilder();
-            removeWhere = builder.getField(startField).equal(builder.getParameter(startField))
-                    .and(builder.getField(endField).equal(builder.getParameter(endField))).and(removeWhere);
+            removeWhere = builder.getField(startField).equal(builder.getField(endField)).and(removeWhere);
             removeStatement.setWhereClause(removeWhere);
             removeQuery.setSQLStatement(removeStatement);
-            AbstractRecord removeRow = arguments.clone();
-            removeRow.put(startField, time);
-            removeRow.put(endField, time);
-            session.executeQuery(removeQuery, removeRow);
+            session.executeQuery(removeQuery, arguments.clone());
         }
 
-        if ((closed instanceof Integer count) && (count == 0) && isCompleteMappingRow(arguments)
-                && !hasVersionEndingAt(histTable, endField, originalStatement.getWhereClause(), arguments, time, session)) {
+        // A row this transaction inserted has no version left to fill: it was removed above.
+        List<Object> values = mappingRowValues(arguments, null);
+        boolean started = (transaction != null) && (values != null)
+                && transaction.removeStartedMappingRow(historyTableKey(histTable), values);
+        if ((closed instanceof Integer count) && (count == 0) && !started && isCompleteMappingRow(arguments)
+                && !hasVersion(histTable, endField, originalStatement.getWhereClause(), arguments, session)) {
             AbstractRecord missingRow = new DatabaseRecord();
             for (DatabaseField field : arguments.getFields()) {
                 if (histTable.equals(field.getTable())) {
@@ -1197,38 +1235,36 @@ public class HistoryPolicy implements Cloneable, Serializable {
 
     /**
      * INTERNAL:
-     * Return true if the query's row has a version in history table {@code index} that ends at this time,
-     * so this transaction closed it already, for example with a delete of all the rows of a source object.
+     * Return true if the query's row has any version in history table {@code index}.
+     * Called only when closing the open version found none: a row with a closed version, for example one
+     * this transaction closed with a delete of all the rows of a source object, is not given a missing version,
+     * as it would overlap the versions the row has.
      */
-    protected boolean hasVersionEndingAt(ObjectLevelModifyQuery writeQuery, int index, Object time) {
+    protected boolean hasVersion(ObjectLevelModifyQuery writeQuery, int index) {
         AbstractRecord translationRow = writeQuery.getTranslationRow();
         translationRow = (translationRow == null) ? new DatabaseRecord() : translationRow;
-        return hasVersionEndingAt(getHistoricalTables().get(index), getEnd(index),
+        return hasVersion(getHistoricalTables().get(index), getEnd(index),
                 writeQuery.getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(getHistoricalTables().get(index)),
-                translationRow, time, writeQuery.getSession());
+                translationRow, writeQuery.getSession());
     }
 
     /**
      * INTERNAL:
-     * Return true if a row this where clause selects in the history table has a version that ends at this time.
-     * Called only when closing the open version found none, before the missing version is written.
+     * Return true if a row this where clause selects in the history table has any version.
+     * The time is not compared, as a history column can hold it with less precision than the clock gives.
      */
-    protected boolean hasVersionEndingAt(DatabaseTable historyTable, DatabaseField endField, Expression whereClause,
-            AbstractRecord arguments, Object time, AbstractSession session) {
+    protected boolean hasVersion(DatabaseTable historyTable, DatabaseField endField, Expression whereClause,
+            AbstractRecord arguments, AbstractSession session) {
         SQLSelectStatement statement = new SQLSelectStatement();
         statement.addTable(historyTable);
         statement.addField(endField.clone());
-        Expression where = whereClause.clone();
-        ExpressionBuilder builder = where.getBuilder();
-        where = builder.getField(endField).equal(builder.getParameter(endField)).and(where);
-        statement.setWhereClause(where);
+        statement.setWhereClause(whereClause.clone());
         statement.setRequiresAliases(false);
         statement.normalize(session, null);
         DataReadQuery query = new DataReadQuery();
         query.setSQLStatement(statement);
-        AbstractRecord row = arguments.clone();
-        row.put(endField, time);
-        Object result = session.executeQuery(query, row);
+        query.setMaxRows(1);
+        Object result = session.executeQuery(query, arguments.clone());
         return (result instanceof List<?> rows) && !rows.isEmpty();
     }
 
@@ -1250,7 +1286,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * INTERNAL:
      * Update in place the open version of the row in history table {@code index} that this transaction started.
      */
-    protected void updateStartedVersion(ObjectLevelModifyQuery writeQuery, int index, AbstractRecord row, Object time) {
+    protected void updateStartedVersion(ObjectLevelModifyQuery writeQuery, int index, AbstractRecord row) {
         DatabaseTable table = getHistoricalTables().get(index);
         AbstractRecord updateRow = new DatabaseRecord();
         for (DatabaseField field : row.getFields()) {
@@ -1265,14 +1301,15 @@ public class HistoryPolicy implements Cloneable, Serializable {
         updateStatement.setTable(table);
         Expression whereClause = writeQuery.getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table);
         ExpressionBuilder builder = whereClause.getBuilder();
-        whereClause = builder.getField(getStart(index)).equal(builder.getParameter(getStart(index))).and(whereClause);
+        // the open version, which this transaction started, so its start, which a column can hold with less
+        // precision than the clock gives, is not compared
+        whereClause = builder.getField(getEnd(index)).isNull().and(whereClause);
         updateStatement.setWhereClause(whereClause);
         updateStatement.setModifyRow(updateRow);
         AbstractRecord translationRow = writeQuery.getTranslationRow().clone();
         for (DatabaseField field : updateRow.getFields()) {
             translationRow.put(field, updateRow.get(field));
         }
-        translationRow.put(getStart(index), time);
         executeHistoryQuery(writeQuery, updateStatement, updateRow, translationRow, true);
     }
 
@@ -1281,16 +1318,16 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * Remove the version of the row in history table {@code index} that this transaction started,
      * because the transaction deleted the row.
      */
-    protected void removeStartedVersion(ObjectLevelModifyQuery writeQuery, int index, Object time) {
+    protected void removeStartedVersion(ObjectLevelModifyQuery writeQuery, int index) {
         DatabaseTable table = getHistoricalTables().get(index);
         SQLDeleteStatement deleteStatement = new SQLDeleteStatement();
         deleteStatement.setTable(table);
         Expression whereClause = writeQuery.getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table);
         ExpressionBuilder builder = whereClause.getBuilder();
-        whereClause = builder.getField(getStart(index)).equal(builder.getParameter(getStart(index))).and(whereClause);
+        // the open version, which this transaction started; its start is not compared, see updateStartedVersion
+        whereClause = builder.getField(getEnd(index)).isNull().and(whereClause);
         deleteStatement.setWhereClause(whereClause);
         AbstractRecord translationRow = writeQuery.getTranslationRow().clone();
-        translationRow.put(getStart(index), time);
         executeHistoryQuery(writeQuery, deleteStatement, new DatabaseRecord(), translationRow, true);
     }
 

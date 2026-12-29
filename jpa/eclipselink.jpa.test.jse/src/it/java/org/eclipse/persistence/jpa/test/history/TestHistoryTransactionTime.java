@@ -62,6 +62,7 @@ import org.eclipse.persistence.mappings.ManyToManyMapping;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -124,8 +125,11 @@ public class TestHistoryTransactionTime {
 
     @Before
     public void createTables() {
+        createTables(timestampType());
+    }
+
+    private void createTables(String ts) {
         dropTables();
-        String ts = timestampType();
         String period = ", ROW_START " + ts + " NOT NULL, ROW_END " + ts;
         execute("CREATE TABLE HT_DEPT (ID BIGINT NOT NULL, NAME VARCHAR(40), PRIMARY KEY (ID))");
         execute("CREATE TABLE HT_DEPT_HIST (ID BIGINT NOT NULL, NAME VARCHAR(40)" + period + ", PRIMARY KEY (ID, ROW_START))");
@@ -278,7 +282,8 @@ public class TestHistoryTransactionTime {
     /**
      * Join and collection table rows removed from the collection of an object that is deleted in the same
      * transaction are closed once: the delete of all the object's rows and the delete of each row both close
-     * them, and the second must not take the row for one that has no version.
+     * them, and the second must not take the row for one that has no version. Rows added in the same
+     * transaction leave no version.
      */
     @Test
     public void testClearCollectionsAndDelete() {
@@ -295,7 +300,15 @@ public class TestHistoryTransactionTime {
             });
             pause();
             inTransaction(factory, em -> {
+                em.persist(new HProject(7, "P7"));
+            });
+            pause();
+            inTransaction(factory, em -> {
                 HEmployee emp = em.find(HEmployee.class, 10L);
+                // rows added in this transaction, before they are removed with the others
+                emp.getProjects().add(em.find(HProject.class, 7L));
+                emp.getNicknames().add("B");
+                em.flush();
                 emp.getProjects().clear();
                 emp.getNicknames().clear();
                 em.remove(emp);
@@ -481,15 +494,80 @@ public class TestHistoryTransactionTime {
             createTables();
             try (EntityManager em = factory.createEntityManager()) {
                 em.getTransaction().begin();
-                em.persist(new HEmployee(10, "Ann", 100));
-                em.flush();
-                em.getTransaction().rollback();
+                try {
+                    em.persist(new HEmployee(10, "Ann", 100));
+                    em.flush();
+                } finally {
+                    // closing the entity manager leaves an active transaction open
+                    em.getTransaction().rollback();
+                }
             }
             pause();
             inTransaction(factory, em -> em.persist(new HEmployee(10, "Ann", 100)));
             pause();
             inTransaction(factory, em -> em.find(HEmployee.class, 10L).setSalary(200));
             assertEquals(factory.toString(), 2, count("HT_EMP_HIST"));
+        }
+    }
+
+    /**
+     * History columns that hold the time with less precision than the clock gives, such as whole seconds:
+     * a second flush, an insert and delete in one transaction, join rows closed twice and a missing version
+     * still work, as the started version is found as the open one and the times are not compared.
+     */
+    @Test
+    public void testCoarseHistoryColumns() {
+        String coarse = coarseTimestampType();
+        Assume.assumeNotNull(coarse);
+        for (EntityManagerFactory factory : factories()) {
+            createTables(coarse);
+            inTransaction(factory, em -> {
+                em.persist(new HProject(5, "P5"));
+                em.persist(new HProject(6, "P6"));
+            });
+            inTransaction(factory, em -> {
+                HEmployee emp = new HEmployee(10, "Ann", 100);
+                emp.getProjects().add(em.find(HProject.class, 5L));
+                emp.getNicknames().add("A");
+                em.persist(emp);
+                em.flush();
+                emp.setSalary(150);
+                em.flush();
+                HEmployee other = new HEmployee(11, "Bob", 100);
+                em.persist(other);
+                em.flush();
+                em.remove(other);
+            });
+            List<Object[]> versions = rows("SELECT SALARY, ROW_END FROM HT_EMP_HIST WHERE ID = 10");
+            assertEquals(factory.toString(), 1, versions.size());
+            assertEquals("second flush updates the version", 150, ((Number) versions.get(0)[0]).intValue());
+            assertNull(versions.get(0)[1]);
+            assertEquals("inserted and deleted", 0, count("HT_EMP_HIST WHERE ID = 11"));
+            // the next transaction must start in a later second, or its versions would have the same key
+            secondPause();
+            inTransaction(factory, em -> {
+                HEmployee emp = em.find(HEmployee.class, 10L);
+                emp.getProjects().add(em.find(HProject.class, 6L));
+                em.flush();
+                emp.getProjects().clear();
+                emp.getNicknames().clear();
+                em.remove(emp);
+            });
+            assertEquals(factory.toString(), 1, count("HT_EMP_HIST"));
+            assertNotNull(single("SELECT ROW_END FROM HT_EMP_HIST WHERE ID = 10"));
+            List<Object[]> projectVersions = rows("SELECT PROJ_ID, ROW_START, ROW_END FROM HT_EMP_PROJ_HIST ORDER BY PROJ_ID, ROW_START");
+            assertEquals("closed once, added and removed leaves none: " + describe(projectVersions), 1, projectVersions.size());
+            assertNotNull(single("SELECT ROW_END FROM HT_EMP_PROJ_HIST WHERE PROJ_ID = 5"));
+            assertEquals(1, count("HT_EMP_NICK_HIST"));
+
+            createTables(coarse);
+            existingEmployee();
+            inTransaction(factory, em -> em.find(HEmployee.class, 10L).setSalary(200));
+            List<Object[]> filled = rows("SELECT SALARY, ROW_START FROM HT_EMP_HIST WHERE ID = 10 ORDER BY ROW_START");
+            assertEquals(factory.toString(), 2, filled.size());
+            assertEquals("missing version", 100, ((Number) filled.get(0)[0]).intValue());
+            assertEquals(unknownStart(), toTimestamp(filled.get(0)[1]));
+            assertEquals(200, ((Number) filled.get(1)[0]).intValue());
         }
     }
 
@@ -582,12 +660,42 @@ public class TestHistoryTransactionTime {
     }
 
     private void execute(String sql) {
-        inTransaction(localEmf, em -> em.createNativeQuery(sql).executeUpdate());
+        // Oracle has no BIGINT
+        String ddl = session(localEmf).getPlatform().isOracle() ? sql.replace(" BIGINT", " NUMBER(19)") : sql;
+        inTransaction(localEmf, em -> em.createNativeQuery(ddl).executeUpdate());
     }
 
     private String timestampType() {
         DatabasePlatform platform = session(localEmf).getPlatform();
         return platform.isMySQL() || platform.isMariaDB() ? "DATETIME(6)" : platform.isSQLServer() ? "DATETIME2" : "TIMESTAMP";
+    }
+
+    private static String describe(List<Object[]> rows) {
+        return rows.stream().map(java.util.Arrays::toString).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** A type that holds whole seconds, or about that, or null if the database has none. */
+    private String coarseTimestampType() {
+        DatabasePlatform platform = session(localEmf).getPlatform();
+        if (platform.isOracle()) {
+            return "DATE";
+        } else if (platform.isMySQL() || platform.isMariaDB()) {
+            return "DATETIME";
+        } else if (platform.isSQLServer()) {
+            // 1/300 of a second
+            return "DATETIME";
+        } else if (platform.isPostgreSQL() || platform.isH2()) {
+            return "TIMESTAMP(0)";
+        }
+        return null;
+    }
+
+    private static void secondPause() {
+        try {
+            Thread.sleep(1100);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static AbstractSession session(EntityManagerFactory factory) {

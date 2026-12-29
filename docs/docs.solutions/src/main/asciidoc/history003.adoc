@@ -108,8 +108,12 @@ them into the history tables yourself, with a start of your choice and a
 `NULL` end.
 
 The previous values come from the unit of work: the original values of
-the changed attributes, and the deleted object. EclipseLink cannot write
+the changed attributes, and the deleted object. EclipseLink does not write
 a missing version when:
+
+* the row has closed versions but no open one, for example because
+history was turned off for a while; a missing version would overlap the
+versions the row has, so none is written;
 
 * the change is made outside a unit of work, for example with the
 native `Session.writeObject` of a session without a unit of work;
