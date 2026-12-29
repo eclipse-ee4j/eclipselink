@@ -77,6 +77,7 @@ import org.eclipse.persistence.jpa.jpql.parser.SizeExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SqrtExpression;
 import org.eclipse.persistence.jpa.jpql.parser.StateFieldPathExpression;
 import org.eclipse.persistence.jpa.jpql.parser.StringLiteral;
+import org.eclipse.persistence.jpa.jpql.parser.SubExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SubstringExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SubtractionExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SumFunction;
@@ -265,17 +266,6 @@ public abstract class ParameterTypeVisitor extends AbstractTraverseParentVisitor
     @Override
     public void visit(CaseExpression expression) {
         type = Object.class;
-    }
-
-    @Override
-    public void visit(CastExpression expression) {
-        // The enclosing expression constrains the result of CAST, not its input.
-        if (expression.isAncestor(inputParameter)) {
-            type = Object.class;
-        }
-        else {
-            super.visit(expression);
-        }
     }
 
     @Override
@@ -496,8 +486,16 @@ public abstract class ParameterTypeVisitor extends AbstractTraverseParentVisitor
 
     @Override
     public void visit(MathDoubleExpression.Power expression) {
+        // CAST converts its input before POWER or a comparison uses the result.
+        Expression parent = inputParameter.getParent();
+        while (parent instanceof SubExpression) {
+            parent = parent.getParent();
+        }
+        if (parent instanceof CastExpression) {
+            type = Object.class;
+        }
         // Both arguments are numeric, but the base and exponent can have different types.
-        if (expression.isAncestor(inputParameter)) {
+        else if (expression.isAncestor(inputParameter)) {
             type = Number.class;
         }
         else {
