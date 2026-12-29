@@ -34,6 +34,7 @@ import jakarta.persistence.metamodel.Type;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.AggregateMapping;
@@ -252,8 +253,10 @@ public class SingularAttributeImpl<X, T> extends AttributeImpl<X, T> implements 
     public boolean isVersion() {
         if (getDescriptor().usesOptimisticLocking() && getMapping().isDirectToFieldMapping()) {
             OptimisticLockingPolicy policy = getDescriptor().getOptimisticLockingPolicy();
+            // Policies that compare columns have no version field.
+            DatabaseField versionField = policy.getWriteLockField();
 
-            return policy.getWriteLockField().equals(getMapping().getField());
+            return versionField != null && versionField.equals(getMapping().getField());
         }
         return false;
     }
