@@ -382,7 +382,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
         // For Attributes and Text nodes return their value
         if (Node.ELEMENT_NODE != node.getNodeType()) {
             if (node.getNodeType() == Node.ATTRIBUTE_NODE) {
-                getValueFromAttribute((Attr)node, field);
+                return getValueFromAttribute((Attr)node, field);
             }
             // For Text, must handle typed elements
             return getValueFromElement((Element)node.getParentNode(), node, field);

@@ -463,9 +463,11 @@ public class XMLObjectBuilder extends ObjectBuilder {
         }
 
         writeOutMappings(record, object, session);
-        // If this descriptor is involved in inheritance add the class type.
         if (isXmlDescriptor()) {
             record.removeExtraNamespacesFromNamespaceResolver(extraNamespaces, session);
+        } else if (getDescriptor().hasInheritance()) {
+            // An XMLDescriptor has already written its type above. An embedded EIS object needs it too.
+            getDescriptor().getInheritancePolicy().addClassIndicatorFieldToRow(record);
         }
 
         // If this descriptor has multiple tables then we need to append the
