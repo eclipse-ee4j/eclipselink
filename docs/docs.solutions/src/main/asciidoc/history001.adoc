@@ -1,0 +1,116 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[HISTORY001]]
+=== Introduction to the Solution
+
+A `HistoryPolicy` tells EclipseLink where the history of an entity is
+kept. Each table of the entity (its primary table, any secondary tables
+and, with joined inheritance, each subclass table) gets a history table
+with the same columns plus two more: the time the version became
+current (the *start*) and the time it stopped being current (the
+*end*). The current version of a row is the one whose end is `NULL`.
+
+For example, an `EMPLOYEE` table and its history table hold these rows
+after Bob is hired at 50000 and given a raise to 55000:
+
+*_Example 1 EMPLOYEE_*
+
+[cols="<,<,<",options="header"]
+|===
+|ID |NAME |SALARY
+|1 |Bob |55000
+|===
+
+*_Example 2 EMPLOYEE_HIST_*
+
+[cols="<,<,<,<,<",options="header"]
+|===
+|ID |NAME |SALARY |ROW_START |ROW_END
+|1 |Bob |50000 |2026-01-05 09:00:00 |2026-03-01 14:30:00
+|1 |Bob |55000 |2026-03-01 14:30:00 |`NULL`
+|===
+
+A version is the current one at time _t_ when its start is at or before
+_t_ and its end is `NULL` or after _t_. When a row is deleted, its last
+version gets an end time and no new version is added, so a query as of a
+time after the delete does not find the row.
+
+Join tables of many-to-many and one-to-many join-table relationships,
+and collection tables of element collections of basic values, keep
+their history in the same way, so a relationship can be read as it was
+too.
+
+EclipseLink supports the following ways of working with history:
+
+* *Writing history.* EclipseLink inserts and end-dates the history rows
+in the same transaction as the change. See
+xref:{relativedir}/history003.adoc#HISTORY003[How History Is Written].
+If your database maintains the history tables itself, for example with
+triggers, EclipseLink can use them for queries only.
+* *Querying one point in time.* A JPQL `AS OF` clause, the
+`eclipselink.history.as-of` query hint, or an `AsOfClause` on a native
+query reads entities as of a past time. See
+xref:{relativedir}/history004.adoc#HISTORY004[Querying the Past].
+* *Reading a whole object graph as of a time.* A historical session
+reads every object, and every relationship you navigate, as of the
+same time.
+* *Listing versions.* A version entity, a read-only entity mapped to a
+history table, lists every version of a row, which a point-in-time query cannot do.
+See xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions].
+
+NOTE: On Oracle Database, Oracle Flashback can provide past data without
+history tables or a `HistoryPolicy`. EclipseLink then adds `AS OF
+TIMESTAMP` or `AS OF SCN` to the SQL. Flashback depends on the
+database's undo retention, so it suits short look-backs; history tables
+keep versions for as long as you keep the rows.
+
+[[HISTORY001-TERMS]]
+==== Terms Used in This Chapter
+
+This chapter, the EclipseLink API documentation and EclipseLink's error
+messages use these terms in the same way:
+
+[cols="<20,<80",options="header"]
+|===
+|Term |Meaning
+|History |The capability as a whole: keeping every past state of an
+entity and reading it as of a time. The word names the feature and its
+tables (`HistoryPolicy`, history table), never a single row.
+|Current table |The table that applications use, holding only the
+latest state of each row, for example `EMPLOYEE`.
+|History table |The table that holds every version of the rows of a
+current table, including the current version, for example
+`EMPLOYEE_HIST`.
+|Version |One row of a history table: the state of a row from its start
+time until its end time.
+|Current version |The version whose end time is `NULL`.
+|Start time, end time |When a version became current, and when it was
+replaced or its row was deleted.
+|Version entity |A read-only entity mapped to a history table, with one
+instance for each version, for example `EmployeeVersion`. See
+xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions].
+|Historical read |Any read as of a past time: the JPQL `AS OF` clause,
+the `eclipselink.history.as-of` query hints, an `AsOfClause` or a
+historical session.
+|As-of time |The past time that a historical read sees.
+|===
+
+A version in this chapter is not the JPA `@Version` attribute, which is
+the counter used for optimistic locking. An entity can have both:
+`@Version` counts the changes to the current row, and each change adds
+a version to the history table.

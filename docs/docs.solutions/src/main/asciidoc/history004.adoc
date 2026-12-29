@@ -1,0 +1,191 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[HISTORY004]]
+=== Querying the Past
+
+There are four ways to read data as of a past time. They differ in what
+is read as of that time:
+
+[cols="<,<,<",options="header"]
+|===
+|Approach |Read as of the time |Read as current data
+|JPQL `AS OF` clause
+|The selected entities and values, the tables in the `FROM` clause and
+its joins, and relationships fetched with `JOIN FETCH`
+|Other relationships, when they are loaded later
+|`eclipselink.history.as-of` query hint
+|The query's entities and joined tables; with
+`eclipselink.refresh.cascade` set to `CascadeAllParts`, also the
+relationships of the results
+|Other relationships, unless the cascade hint is set
+|`AsOfClause` on a native query (`ObjectLevelReadQuery.setAsOfClause`)
+|As the hint; with `cascadeAllParts()`, also the relationships of the
+results
+|Other relationships, unless `cascadeAllParts()` is set
+|Historical session
+|Every object read, and every relationship navigated
+|Nothing
+|===
+
+Entities read as of a past time are not managed and are not stored in
+the shared cache, so they never replace the current state: changing
+them has no effect on the database. A managed entity of the persistence
+context keeps its current state.
+
+[[HISTORY004A]]
+
+==== Using the JPQL AS OF Clause
+
+Add `AS OF` after the `FROM` clause, followed by a timestamp parameter
+or expression. `AS OF TIMESTAMP` is the same as `AS OF`.
+
+[source,java]
+----
+Timestamp lastYear = Timestamp.valueOf(LocalDateTime.now().minusYears(1));
+
+Employee pastBob = em.createQuery(
+        "SELECT e FROM Employee e AS OF :time WHERE e.id = :id", Employee.class)
+    .setParameter("time", lastYear)
+    .setParameter("id", 1L)
+    .getSingleResult();
+----
+
+The time applies to every table in the `FROM` clause and its joins, so
+conditions and results on related entities use the related data as it
+was:
+
+[source,java]
+----
+// Employees who lived in Ottawa at that time, and the phone numbers they had
+List<Object[]> rows = em.createQuery(
+        "SELECT e.name, p.number FROM Employee e JOIN e.phones p AS OF :time "
+        + "WHERE e.address.city = 'Ottawa'", Object[].class)
+    .setParameter("time", lastYear)
+    .getResultList();
+----
+
+To read relationships of the result as of the same time, fetch them with
+`JOIN FETCH` and give the fetch join an identification variable:
+
+[source,java]
+----
+Employee pastBob = em.createQuery(
+        "SELECT e FROM Employee e JOIN FETCH e.address a AS OF :time WHERE e.id = 1",
+        Employee.class)
+    .setParameter("time", lastYear)
+    .getSingleResult();
+----
+
+A relationship of the result that is not fetched in the query is
+loaded with its current data when it is accessed. To navigate past
+object graphs, use the query hints described in
+link:#HISTORY004B[Using the history.as-of Query Hint] or a historical
+session (see link:#HISTORY004D[Using a Historical Session]).
+
+`AS OF SCN` reads as of an Oracle system change number and needs Oracle
+Flashback.
+
+[[HISTORY004B]]
+
+==== Using the history.as-of Query Hint
+
+The `eclipselink.history.as-of` hint (`QueryHints.AS_OF`) makes a JPQL,
+Criteria or named query read as of a past time. The value is a `String`
+in the form `YYYY/MM/DD HH:MM:SS.n` or `YYYY-MM-DD HH:MM:SS.n`. Because
+the results must not be put in the shared cache, also set
+`eclipselink.maintain-cache` (`QueryHints.MAINTAIN_CACHE`) to `false`;
+without it the query fails with error 6101.
+
+[source,java]
+----
+List<Employee> employees = em.createQuery("SELECT e FROM Employee e", Employee.class)
+    .setHint(QueryHints.AS_OF, "2026/01/31 17:00:00.0")
+    .setHint(QueryHints.MAINTAIN_CACHE, HintValues.FALSE)
+    .getResultList();
+----
+
+To read the relationships of the results as of the same time too,
+including those loaded later, add the `eclipselink.refresh.cascade` hint
+(`QueryHints.REFRESH_CASCADE`) with the value `CascadePolicy.CascadeAllParts`.
+This gives a past object graph through the JPA API alone:
+
+[source,java]
+----
+Employee pastBob = em.createQuery("SELECT e FROM Employee e WHERE e.id = 1", Employee.class)
+    .setHint(QueryHints.AS_OF, "2026/01/31 17:00:00.0")
+    .setHint(QueryHints.MAINTAIN_CACHE, HintValues.FALSE)
+    .setHint(QueryHints.REFRESH_CASCADE, CascadePolicy.CascadeAllParts)
+    .getSingleResult();
+pastBob.getPhones();   // the phones Bob had on January 31
+----
+
+The hint is also useful for queries whose text you cannot change, such
+as named queries and Criteria queries.
+
+[[HISTORY004C]]
+
+==== Using an AsOfClause on a Native Query
+
+An `ObjectLevelReadQuery` (such as `ReadAllQuery` or `ReadObjectQuery`)
+takes an `AsOfClause` and, like the hint, must not maintain the cache:
+
+[source,java]
+----
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+query.setSelectionCriteria(query.getExpressionBuilder().get("salary").greaterThan(50000));
+query.setAsOfClause(new AsOfClause(lastYear));
+query.dontMaintainCache();
+List<?> employees = (List<?>) JpaHelper.getEntityManager(em).getActiveSession().executeQuery(query);
+----
+
+Call `query.cascadeAllParts()` as well to read the query's relationships
+as of the same time, both those joined in the query and those loaded
+later.
+
+[[HISTORY004D]]
+
+==== Using a Historical Session
+
+A historical session reads everything as of one time: the objects it
+returns and every relationship you navigate from them, at any depth. It
+has its own cache, so an object read twice is the same instance. It is
+read-only: it refuses transactions and units of work.
+
+Acquire it from a client session of the persistence unit's server
+session:
+
+[source,java]
+----
+Server server = JpaHelper.getServerSession(emf);
+Session client = server.acquireClientSession();
+try {
+    Session past = client.acquireHistoricalSession(new AsOfClause(lastYear));
+
+    Employee pastBob = (Employee) past.readObject(Employee.class,
+        new ExpressionBuilder().get("id").equal(1L));
+    String city = pastBob.getAddress().getCity();          // as of lastYear
+    List<Phone> phones = pastBob.getPhones();               // as of lastYear
+    Set<String> nicknames = pastBob.getNicknames();         // as of lastYear
+} finally {
+    client.release();
+}
+----
+
+A historical session cannot be acquired from a server session, a unit
+of work, or a JPA entity manager; acquire a client session first.
+Without a `HistoryPolicy`, a historical session needs Oracle Flashback.
