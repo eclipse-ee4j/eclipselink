@@ -142,8 +142,13 @@ columns. When the history tables use different column names, qualify
 the name with the history table, for example
 `addEndFieldName("SALARY_HIST.VALID_UNTIL")`.
 * Set the policy on the entity's descriptor with `setHistoryPolicy`.
-Give each entity class its own policy, subclasses included: with joined
-inheritance, a subclass policy names the history tables of the parent
+A subclass without a policy of its own uses its parent's. With joined
+inheritance, the subclass table has history only if the parent's policy
+also names its history table, for example
+`addHistoryTableName("MANAGER", "MANAGER_HIST")` on the `Employee`
+policy; otherwise EclipseLink logs a warning when the persistence unit
+is deployed, and the subclass table has no history. A subclass can
+instead have its own policy that names the history tables of the parent
 tables and of the subclass table.
 * For a many-to-many or one-to-many relationship with a join table, or
 an element collection of basic values, set a separate policy on the
@@ -234,6 +239,19 @@ Use database time when several application servers write the same
 data, so that their clock differences cannot put versions out of order.
 Use local time to avoid the query, when one application writes the data
 or the servers' clocks are synchronized.
+
+Use the same clock for every policy of a persistence unit. A transaction
+reads its time from the clock of the first policy that writes a history
+row in it, and uses that time for all its history rows; when some
+policies use local time and others database time, EclipseLink logs a
+warning when the persistence unit is deployed.
+
+With database time, the time query is the platform's history time
+query, which returns the current time with fractions of a second:
+`clock_timestamp()` on PostgreSQL, `NOW(6)` on MySQL and MariaDB,
+`SYSTIMESTAMP` on Oracle and `SYSDATETIME()` on SQL Server. Other
+platforms use their timestamp query. A custom platform can set its own
+with `setHistoryTimeQuery`.
 
 The times are written to the history columns as `TIMESTAMP` values
 without a time zone. Run the application and the database in the same

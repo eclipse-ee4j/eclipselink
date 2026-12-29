@@ -30,9 +30,12 @@ gets no new version. With `@Version` or other columns of the root table
 that change on every update, the root table gets a new version on every
 update.
 * *Delete.* The open history row gets the transaction's time as its
-end. No row is deleted from the history table.
+end. History rows of earlier transactions are never deleted; a row
+inserted and deleted by the same transaction leaves no history row, as
+it was never current for another transaction.
 * *Join and collection tables.* Adding an element inserts a history row;
-removing one end-dates its open row.
+removing one end-dates its open row. An element added and removed in the
+same transaction leaves no history row.
 
 Because a version ends exactly when the next one starts, a query as of
 any time finds exactly one version of a row that existed at that time.
@@ -61,6 +64,10 @@ flush updates the version that the first flush started, instead of
 ending it and starting another with the same time. No other transaction
 could have seen the replaced version.
 
+With batch writing, the statements that end a version are not batched,
+because EclipseLink needs their row count (see
+link:#HISTORY003B[Rows Without a Version]). History inserts are batched.
+
 NOTE: Releases before 6.0 read a new time for each history row (and,
 with database time, run one time query for each row), so the rows of one
 transaction can have different times; with database time on PostgreSQL
@@ -73,3 +80,40 @@ not see the change until it is committed, and sees it afterwards. Keep
 the transactions that change audited data short, and do not depend on
 history times to order transactions that ran at the same moment on
 different servers.
+
+[[HISTORY003B]]
+
+==== Rows Without a Version
+
+A row has no open version in its history table when it was written
+before history was turned on, by native SQL, or by a bulk query. When
+EclipseLink updates or deletes such a row, ending its open version
+changes no history row. EclipseLink then writes the version the row is
+missing: the row's values before the transaction, with the
+transaction's time as its end. Later versions follow as usual.
+
+The start of that version is not known. It cannot be `NULL`, as it is
+part of the history table's primary key, so EclipseLink uses a fixed
+time, 1970-01-02 00:00:00 in the JVM's time zone by default, which the
+timestamp columns of every supported database accept. Set another with
+`HistoryPolicy.setUnknownStart`. A query as of a time before the first
+change therefore finds the row with the values it had before the
+change. EclipseLink logs a message the first time it writes a missing
+version for a policy.
+
+So there is no need to copy the existing rows into the history tables
+when history is turned on; they get their first version when they first
+change. To read existing rows as of a past time before they change, copy
+them into the history tables yourself, with a start of your choice and a
+`NULL` end.
+
+The previous values come from the unit of work: the original values of
+the changed attributes, and the deleted object. EclipseLink cannot write
+a missing version when:
+
+* the change is made outside a unit of work, for example with the
+native `Session.writeObject` of a session without a unit of work;
+EclipseLink logs a warning instead;
+* a join or collection table row is removed with all the other rows of
+its source object, for example when the source object is deleted,
+because the delete does not have the values of each row.

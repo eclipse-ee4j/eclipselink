@@ -31,6 +31,10 @@ history.
 outside EclipseLink write no history, unless the database maintains the
 history tables (see `setShouldHandleWrites(false)` in
 xref:{relativedir}/history002.adoc#HISTORY002B[Task 2: Add a HistoryPolicy]).
+A row they change gets the version it is missing when EclipseLink next
+changes it (see
+xref:{relativedir}/history003.adoc#HISTORY003B[Rows Without a Version]),
+with the values it had then.
 * A query reads one point in time; a range of versions needs a version
 entity (see
 xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions]).
