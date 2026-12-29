@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added hierarchical queries and expanded Oracle Spatial, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 [[ORACLEDB002]]
@@ -29,6 +34,7 @@ This section includes the following topics:
 * link:#CHDEFIBH[Using Oracle Virtual Private Database]
 * link:#CHDGDDJF[Using Oracle Proxy Authentication]
 * link:#CHDIEBBB[Using EclipseLink with Oracle RAC]
+* link:#ORACLEDBHIER[Using Hierarchical Queries]
 * link:#CHDJBFIJ[Using Oracle Spatial and Graph]
 
 [[CHDIBDGJ]]
@@ -58,7 +64,8 @@ instance.
 * Native support for outer join syntax `(+) =`
 * Native Sequencing (`SELECT SEQ_NAME.NEXTVAL FROM DUAL`)
 * Native SQL/ROWNUM support for `MaxRows` and `FirstResult` filtering.
-* Hierarchical selects (connect by prior)
+* Hierarchical selects (`CONNECT BY PRIOR`). See link:#ORACLEDBHIER[Using
+Hierarchical Queries.]
 * Returning clause
 * Custom expression functions (`REGEXP_LIKE`, `LOCATE`, `ATAN2`, `LOG`,
 `CONCAT`, `SYSDATE` (Date, Time, Today), `EXCEPT`)
@@ -854,55 +861,229 @@ Map properties = new HashMap();
 Ensure that both `ucp.jar` and `ons.jar` are in the application
 classpath.
 
+[[ORACLEDBHIER]]
+
+==== Using Hierarchical Queries
+
+Oracle Database hierarchical queries (`START WITH ... CONNECT BY`) read
+the rows of a self-referencing table in tree order: each row is followed
+by its children. EclipseLink supports them for entities with a
+self-referencing relationship, in JPQL and with the native query API.
+Other databases don't support this syntax.
+
+For example, with this entity:
+
+[source,oac_no_warn]
+----
+@Entity
+public class Employee {
+    @Id private long id;
+    private String name;
+    @ManyToOne(fetch = FetchType.LAZY) private Employee manager;
+    @OneToMany(mappedBy = "manager") private List<Employee> managedEmployees;
+}
+----
+
+the following JPQL query reads employee 1 and everyone who reports to
+them, directly or indirectly:
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e
+ START WITH e.id = 1
+ CONNECT BY e.managedEmployees
+ ORDER SIBLINGS BY e.name
+----
+
+EclipseLink generates the following SQL:
+
+[source,oac_no_warn]
+----
+SELECT ID, NAME, MANAGER_ID FROM EMPLOYEE
+ START WITH (ID = ?)
+ CONNECT BY EMPLOYEE.MANAGER_ID = PRIOR EMPLOYEE.ID
+ ORDER SIBLINGS BY NAME
+----
+
+The clauses work as follows:
+
+* `START WITH` selects the root rows. It is optional: without it, every
+row is a root.
+* `CONNECT BY` names the relationship that links a parent to its
+children. With a collection, such as `managedEmployees`, the query
+walks down from parents to children. With a single-valued relationship,
+such as `manager`, it walks up from each row to its parent, so
+`START WITH e.id = 6 CONNECT BY e.manager` reads employee 6, their
+manager, that manager's manager, and so on.
+* `ORDER SIBLINGS BY` sorts the children of each parent and keeps the
+tree order. It accepts `ASC` and `DESC`, and several items. A plain
+`ORDER BY` sorts the whole result instead, so the rows are no longer in
+tree order.
+
+The hierarchical clauses come right after the entity in the `FROM`
+clause and before `WHERE`. A `WHERE` condition removes rows from the
+result after the hierarchy is built, so the children of a removed row
+are still returned:
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e
+ START WITH e.id = 1
+ CONNECT BY e.managedEmployees
+ WHERE e.name <> 'Zed'
+----
+
+`setFirstResult` and `setMaxResults` work with hierarchical queries:
+EclipseLink wraps the query in a `ROWNUM` filter, so a page contains
+consecutive rows of the tree.
+
+With the native API, set the same clauses on a `ReadAllQuery` with
+`setHierarchicalQueryClause`:
+
+[source,oac_no_warn]
+----
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+ExpressionBuilder employee = query.getExpressionBuilder();
+query.setHierarchicalQueryClause(
+        employee.get("id").equal(1),          // START WITH, or null
+        employee.get("managedEmployees"),     // CONNECT BY
+        List.of(employee.get("name")));       // ORDER SIBLINGS BY, or null
+----
+
+A fourth argument, `ReadAllQuery.Direction`, sets the direction
+explicitly (`PARENT_TO_CHILD` or `CHILD_TO_PARENT`) instead of deriving
+it from the relationship.
+
 [[CHDJBFIJ]]
 
 ==== Using Oracle Spatial and Graph
 
 EclipseLink provides added support for querying Oracle Spatial and Graph
-data in the Oracle Database. Oracle Spacial and Graph is used to
+data in the Oracle Database. Oracle Spatial and Graph is used to
 location-enable applications. It provides advanced features for spatial
 data and analysis and for physical, logical, network, and social and
 semantic graph applications. The spatial features provide a schema and
 functions that facilitate the storage, retrieval, update, and query of
 collections of spatial features in an Oracle database. For details about
-developing Oracle Spacial and Graph applications, see _Oracle Spatial
+developing Oracle Spatial and Graph applications, see _Oracle Spatial
 and Graph Developer's Guide_. To use Oracle Spatial and Graph within
 WebLogic Server, see xref:{relativedir}/tlandwls002.adoc#BABHICHE[Chapter 3, "Task 7:
 Extend the Domain to Use Advanced Oracle Database Features,"]
 
-EclipseLink applications can construct expressions that use Oracle
-Spacial and Graph operators. See the
-`org.eclipse.persistence.expressions.spatial` API for details. For
-Example:
+===== Mapping JGeometry Attributes
 
-[source,oac_no_warn]
-----
-ExpressionBuilder builder = new ExpressionBuilder();
-Expression withinDistance = SpatialExpressions.withinDistance(myJGeometry1,
-   myJGeometry2, "DISTANCE=10");
-session.readAllObjects(GeometryHolder.class, withinDistance);
-----
-
-The above expression requires a `oracle.spatial.geometry.JGeometry`
-object. Use the EclipseLink
+EclipseLink maps `MDSYS.SDO_GEOMETRY` columns to attributes of type
+`oracle.spatial.geometry.JGeometry` with the
 `org.eclipse.persistence.platform.database.oracle.converters.JGeometryConverter`
-converter to convert the `JGeometry` object as it is read and written
-from the Oracle database. The `JGeometryConverter` object must be added
-to the Oracle Database platform either with the
-`addStructConverter(StructConverter)` method or specified in the
-`sessions.xml` file. The `JGeometry` type must also be available on the
-classpath.
-
-The following example demonstrates how to use the `FUNCTION` JPA
-extension to perform Oracle Spatial queries. For details on the
-`FUNCTION` extension, see _Jakarta Persistence API (JPA) Extensions
-Reference for EclipseLink_:
+structure converter. In JPA, declare the converter with the built-in
+`JGEOMETRY` name and apply it to the attribute:
 
 [source,oac_no_warn]
 ----
-SELECT a FROM Asset a, Geography geo WHERE geo.id = :id AND a.id IN :id_list AND
-   FUNCTION('ST_INTERSECTS', a.geometry, geo.geometry) = 'TRUE'
+@Entity
+public class Shape {
+    @Id private long id;
 
-SELECT s FROM SimpleSpatial s WHERE FUNCTION('MDSYS.SDO_RELATE', s.jGeometry,
-   :otherGeometry, :params) = 'TRUE' ORDER BY s.id ASC
+    @StructConverter(name = "JGeometry", converter = "JGEOMETRY")
+    @Convert("JGeometry")
+    @Column(columnDefinition = "MDSYS.SDO_GEOMETRY")
+    private JGeometry geometry;
+}
 ----
+
+With the native API or `sessions.xml`, add the converter to the Oracle
+database platform with `addStructConverter(new JGeometryConverter())`
+before the session logs in. The `JGeometry` class comes from the Oracle
+Spatial Java library (`com.oracle.database.spatial:sdoapi`), which must
+be on the class path together with the `org.eclipse.persistence.oracle`
+module and the Oracle JDBC driver.
+
+===== Querying with Spatial Operators
+
+The `org.eclipse.persistence.expressions.spatial.SpatialExpressionFactory`
+class builds expressions for the Oracle Spatial operators:
+
+|===
+|*Method* |*Operator*
+|`relate` |`SDO_RELATE`
+|`withinDistance` |`SDO_WITHIN_DISTANCE`
+|`filter` |`SDO_FILTER`
+|`nearestNeighbor` |`SDO_NN`
+|===
+
+Each method takes an expression for the geometry attribute, a
+`JGeometry` or another expression to compare it with, and a
+`SpatialParameters` object for the operator's parameter string. Build
+the parameters with the convenience methods (`setMask`, `setMasks`,
+`setQueryType`, `setDistance`, `setUnits`, `setMinResolution`,
+`setMaxResolution`) or pass the string directly, for example
+`new SpatialParameters("distance=10")`. Units such as `unit=M` need
+geometries with a coordinate system (SRID); without one, Oracle
+Database rejects them with `ORA-13207`. EclipseLink generates the
+operator as `MDSYS.SDO_RELATE(GEOMETRY, ?, ?) = 'TRUE'` and binds the
+geometry and the parameter string.
+
+Run the expression in a `ReadAllQuery`. In a JPA application, create a
+query for it with `JpaEntityManager.createQuery(DatabaseQuery)`:
+
+[source,oac_no_warn]
+----
+JGeometry window = JGeometry.createLinearPolygon(
+        new double[] {-1, -1, 7, -1, 7, 2, -1, 2, -1, -1}, 2, 0);
+
+ReadAllQuery query = new ReadAllQuery(Shape.class);
+ExpressionBuilder shape = query.getExpressionBuilder();
+SpatialParameters parameters = new SpatialParameters();
+parameters.setMask(SpatialParameters.Mask.ANYINTERACT);
+query.setSelectionCriteria(
+        SpatialExpressionFactory.relate(shape.get("geometry"), window, parameters));
+query.addAscendingOrdering("id");
+
+JpaEntityManager jpaEm = em.unwrap(JpaEntityManager.class);
+@SuppressWarnings("unchecked")
+TypedQuery<Shape> typed = jpaEm.createQuery(query).unwrap(JpaQuery.class);
+List<Shape> shapes = typed.getResultList();
+----
+
+The other operators work the same way:
+
+[source,oac_no_warn]
+----
+// Shapes within 10 units of a point
+SpatialExpressionFactory.withinDistance(shape.get("geometry"), point,
+        new SpatialParameters("distance=10"));
+
+// The 2 shapes nearest to a point
+SpatialParameters nearest = new SpatialParameters();
+nearest.setParams("sdo_num_res=2");
+SpatialExpressionFactory.nearestNeighbor(shape.get("geometry"), point, nearest);
+----
+
+`SDO_RELATE`, `SDO_FILTER` and `SDO_WITHIN_DISTANCE` work without a
+spatial index on most Oracle Database releases, but are much faster
+with one. `SDO_NN` always needs a spatial index, and fails with
+`ORA-13249` without one. Register the column in
+`USER_SDO_GEOM_METADATA` and create the index, for example:
+
+[source,oac_no_warn]
+----
+INSERT INTO USER_SDO_GEOM_METADATA (TABLE_NAME, COLUMN_NAME, DIMINFO, SRID)
+  VALUES ('SHAPE', 'GEOMETRY', MDSYS.SDO_DIM_ARRAY(
+      MDSYS.SDO_DIM_ELEMENT('X', -100, 100, 0.005),
+      MDSYS.SDO_DIM_ELEMENT('Y', -100, 100, 0.005)), NULL);
+CREATE INDEX SHAPE_GEOMETRY_IX ON SHAPE (GEOMETRY)
+  INDEXTYPE IS MDSYS.SPATIAL_INDEX_V2;
+----
+
+In JPQL, call the operators with the `FUNCTION` extension (see "FUNCTION"
+in _Jakarta Persistence API (JPA) Extensions Reference for EclipseLink_):
+
+[source,oac_no_warn]
+----
+SELECT s FROM Shape s
+ WHERE FUNCTION('MDSYS.SDO_RELATE', s.geometry, :window, :params) = 'TRUE'
+ ORDER BY s.id
+----
+
+Pass the parameter string as the `:params` argument, for example
+`parameters.getParameterString()`.
