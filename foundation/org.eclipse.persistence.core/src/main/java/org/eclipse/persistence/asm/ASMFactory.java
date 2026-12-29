@@ -181,7 +181,12 @@ public class ASMFactory {
         if (System.getSecurityManager() == null) {
             return System.getProperty(ASM_SERVICE);
         }
-        return AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getProperty(ASM_SERVICE));
+        try {
+            return AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getProperty(ASM_SERVICE));
+        } catch (SecurityException e) {
+            // the property is optional, so is the permission to read it
+            return null;
+        }
     }
 
     /**
@@ -254,7 +259,7 @@ public class ASMFactory {
             Class<?> adder = Class.forName("org.objectweb.asm.commons.SerialVersionUIDAdder", false, loader);
             Class.forName("org.objectweb.asm.Opcodes", false, loader).getField("ASM9");
             return isReadable(adder);
-        } catch (ReflectiveOperationException | LinkageError e) {
+        } catch (ReflectiveOperationException | LinkageError | SecurityException e) {
             return false;
         }
     }
@@ -284,18 +289,29 @@ public class ASMFactory {
      */
     private static ASMProvider createClassFileProvider(List<Throwable> failures) {
         try {
-            ASMProvider provider = (ASMProvider) Class.forName("org.eclipse.persistence.classfile.ClassFileProvider")
-                    .getConstructor().newInstance();
+            ASMProvider provider = (ASMProvider) findClassFileProvider().getConstructor().newInstance();
             checkApiVersion(provider);
             return provider;
         } catch (IllegalStateException e) {
             failures.add(e);
             return null;
-        } catch (ReflectiveOperationException | LinkageError | ClassCastException e) {
+        } catch (ReflectiveOperationException | LinkageError | ClassCastException | SecurityException e) {
             // a LinkageError if the JVM is older than Java SE 24, a ClassCastException if a parent class loader has
             // the library together with another EclipseLink
             failures.add(e);
             return null;
         }
+    }
+
+    /**
+     * EclipseLink does not read the module of the library. If each module has its own class loader, only the one of the
+     * library finds the class.
+     */
+    private static Class<?> findClassFileProvider() throws ClassNotFoundException {
+        ClassLoader own = ASMFactory.class.getClassLoader();
+        ModuleLayer layer = ASMFactory.class.getModule().getLayer();
+        ClassLoader loader = layer == null ? own : layer.findModule("org.eclipse.persistence.classfile")
+                .map(Module::getClassLoader).orElse(own);
+        return Class.forName("org.eclipse.persistence.classfile.ClassFileProvider", true, loader);
     }
 }

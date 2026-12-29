@@ -17,12 +17,15 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -59,6 +62,25 @@ class ASMFactoryTest {
     @ValueSource(strings = {"eclipselink", "other", ""})
     void unknownServiceIsIgnored(String service) {
         assertEquals(ASMFactory.ASM_SERVICE_OW2, ASMFactory.getName(ASMFactory.findProvider(service)));
+    }
+
+    /** The standard policy does not allow to read the system property. */
+    @Test
+    @EnabledForJreRange(max = JRE.JAVA_23, disabledReason = "There is no security manager since Java SE 24")
+    void worksWithSecurityManager() throws Exception {
+        Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Djava.security.manager", "-cp", System.getProperty("java.class.path"), PrintService.class.getName())
+                .redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertEquals(0, process.waitFor(), output);
+        assertTrue(output.contains("[ow2] with " + SecurityManager.class.getName()), output);
+    }
+
+    public static final class PrintService {
+        public static void main(String[] args) {
+            System.out.println("[" + ASMFactory.getAsmService() + "] with " + System.getSecurityManager().getClass().getName());
+        }
     }
 
     @Test
