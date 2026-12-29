@@ -184,28 +184,17 @@ public class ConstructorResult extends SQLResult {
         Object[] constructorArgs = new Object[columnResultsSize + getEntityResults().size()];
 
         for (int i = 0; i < columnResultsSize; i++) {
-            constructorArgs[i] = record.get(getColumnResults().get(i).getColumn());
+            constructorArgs[i] = ConversionManager.getDefaultManager().convertResult(record.get(getColumnResults().get(i).getColumn()), constructorArgTypes[i]);
         }
         for (int i = 0; i < getEntityResults().size(); i++) {
             constructorArgs[columnResultsSize + i] = getEntityResults().get(i).getValueFromRecord(record, query);
         }
 
         Constructor<?> constructor = this.constructor;
-        Class<?>[] conversionTypes = constructorArgTypes;
         if (constructorMatcher != null) {
-            constructor = constructorMatcher.matchExactly(constructorArgs);
-            if (constructor == null) {
-                throw new IllegalArgumentException("No constructor of " + targetClass.getName() + " takes the values of the row without a loss, their types are "
-                        + Arrays.stream(constructorArgs).map(value -> value == null ? "null" : value.getClass().getName()).toList());
-            }
-            conversionTypes = constructor.getParameterTypes();
-        }
-        for (int i = 0; i < columnResultsSize; i++) {
-            Class<?> type = ConstructorMatcher.getConversionType(constructorArgTypes[i], conversionTypes[i]);
-            // A value that the parameter takes as it is stays, a conversion could cut it, for example a Timestamp for a Date
-            if (type == constructorArgTypes[i] || !type.isInstance(constructorArgs[i])) {
-                constructorArgs[i] = ConversionManager.getDefaultManager().convertResult(constructorArgs[i], type);
-            }
+            boolean[] exact = new boolean[constructorArgs.length];
+            Arrays.fill(exact, true);
+            constructor = constructorMatcher.match(constructorArgs, exact);
         }
 
         try {

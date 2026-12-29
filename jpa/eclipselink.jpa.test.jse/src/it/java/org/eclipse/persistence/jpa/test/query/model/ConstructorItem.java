@@ -18,6 +18,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.SqlResultSetMapping;
 import jakarta.persistence.Table;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Date;
 
@@ -35,6 +36,8 @@ import java.util.Date;
 @SqlResultSetMapping(name = "ConstructorItem.declaredInteger", classes = @ConstructorResult(targetClass = ConstructorItem.IntegerOnly.class,
         columns = @ColumnResult(name = "V", type = Integer.class)))
 @SqlResultSetMapping(name = "ConstructorItem.declaredNumber", classes = @ConstructorResult(targetClass = ConstructorItem.NumberOnly.class,
+        columns = @ColumnResult(name = "V", type = Number.class)))
+@SqlResultSetMapping(name = "ConstructorItem.declaredNumberOfSeveral", classes = @ConstructorResult(targetClass = ConstructorItem.DecimalOrDouble.class,
         columns = @ColumnResult(name = "V", type = Number.class)))
 @SqlResultSetMapping(name = "ConstructorItem.integerOrClass", classes = @ConstructorResult(targetClass = ConstructorItem.IntegerOrClass.class,
         columns = @ColumnResult(name = "V", type = Object.class)))
@@ -185,6 +188,16 @@ public class ConstructorItem {
         }
 
         public DateOrNumber(Number value) {
+            super(value);
+        }
+    }
+
+    public static class DecimalOrDouble extends Holder {
+        public DecimalOrDouble(BigDecimal value) {
+            super(value);
+        }
+
+        public DecimalOrDouble(Double value) {
             super(value);
         }
     }

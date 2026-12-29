@@ -23,9 +23,9 @@ package org.eclipse.persistence.queries;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.ExpressionOperator;
+import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
-import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
@@ -198,6 +198,7 @@ public class ReportQueryResult implements Serializable, Map {
         Class<?>[] constructorArgTypes = constructorItem.getConstructorArgTypes();
         int numberOfArguments = constructorItem.getReportItems().size();
         Object[] constructorArgs = new Object[numberOfArguments];
+        boolean[] typed = new boolean[numberOfArguments];
         Constructor<?> itemConstructor = constructorItem.getConstructor();
 
         for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
@@ -217,25 +218,31 @@ public class ReportQueryResult implements Serializable, Map {
             if (itemConstructor != null && preparer instanceof UnaryOperator<?> operator) {
                 result = ((UnaryOperator<Object>) operator).apply(result);
             }
-            constructorArgs[argumentIndex] = result;
-        }
-
-        Constructor<?> constructor = constructorItem.getConstructor(constructorArgs);
-        Class<?>[] actualParamTypes = constructor != null ? constructor.getParameterTypes() : null;
-        for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
-            // Use actual constructor parameter type if constructorArgTypes is less specific, for example Object.class
             Class<?> targetType = constructorArgTypes[argumentIndex];
-            if (targetType != null && actualParamTypes != null) {
-                targetType = ConstructorMatcher.getConversionType(targetType, actualParamTypes[argumentIndex]);
-            }
-
-            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(constructorArgs[argumentIndex], targetType);
+            typed[argumentIndex] = targetType != CoreClassConstants.OBJECT;
+            constructorArgs[argumentIndex] = typed[argumentIndex]
+                    ? ConversionManager.getDefaultManager().convertResult(result, targetType) : result;
         }
-        if (constructor == null) {
+        if (itemConstructor == null) {
             // The item packages the values itself
             return constructorItem.buildResult(constructorArgs, query);
         }
+
+        Constructor<?> constructor = constructorItem.chooseConstructor(constructorArgs, typed);
+        Class<?>[] parameterTypes = constructor.getParameterTypes();
+        for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
+            // Use the constructor parameter type if the type of the argument is not known
+            if (!typed[argumentIndex] && !(parameterTypes[argumentIndex] == Number.class && isNotFinite(constructorArgs[argumentIndex]))) {
+                constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(constructorArgs[argumentIndex], parameterTypes[argumentIndex]);
+            }
+        }
         return constructorItem.buildResult(constructor, constructorArgs, query);
+    }
+
+    /** NaN and infinity are numbers, but the conversion to Number fails, because a BigDecimal can't hold them. */
+    private static boolean isNotFinite(Object value) {
+        return value instanceof Double doubleValue && !Double.isFinite(doubleValue)
+                || value instanceof Float floatValue && !Float.isFinite(floatValue);
     }
 
     private Object processItemFromMapping(ReportQuery query, AbstractRecord row, DatabaseMapping mapping, ReportItem item, int itemIndex) {

@@ -164,9 +164,12 @@ public class ConstructorReportItem extends ReportItem  {
         this.constructorMatcher = item.constructorMatcher;
     }
 
-    /** Return the constructor for the values of a row, which are not converted yet. */
-    Constructor<?> getConstructor(Object[] values) {
-        return constructorMatcher == null ? constructor : constructorMatcher.match(values);
+    /**
+     * Return the constructor for the values of a row. If there is a choice, the exact arguments are converted for it.
+     * @param exact the arguments that must keep their value
+     */
+    Constructor<?> chooseConstructor(Object[] values, boolean[] exact) {
+        return constructorMatcher == null ? constructor : constructorMatcher.match(values, exact);
     }
 
     public List<ReportItem> getReportItems(){

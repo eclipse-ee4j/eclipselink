@@ -143,6 +143,36 @@ public class ConstructorMatcherTest {
         public Floats(LocalDate value) {}
     }
 
+    public static class DoubleOrDate {
+        public DoubleOrDate(Double value) {}
+        public DoubleOrDate(LocalDate value) {}
+    }
+
+    public static class NumberPairs {
+        public NumberPairs(Integer first, Short second) {}
+        public NumberPairs(Short first, Integer second) {}
+    }
+
+    public static class LongPairs {
+        public LongPairs(Integer first, Long second) {}
+        public LongPairs(Long first, Integer second) {}
+    }
+
+    public static class TimestampOrLong {
+        public TimestampOrLong(Timestamp value) {}
+        public TimestampOrLong(Long value) {}
+    }
+
+    public static class LongOrFlag {
+        public LongOrFlag(Long value) {}
+        public LongOrFlag(Boolean value) {}
+    }
+
+    public static class UtilDates {
+        public UtilDates(java.util.Date value) {}
+        public UtilDates(Number value) {}
+    }
+
     public static class OnlyPrimitives {
         public OnlyPrimitives(int value) {}
         public OnlyPrimitives(short value) {}
@@ -165,7 +195,7 @@ public class ConstructorMatcherTest {
         Constructor<?> constructor = ConstructorMatcher.find(javaClass, types);
         ConstructorMatcher matcher = ConstructorMatcher.byValues(constructor, types);
         assertNotNull(matcher);
-        return matcher.match(values).getParameterTypes();
+        return matcher.match(values, new boolean[values.length]).getParameterTypes();
     }
 
     @Test
@@ -316,8 +346,13 @@ public class ConstructorMatcherTest {
     /** The parameter of the constructor that takes the value without a loss, or null. */
     private static Class<?> chooseExactly(Class<?> javaClass, Object value) {
         Class<?>[] types = types(Object.class);
-        Constructor<?> constructor = ConstructorMatcher.byValues(ConstructorMatcher.find(javaClass, types), types).matchExactly(new Object[] {value});
-        return constructor == null ? null : constructor.getParameterTypes()[0];
+        try {
+            return ConstructorMatcher.byValues(ConstructorMatcher.find(javaClass, types), types)
+                    .match(new Object[] {value}, new boolean[] {true}).getParameterTypes()[0];
+        } catch (IllegalArgumentException exception) {
+            assertSame(IllegalArgumentException.class, exception.getClass());
+            return null;
+        }
     }
 
     @Test
@@ -326,6 +361,8 @@ public class ConstructorMatcherTest {
         assertSame(Double.class, chooseExactly(Numbers.class, new BigDecimal("0.10")));
         assertSame(Double.class, chooseExactly(Numbers.class, 0.1f));
         assertSame(LocalDate.class, chooseExactly(DateOnly.class, Timestamp.valueOf("2026-02-03 00:00:00")));
+        assertSame(LocalDate.class, chooseExactly(DateOnly.class, Date.valueOf("2026-02-03")));
+        assertSame(String.class, chooseExactly(DateOnly.class, new byte[] {1, 2}));
         assertSame(LocalDateTime.class, chooseExactly(Dates.class, Timestamp.valueOf("2026-02-03 04:05:06.123456")));
         assertSame(Boolean.class, chooseExactly(Flags.class, 1));
         assertSame(Boolean.class, chooseExactly(Flags.class, new BigDecimal("0")));
@@ -371,10 +408,72 @@ public class ConstructorMatcherTest {
     }
 
     @Test
-    public void conversionType() {
-        assertSame(Integer.class, ConstructorMatcher.getConversionType(Object.class, Integer.class));
-        assertSame(int.class, ConstructorMatcher.getConversionType(Number.class, int.class));
-        assertSame(Long.class, ConstructorMatcher.getConversionType(Long.class, Number.class));
-        assertSame(Long.class, ConstructorMatcher.getConversionType(Long.class, long.class));
+    public void wholeNumbersStayExact() {
+        // The shortest text of the double and the float is the same as that of the number, but not the value
+        assertNull(chooseExactly(DoubleOrDate.class, 100000000000000020L));
+        assertNull(chooseExactly(DoubleOrDate.class, new BigDecimal("100000000000000020.00")));
+        assertNull(chooseExactly(Floats.class, 100000000000L));
+        assertSame(Double.class, chooseExactly(DoubleOrDate.class, 100000000000000016L));
+        assertSame(Double.class, chooseExactly(DoubleOrDate.class, 0.1f));
+    }
+
+    @Test
+    public void otherKindsOfValues() {
+        // A time has no date, and a date is no number
+        assertNull(chooseExactly(TimestampOrLong.class, Time.valueOf("04:05:06")));
+        assertNull(chooseExactly(LongOrFlag.class, Timestamp.valueOf("2026-02-03 04:05:06")));
+        assertSame(Timestamp.class, chooseExactly(TimestampOrLong.class, LocalDateTime.of(2026, 2, 3, 4, 5, 6, 123456000)));
+        assertNull(chooseExactly(DateOnly.class, new Object[] {1, 2}));
+        assertNull(chooseExactly(DateOnly.class, new int[] {1, 2}));
+        assertSame(String.class, chooseExactly(DateOnly.class, new Byte[] {1, 2}));
+        assertSame(String.class, chooseExactly(DateOnly.class, new char[] {'a', 'b'}));
+        // The conversion back can't show it, but the milliseconds are kept
+        assertSame(java.util.Date.class, chooseExactly(UtilDates.class, LocalDateTime.of(2026, 2, 3, 4, 5, 6, 123000000)));
+        assertNull(chooseExactly(UtilDates.class, LocalDateTime.of(2026, 2, 3, 4, 5, 6, 123456000)));
+    }
+
+    @Test
+    public void lossDecidesFirst() {
+        // Only the first argument must be exact, so it doesn't matter that the second one is cut
+        Class<?>[] types = types(Number.class, Object.class);
+        ConstructorMatcher matcher = ConstructorMatcher.byValues(ConstructorMatcher.find(LongPairs.class, types), types);
+        BigDecimal large = new BigDecimal("4294967297");
+        assertArrayEquals(types(Long.class, Integer.class),
+                matcher.match(new Object[] {large, large}, new boolean[] {true, false}).getParameterTypes());
+    }
+
+    @Test
+    public void textOfTimeHasNoMilliseconds() {
+        assertSame(String.class, chooseExactly(DateOnly.class, Time.valueOf("04:05:06")));
+        assertNull(chooseExactly(DateOnly.class, new Time(Time.valueOf("04:05:06").getTime() + 123)));
+    }
+
+    /** Only some of the arguments must keep their value. */
+    @Test
+    public void exactArguments() {
+        Class<?>[] types = types(Object.class, Number.class);
+        ConstructorMatcher matcher = ConstructorMatcher.byValues(ConstructorMatcher.find(NumberPairs.class, types), types);
+        BigDecimal large = new BigDecimal("4294967297");
+        assertThrows(IllegalArgumentException.class, () -> matcher.match(new Object[] {1, large}, new boolean[] {false, true}));
+        assertArrayEquals(types(Short.class, Integer.class),
+                matcher.match(new Object[] {large, 7}, new boolean[] {false, true}).getParameterTypes());
+        assertThrows(IllegalArgumentException.class, () -> matcher.match(new Object[] {large, 7}, new boolean[] {true, true}));
+    }
+
+    @Test
+    public void valuesAreConverted() {
+        Class<?>[] types = types(Object.class, Object.class);
+        Object[] values = {7L, null};
+        Timestamp timestamp = Timestamp.valueOf("2026-02-03 04:05:06.123456");
+        ConstructorMatcher.byValues(ConstructorMatcher.find(NumberPairs.class, types), types).match(values, new boolean[] {true, true});
+        assertArrayEquals(new Object[] {7, null}, values);
+        // The caller converts an argument that needs not be exact
+        values = new Object[] {7L, null};
+        ConstructorMatcher.byValues(ConstructorMatcher.find(NumberPairs.class, types), types).match(values, new boolean[] {false, true});
+        assertArrayEquals(new Object[] {7L, null}, values);
+        values = new Object[] {timestamp};
+        types = types(Object.class);
+        ConstructorMatcher.byValues(ConstructorMatcher.find(UtilDates.class, types), types).match(values, new boolean[] {true});
+        assertSame(timestamp, values[0]);
     }
 }

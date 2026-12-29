@@ -16,6 +16,9 @@ import org.eclipse.persistence.exceptions.ConversionException;
 import java.lang.reflect.Constructor;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.Struct;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,6 +29,7 @@ import java.time.OffsetTime;
 import java.time.Year;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
@@ -75,7 +79,7 @@ public final class ConstructorMatcher {
      * Return the public constructor that fits the types best, or null if there is none.
      */
     public static <T> Constructor<T> find(Class<T> javaClass, Class<?>[] types) {
-        return best(candidates(javaClass, types), types, null, false);
+        return best(candidates(javaClass, types), types);
     }
 
     /**
@@ -100,49 +104,47 @@ public final class ConstructorMatcher {
     }
 
     /**
-     * Return the constructor that fits the values best.
-     * @param values the arguments before their conversion to the parameter types
+     * Return the constructor that fits the values best, and convert the exact arguments that it doesn't take as they are.
+     * @param values the arguments after their conversion to the declared types
+     * @param exact the arguments that must keep their value, the caller converts all others to any parameter
+     * @throws IllegalArgumentException if every constructor would change one of these arguments or can't take it
      */
-    public Constructor<?> match(Object[] values) {
-        return best(constructors, types, values, false);
+    public Constructor<?> match(Object[] values, boolean[] exact) {
+        Fit fit = bestFit(constructors, types, values, exact);
+        if (fit.loss()) {
+            throw new IllegalArgumentException("No constructor of " + fit.constructor().getDeclaringClass().getName()
+                    + " takes the values of the row without a loss, their types are "
+                    + Arrays.stream(values).map(value -> value == null ? "null" : value.getClass().getName()).toList());
+        }
+        convert(values, exact, fit.constructor());
+        return fit.constructor();
     }
 
-    /**
-     * Return the constructor that fits the values best, or null if each of them can only take a part of a value or needs
-     * a conversion that is not possible.
-     * @param values the arguments before their conversion to the parameter types
-     */
-    public Constructor<?> matchExactly(Object[] values) {
-        Fit fit = bestFit(constructors, types, values, true);
-        return fit.worst() < LOSES_VALUE ? fit.constructor() : null;
-    }
-
-    /**
-     * Return the type that an argument has to be converted to. A parameter can need more than the declared type of the
-     * argument, for example an <code>Integer</code> if only <code>Number</code> or nothing is known.
-     */
-    public static Class<?> getConversionType(Class<?> type, Class<?> parameterType) {
-        return boxed(parameterType).isAssignableFrom(boxed(type)) ? type : parameterType;
+    private static void convert(Object[] values, boolean[] exact, Constructor<?> constructor) {
+        Class<?>[] parameterTypes = constructor.getParameterTypes();
+        for (int index = 0; index < values.length; index++) {
+            if (exact[index] && (values[index] == null ? parameterTypes[index].isPrimitive()
+                    : !boxed(parameterTypes[index]).isInstance(values[index]))) {
+                values[index] = ConversionManager.getDefaultManager().convertResult(values[index], parameterTypes[index]);
+            }
+        }
     }
 
     /**
      * Return the constructor whose parameters are the closest to the types, or null if there is no constructor.
      */
     public static Constructor<?> mostSpecific(List<Constructor<?>> constructors, Class<?>[] types) {
-        return best(constructors, types, null, false);
+        return best(constructors, types);
     }
 
-    /**
-     * The values are null if only the types are known.
-     * @param exact whether a conversion that changes the value counts as a loss for all types, not only for whole numbers
-     */
     @SuppressWarnings("unchecked")
-    private static <C extends Constructor<?>> C best(List<C> constructors, Class<?>[] types, Object[] values, boolean exact) {
-        Fit fit = bestFit(constructors, types, values, exact);
+    private static <C extends Constructor<?>> C best(List<C> constructors, Class<?>[] types) {
+        Fit fit = bestFit(constructors, types, null, null);
         return fit == null ? null : (C) fit.constructor();
     }
 
-    private static Fit bestFit(List<? extends Constructor<?>> constructors, Class<?>[] types, Object[] values, boolean exact) {
+    /** The values are null if only the types are known. */
+    private static Fit bestFit(List<? extends Constructor<?>> constructors, Class<?>[] types, Object[] values, boolean[] exact) {
         Fit bestFit = null;
         boolean direct = values != null && constructors.stream().anyMatch(constructor -> takes(constructor, types, values));
         for (Constructor<?> constructor : constructors) {
@@ -197,12 +199,13 @@ public final class ConstructorMatcher {
     }
 
     /**
-     * The worst parameter decides first, then all of them together. The signature only makes the choice repeatable.
+     * A loss decides first, then the worst parameter, then all of them together. The signature only makes the choice repeatable.
      */
-    private record Fit(int worst, int sum, int preference, Constructor<?> constructor) implements Comparable<Fit> {
+    private record Fit(boolean loss, int worst, int sum, int preference, Constructor<?> constructor) implements Comparable<Fit> {
 
-        static Fit of(Constructor<?> constructor, Class<?>[] types, Object[] values, boolean exact) {
+        static Fit of(Constructor<?> constructor, Class<?>[] types, Object[] values, boolean[] exact) {
             Class<?>[] parameterTypes = constructor.getParameterTypes();
+            boolean loss = false;
             int worst = 0;
             int sum = 0;
             int preference = 0;
@@ -217,20 +220,25 @@ public final class ConstructorMatcher {
                     rank = rank(boxed(parameterType), boxed(types[index]), value);
                     if (rank == DECLARED_TYPE && parameterType.isPrimitive() && !types[index].isPrimitive()) {
                         rank = UNBOXED;
-                    } else if (exact && (rank == SAME_KIND || rank == CONVERTED) && !isKept(value, boxed(parameterType))) {
+                    } else if (exact != null && exact[index] && rank >= SAME_KIND && rank < LOSES_VALUE
+                            && !isKept(value, boxed(parameterType))) {
                         rank = LOSES_VALUE;
                     }
                 }
+                loss |= exact != null && exact[index] && rank >= LOSES_VALUE;
                 worst = Math.max(worst, rank);
                 sum += rank;
                 preference += prefer(boxed(parameterType), value, rank);
             }
-            return new Fit(worst, sum, preference, constructor);
+            return new Fit(loss, worst, sum, preference, constructor);
         }
 
         @Override
         public int compareTo(Fit other) {
-            int result = Integer.compare(worst, other.worst);
+            int result = Boolean.compare(loss, other.loss);
+            if (result == 0) {
+                result = Integer.compare(worst, other.worst);
+            }
             if (result == 0) {
                 result = Integer.compare(sum, other.sum);
             }
@@ -329,8 +337,18 @@ public final class ConstructorMatcher {
         }
     }
 
+    /** Whether the text of the value shows the whole value. */
+    private static boolean isText(Object value) {
+        return !value.getClass().isArray() && !(value instanceof Array || value instanceof Struct || value instanceof ResultSet)
+                || value instanceof byte[] || value instanceof Byte[] || value instanceof char[] || value instanceof Character[];
+    }
+
     /** Whether the converted value is still the same. A conversion that can't be checked counts as a loss. */
     private static boolean isKept(Object value, Class<?> parameterType) {
+        if (parameterType == String.class) {
+            // The text of a time has no milliseconds, that of an array or a row doesn't show the values
+            return value instanceof java.sql.Time time ? time.getTime() % 1000 == 0 : isText(value);
+        }
         ConversionManager manager = ConversionManager.getDefaultManager();
         try {
             Object converted = manager.convertObject(value, parameterType);
@@ -355,21 +373,25 @@ public final class ConstructorMatcher {
         }
     }
 
-    /** A float or double stands for its exact value and for its shortest text, 0.1 is the same number in all types. */
+    /**
+     * Whole numbers have to be the same exactly. A fraction such as 0.1 has no exact float or double, there the shortest
+     * text can be the same too.
+     */
     private static boolean isEqual(Number first, Number second) {
         if (Double.isNaN(first.doubleValue()) || Double.isInfinite(first.doubleValue()) || Double.isInfinite(second.doubleValue())) {
             return first.toString().equals(second.toString());
         }
         BigDecimal firstText = new BigDecimal(first.toString());
         BigDecimal secondText = new BigDecimal(second.toString());
-        return firstText.compareTo(secondText) == 0 || exact(first, firstText).compareTo(exact(second, secondText)) == 0;
+        return exact(first, firstText).compareTo(exact(second, secondText)) == 0
+                || firstText.stripTrailingZeros().scale() > 0 && firstText.compareTo(secondText) == 0;
     }
 
     private static BigDecimal exact(Number number, BigDecimal text) {
         return number instanceof Double || number instanceof Float ? new BigDecimal(number.doubleValue()) : text;
     }
 
-    /** Return the date and time, or null for a type with an offset, which most of the other types can't keep. */
+    /** Return the date and time, or null for all other types, for which the conversion back tells about a loss. */
     private static LocalDateTime toDateTime(Object value) {
         if (value instanceof Timestamp timestamp) {
             return timestamp.toLocalDateTime();
@@ -381,10 +403,10 @@ public final class ConstructorMatcher {
             return new Timestamp(date.getTime()).toLocalDateTime();
         } else if (value instanceof Calendar calendar) {
             return LocalDateTime.ofInstant(calendar.toInstant(), calendar.getTimeZone().toZoneId());
-        } else if (value instanceof LocalDate date) {
-            return date.atStartOfDay();
         } else if (value instanceof LocalTime time) {
             return time.atDate(LocalDate.EPOCH);
+        } else if (value instanceof LocalDate date) {
+            return date.atStartOfDay();
         }
         return value instanceof LocalDateTime dateTime ? dateTime : null;
     }

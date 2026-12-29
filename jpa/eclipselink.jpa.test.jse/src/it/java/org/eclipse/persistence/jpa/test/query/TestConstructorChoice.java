@@ -24,6 +24,7 @@ import jakarta.persistence.criteria.Root;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -32,8 +33,13 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.Choice;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.Holder;
+import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.IntegerOnly;
+import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.IntegerOrClass;
+import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.NumberOnly;
 import org.eclipse.persistence.jpa.test.query.model.ConstructorItem.TextOnly;
+import org.eclipse.persistence.jpa.test.query.model.ConstructorValue;
 import org.eclipse.persistence.jpa.test.query.model.ExactNumberEntity;
+import org.eclipse.persistence.sessions.DatabaseSession;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -53,15 +59,26 @@ public class TestConstructorChoice {
     private static final String CHOICE = "SELECT NEW " + Choice.class.getName();
     private static final String CASE = "CASE WHEN i.name = ?1 THEN ?2 ELSE ?3 END";
 
-    @Emf(name = "constructor-choice", createTables = DDLGen.DROP_CREATE, classes = {ConstructorItem.class, ExactNumberEntity.class})
+    @Emf(name = "constructor-choice", createTables = DDLGen.DROP_CREATE, classes = {ConstructorItem.class, ConstructorValue.class,
+            ExactNumberEntity.class})
     private EntityManagerFactory emf;
 
     @Before
     public void seed() {
+        if (emf.unwrap(DatabaseSession.class).getPlatform().isMySQL()) {
+            // The driver returns a LocalDateTime for the default type DATETIME
+            emf.runInTransaction(em -> em.createNativeQuery("ALTER TABLE CONSTRUCTOR_VALUE MODIFY TIME_VALUE TIMESTAMP(6) NULL").executeUpdate());
+        }
         emf.runInTransaction(em -> {
             em.createQuery("DELETE FROM ConstructorItem i").executeUpdate();
             em.persist(new ConstructorItem(1, "a", null));
             em.persist(new ConstructorItem(2, "b", 20));
+
+            em.createQuery("DELETE FROM ConstructorValue v").executeUpdate();
+            em.persist(new ConstructorValue(1, 4294967297L, new BigDecimal("1.23"), LocalDateTime.of(2026, 2, 3, 4, 5, 6, 123456000)));
+            em.persist(new ConstructorValue(2, 9007199254740993L, null, LocalDateTime.of(2026, 2, 3, 4, 5, 6)));
+            em.persist(new ConstructorValue(3, 7, null, LocalDateTime.of(2026, 2, 3, 0, 0)));
+            em.persist(new ConstructorValue(4, 100000000000000020L, null, null));
         });
     }
 
@@ -233,53 +250,94 @@ public class TestConstructorChoice {
         }
     }
 
-    /** Returns the argument that the only row passes to the constructor. */
-    private Object nativeValue(String mapping, String expression) {
+    /** Returns the argument that the row passes to the constructor. */
+    private Object nativeValue(String mapping, String column, int id) {
         try (EntityManager em = emf.createEntityManager()) {
-            return ((Holder) em.createNativeQuery("SELECT " + expression + " AS V FROM CONSTRUCTOR_ITEM WHERE ID = 1",
-                    "ConstructorItem." + mapping).getSingleResult()).getValue();
+            return ((Holder) em.createNativeQuery(nativeQuery(column, id), "ConstructorItem." + mapping).getSingleResult()).getValue();
         }
     }
 
-    private void assertRejected(String mapping, String expression) {
-        PersistenceException exception = assertThrows(PersistenceException.class, () -> nativeValue(mapping, expression));
+    /** Returns the value as the driver passes it. */
+    private Object columnValue(String column, int id) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return em.createNativeQuery(nativeQuery(column, id)).getSingleResult();
+        }
+    }
+
+    private static String nativeQuery(String column, int id) {
+        return "SELECT " + column + " AS V FROM CONSTRUCTOR_VALUE WHERE ID = " + id;
+    }
+
+    private void assertRejected(String mapping, String column, int id) {
+        PersistenceException exception = assertThrows(PersistenceException.class, () -> nativeValue(mapping, column, id));
         assertEquals(IllegalArgumentException.class, exception.getCause().getClass());
     }
 
     /** A value that the constructor takes as it is must not be converted, that could lose a part of it. */
     @Test
-    public void nativeValueIsKept() {
+    public void nativeNumberIsKept() {
+        for (String column : List.of("DECIMAL_VALUE", "LARGE_VALUE")) {
+            // The type and the scale depend on the database
+            Object expected = columnValue(column, 1);
+            assertEquals(expected, nativeValue("number", column, 1));
+            assertEquals(expected, nativeValue("dateOrNumber", column, 1));
+        }
+    }
+
+    @Test
+    public void nativeTimestampIsKept() {
         for (String mapping : List.of("date", "dateOrNumber")) {
-            assertEquals(Timestamp.valueOf("2026-02-03 04:05:06.123456"),
-                    nativeValue(mapping, "CAST('2026-02-03 04:05:06.123456' AS TIMESTAMP)"));
+            assertEquals(Timestamp.valueOf("2026-02-03 04:05:06.123456"), nativeValue(mapping, "TIME_VALUE", 1));
         }
-        for (String mapping : List.of("number", "dateOrNumber")) {
-            assertEquals(new BigDecimal("1.2300"), nativeValue(mapping, "CAST(1.23 AS DECIMAL(10, 4))"));
-            assertEquals(4294967297L, nativeValue(mapping, "CAST(4294967297 AS BIGINT)"));
-        }
+        // A date takes it only if there is no time to lose
+        assertRejected("dayOrDouble", "TIME_VALUE", 2);
+        assertEquals(LocalDate.of(2026, 2, 3), nativeValue("dayOrDouble", "TIME_VALUE", 3));
     }
 
     @Test
     public void nativeValueIsNotCut() {
-        for (String mapping : List.of("integer", "integerOrClass")) {
-            assertEquals(1, nativeValue(mapping, "CAST(1 AS INTEGER)"));
-            assertRejected(mapping, "CAST(4294967297 AS BIGINT)");
-        }
-        // No other constructor takes these values, and the conversion would lose a part of them
-        assertRejected("dayOrDouble", "CAST(9007199254740993 AS BIGINT)");
-        assertRejected("dayOrDouble", "CAST('2026-02-03 04:05:06' AS TIMESTAMP)");
-        assertEquals(LocalDate.of(2026, 2, 3), nativeValue("dayOrDouble", "CAST('2026-02-03 00:00:00' AS TIMESTAMP)"));
-        assertEquals(1.23d, nativeValue("dayOrDouble", "CAST(1.23 AS DECIMAL(10, 4))"));
+        assertEquals(7, nativeValue("integerOrClass", "LARGE_VALUE", 3));
+        assertRejected("integer", "LARGE_VALUE", 1);
+        assertRejected("integerOrClass", "LARGE_VALUE", 1);
+        // No other constructor takes the value, and a double can't hold it
+        assertRejected("dayOrDouble", "LARGE_VALUE", 2);
+        // The shortest text of this double is the same number, but not its value
+        assertRejected("dayOrDouble", "LARGE_VALUE", 4);
+        assertEquals(1.23d, nativeValue("dayOrDouble", "DECIMAL_VALUE", 1));
     }
 
     @Test
     public void nativeTextIsNoClassName() {
-        assertRejected("integerOrClass", "'java.lang.String'");
+        assertRejected("integerOrClass", "'java.lang.String'", 1);
     }
 
     @Test
     public void nativeDeclaredTypeIsConverted() {
-        assertEquals(7, nativeValue("declaredInteger", "CAST(7 AS BIGINT)"));
-        assertEquals(new BigDecimal("1.23"), nativeValue("declaredNumber", "CAST(1.23 AS DECIMAL(10, 4))"));
+        assertEquals(7, nativeValue("declaredInteger", "LARGE_VALUE", 3));
+        assertEquals(new BigDecimal("1.23"), nativeValue("declaredNumber", "DECIMAL_VALUE", 1));
+        // Several constructors fit, the value is converted to the declared type before one is chosen
+        assertEquals(new BigDecimal("1.23"), nativeValue("declaredNumberOfSeveral", "DECIMAL_VALUE", 1));
+        assertEquals(new BigDecimal("7"), nativeValue("declaredNumberOfSeveral", "'007'", 1));
+    }
+
+    /** A number whose type is declared isn't cut in Criteria and JPQL either. */
+    @Test
+    public void criteriaNumberIsNotCut() {
+        for (Class<? extends Holder> type : List.of(IntegerOnly.class, IntegerOrClass.class)) {
+            PersistenceException exception = assertThrows(PersistenceException.class, () -> criteriaNumber(type, 1));
+            assertEquals(IllegalArgumentException.class, exception.getCause().getClass());
+        }
+        assertEquals(new BigDecimal("4294967297"), criteriaNumber(NumberOnly.class, 1).getValue());
+    }
+
+    private <T extends Holder> T criteriaNumber(Class<T> type, int id) {
+        try (EntityManager em = emf.createEntityManager()) {
+            CriteriaBuilder builder = em.getCriteriaBuilder();
+            CriteriaQuery<T> query = builder.createQuery(type);
+            Root<ConstructorValue> value = query.from(ConstructorValue.class);
+            query.select(builder.construct(type, builder.function("COALESCE", Number.class, value.get("largeValue"), builder.literal(0L))));
+            query.where(builder.equal(value.get("id"), id));
+            return em.createQuery(query).getSingleResult();
+        }
     }
 }
