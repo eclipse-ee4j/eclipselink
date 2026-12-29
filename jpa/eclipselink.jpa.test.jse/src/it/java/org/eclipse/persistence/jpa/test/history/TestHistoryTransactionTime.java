@@ -51,6 +51,11 @@ import org.eclipse.persistence.history.HistoryPolicy;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.sessions.DatabaseRecord;
+import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.DeleteAllQuery;
+import org.eclipse.persistence.queries.UpdateAllQuery;
+import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -118,6 +123,13 @@ public class TestHistoryTransactionTime {
                     @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.history.TestHistoryTransactionTime$MixedClocks"),
                     @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory mixedEmf;
+
+    @Emf(name = "historyQualifiedFields", createTables = DDLGen.NONE,
+            classes = {HEmployee.class, HDepartment.class, HProject.class, HPerson.class, HManager.class, HClerk.class},
+            properties = {
+                    @Property(name = "eclipselink.session.customizer", value = "org.eclipse.persistence.jpa.test.history.TestHistoryTransactionTime$QualifiedFields"),
+                    @Property(name = "eclipselink.cache.shared.default", value = "false")})
+    private EntityManagerFactory qualifiedEmf;
 
     private static final String[] TABLES = {"HT_EMP_NICK_HIST", "HT_EMP_NICK", "HT_EMP_PROJ_HIST", "HT_EMP_PROJ",
             "HT_EMP_X_HIST", "HT_EMP_X", "HT_EMP_HIST", "HT_EMP", "HT_PROJ", "HT_DEPT_HIST", "HT_DEPT",
@@ -733,6 +745,341 @@ public class TestHistoryTransactionTime {
         }
     }
 
+    /**
+     * Reads AS OF a time see the versions that bulk queries wrote: the inserted values, the bulk update,
+     * then nothing once the bulk delete has run. Join and collection rows are read as of the same times.
+     */
+    @Test
+    public void testAsOfReadsAfterBulk() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HProject(5, "P5"));
+                HEmployee emp = new HEmployee(10, "Ann", 100);
+                emp.getProjects().add(em.find(HProject.class, 5L));
+                emp.getNicknames().add("A");
+                em.persist(emp);
+            });
+            pause();
+            inTransaction(factory, em -> em.createQuery("UPDATE HEmployee e SET e.salary = 200").executeUpdate());
+            pause();
+            inTransaction(factory, em -> em.createQuery("DELETE FROM HEmployee e").executeUpdate());
+            List<Object[]> versions = rows("SELECT ROW_START, ROW_END FROM HT_EMP_HIST WHERE ID = 10 ORDER BY ROW_START");
+            assertEquals(factory.toString(), 2, versions.size());
+            Timestamp inserted = toTimestamp(versions.get(0)[0]);
+            Timestamp updated = toTimestamp(versions.get(1)[0]);
+            Timestamp deleted = toTimestamp(versions.get(1)[1]);
+            assertEquals(Integer.valueOf(100), salaryAsOf(factory, inserted));
+            assertEquals(Integer.valueOf(100), salaryAsOf(factory, new Timestamp(updated.getTime() - 1)));
+            assertEquals(Integer.valueOf(200), salaryAsOf(factory, updated));
+            assertNull("deleted", salaryAsOf(factory, deleted));
+            assertNull("not yet inserted", salaryAsOf(factory, new Timestamp(inserted.getTime() - 1)));
+            assertEquals(1L, countAsOf(factory, "SELECT COUNT(p) FROM HEmployee e JOIN e.projects p", updated));
+            assertEquals(1L, countAsOf(factory, "SELECT COUNT(n) FROM HEmployee e JOIN e.nicknames n", updated));
+            assertEquals(0L, countAsOf(factory, "SELECT COUNT(p) FROM HEmployee e JOIN e.projects p", deleted));
+            assertEquals(0L, countAsOf(factory, "SELECT COUNT(n) FROM HEmployee e JOIN e.nicknames n", deleted));
+        }
+    }
+
+    /**
+     * The native API: an UpdateAllQuery and a DeleteAllQuery run on a client session, with and without
+     * a transaction of their own, write the same history as JPQL bulk queries in a unit of work.
+     */
+    @Test
+    public void testNativeBulkQueries() {
+        for (EntityManagerFactory factory : factories()) {
+            for (boolean transaction : new boolean[] {true, false}) {
+                createTables();
+                inTransaction(factory, em -> {
+                    em.persist(new HEmployee(10, "Ann", 100));
+                    em.persist(new HEmployee(11, "Bob", 100));
+                });
+                execute("INSERT INTO HT_EMP (ID, NAME, SALARY) VALUES (12, 'Cy', 300)");
+                execute("INSERT INTO HT_EMP_X (ID, NOTE) VALUES (12, 'old')");
+                pause();
+                String where = factory + (transaction ? " in a transaction" : " without a transaction");
+                AbstractSession client = (AbstractSession) ((ServerSession) session(factory)).acquireClientSession();
+                try {
+                    UpdateAllQuery update = new UpdateAllQuery(HEmployee.class);
+                    update.addUpdate("salary", 500);
+                    update.setSelectionCriteria(update.getExpressionBuilder().get("id").notEqual(11L));
+                    runNative(client, update, transaction);
+                    assertEquals(where + describe(rows("SELECT ID, SALARY, ROW_START, ROW_END FROM HT_EMP_HIST ORDER BY ID, ROW_START")), 4, count("HT_EMP_HIST WHERE ID <> 11"));
+                    assertEquals(where, 500, ((Number) single("SELECT SALARY FROM HT_EMP_HIST WHERE ID = 10 AND ROW_END IS NULL")).intValue());
+                    assertEquals(where, unknownStart(), toTimestamp(single("SELECT ROW_START FROM HT_EMP_HIST WHERE ID = 12 AND SALARY = 300")));
+                    assertNull(where, single("SELECT ROW_END FROM HT_EMP_HIST WHERE ID = 11"));
+                    pause();
+                    DeleteAllQuery delete = new DeleteAllQuery(HEmployee.class);
+                    delete.setSelectionCriteria(delete.getExpressionBuilder().get("salary").equal(500));
+                    runNative(client, delete, transaction);
+                    assertEquals(where, 0, count("HT_EMP_HIST WHERE ID <> 11 AND ROW_END IS NULL"));
+                    assertEquals(where, 1, count("HT_EMP_HIST WHERE ID = 11 AND ROW_END IS NULL"));
+                } finally {
+                    client.release();
+                }
+            }
+        }
+    }
+
+    private static void runNative(AbstractSession client, DatabaseQuery query, boolean transaction) {
+        if (!transaction) {
+            client.executeQuery(query);
+            return;
+        }
+        client.beginTransaction();
+        try {
+            client.executeQuery(query);
+            client.commitTransaction();
+        } catch (RuntimeException e) {
+            client.rollbackTransaction();
+            throw e;
+        }
+    }
+
+    /**
+     * A bulk query that a remote client prepared reaches the server with no descriptor, since the
+     * descriptor of a query is transient. Serialize a prepared query, as a remote client would send it,
+     * and run the copy on the server: it still writes history.
+     */
+    @Test
+    public void testSerializedBulkQueries() throws Exception {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> em.persist(new HEmployee(10, "Ann", 100)));
+            pause();
+            AbstractSession client = (AbstractSession) ((ServerSession) session(factory)).acquireClientSession();
+            try {
+                UpdateAllQuery update = new UpdateAllQuery(HEmployee.class);
+                update.addUpdate("salary", 200);
+                update.checkPrepare(client, new DatabaseRecord());
+                UpdateAllQuery sentUpdate = sent(update);
+                assertNull("the descriptor is not sent", sentUpdate.getDescriptor());
+                runNative(client, sentUpdate, true);
+                assertEquals(factory.toString(), 2, count("HT_EMP_HIST"));
+                assertEquals(200, ((Number) single("SELECT SALARY FROM HT_EMP_HIST WHERE ROW_END IS NULL")).intValue());
+                pause();
+                DeleteAllQuery delete = new DeleteAllQuery(HEmployee.class);
+                delete.checkPrepare(client, new DatabaseRecord());
+                DeleteAllQuery sentDelete = sent(delete);
+                assertNull("the descriptor is not sent", sentDelete.getDescriptor());
+                runNative(client, sentDelete, true);
+                assertEquals(0, count("HT_EMP"));
+                assertEquals(0, count("HT_EMP_HIST WHERE ROW_END IS NULL"));
+            } finally {
+                client.release();
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T sent(T query) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+            out.writeObject(query);
+        }
+        try (java.io.ObjectInputStream in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+            return (T) in.readObject();
+        }
+    }
+
+    /**
+     * Transactions that run at the same time, in different threads and on different rows, each write
+     * their rows with their own time and do not get in each other's way. A transaction is stamped with the
+     * time of its first history write, not of its commit, so one that started first can commit last.
+     */
+    @Test
+    public void testConcurrentTransactions() throws Exception {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            int threads = 4;
+            int rounds = 5;
+            inTransaction(factory, em -> {
+                for (int i = 0; i < threads; i++) {
+                    em.persist(new HEmployee(100 + i, "E" + i, 0));
+                }
+            });
+            pause();
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+            try {
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(threads);
+                List<java.util.concurrent.Future<?>> results = new ArrayList<>();
+                for (int i = 0; i < threads; i++) {
+                    long id = 100 + i;
+                    results.add(pool.submit(() -> {
+                        start.await();
+                        for (int round = 1; round <= rounds; round++) {
+                            int salary = round;
+                            inTransaction(factory, em -> {
+                                HEmployee emp = em.find(HEmployee.class, id);
+                                emp.setSalary(salary);
+                                em.flush();
+                                emp.setName("E" + id + "." + salary);
+                            });
+                            pause();
+                        }
+                        return null;
+                    }));
+                }
+                for (java.util.concurrent.Future<?> result : results) {
+                    result.get(2, java.util.concurrent.TimeUnit.MINUTES);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            for (int i = 0; i < threads; i++) {
+                List<Object[]> versions = rows("SELECT SALARY, NAME, ROW_START, ROW_END FROM HT_EMP_HIST WHERE ID = " + (100 + i) + " ORDER BY ROW_START");
+                assertEquals(factory + " " + describe(versions), rounds + 1, versions.size());
+                for (int v = 1; v < versions.size(); v++) {
+                    assertEquals(v, ((Number) versions.get(v)[0]).intValue());
+                    assertEquals("one version per transaction", "E" + (100 + i) + "." + v, versions.get(v)[1]);
+                    assertEquals("versions meet", toTimestamp(versions.get(v - 1)[3]), toTimestamp(versions.get(v)[2]));
+                }
+                assertNull(versions.get(rounds)[3]);
+            }
+
+            // The first transaction to write is stamped first, though it commits last.
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HEmployee(10, "Ann", 100));
+                em.persist(new HEmployee(11, "Bob", 100));
+            });
+            pause();
+            try (EntityManager first = factory.createEntityManager(); EntityManager second = factory.createEntityManager()) {
+                first.getTransaction().begin();
+                second.getTransaction().begin();
+                try {
+                    first.find(HEmployee.class, 10L).setSalary(200);
+                    first.flush();
+                    pause();
+                    second.find(HEmployee.class, 11L).setSalary(200);
+                    second.flush();
+                    second.getTransaction().commit();
+                    first.getTransaction().commit();
+                } finally {
+                    if (first.getTransaction().isActive()) {
+                        first.getTransaction().rollback();
+                    }
+                    if (second.getTransaction().isActive()) {
+                        second.getTransaction().rollback();
+                    }
+                }
+            }
+            assertTrue(factory.toString(), after(single("SELECT ROW_START FROM HT_EMP_HIST WHERE ID = 11 AND ROW_END IS NULL"),
+                    single("SELECT ROW_START FROM HT_EMP_HIST WHERE ID = 10 AND ROW_END IS NULL")));
+        }
+    }
+
+    private static Integer salaryAsOf(EntityManagerFactory factory, Timestamp time) {
+        try (EntityManager em = factory.createEntityManager()) {
+            List<?> result = em.createQuery("SELECT e.salary FROM HEmployee e AS OF TIMESTAMP :time WHERE e.id = 10")
+                    .setParameter("time", time).getResultList();
+            assertTrue(result.size() <= 1);
+            return result.isEmpty() ? null : ((Number) result.get(0)).intValue();
+        }
+    }
+
+    private static long countAsOf(EntityManagerFactory factory, String jpql, Timestamp time) {
+        try (EntityManager em = factory.createEntityManager()) {
+            return ((Number) em.createQuery(jpql + " AS OF TIMESTAMP :time WHERE e.id = 10")
+                    .setParameter("time", time).getSingleResult()).longValue();
+        }
+    }
+
+    /**
+     * SchemaManager.truncate() empties the history tables too, of entity, secondary, subclass, join and
+     * collection tables, since their versions describe rows that are gone. A history table that does not
+     * exist is skipped. A row inserted again after the truncate starts a new history.
+     */
+    @Test
+    public void testTruncate() {
+        createTables();
+        inTransaction(localEmf, em -> {
+            HDepartment dept = new HDepartment(1, "Sales");
+            em.persist(dept);
+            em.persist(new HProject(5, "P5"));
+            HEmployee emp = new HEmployee(10, "Ann", 100);
+            emp.setNote("note");
+            emp.setDept(dept);
+            emp.getProjects().add(em.find(HProject.class, 5L));
+            emp.getNicknames().add("A");
+            em.persist(emp);
+            em.persist(new HManager(20, "Bob", 1));
+        });
+        pause();
+        inTransaction(localEmf, em -> em.find(HEmployee.class, 10L).setSalary(200));
+        Timestamp before = toTimestamp(single("SELECT ROW_START FROM HT_EMP_HIST WHERE ROW_END IS NULL"));
+        execute("DROP TABLE HT_DEPT_HIST");
+        localEmf.getSchemaManager().truncate();
+        for (String table : TABLES) {
+            if (!table.equals("HT_DEPT_HIST")) {
+                assertEquals(table, 0, count(table));
+            }
+        }
+        assertNull("no version as of before the truncate", salaryAsOf(localEmf, before));
+        pause();
+        inTransaction(localEmf, em -> em.persist(new HEmployee(10, "Ann", 300)));
+        List<Object[]> versions = rows("SELECT SALARY, ROW_END FROM HT_EMP_HIST");
+        assertEquals(describe(versions), 1, versions.size());
+        assertEquals(300, ((Number) versions.get(0)[0]).intValue());
+        assertNull(versions.get(0)[1]);
+    }
+
+    /**
+     * The AS OF hint takes a String or a date and time object; null or an empty String sets no AS OF;
+     * a blank or badly formed String, or another type, is refused. The SCN hint takes a number larger
+     * than an int, and null or an empty String sets no AS OF.
+     */
+    @Test
+    public void testAsOfHintValues() {
+        createTables();
+        inTransaction(localEmf, em -> em.persist(new HEmployee(10, "Ann", 100)));
+        pause();
+        inTransaction(localEmf, em -> em.find(HEmployee.class, 10L).setSalary(200));
+        Timestamp first = toTimestamp(single("SELECT ROW_START FROM HT_EMP_HIST WHERE SALARY = 100"));
+        java.time.LocalDateTime local = first.toLocalDateTime();
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        // a Date and a Calendar hold milliseconds, so move past a start with microseconds
+        calendar.setTimeInMillis(first.getTime() + 1);
+        for (Object value : new Object[] {first, new java.util.Date(first.getTime() + 1),
+                local, first.toInstant(), local.atZone(java.time.ZoneId.systemDefault()), local.atZone(java.time.ZoneId.systemDefault()).toOffsetDateTime(),
+                calendar, first.toString(), " " + first + " "}) {
+            assertEquals(String.valueOf(value), Integer.valueOf(100), salaryWithHint(QueryHints.AS_OF, value));
+        }
+        assertNull("a date is its midnight, before the insert", salaryWithHint(QueryHints.AS_OF, local.toLocalDate()));
+        assertEquals("null sets no AS OF", Integer.valueOf(200), salaryWithHint(QueryHints.AS_OF, null));
+        assertEquals("empty sets no AS OF", Integer.valueOf(200), salaryWithHint(QueryHints.AS_OF, ""));
+        for (Object bad : new Object[] {" ", "garbage", 42}) {
+            try {
+                salaryWithHint(QueryHints.AS_OF, bad);
+                org.junit.Assert.fail("[" + bad + "]");
+            } catch (RuntimeException expected) {
+                assertTrue(expected.getClass().getName(), expected instanceof IllegalArgumentException
+                        || expected instanceof org.eclipse.persistence.exceptions.ConversionException);
+            }
+        }
+        if (!session(localEmf).getPlatform().isOracle()) {
+            // no flashback: only the hint's parsing is checked
+            assertEquals("null sets no AS OF", Integer.valueOf(200), salaryWithHint(QueryHints.AS_OF_SCN, null));
+            assertEquals("empty sets no AS OF", Integer.valueOf(200), salaryWithHint(QueryHints.AS_OF_SCN, ""));
+        }
+        for (Object bad : new Object[] {" ", "garbage", "1.5"}) {
+            try {
+                salaryWithHint(QueryHints.AS_OF_SCN, bad);
+                org.junit.Assert.fail("[" + bad + "]");
+            } catch (org.eclipse.persistence.exceptions.QueryException expected) {
+                assertEquals(org.eclipse.persistence.exceptions.QueryException.QUERY_HINT_CONTAINED_INVALID_INTEGER_VALUE, expected.getErrorCode());
+            }
+        }
+    }
+
+    private Integer salaryWithHint(String hint, Object value) {
+        try (EntityManager em = localEmf.createEntityManager()) {
+            List<?> result = em.createQuery("SELECT e FROM HEmployee e WHERE e.id = 10").setHint(hint, value)
+                    .setHint(QueryHints.MAINTAIN_CACHE, "false").getResultList();
+            return result.isEmpty() ? null : ((HEmployee) result.get(0)).salary;
+        }
+    }
+
     /** Policies with different clocks get a warning when the persistence unit is deployed. */
     @Test
     public void testMixedClocksWarning() {
@@ -757,7 +1104,7 @@ public class TestHistoryTransactionTime {
     }
 
     private List<EntityManagerFactory> factories() {
-        return List.of(localEmf, databaseEmf, batchEmf, unboundEmf);
+        return List.of(localEmf, databaseEmf, batchEmf, unboundEmf, qualifiedEmf);
     }
 
     /** Rows that existed before history was turned on. */
@@ -924,7 +1271,7 @@ public class TestHistoryTransactionTime {
             ((DirectCollectionMapping) employee.getMappingForAttributeName("nicknames")).setHistoryPolicy(nicknames);
         }
 
-        private void customize(ClassDescriptor descriptor, String... tables) {
+        void customize(ClassDescriptor descriptor, String... tables) {
             HistoryPolicy policy = policy();
             for (int i = 0; i < tables.length; i += 2) {
                 policy.addHistoryTableName(tables[i], tables[i + 1]);
@@ -937,6 +1284,20 @@ public class TestHistoryTransactionTime {
             policy.addStartFieldName("ROW_START");
             policy.addEndFieldName("ROW_END");
             return policy;
+        }
+    }
+
+    /** The same policies, with the start and end fields named for each history table, by its name. */
+    public static class QualifiedFields extends LocalTime {
+        @Override
+        void customize(ClassDescriptor descriptor, String... tables) {
+            HistoryPolicy policy = new HistoryPolicy();
+            for (int i = 0; i < tables.length; i += 2) {
+                policy.addHistoryTableName(tables[i], tables[i + 1]);
+                policy.addStartFieldName(tables[i + 1] + ".ROW_START");
+                policy.addEndFieldName(tables[i + 1] + ".ROW_END");
+            }
+            descriptor.setHistoryPolicy(policy);
         }
     }
 
