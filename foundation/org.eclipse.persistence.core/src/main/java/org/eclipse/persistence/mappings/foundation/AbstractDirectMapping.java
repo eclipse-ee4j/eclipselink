@@ -1101,14 +1101,18 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
                 this.descriptor.getObjectChangePolicy().raiseInternalPropertyChangeEvent(target, getAttributeName(), targetAttribute, clonedValue);
             }
         } else {
-            // Deferred tracking has no change set yet. An equal non-mutable
-            // value must stay the working instance, which the backup already
-            // shares. Replacing it makes an in-place edit look like an update.
+            // Keep the working copy's link to its backup during an unchanged merge.
+            // Never compare converted database values or skip the copy into the cache.
             Object attributeValue = getAttributeValueFromObject(source);
-            Object targetAttribute = getAttributeValueFromObject(target);
-            if (!compareObjectValues(attributeValue, targetAttribute, mergeManager.getSession())) {
-                setAttributeValueInObject(target, buildCloneValue(attributeValue, mergeManager.getSession()));
+            if (TemporalValueCopy.isSharedMutableTemporal(attributeValue) && !isMutable()
+                    && !isTargetUnInitialized && !mergeManager.isForRefresh()
+                    && (mergeManager.shouldMergeCloneIntoWorkingCopy() || mergeManager.shouldMergeCloneWithReferencesIntoWorkingCopy())) {
+                Object current = getAttributeValueFromObject(target);
+                if (current != null && current.getClass() == attributeValue.getClass() && current.equals(attributeValue)) {
+                    return;
+                }
             }
+            setAttributeValueInObject(target, buildCloneValue(attributeValue, mergeManager.getSession()));
         }
     }
 

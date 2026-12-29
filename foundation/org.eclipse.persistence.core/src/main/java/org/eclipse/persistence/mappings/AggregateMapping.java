@@ -37,6 +37,7 @@ import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.AttributeItem;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
@@ -51,6 +52,7 @@ import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.queries.DeleteObjectQuery;
 import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.FetchGroupTracker;
@@ -66,6 +68,7 @@ import java.io.Serial;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * <b>Purpose</b>: Two objects can be considered to be related by aggregation if there is a strict
@@ -708,6 +711,29 @@ public abstract class AggregateMapping extends DatabaseMapping {
     }
 
     /**
+     * Reuse a working aggregate only to preserve an unchanged temporal backup.
+     * Relationships must still cascade, even if the referenced identifiers match.
+     */
+    static boolean canReuseTemporalAggregate(Object existing, Object source, ClassDescriptor descriptor) {
+        if (existing == null || existing.getClass() != source.getClass() || descriptor.getEventManager().hasAnyEventListeners()) {
+            return false;
+        }
+        boolean temporal = false;
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (!(mapping instanceof AbstractDirectMapping direct) || direct.isMutable()) {
+                return false;
+            }
+            Object value = direct.getAttributeValueFromObject(source);
+            Object current = direct.getAttributeValueFromObject(existing);
+            if (!Objects.equals(current, value) || (value != null && current.getClass() != value.getClass())) {
+                return false;
+            }
+            temporal |= TemporalValueCopy.isSharedMutableTemporal(value);
+        }
+        return temporal;
+    }
+
+    /**
      * INTERNAL:
      * Merge changes from the source to the target object. This merge is only called when a changeSet for the target
      * does not exist or the target is uninitialized
@@ -723,9 +749,10 @@ public abstract class AggregateMapping extends DatabaseMapping {
         Object targetAttributeValue = null;
         boolean originalWasNull = false;
         if (sourceAttributeValue instanceof Record) {
-            Object existing = getAttributeValueFromObject(target);
-            if (existing != null && existing.getClass().equals(sourceAttributeValue.getClass())
-                    && referenceDescriptor.getObjectBuilder().compareObjects(existing, sourceAttributeValue, targetSession)) {
+            Object existing = isTargetUnInitialized ? null : getAttributeValueFromObject(target);
+            if (!mergeManager.isForRefresh()
+                    && (mergeManager.shouldMergeCloneIntoWorkingCopy() || mergeManager.shouldMergeCloneWithReferencesIntoWorkingCopy())
+                    && canReuseTemporalAggregate(existing, sourceAttributeValue, referenceDescriptor)) {
                 // Unchanged record: keep the working instance so its backup still shares it.
                 targetAttributeValue = existing;
             } else {
