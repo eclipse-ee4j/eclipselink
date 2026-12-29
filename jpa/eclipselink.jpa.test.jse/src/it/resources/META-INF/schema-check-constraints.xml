@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaCheckConstraints$XmlChecked" access="FIELD">
+        <table name="XCHK_CHECKED">
+            <check-constraint name="XCHK_TABLE" constraint="AMOUNT &lt; 1000"/>
+        </table>
+        <secondary-table name="XCHK_SECOND">
+            <primary-key-join-column name="SECOND_ID"/>
+            <check-constraint name="XCHK_SECOND" constraint="NOTE &lt;> 'x'"/>
+        </secondary-table>
+        <attributes>
+            <id name="id">
+                <generated-value strategy="TABLE" generator="XCHK_GENERATOR"/>
+                <table-generator name="XCHK_GENERATOR" table="XCHK_SEQ">
+                    <check-constraint constraint="SEQ_COUNT >= 0"/>
+                    <check-constraint name="CHK_XCHK_SEQ_1" constraint="SEQ_COUNT &lt; 100000"/>
+                </table-generator>
+            </id>
+            <basic name="amount">
+                <column name="AMOUNT">
+                    <check-constraint name="XCHK_AMOUNT" constraint="AMOUNT > 0"/>
+                </column>
+            </basic>
+            <basic name="note">
+                <column table="XCHK_SECOND"/>
+            </basic>
+            <many-to-one name="target">
+                <join-column name="TARGET_ID">
+                    <check-constraint name="XCHK_TARGET" constraint="TARGET_ID > 0"/>
+                </join-column>
+            </many-to-one>
+            <many-to-many name="links">
+                <join-table name="XCHK_JOINED">
+                    <join-column name="SOURCE_ID"/>
+                    <inverse-join-column name="LINK_ID"/>
+                    <check-constraint name="XCHK_JOIN" constraint="SOURCE_ID &lt;> LINK_ID"/>
+                </join-table>
+            </many-to-many>
+            <element-collection name="scores">
+                <map-key-column name="SCORE_KEY"/>
+                <column name="SCORE"/>
+                <collection-table name="XCHK_SCORES"/>
+            </element-collection>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaCheckConstraints$XmlReceipt" access="FIELD">
+        <table name="CHK_RCPT"/>
+        <attributes>
+            <id name="id">
+                <generated-value strategy="TABLE" generator="CHK_RCPT_GENERATOR"/>
+                <table-generator name="CHK_RCPT_GENERATOR" table="CHK_RCPT_SEQ">
+                    <check-constraint constraint="SEQ_COUNT > -1"/>
+                </table-generator>
+            </id>
+            <basic name="total">
+                <column name="SEQ_1">
+                    <check-constraint constraint="SEQ_1 > 0"/>
+                </column>
+            </basic>
+            <basic name="other">
+                <column name="OTHER">
+                    <check-constraint name="CHK_CHK_RCPT_SEQ_2" constraint="OTHER >= 0"/>
+                </column>
+            </basic>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaCheckConstraints$XmlTarget" access="FIELD">
+        <table name="XCHK_TARGET_TABLE"/>
+        <attributes>
+            <id name="id"/>
+        </attributes>
+    </entity>
+</entity-mappings>

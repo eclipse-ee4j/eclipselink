@@ -485,6 +485,7 @@ Current thread (id: {3} name: {4}) stack trace:
         { "sop_object_wrong_pk", "Removing serialized sopObject from the row because it has a wrong primary key [{0}] in [{1}] in [{2}]"},
         // 282751
         { "removing_unique_constraint", "Removing UNIQUE constraint definition from [{0}] because it is also a primary key."},
+        { "check_constraints_not_supported", "The check constraints of table [{0}] are not created because [{1}] does not support them."},
         { "session_manager_no_partition", "No partition instance associated with current SessionManager instance."},
         { "cannot_get_nested_collection_type", "The nested collection type cannot be obtained."},
         // DBWS

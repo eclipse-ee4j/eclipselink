@@ -2292,6 +2292,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             mappingField.setOptionalSuffix(sourceField.getOptionalSuffix());
             mappingField.setColumnDefinition(sourceField.getColumnDefinition());
             mappingField.setComment(sourceField.getComment());
+            mappingField.setCheckConstraints(sourceField.getCheckConstraints());
 
             // Check if the translated field specified a table qualifier.
             if (sourceField.hasTableName()) {

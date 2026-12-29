@@ -61,6 +61,7 @@ public class TableMetadata extends ORMetadata {
     private List<IndexMetadata> m_indexes = new ArrayList<>();
     private List<UniqueConstraintMetadata> m_uniqueConstraints = new ArrayList<>();
     private List<CheckConstraintMetadata> m_checkConstraints = new ArrayList<>();
+    private boolean m_checkConstraintsProcessed;
 
     private String m_name;
     private String m_schema;
@@ -287,6 +288,11 @@ public class TableMetadata extends ORMetadata {
     }
 
     public void processCheckConstraints() {
+        // The join table of an association override is processed twice.
+        if (m_checkConstraintsProcessed) {
+            return;
+        }
+        m_checkConstraintsProcessed = true;
         for (CheckConstraintMetadata checkConstraint : m_checkConstraints) {
             checkConstraint.process(m_databaseTable);
         }

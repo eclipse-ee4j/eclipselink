@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -33,6 +34,7 @@ import java.io.IOException;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -109,11 +111,19 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         this.useDelimiters = useDelimiters;
     }
 
+    /**
+     * Add a check constraint. Used for DDL generation. An unnamed constraint gets its name only during schema generation,
+     * and a second one with the same name is kept too, so that the database can refuse it.
+     */
     public void addCheckConstraint(CheckConstraint checkConstraint) {
         if (checkConstraints == null) {
-            checkConstraints = new HashMap<>();
+            checkConstraints = new LinkedHashMap<>();
         }
-        checkConstraints.put(checkConstraint.getName(), checkConstraint);
+        String key = checkConstraint.getName();
+        for (int i = 2; checkConstraints.containsKey(key); i++) {
+            key = checkConstraint.getName() + " (" + i + ")";
+        }
+        checkConstraints.put(key, checkConstraint);
     }
 
     public void addForeignKeyConstraint(ForeignKeyConstraint foreignKeyConstraint) {
@@ -350,6 +360,10 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
     @Override
     public int hashCode() {
         return getName().hashCode();
+    }
+
+    public boolean hasCheckConstraints() {
+        return checkConstraints != null && !checkConstraints.isEmpty();
     }
 
     public boolean hasIndexes() {

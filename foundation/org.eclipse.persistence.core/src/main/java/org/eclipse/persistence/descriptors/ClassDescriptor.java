@@ -944,6 +944,12 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
                 builtField = tenantField;
             }
         }
+        if (builtField != field && !field.getCheckConstraints().isEmpty()
+                // In a collection of embeddables, an override replaces the column together with its constraints.
+                && !(isAggregateCollectionDescriptor() && builtField.isTranslated())) {
+            // Another mapping of the same column declares the constraints.
+            builtField.addCheckConstraints(field.getCheckConstraints());
+        }
         return builtField;
     }
 
@@ -3138,7 +3144,7 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             }
 
             // Add all the fields in the mapping to myself.
-            Helper.addAllUniqueToList(getFields(), mapping.getFields());
+            DatabaseField.addAllUniqueFields(getFields(), mapping.getFields());
         }
         if (initializeCascadeLocking) {
             this.cascadedLockingInitialized = true;

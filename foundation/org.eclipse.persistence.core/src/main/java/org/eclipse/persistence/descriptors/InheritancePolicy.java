@@ -973,7 +973,7 @@ public class InheritancePolicy extends CoreInheritancePolicy<AbstractRecord, Abs
             List<DatabaseField> parentsFields = (List<DatabaseField>) ((ArrayList<DatabaseField>) (getParentDescriptor().getFields())).clone();
 
             //bug fix on Oracle duplicate field SQL using "order by"
-            Helper.addAllUniqueToList(parentsFields, getDescriptor().getFields());
+            DatabaseField.addAllUniqueFields(parentsFields, getDescriptor().getFields());
             getDescriptor().setFields(parentsFields);
 
             if (getClassIndicatorValue() != null) {
