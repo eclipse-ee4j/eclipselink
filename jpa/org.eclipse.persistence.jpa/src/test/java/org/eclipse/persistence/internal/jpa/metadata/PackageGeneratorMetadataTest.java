@@ -22,9 +22,12 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.defaults.DefaultsModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.implicit.ImplicitModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.names.NamesEntity;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other.OtherModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.schemas.SchemaModels;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
@@ -41,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class PackageGeneratorMetadataTest {
     private static final String SHARED = "org.eclipse.persistence.internal.jpa.metadata.packagegenerators";
     private static final String DEFAULTS = DefaultsModels.class.getPackageName();
+    private static final String SCHEMAS = SchemaModels.class.getPackageName();
+    private static final String IMPLICIT = ImplicitModels.class.getPackageName();
 
     @Test
     void repeatedNamedGeneratorsAreSharedByTheUnit() {
@@ -119,6 +124,30 @@ class PackageGeneratorMetadataTest {
         TableSequence table = assertInstanceOf(TableSequence.class, sequence(session, DefaultsModels.ByTable.class));
         assertEquals("MappedInXml", table.getName());
         assertEquals("UNIT.PACKAGE_GEN", table.getTable().getQualifiedName());
+        assertEquals("UNIT", table.getQualifier());
+    }
+
+    @Test
+    void schemaOfATableGeneratorIsUsedInsteadOfTheOneOfTheUnit() {
+        ServerSession session = process(List.of(SCHEMAS), List.of("META-INF/package-generators-orm.xml"),
+                SchemaModels.ByPackage.class, SchemaModels.ByClass.class);
+
+        for (Class<?> entity : List.of(SchemaModels.ByPackage.class, SchemaModels.ByClass.class)) {
+            assertEquals("OWN", sequence(session, entity).getQualifier());
+        }
+    }
+
+    @Test
+    void schemaKeepsItsDelimiters() {
+        ServerSession session = process(List.of(SCHEMAS), List.of("META-INF/package-generators-quoted-orm.xml"),
+                SchemaModels.ByPackage.class, SchemaModels.ByQuotedSchema.class, SchemaModels.ByCatalog.class,
+                OtherModels.ByTable.class);
+
+        assertEquals("OWN", sequence(session, SchemaModels.ByPackage.class).getQualifier());
+        assertEquals("\"own\"", sequence(session, SchemaModels.ByQuotedSchema.class).getQualifier());
+        assertEquals("CAT.\"own\"", sequence(session, SchemaModels.ByCatalog.class).getQualifier());
+        // Not a package default, but the default generator of the unit.
+        assertEquals("\"unit\"", sequence(session, OtherModels.ByTable.class).getQualifier());
     }
 
     @Test
@@ -147,8 +176,6 @@ class PackageGeneratorMetadataTest {
                 DefaultsModels.WithRowOfSequence.class));
         assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
                 DefaultsModels.WithRowInOtherTable.class));
-        assertThrows(ValidationException.class, () -> process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
-                DefaultsModels.WithSequenceByGeneratorName.class));
     }
 
     @Test
@@ -162,6 +189,74 @@ class PackageGeneratorMetadataTest {
         assertRefused(sequence("S1", 5, 1), sequence("S1", 6, 1));
         assertRefused(sequence("S1", 5, 1), sequence("S1", 5, 2));
         assertRefused(sequence("S1", 5, 1), table("GEN", "S1"));
+    }
+
+    @Test
+    void namesOfOneDatabaseSequenceMustHaveOneDefinition() {
+        assertRefused(sequence("Order_SEQ", "", 5), sequence("ORDER_SEQ", "", 1));
+        assertRefused(sequence("Order_SEQ", "", 5), sequence("\"ORDER_SEQ\"", "", 1));
+        assertRefused(sequence("Order_SEQ", "S1", 5), sequence("ORDER_SEQ", "", 1));
+        assertRefused(sequence("Order_SEQ", "C.S1", 5), sequence("ORDER_SEQ", "s1", 1));
+        assertRefused(sequence("S1.ORDER_SEQ", "", 5), sequence("ORDER_SEQ", "S1", 1));
+        assertRefused(sequence("\"S.1\".\"ORDER.SEQ\"", "", 5), sequence("\"ORDER.SEQ\"", "\"S.1\"", 1));
+        assertRefused(sequence("Seq_Gen", "", 5), new DefaultSequence("SEQ_GEN"));
+
+        assertAccepted(sequence("Order_SEQ", "", 5), sequence("ORDER_SEQ", "", 5));
+        assertAccepted(sequence("\"Order_SEQ\"", "", 5), sequence("\"ORDER_SEQ\"", "", 1));
+        assertAccepted(sequence("\"Order.SEQ\"", "", 5), sequence("\"ORDER.SEQ\"", "", 1));
+        assertAccepted(sequence("Order_SEQ", "S1", 5), sequence("ORDER_SEQ", "S2", 1));
+        assertAccepted(sequence("S1.ORDER_SEQ", "", 5), sequence("ORDER_SEQ", "S2", 1));
+        assertAccepted(sequence("Order_SEQ", "C1.S1", 5), sequence("ORDER_SEQ", "C2.S1", 1));
+        // The names are different rows.
+        assertAccepted(new TableSequence("Order", 5), new TableSequence("ORDER", 1));
+        assertAccepted(new TableSequence("Order", 5), sequence("ORDER", "", 1));
+    }
+
+    @Test
+    void defaultMustNotReplaceIdentityOrImplicitSequences() {
+        NativeSequence identity = new NativeSequence("SAME", 5, 1, true);
+        assertRefused(sequence("", 5, 1), identity);
+
+        assertThrows(ValidationException.class, () -> process(List.of(IMPLICIT), ImplicitModels.ByRow.class, ImplicitModels.ByAuto.class));
+        assertThrows(ValidationException.class, () -> process(List.of(IMPLICIT), ImplicitModels.BySequence.class, ImplicitModels.ByNamedAuto.class));
+        // Another entity that uses AUTO is no problem if nobody uses the default.
+        process(List.of(IMPLICIT), ImplicitModels.ByAuto.class, ImplicitModels.ByNamedAuto.class);
+    }
+
+    @Test
+    void defaultCanBeUsedByItsGeneratorName() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.BySequence.class, DefaultsModels.ByTable.class,
+                OtherModels.RefersToSequence.class, OtherModels.RefersToTable.class,
+                OtherModels.RefersToSequenceByAuto.class, OtherModels.RefersToTableByAuto.class,
+                DefaultsModels.WithSequenceByGeneratorName.class);
+
+        for (Class<?> entity : List.of(OtherModels.RefersToSequence.class, OtherModels.RefersToSequenceByAuto.class)) {
+            assertDefaultSequence("DefaultSequence_SEQ", sequence(session, entity));
+        }
+        for (Class<?> entity : List.of(OtherModels.RefersToTable.class, OtherModels.RefersToTableByAuto.class,
+                DefaultsModels.WithSequenceByGeneratorName.class)) {
+            assertEquals("PACKAGE_GEN", ((TableSequence) sequence(session, entity)).getTableName());
+        }
+    }
+
+    @Test
+    void defaultDoesNotReplaceIdentityOrUuidOfItsName() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.ByTable.class,
+                OtherModels.IdentityWithName.class, OtherModels.UuidWithName.class, OtherModels.UuidByAutoWithName.class);
+
+        // The row of ByTable already has this name.
+        assertEquals(MetadataProject.DEFAULT_IDENTITY_GENERATOR, sequence(session, OtherModels.IdentityWithName.class).getName());
+        for (Class<?> entity : List.of(OtherModels.UuidWithName.class, OtherModels.UuidByAutoWithName.class)) {
+            assertEquals(MetadataProject.DEFAULT_UUID_GENERATOR, sequence(session, entity).getName());
+        }
+    }
+
+    @Test
+    void declaredGeneratorIsUsedInsteadOfADefaultWithItsName() {
+        ServerSession session = process(List.of(DEFAULTS), DefaultsModels.TableRoot.class, DefaultsModels.OnlyDeclaring.class,
+                OtherModels.RefersToTableRoot.class);
+
+        assertEquals("ROOT_GEN", ((TableSequence) sequence(session, OtherModels.RefersToTableRoot.class)).getTableName());
     }
 
     @Test
@@ -238,6 +333,12 @@ class PackageGeneratorMetadataTest {
     private static Sequence table(String table, String schema) {
         TableSequence sequence = new TableSequence("SAME", 5);
         sequence.setTable(new DatabaseTable(table, schema));
+        return sequence;
+    }
+
+    private static Sequence sequence(String name, String schema, int allocationSize) {
+        NativeSequence sequence = new NativeSequence(name, allocationSize, false);
+        sequence.setQualifier(schema);
         return sequence;
     }
 

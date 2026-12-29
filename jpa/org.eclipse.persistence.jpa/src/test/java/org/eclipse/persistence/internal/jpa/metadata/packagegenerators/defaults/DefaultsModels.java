@@ -132,7 +132,7 @@ public final class DefaultsModels {
         int id;
     }
 
-    /** Uses a sequence named like its generator, which is the row that ByTable uses. */
+    /** Names the default generator of ByTable, which is a table generator. */
     @Entity(name = "SequenceByGeneratorName")
     public static class WithSequenceByGeneratorName {
         @Id

@@ -35,6 +35,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataA
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataField;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataMethod;
+import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 
@@ -123,66 +124,71 @@ public class GeneratedValueMetadata extends ORMetadata {
     /**
      * INTERNAL:
      */
-    public void process(MetadataDescriptor descriptor, Map<String, Sequence> sequences, DatasourceLogin login) {
+    public void process(MetadataDescriptor descriptor, Map<String, Sequence> sequences, Map<String, Sequence> packageDefaults, DatasourceLogin login) {
       // If the generator value is null then it was loaded from XML (and it
         // wasn't specified) so assign it the annotation default of ""
         if (m_generator == null) {
             m_generator = "";
         }
 
-        Sequence sequence = (sequences.get(m_generator) != null) ? sequences.get(m_generator) : sequences.get(getDefaultGeneratorName(descriptor));
+        // The default generator of a package can't create a UUID or replace an
+        // identity column. Its name is taken, so these use their own default.
+        boolean canUsePackageDefault = !JPA_GENERATION_IDENTITY.equals(m_strategy) && !isUuid();
+        String generator = !canUsePackageDefault && packageDefaults.containsKey(m_generator) ? "" : m_generator;
+        String defaultName = getDefaultGeneratorName(descriptor);
+        Sequence sequence = sequences.get(m_generator);
         boolean isPackageDefault = false;
+
+        if (sequence == null) {
+            // Declared generators come first, a package only provides defaults.
+            Sequence declared = sequences.get(defaultName);
+            Sequence packageDefault = canUsePackageDefault
+                    ? packageDefaults.get(generator.isEmpty() && declared == null ? defaultName : generator) : null;
+            isPackageDefault = packageDefault != null;
+            sequence = isPackageDefault ? packageDefault : declared;
+        }
 
         if (sequence == null) {
             // A null strategy will default to AUTO.
             if (m_strategy == null || m_strategy.equals(JPA_GENERATION_AUTO)) {
-                final MetadataField mf = (getAccessibleObject() != null && getAccessibleObject() instanceof MetadataField) ?  (MetadataField) getAccessibleObject(): null;
-                if (mf != null && "java.util.UUID".equals(mf.getType())) {
+                if (isUuid()) {
                     // JPA Spec says to treat AUTO on java.util.UUID types as UUIDGenerator.
-                    if (m_generator.isEmpty()) {
+                    if (generator.isEmpty()) {
                         sequence = sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR);
                     } else {
                         sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR).clone();
-                        sequence.setName(m_generator);
+                        sequence.setName(generator);
                     }
                 } else if (sequences.containsKey(MetadataProject.DEFAULT_AUTO_GENERATOR)) {
                     login.setDefaultSequence(sequences.get(MetadataProject.DEFAULT_AUTO_GENERATOR));
                 }
             } else if (m_strategy.equals(JPA_GENERATION_TABLE)) {
-                if (m_generator.isEmpty()) {
-                    sequence = getProject().getPackageTableSequence(getDeclaringPackage(descriptor), getDefaultGeneratorName(descriptor));
-                    isPackageDefault = sequence != null;
-                    if (sequence == null) {
-                        sequence = sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR);
-                    }
+                if (generator.isEmpty()) {
+                    sequence = sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR);
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_TABLE_GENERATOR).clone();
-                    sequence.setName(m_generator);
+                    sequence.setName(generator);
                 }
             } else if (m_strategy.equals(JPA_GENERATION_SEQUENCE)) {
-                if (m_generator.isEmpty()) {
-                    sequence = getProject().getPackageSequence(getDeclaringPackage(descriptor), getDefaultGeneratorName(descriptor));
-                    isPackageDefault = sequence != null;
-                    if (sequence == null) {
-                        sequence = sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR);
-                    }
+                if (generator.isEmpty()) {
+                    sequence = sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR);
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_SEQUENCE_GENERATOR).clone();
-                    sequence.setName(m_generator);
+                    sequence.setName(generator);
                 }
             } else if (m_strategy.equals(JPA_GENERATION_IDENTITY)) {
-                if (m_generator.isEmpty()) {
+                if (generator.isEmpty()) {
                     sequence = sequences.get(MetadataProject.DEFAULT_IDENTITY_GENERATOR);
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_IDENTITY_GENERATOR).clone();
-                    sequence.setName(m_generator);
+                    sequence.setName(generator);
                 }
             } else if (m_strategy.equals(JPA_GENERATION_UUID)) {
-                if (m_generator.isEmpty()) {
+                if (generator.isEmpty()) {
                     sequence = sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR);
                 } else {
                     sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR).clone();
-                    sequence.setName(m_generator);
+                    sequence.setName(generator);
                 }
             }
        }
@@ -191,20 +197,45 @@ public class GeneratedValueMetadata extends ORMetadata {
            descriptor.setSequenceNumberName(sequence.getName());
            getProject().useSequence(sequence, isPackageDefault, descriptor.getJavaClass(), login);
        } else {
-           String seqName;
+           // The session creates this sequence when it connects.
+           Sequence implicit = generator.isEmpty() ? sequences.get(MetadataProject.DEFAULT_AUTO_GENERATOR) : null;
 
-           if (m_generator.isEmpty()) {
-               if (sequences.containsKey(MetadataProject.DEFAULT_AUTO_GENERATOR)) {
-                   seqName = sequences.get(MetadataProject.DEFAULT_AUTO_GENERATOR).getName();
-               } else {
-                   seqName = MetadataProject.DEFAULT_AUTO_GENERATOR;
-               }
-           } else {
-               seqName = m_generator;
+           if (implicit == null) {
+               implicit = new DefaultSequence(generator.isEmpty() ? MetadataProject.DEFAULT_AUTO_GENERATOR : generator);
            }
 
-           descriptor.setSequenceNumberName(seqName);
+           descriptor.setSequenceNumberName(implicit.getName());
+           getProject().useImplicitSequence(implicit, descriptor.getJavaClass());
        }
+    }
+
+    /** Whether the strategy is UUID, or AUTO for a field of this type. */
+    private boolean isUuid() {
+        return JPA_GENERATION_UUID.equals(m_strategy)
+                || (m_strategy == null || m_strategy.equals(JPA_GENERATION_AUTO))
+                        && getAccessibleObject() instanceof MetadataField field && "java.util.UUID".equals(field.getType());
+    }
+
+    /**
+     * INTERNAL:
+     * Add the default generator that the package describes for this generated
+     * value, keyed on the generator name, so that every generated value of the
+     * persistence unit can refer to it.
+     */
+    public void addPackageDefault(MetadataDescriptor descriptor, Map<String, Sequence> sequences, Map<String, Sequence> packageDefaults) {
+        String name = getDefaultGeneratorName(descriptor);
+
+        if ((m_generator == null || m_generator.isEmpty()) && !sequences.containsKey(name) && !packageDefaults.containsKey(name)) {
+            Sequence sequence = null;
+            if (JPA_GENERATION_TABLE.equals(m_strategy)) {
+                sequence = getProject().getPackageTableSequence(getDeclaringPackage(descriptor), name);
+            } else if (JPA_GENERATION_SEQUENCE.equals(m_strategy)) {
+                sequence = getProject().getPackageSequence(getDeclaringPackage(descriptor), name);
+            }
+            if (sequence != null) {
+                packageDefaults.put(name, sequence);
+            }
+        }
     }
 
     /**

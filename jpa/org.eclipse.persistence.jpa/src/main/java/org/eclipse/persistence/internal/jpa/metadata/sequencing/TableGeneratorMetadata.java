@@ -253,8 +253,9 @@ public class TableGeneratorMetadata extends TableMetadata {
         sequence.setTable(getDatabaseTable());
         sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
-        // If the table has a qualifer, make sure to set it on the sequence.
-        //sequence.setQualifier(getDatabaseTable().getTableQualifier());
+        // Without a qualifier of its own, the sequence uses the default schema
+        // of the persistence unit, also if the table is in another schema.
+        sequence.setQualifier(getQualifier());
 
         // Process the pk column name
         if (m_pkColumnName != null && !m_pkColumnName.isEmpty()) {

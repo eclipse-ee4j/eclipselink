@@ -11,6 +11,8 @@
  */
 package org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other;
 
+import java.util.UUID;
+
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -51,5 +53,68 @@ public final class OtherModels {
         @Id
         @GeneratedValue(strategy = GenerationType.TABLE, generator = "firstTable")
         int id;
+    }
+
+    @Entity(name = "RefersToSequence")
+    public static class RefersToSequence {
+        @Id
+        @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "DefaultSequence")
+        int id;
+    }
+
+    @Entity(name = "RefersToTable")
+    public static class RefersToTable {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "DefaultTable")
+        int id;
+    }
+
+    @Entity(name = "RefersToSequenceByAuto")
+    public static class RefersToSequenceByAuto {
+        @Id
+        @GeneratedValue(generator = "DefaultSequence")
+        int id;
+    }
+
+    @Entity(name = "RefersToTableByAuto")
+    public static class RefersToTableByAuto {
+        @Id
+        @GeneratedValue(generator = "DefaultTable")
+        int id;
+    }
+
+    @Entity(name = "RefersToTableRoot")
+    public static class RefersToTableRoot {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE, generator = "TableRoot")
+        int id;
+    }
+
+    @Entity(name = "OutsideTable")
+    public static class ByTable {
+        @Id
+        @GeneratedValue(strategy = GenerationType.TABLE)
+        int id;
+    }
+
+    @Entity(name = "IdentityWithName")
+    public static class IdentityWithName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY, generator = "DefaultTable")
+        int id;
+    }
+
+    @Entity(name = "UuidWithName")
+    public static class UuidWithName {
+        @Id
+        @GeneratedValue(strategy = GenerationType.UUID, generator = "DefaultTable")
+        UUID id;
+    }
+
+    @Entity(name = "UuidByAutoWithName")
+    public static class UuidByAutoWithName {
+        @Id
+        @GeneratedValue(generator = "DefaultTable")
+        UUID id;
     }
 }

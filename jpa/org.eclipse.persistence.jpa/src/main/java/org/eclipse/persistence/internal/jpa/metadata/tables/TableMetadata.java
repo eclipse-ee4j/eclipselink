@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -64,6 +65,7 @@ public class TableMetadata extends ORMetadata {
     private String m_name;
     private String m_schema;
     private String m_catalog;
+    private String m_qualifier;
     private String m_creationSuffix;
     private String m_comment;
     private String m_options;
@@ -247,6 +249,22 @@ public class TableMetadata extends ORMetadata {
      */
     public String getOptions() {
         return m_options;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the catalog and schema of the processed table as written, that is,
+     * with their delimiters. The database table doesn't keep these.
+     */
+    public String getQualifier() {
+        return m_qualifier;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public void setQualifier(String qualifier) {
+        m_qualifier = qualifier;
     }
 
     /**
