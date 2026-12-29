@@ -813,26 +813,40 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
 
     @Override
     public <T> List<T> findMultiple(Class<T> type, List<?> ids, FindOption... options) {
-        descriptor(type);
-        return multiple(ids, id -> find(type, id, options));
+        return loadMultiple(descriptor(type), type, null, ids, options, false);
     }
 
     @Override
     public <T> List<T> findMultiple(EntityGraph<T> graph, List<?> ids, FindOption... options) {
-        graphType(graph);
-        return multiple(ids, id -> find(graph, id, options));
+        Class<T> type = graphType(graph);
+        return loadMultiple(descriptor(type), type, graph, ids, options, false);
     }
 
     @Override
     public <T> List<T> getMultiple(Class<T> type, List<?> ids, FindOption... options) {
-        descriptor(type);
-        return multiple(ids, id -> get(type, id, options));
+        return loadMultiple(descriptor(type), type, null, ids, options, true);
     }
 
     @Override
     public <T> List<T> getMultiple(EntityGraph<T> graph, List<?> ids, FindOption... options) {
-        graphType(graph);
-        return multiple(ids, id -> get(graph, id, options));
+        Class<T> type = graphType(graph);
+        return loadMultiple(descriptor(type), type, graph, ids, options, true);
+    }
+
+    private <T> List<T> loadMultiple(ClassDescriptor descriptor, Class<T> type, EntityGraph<T> graph, List<?> ids,
+            FindOption[] options, boolean requirePresent) {
+        FindOptionUtils.Options parsed = findOptions(options);
+        if (MultipleIdFind.isPessimistic(parsed.lockModeType())) {
+            return multiple(ids, id -> requirePresent
+                    ? (graph == null ? get(type, id, options) : get(graph, id, options))
+                    : (graph == null ? find(type, id, options) : find(graph, id, options)));
+        }
+        Map<String, Object> hints = new HashMap<>(parsed.properties());
+        if (graph != null) {
+            hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
+        }
+        return MultipleIdFind.load(session, type, descriptor, ids, parsed.lockModeType(), hints, requirePresent, false,
+                query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType()));
     }
 
     @Override
