@@ -209,6 +209,25 @@ public class TestPowerFunction {
     }
 
     @Test
+    public void testCastOfNumericExpressionWithNullParameter() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<Integer> query = em.createQuery(
+                    "SELECT e.id FROM NumberEntity e WHERE e.id = CAST(SQRT(:n) AS INTEGER)", Integer.class);
+            assertEquals(List.of(), query.setParameter("n", null).getResultList());
+            assertEquals(List.of(2), query.setParameter("n", 4).getResultList());
+        }
+    }
+
+    @Test
+    public void testCastParameterInLike() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<Integer> query = em.createQuery(
+                    "SELECT e.id FROM NumberEntity e WHERE e.id = 0 AND CAST(:text AS STRING) LIKE '3%'", Integer.class);
+            assertEquals(List.of(0), query.setParameter(query.getParameter("text", String.class), "3").getResultList());
+        }
+    }
+
+    @Test
     public void testNullParameter() {
         try (EntityManager em = emf.createEntityManager()) {
             assertEquals(List.of(), em.createQuery("SELECT e.id FROM NumberEntity e WHERE POWER(e.doubleValue, :exponent) >= 0",
