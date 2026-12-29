@@ -1,0 +1,636 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0,
+ * or the Eclipse Distribution License v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+ */
+
+package org.eclipse.persistence.testing.tests.junit.helper;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.IOException;
+import java.io.Writer;
+import java.util.Vector;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.eclipse.persistence.internal.helper.DeferredLockManager;
+import org.eclipse.persistence.internal.helper.WriteLockManager;
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.identitymaps.FullIdentityMap;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.MergeManager;
+import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.logging.AbstractSessionLog;
+import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.sessions.interceptors.CacheKeyInterceptor;
+import org.junit.After;
+import org.junit.Test;
+
+/**
+ * {@link UnitOfWorkImpl#releaseWriteLocks()} releases only the acquires this merge recorded.
+ * An outer deferred lock, and a later acquire of the same key, stay held.
+ */
+public class ReleaseWriteLocksOwnershipTest {
+
+    private ParentSession parent;
+    private UnitOfWorkImpl uow;
+    private Writer savedWriter;
+    private int savedLevel = -1;
+
+    @After
+    public void cleanUp() {
+        ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+        if (this.savedLevel >= 0) {
+            AbstractSessionLog log = (AbstractSessionLog) AbstractSessionLog.getLog();
+            log.setWriter(this.savedWriter);
+            log.setLevel(this.savedLevel);
+            this.savedWriter = null;
+            this.savedLevel = -1;
+        }
+    }
+
+    @Test
+    public void ordinaryInnerMerge_doesNotReleaseOuterDeferredLock() throws InterruptedException {
+        CacheKey outer = new CacheKey(1L);
+        outer.acquireDeferredLock();
+        try {
+            MergeManager merge = startMerge();
+            CacheKey inner = new CacheKey(2L);
+            inner.acquire();
+            merge.getAcquiredLocks().add(inner);
+
+            this.uow.releaseWriteLocks();
+
+            assertOuterStillHeld(outer);
+            assertFree(inner);
+            outer.releaseDeferredLock();
+            assertOtherThreadAcquires(outer);
+        } finally {
+            releaseIfHeld(outer);
+        }
+    }
+
+    @Test
+    public void appendLock_recordsKeyBeforeSevereLog() {
+        MergeManager merge = startMerge();
+        writeLockManager().transitionToDeferredLocks(merge);
+        ClassDescriptor descriptor = new ClassDescriptor();
+        descriptor.setJavaClass(Holder.class);
+        descriptor.setIdentityMapClass(FullIdentityMap.class);
+        descriptor.setIdentityMapSize(32);
+        AbstractSessionLog log = (AbstractSessionLog) AbstractSessionLog.getLog();
+        this.savedWriter = log.getWriter();
+        this.savedLevel = log.getLevel();
+        CacheKey locked = null;
+        try {
+            log.setLevel(SessionLog.SEVERE);
+            log.setWriter(new Writer() {
+                @Override
+                public void write(char[] cbuf, int off, int len) throws IOException {
+                    throw new IOException("closed");
+                }
+
+                @Override
+                public void flush() {
+                }
+
+                @Override
+                public void close() {
+                }
+            });
+            try {
+                writeLockManager().appendLock(Long.valueOf(1L), new Holder(), descriptor, merge, this.parent);
+                fail("expected ValidationException");
+            } catch (ValidationException expected) {
+                assertFalse(merge.getAcquiredLocks().isEmpty());
+                locked = merge.getAcquiredLocks().get(0);
+                assertNotNull(locked);
+                assertTrue(locked.isAcquired());
+            }
+        } finally {
+            log.setWriter(this.savedWriter);
+            log.setLevel(this.savedLevel);
+            this.savedWriter = null;
+            this.savedLevel = -1;
+        }
+        assertNotNull(locked);
+        this.uow.releaseWriteLocks();
+        assertFree(locked);
+    }
+
+    @Test
+    public void middleReleaseThrow_releasesLaterKeysOnce() {
+        MergeManager merge = startMerge();
+        CacheKey first = new CacheKey(6L);
+        ThrowingKey middle = new ThrowingKey(7L);
+        CacheKey last = new CacheKey(8L);
+        first.acquire();
+        middle.acquire();
+        last.acquire();
+        merge.getAcquiredLocks().add(first);
+        merge.getAcquiredLocks().add(middle);
+        merge.getAcquiredLocks().add(last);
+
+        try {
+            this.uow.releaseWriteLocks();
+            fail("expected IllegalStateException");
+        } catch (IllegalStateException thrown) {
+            assertEquals("middle", thrown.getMessage());
+        }
+
+        assertFree(first);
+        assertFree(last);
+        assertFree(middle);
+    }
+
+    @Test
+    public void untransitionedMerge_releasesOnlyItsOwnKeys() {
+        MergeManager merge = startMerge();
+        CacheKey first = new CacheKey(9L);
+        CacheKey second = new CacheKey(10L);
+        CacheKey third = new CacheKey(11L);
+        first.acquire();
+        second.acquire();
+        third.acquire();
+        merge.getAcquiredLocks().add(first);
+        merge.getAcquiredLocks().add(second);
+
+        this.uow.releaseWriteLocks();
+
+        assertFree(first);
+        assertFree(second);
+        assertEquals(1, third.getDepth());
+        third.release();
+    }
+
+    @Test
+    public void cacheKeyInterceptor_releasesWrappedKey() {
+        CacheKey wrapped = new CacheKey(12L);
+        CacheKeyInterceptor wrapper = new CacheKeyInterceptor(wrapped);
+
+        wrapped.acquire();
+        MergeManager firstMerge = startMerge();
+        firstMerge.getAcquiredLocks().add(wrapper);
+        this.uow.releaseWriteLocks();
+        assertEquals(0, wrapped.getDepth());
+
+        MergeManager thirdMerge = startMerge();
+        wrapped.acquire();
+        thirdMerge.getAcquiredLocks().add(wrapper);
+        writeLockManager().transitionToDeferredLocks(thirdMerge);
+        DeferredLockManager created = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        assertNotNull(created);
+        Vector<ConcurrencyManager> activeLocks = created.getActiveLocks();
+        assertTrue(containsIdentity(activeLocks, wrapper));
+        assertFalse(containsIdentity(activeLocks, wrapped));
+        this.uow.releaseWriteLocks();
+        assertEquals(0, wrapped.getDepth());
+        assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+    }
+
+    @Test
+    public void appendLockWhileAnotherThreadHoldsTheKey_removesManagerThisMergeCreated() throws Exception {
+        assertReaderSeesBuilderCompletion(false, false, false);
+    }
+
+    @Test
+    public void appendLockWithDeferredBuilder_readerWaitsForCompleteName() throws Exception {
+        assertReaderSeesBuilderCompletion(false, true, false);
+    }
+
+    @Test
+    public void deferredBuilderFinishedBeforeRelease_readerSeesCompleteName() throws Exception {
+        assertReaderSeesBuilderCompletion(false, true, true);
+    }
+
+    @Test
+    public void changeSetLookupWhileOrdinaryBuilderHoldsTheKey_readerWaitsForCompleteName() throws Exception {
+        assertReaderSeesBuilderCompletion(true, false, false);
+    }
+
+    @Test
+    public void changeSetLookupWhileDeferredBuilderHoldsTheKey_readerWaitsForCompleteName() throws Exception {
+        assertReaderSeesBuilderCompletion(true, true, false);
+    }
+
+    @Test
+    public void nestedFirstWriteLock_staysUntilOutermostRelease() {
+        CacheKey parentKey = new CacheKey(53L);
+        CacheKey related = new CacheKey(54L);
+        parentKey.acquireDeferredLock();
+        try {
+            related.acquireDeferredLock();
+            assertEquals(1, related.getDepth());
+            related.releaseDeferredLock();
+            assertEquals(1, related.getDepth());
+            assertSame(Thread.currentThread(), related.getActiveThread());
+            DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+            assertNotNull(manager);
+            assertEquals(1, manager.getThreadDepth());
+            assertTrue(containsIdentity(manager.getActiveLocks(), related));
+            assertTrue(containsIdentity(manager.getActiveLocks(), parentKey));
+            parentKey.releaseDeferredLock();
+            assertFree(related);
+            assertFree(parentKey);
+            assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+        } finally {
+            releaseIfHeld(related);
+            releaseIfHeld(parentKey);
+        }
+    }
+
+    @Test
+    public void isolatedAdd_recordsTheIdThisThreadAcquired() throws Exception {
+        final CacheKey key = new CacheKey(47L, null, null, 0L, true);
+        final CountDownLatch bHolding = new CountDownLatch(1);
+        final CountDownLatch aAdded = new CountDownLatch(1);
+        final CountDownLatch bAdded = new CountDownLatch(1);
+        final CountDownLatch aReleased = new CountDownLatch(1);
+        final AtomicInteger depthAfterB = new AtomicInteger(-1);
+        MergeManager mergeA = startMerge();
+        Thread b = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    key.acquire();
+                    bHolding.countDown();
+                    if (!aAdded.await(5, TimeUnit.SECONDS)) {
+                        return;
+                    }
+                    MergeManager mergeB = new MergeManager(uow);
+                    mergeB.setLockThread(Thread.currentThread());
+                    mergeB.getAcquiredLocks().add(key);
+                    bAdded.countDown();
+                    if (!aReleased.await(5, TimeUnit.SECONDS)) {
+                        return;
+                    }
+                    writeLockManager().releaseAllAcquiredLocks(mergeB);
+                    depthAfterB.set(key.getDepth());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        b.setDaemon(true);
+        key.acquire();
+        b.start();
+        try {
+            assertTrue(bHolding.await(5, TimeUnit.SECONDS));
+            mergeA.getAcquiredLocks().add(key);
+            aAdded.countDown();
+            assertTrue(bAdded.await(5, TimeUnit.SECONDS));
+            this.uow.releaseWriteLocks();
+            aReleased.countDown();
+            b.join(5000);
+            assertFalse(b.isAlive());
+            assertEquals(0, depthAfterB.get());
+            assertEquals(0, key.getDepth());
+        } finally {
+            aAdded.countDown();
+            aReleased.countDown();
+            b.join(5000);
+            if (key.isAcquired()) {
+                while (key.getDepth() > 0) {
+                    key.release();
+                }
+            }
+        }
+    }
+
+    @Test
+    public void isolatedKey_isReleasedOnce() {
+        CacheKey key = new CacheKey(13L, null, null, 0L, true);
+        key.acquire();
+        assertTrue(key.isIsolated());
+        MergeManager firstMerge = startMerge();
+        firstMerge.getAcquiredLocks().add(key);
+        this.uow.releaseWriteLocks();
+        assertEquals(0, key.getDepth());
+        assertFalse(key.isAcquired());
+    }
+
+    private void assertReaderSeesBuilderCompletion(final boolean viaChangeSet, final boolean deferredBuilder,
+            final boolean finishEarly) throws Exception {
+        this.parent = new ParentSession();
+        if (viaChangeSet) {
+            this.uow = new PendingUnitOfWork(this.parent);
+        } else {
+            this.uow = new UnitOfWorkImpl();
+            this.uow.setParent(this.parent);
+        }
+        final ClassDescriptor descriptor = holderDescriptor();
+        final Holder built = new Holder();
+        final AtomicReference<CacheKey> held = new AtomicReference<CacheKey>();
+        final AtomicReference<Throwable> builderFailure = new AtomicReference<Throwable>();
+        final AtomicReference<Throwable> mergerFailure = new AtomicReference<Throwable>();
+        final AtomicReference<Thread> mergerThread = new AtomicReference<Thread>();
+        final CountDownLatch builderReady = new CountDownLatch(1);
+        final CountDownLatch builderDone = new CountDownLatch(1);
+        final CountDownLatch finishBuild = new CountDownLatch(1);
+        Thread builder = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                CacheKey key = null;
+                try {
+                    if (deferredBuilder) {
+                        key = parent.getIdentityMapAccessorInstance().acquireDeferredLock(
+                                Long.valueOf(42L), Holder.class, descriptor, true);
+                    } else {
+                        key = parent.getIdentityMapAccessorInstance().acquireLockNoWait(
+                                Long.valueOf(42L), Holder.class, false, descriptor);
+                    }
+                    if (key != null) {
+                        key.setObject(built);
+                    }
+                    held.set(key);
+                    builderReady.countDown();
+                    // The lookup must observe the hold. finishEarly releases only after that lookup.
+                    assertTrue(finishBuild.await(20, TimeUnit.SECONDS));
+                    built.name = "complete";
+                } catch (Throwable failure) {
+                    builderFailure.set(failure);
+                } finally {
+                    builderReady.countDown();
+                    releaseOwned(key, deferredBuilder);
+                    builderDone.countDown();
+                }
+            }
+        });
+        builder.setDaemon(true);
+        Thread merger = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                CacheKey mine = null;
+                try {
+                    MergeManager merge = startMerge();
+                    mine = new CacheKey(41L);
+                    mine.acquire();
+                    merge.getAcquiredLocks().add(mine);
+                    Holder merged = new Holder();
+                    CacheKey locked = writeLockManager().appendLock(Long.valueOf(1L), merged, descriptor, merge, parent);
+                    if (viaChangeSet) {
+                        ObjectChangeSet change = new ObjectChangeSet();
+                        change.setDescriptor(descriptor);
+                        change.setId(Long.valueOf(42L));
+                        merged.related = (Holder) change.getTargetVersionOfSourceObject(merge, parent);
+                    } else {
+                        CacheKey related = writeLockManager().appendLock(Long.valueOf(42L), new Holder(), descriptor, merge, parent);
+                        assertSame(held.get(), related);
+                        merged.related = (Holder) related.getObject();
+                    }
+                    assertSame(built, merged.related);
+                    assertTrue(merge.isTransitionedToDeferredLocks());
+                    DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+                    assertNotNull(manager);
+                    assertTrue(containsIdentity(manager.getDeferredLocks(), held.get()));
+                    if (finishEarly) {
+                        finishBuild.countDown();
+                        assertTrue(builderDone.await(5, TimeUnit.SECONDS));
+                    }
+                    mergerThread.set(Thread.currentThread());
+                    uow.releaseWriteLocks();
+                    assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
+                    assertFree(mine);
+                    assertFree(locked);
+                } catch (Throwable failure) {
+                    mergerFailure.set(failure);
+                } finally {
+                    if (mine != null && mine.isAcquired() && mine.getActiveThread() == Thread.currentThread()) {
+                        mine.release();
+                    }
+                    ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+                }
+            }
+        });
+        merger.setDaemon(true);
+        builder.start();
+        CacheKey early = null;
+        try {
+            assertTrue(builderReady.await(5, TimeUnit.SECONDS));
+            assertNotNull(held.get());
+            rethrowIfSet(builderFailure.get());
+            merger.start();
+            if (finishEarly) {
+                merger.join(5000);
+                assertFalse("Merge did not return after the builder finished", merger.isAlive());
+                rethrowIfSet(builderFailure.get());
+                rethrowIfSet(mergerFailure.get());
+            } else {
+                waitUntilMergerRegistered(merger, mergerThread, mergerFailure);
+                rethrowIfSet(mergerFailure.get());
+                assertNotNull(mergerThread.get());
+                assertTrue(ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot().contains(mergerThread.get()));
+                assertSame(builder, held.get().getActiveThread());
+                assertTrue(held.get().isAcquired());
+                early = this.parent.getIdentityMapAccessorInstance().acquireReadLockOnCacheKeyNoWait(
+                        Long.valueOf(1L), Holder.class, descriptor);
+                assertNull(early);
+                finishBuild.countDown();
+                builder.join(5000);
+                merger.join(5000);
+                assertFalse(builder.isAlive());
+                assertFalse(merger.isAlive());
+                rethrowIfSet(builderFailure.get());
+                rethrowIfSet(mergerFailure.get());
+            }
+            CacheKey read = this.parent.getIdentityMapAccessorInstance().acquireReadLockOnCacheKeyNoWait(
+                    Long.valueOf(1L), Holder.class, descriptor);
+            assertNotNull(read);
+            try {
+                Holder visible = (Holder) read.getObject();
+                assertSame(built, visible.related);
+                assertEquals("complete", visible.related.name);
+            } finally {
+                read.releaseReadLock();
+            }
+            assertFalse(held.get().isAcquired());
+        } finally {
+            finishBuild.countDown();
+            builderDone.countDown();
+            builder.join(5000);
+            if (merger.getState() != Thread.State.NEW) {
+                merger.join(5000);
+            }
+            if (early != null) {
+                early.releaseReadLock();
+            }
+            releaseIfHeld(held.get());
+        }
+    }
+
+    private Thread waitUntilMergerRegistered(Thread merger, AtomicReference<Thread> mergerThread,
+            AtomicReference<Throwable> mergerFailure) {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (merger.isAlive() && (mergerThread.get() == null
+                || !ConcurrencyManager.getThreadsWaitingToReleaseDeferredLocksSnapshot().contains(mergerThread.get()))) {
+            if (mergerFailure.get() != null) {
+                return mergerThread.get();
+            }
+            if (System.nanoTime() > limit) {
+                fail("Merge did not register as waiting for the builder");
+            }
+            Thread.yield();
+        }
+        return mergerThread.get();
+    }
+
+    private static ClassDescriptor holderDescriptor() {
+        ClassDescriptor descriptor = new ClassDescriptor();
+        descriptor.setJavaClass(Holder.class);
+        descriptor.setIdentityMapClass(FullIdentityMap.class);
+        descriptor.setIdentityMapSize(32);
+        return descriptor;
+    }
+
+    private static void releaseOwned(CacheKey key, boolean deferredBuilder) {
+        if (key == null || key.getActiveThread() != Thread.currentThread()) {
+            return;
+        }
+        if (deferredBuilder) {
+            key.releaseDeferredLock();
+        } else if (key.isAcquired()) {
+            key.release();
+        }
+    }
+
+    private MergeManager startMerge() {
+        if (this.parent == null) {
+            this.parent = new ParentSession();
+            this.uow = new UnitOfWorkImpl();
+            this.uow.setParent(this.parent);
+        }
+        MergeManager merge = new MergeManager(this.uow);
+        merge.setLockThread(Thread.currentThread());
+        this.uow.setMergeManager(merge);
+        return merge;
+    }
+
+    private WriteLockManager writeLockManager() {
+        return this.parent.getIdentityMapAccessorInstance().getWriteLockManager();
+    }
+
+    private static void assertOuterStillHeld(CacheKey outer) throws InterruptedException {
+        assertTrue(outer.isAcquired());
+        assertEquals(1, outer.getDepth());
+        assertSame(Thread.currentThread(), outer.getActiveThread());
+        DeferredLockManager manager = ConcurrencyManager.getDeferredLockManager(Thread.currentThread());
+        assertNotNull(manager);
+        assertEquals(1, manager.getThreadDepth());
+        assertTrue(containsIdentity(manager.getActiveLocks(), outer));
+        assertFalse(acquiredByOtherThread(outer));
+    }
+
+    private static void assertFree(CacheKey key) {
+        assertFalse(key.isAcquired());
+        assertEquals(0, key.getDepth());
+        assertNull(key.getActiveThread());
+    }
+
+    private static boolean containsIdentity(Vector<ConcurrencyManager> locks, ConcurrencyManager key) {
+        for (ConcurrencyManager entry : locks) {
+            if (entry == key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean acquiredByOtherThread(final CacheKey key) throws InterruptedException {
+        final boolean[] acquired = new boolean[] {false};
+        Thread competitor = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                acquired[0] = key.acquireNoWait();
+            }
+        });
+        competitor.setDaemon(true);
+        competitor.start();
+        competitor.join(5000);
+        assertFalse(competitor.isAlive());
+        return acquired[0];
+    }
+
+    private static void assertOtherThreadAcquires(final CacheKey key) throws InterruptedException {
+        final boolean[] acquired = new boolean[] {false};
+        Thread competitor = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                acquired[0] = key.acquireNoWait();
+                if (acquired[0]) {
+                    key.release();
+                }
+            }
+        });
+        competitor.setDaemon(true);
+        competitor.start();
+        competitor.join(5000);
+        assertFalse(competitor.isAlive());
+        assertTrue(acquired[0]);
+    }
+
+    private static void releaseIfHeld(CacheKey key) {
+        if (key != null && key.isAcquired()) {
+            key.release();
+        }
+        ConcurrencyManager.removeDeferredLockManager(Thread.currentThread());
+    }
+
+    private static void rethrowIfSet(Throwable failure) throws Exception {
+        if (failure == null) {
+            return;
+        }
+        if (failure instanceof Error) {
+            throw (Error) failure;
+        }
+        if (failure instanceof Exception) {
+            throw (Exception) failure;
+        }
+        throw new Exception(failure);
+    }
+
+    private static final class ParentSession extends AbstractSession {
+    }
+
+    private static final class PendingUnitOfWork extends UnitOfWorkImpl {
+        private PendingUnitOfWork(ParentSession session) {
+            setParent(session);
+            setLifecycle(MergePending);
+        }
+    }
+
+    private static final class Holder {
+        private Holder related;
+        private String name;
+    }
+
+    private static final class ThrowingKey extends CacheKey {
+        private ThrowingKey(Object primaryKey) {
+            super(primaryKey);
+        }
+
+        @Override
+        public void release() {
+            super.release();
+            throw new IllegalStateException("middle");
+        }
+    }
+}

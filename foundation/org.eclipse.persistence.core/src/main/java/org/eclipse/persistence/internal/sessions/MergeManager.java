@@ -107,6 +107,12 @@ public class MergeManager {
     /** records that deferred locks have been employed for the merge process */
     protected boolean isTransitionedToDeferredLocks = false;
 
+    /**
+     * Acquired locks already on the list when deferred locking began.
+     * -1 means this merge never transitioned.
+     */
+    protected int acquiredLockCountAtDeferredTransition = -1;
+
     /** save the currentThread for later comparison to the activeThread in case they don't match */
     protected Thread lockThread;
 
@@ -291,6 +297,15 @@ public class MergeManager {
      */
     public boolean isTransitionedToDeferredLocks(){
         return this.isTransitionedToDeferredLocks;
+    }
+
+    /**
+     * INTERNAL:
+     * Acquired locks present when this merge switched to deferred locking.
+     * -1 when it never switched.
+     */
+    public int getAcquiredLockCountAtDeferredTransition() {
+        return this.acquiredLockCountAtDeferredTransition;
     }
 
     /**
@@ -1299,7 +1314,11 @@ public class MergeManager {
      * Records that this merge manager has transitioned to use deferred locks during the merge.
      */
     public void transitionToDeferredLocks(){
+        if (this.isTransitionedToDeferredLocks) {
+            return;
+        }
         this.isTransitionedToDeferredLocks = true;
+        this.acquiredLockCountAtDeferredTransition = this.acquiredLocks == null ? 0 : this.acquiredLocks.size();
     }
 
     /**
