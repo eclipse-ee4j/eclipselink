@@ -834,14 +834,18 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 values.add(mappedValues.get(name));
             }
         }
-        RecordInstantiationPolicy recordInstantiationPolicy = null;
+        RecordInstantiationPolicy<?> recordInstantiationPolicy;
         if (this.descriptor.getJavaClass().isRecord()) {
             //Usually for java.lang.Records used with @Embeddable (@EmbeddedId, @Embedded attribute) with their own descriptor
-            recordInstantiationPolicy = ((RecordInstantiationPolicy) this.descriptor.getInstantiationPolicy());
+            recordInstantiationPolicy = (RecordInstantiationPolicy<?>) this.descriptor.getInstantiationPolicy();
         } else {
             //Handle case if descriptor is for entity with IdClass (record). IdClasses doesn't have descriptor.
             recordInstantiationPolicy = new RecordInstantiationPolicy<>(clazz);
         }
+        if (recordInstantiationPolicy.getClass() == RecordInstantiationPolicy.class) {
+            return recordInstantiationPolicy.newRecord(values);
+        }
+        // A subclass can override setValues() and buildNewInstance(), which pass the values through a field.
         instanceLock.lock();
         try {
             recordInstantiationPolicy.setValues(values);

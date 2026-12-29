@@ -19,6 +19,7 @@ import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.sessions.DatabaseLogin;
@@ -29,6 +30,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -90,6 +98,22 @@ public class RecordShapesTest {
         public Validated {
             if (from > to || broken) {
                 throw new IllegalArgumentException(from + " > " + to);
+            }
+        }
+    }
+
+    public record Outer(String name, One inner) {
+    }
+
+    /** The constructor returns when two threads are in it. */
+    public record Meeting(String value) {
+        static final CyclicBarrier BOTH = new CyclicBarrier(2);
+
+        public Meeting {
+            try {
+                BOTH.await(30, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException("The other thread didn't get into the constructor", e);
             }
         }
     }
@@ -229,6 +253,100 @@ public class RecordShapesTest {
         row.put(new DatabaseField("VALUE"), "row");
         assertEquals(new One("custom row"), descriptor.getObjectBuilder().buildNewRecordInstance(recordClass(One.class),
                 List.of(mapping("value", "VALUE")), row, new DatabaseSessionImpl(new DatabaseLogin())));
+    }
+
+    @Test
+    public void threadsDoNotWaitForEachOther() throws Exception {
+        assertThreadsDoNotWait(descriptor(Meeting.class));
+    }
+
+    /** An id class has no descriptor, it is created with that of the entity. */
+    @Test
+    public void threadsDoNotWaitForEachOtherWithIdClass() throws Exception {
+        ClassDescriptor descriptor = new RelationalDescriptor();
+        descriptor.setJavaClass(Object.class);
+        assertThreadsDoNotWait(descriptor);
+    }
+
+    private static void assertThreadsDoNotWait(ClassDescriptor descriptor) throws Exception {
+        List<DatabaseMapping> mappings = List.of(mapping("value", "VALUE"));
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        inThreads(2, thread -> {
+            DatabaseRecord row = new DatabaseRecord();
+            row.put(new DatabaseField("VALUE"), "v" + thread);
+            Meeting created = (Meeting) descriptor.getObjectBuilder().buildNewRecordInstance(recordClass(Meeting.class), mappings, row, session);
+            assertEquals("v" + thread, created.value());
+        });
+    }
+
+    @Test
+    public void threadsGetTheirOwnValues() throws Exception {
+        assertThreadsGetTheirOwnValues(new RecordInstantiationPolicy<>(One.class));
+    }
+
+    /** The policy passes the values through a field, so its calls must not overlap. */
+    @Test
+    public void threadsGetTheirOwnValuesFromCustomInstantiationPolicy() throws Exception {
+        assertThreadsGetTheirOwnValues(new RecordInstantiationPolicy<>(One.class) {
+            private List<?> values;
+
+            @Override
+            public void setValues(List<?> values) {
+                this.values = values;
+            }
+
+            @Override
+            public Object buildNewInstance() {
+                Thread.yield();
+                return new One((String) values.get(0));
+            }
+        });
+    }
+
+    private static void assertThreadsGetTheirOwnValues(RecordInstantiationPolicy<One> innerPolicy) throws Exception {
+        ClassDescriptor inner = descriptor(One.class);
+        inner.setInstantiationPolicy(innerPolicy);
+        inner.addMapping(mapping("value", "INNER_VALUE"));
+        AggregateObjectMapping embedded = new AggregateObjectMapping();
+        embedded.setAttributeName("inner");
+        embedded.setReferenceClass(One.class);
+        List<DatabaseMapping> mappings = List.of(mapping("name", "NAME"), embedded);
+        ClassDescriptor outer = descriptor(Outer.class);
+        embedded.setDescriptor(outer);
+        DatabaseSessionImpl session = new DatabaseSessionImpl(new DatabaseLogin());
+        session.addDescriptor(inner);
+        inThreads(8, thread -> {
+            for (int i = 0; i < 2000; i++) {
+                String value = thread + "-" + i;
+                DatabaseRecord row = new DatabaseRecord();
+                row.put(new DatabaseField("NAME"), value);
+                row.put(new DatabaseField("INNER_VALUE"), "inner " + value);
+                assertEquals(new Outer(value, new One("inner " + value)),
+                        outer.getObjectBuilder().buildNewRecordInstance(recordClass(Outer.class), mappings, row, session));
+            }
+        });
+    }
+
+    private static void inThreads(int threads, IntConsumer task) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Object>> results = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                int thread = i;
+                Callable<Object> call = () -> {
+                    start.await();
+                    task.accept(thread);
+                    return null;
+                };
+                results.add(executor.submit(call));
+            }
+            for (Future<Object> result : results) {
+                result.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
