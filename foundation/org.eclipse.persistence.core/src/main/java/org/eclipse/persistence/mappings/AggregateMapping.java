@@ -723,7 +723,14 @@ public abstract class AggregateMapping extends DatabaseMapping {
         Object targetAttributeValue = null;
         boolean originalWasNull = false;
         if (sourceAttributeValue instanceof Record) {
-            targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
+            Object existing = getAttributeValueFromObject(target);
+            if (existing != null && existing.getClass().equals(sourceAttributeValue.getClass())
+                    && referenceDescriptor.getObjectBuilder().compareObjects(existing, sourceAttributeValue, targetSession)) {
+                // Unchanged record: keep the working instance so its backup still shares it.
+                targetAttributeValue = existing;
+            } else {
+                targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
+            }
         } else {
             targetAttributeValue = getAttributeValueFromObject(target);
             originalWasNull = targetAttributeValue == null;

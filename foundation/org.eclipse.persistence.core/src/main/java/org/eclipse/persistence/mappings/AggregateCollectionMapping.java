@@ -2411,6 +2411,44 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
     }
 
     /**
+     * True when the target collection is already the same size and each element compares equal.
+     * Leaving it in place keeps non-mutable dates shared with the backup.
+     */
+    private boolean unchangedAggregateCollection(Object target, Object valueOfSource, ContainerPolicy containerPolicy,
+            MergeManager mergeManager, AbstractSession targetSession) {
+        if (!isAttributeValueInstantiated(target)) {
+            return false;
+        }
+        Object valueOfTarget = getRealCollectionAttributeValueFromObject(target, mergeManager.getSession());
+        if (valueOfTarget == null || valueOfSource == null) {
+            return false;
+        }
+        if (containerPolicy.sizeFor(valueOfTarget) != containerPolicy.sizeFor(valueOfSource)) {
+            return false;
+        }
+        Object sourceIterator = containerPolicy.iteratorFor(valueOfSource);
+        Object targetIterator = containerPolicy.iteratorFor(valueOfTarget);
+        while (containerPolicy.hasNext(sourceIterator)) {
+            if (!containerPolicy.hasNext(targetIterator)) {
+                return false;
+            }
+            Object sourceValue = containerPolicy.unwrapIteratorResult(containerPolicy.nextEntry(sourceIterator, mergeManager.getSession()));
+            Object targetValue = containerPolicy.unwrapIteratorResult(containerPolicy.nextEntry(targetIterator, mergeManager.getSession()));
+            if (sourceValue == targetValue) {
+                continue;
+            }
+            if (sourceValue == null || targetValue == null || !sourceValue.getClass().equals(targetValue.getClass())) {
+                return false;
+            }
+            ClassDescriptor aggregateDescriptor = getReferenceDescriptor(sourceValue.getClass(), mergeManager.getSession());
+            if (!aggregateDescriptor.getObjectBuilder().compareObjects(targetValue, sourceValue, targetSession)) {
+                return false;
+            }
+        }
+        return !containerPolicy.hasNext(targetIterator);
+    }
+
+    /**
      * INTERNAL:
      * Merge changes from the source to the target object.
      */
@@ -2449,6 +2487,10 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
         ContainerPolicy containerPolicy = getContainerPolicy();
         Object valueOfSource = getRealCollectionAttributeValueFromObject(source, mergeManager.getSession());
+        if (unchangedAggregateCollection(target, valueOfSource, containerPolicy, mergeManager, targetSession)) {
+            // Keep the working collection. Rebuilding it splits non-mutable dates from the backup.
+            return;
+        }
         Object valueOfTarget = containerPolicy.containerInstance(containerPolicy.sizeFor(valueOfSource));
         for (Object sourceValuesIterator = containerPolicy.iteratorFor(valueOfSource);
                  containerPolicy.hasNext(sourceValuesIterator);) {
