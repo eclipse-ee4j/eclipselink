@@ -12,6 +12,7 @@
 package org.eclipse.persistence.jpa.metamodel;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
 import java.util.Collection;
@@ -60,6 +61,8 @@ import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Item;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Item_;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Other;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Other_;
+import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Queries;
+import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Queries_;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Row;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Size;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Versioned;
@@ -87,15 +90,17 @@ public class TestNamedDeclarations {
     }
 
     private static void clearFields() throws IllegalAccessException {
-        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class)) {
+        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class)) {
             for (Field field : metamodelClass.getDeclaredFields()) {
-                field.set(null, null);
+                if (!Modifier.isFinal(field.getModifiers())) {
+                    field.set(null, null);
+                }
             }
         }
     }
 
     private static void assertAllFieldsAreSet() throws IllegalAccessException {
-        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class)) {
+        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class)) {
             for (Field field : metamodelClass.getDeclaredFields()) {
                 assertNotNull(field.toString(), field.get(null));
             }
@@ -605,6 +610,23 @@ public class TestNamedDeclarations {
         return description.toString();
     }
 
+    /** The queries, statements and result set mappings of a class which is not managed. */
+    @Test
+    public void declarationsOfUnmanagedClass() {
+        ResultSetMapping<String> name = Queries_._nd_unmanagedName;
+        assertFalse(isDeployed());
+        inTransaction(manager -> {
+            assertEquals(2, manager.createQuery(Queries_._nd_unmanaged_).getResultList().size());
+            String sql = "SELECT NAME FROM JPA_ND_ITEM ORDER BY ID";
+            assertEquals(List.of("first", "second"), manager.createNativeQuery(sql, name).getResultList());
+            assertEquals(List.of("first", "second"), manager.createNativeQuery(sql, "nd.unmanagedName").getResultList());
+            assertNotNull(manager.createNamedStoredProcedureQuery("nd.unmanagedProcedure"));
+            assertEquals(1, manager.createStatement(Queries_._nd_unmanagedDelete_).execute());
+            assertEquals(List.of("first"), manager.createNativeQuery(sql, Queries_._nd_unmanagedName).getResultList());
+        });
+        assertEquals(Item.class, Queries_._nd_unmanaged_.getResultType());
+    }
+
     /** A factory which was closed does not matter as long as there is another one. */
     @Test
     public void placeholderUsesOpenFactory() {
@@ -630,7 +652,7 @@ public class TestNamedDeclarations {
         factory.close();
         clearFields();
         factory = configure("named-declarations-unlisted").managedClass(Item.class).managedClass(Other.class)
-                .managedClass(Size.class).createEntityManagerFactory();
+                .managedClass(Size.class).managedClass(Queries.class).createEntityManagerFactory();
         assertAllFieldsAreSet();
         factory.createEntityManager().close();
         assertAllFieldsAreSet();
@@ -643,7 +665,7 @@ public class TestNamedDeclarations {
         factory.close();
         clearFields();
         factory = configure("named-declarations-unnamed").managedClass(Base.class).managedClass(Item.class).managedClass(Other.class)
-                .managedClass(Size.class).mappingFile("META-INF/named-declarations-unnamed-query-orm.xml").createEntityManagerFactory();
+                .managedClass(Size.class).managedClass(Queries.class).mappingFile("META-INF/named-declarations-unnamed-query-orm.xml").createEntityManagerFactory();
         assertAllFieldsAreSet();
         factory.createEntityManager().close();
         assertAllFieldsAreSet();
@@ -766,7 +788,7 @@ public class TestNamedDeclarations {
 
     private static EntityManagerFactory open(String name) {
         return configure(name).managedClass(Base.class).managedClass(Item.class).managedClass(Other.class)
-                .managedClass(Size.class).createEntityManagerFactory();
+                .managedClass(Size.class).managedClass(Queries.class).createEntityManagerFactory();
     }
 
     private static PersistenceConfiguration configure(String name) {

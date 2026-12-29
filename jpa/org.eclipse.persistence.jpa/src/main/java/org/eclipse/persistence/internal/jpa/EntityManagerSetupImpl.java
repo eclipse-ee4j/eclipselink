@@ -4507,6 +4507,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 namedDeclarations.initialize(clazz, manType.getJavaType().getName(), getSession(), model);
             }
         }
+        for (String className : namedDeclarations.getUnmanagedClasses(model)) {
+            for (Class<?> clazz : getCanonicalMetamodelClasses(className, model, Map.of())) {
+                namedDeclarations.initialize(clazz, className, getSession(), model);
+            }
+        }
     }
 
     /**
@@ -4816,6 +4821,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 } catch (IllegalAccessException pae){
                     getSession().logThrowable(SessionLog.FINEST,  SessionLog.METAMODEL, pae);
                 }
+            }
+        }
+        for (String className : namedDeclarations.getUnmanagedClasses(metaModel)) {
+            for (Class<?> clazz : getCanonicalMetamodelClasses(className, metaModel, sessionProperties)) {
+                namedDeclarations.preInitialize(clazz, className, factory, getSession());
             }
         }
     }

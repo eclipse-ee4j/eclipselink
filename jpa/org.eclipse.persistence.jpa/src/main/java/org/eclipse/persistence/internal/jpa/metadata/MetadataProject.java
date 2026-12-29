@@ -128,6 +128,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.persistence.SharedCacheMode;
 import jakarta.persistence.spi.PersistenceUnitInfo;
@@ -300,6 +301,9 @@ public class MetadataProject {
 
     // SQL result set mapping
     private Map<String, SQLResultSetMappingMetadata> m_sqlResultSetMappings;
+
+    // Classes other than entities and mapped superclasses, which may declare queries and sql result set mappings.
+    private final List<MetadataAccessor> m_declaringAccessors = new ArrayList<>();
 
     // Sequencing metadata.
     private Map<MetadataClass, GeneratedValueMetadata> m_generatedValues;
@@ -694,6 +698,24 @@ public class MetadataProject {
              */
             m_session.getProject().addMappedSuperclass(accessor.getJavaClassName(), metadataDescriptor.getClassDescriptor(), true);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Add a class other than an entity or a mapped superclass, which may declare queries and sql result set mappings.
+     */
+    public void addDeclaringAccessor(MetadataAccessor accessor) {
+        m_declaringAccessors.add(accessor);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the classes other than entities and mapped superclasses, which declare queries or sql result set mappings.
+     */
+    public List<MetadataAccessor> getDeclaringAccessors() {
+        Set<Object> declaring = Stream.concat(m_queries.values().stream(), m_sqlResultSetMappings.values().stream())
+                .map(ORMetadata::getAccessibleObject).collect(Collectors.toCollection(() -> Collections.newSetFromMap(new IdentityHashMap<>())));
+        return m_declaringAccessors.stream().filter(accessor -> declaring.contains(accessor.getAccessibleObject())).toList();
     }
 
     /**
