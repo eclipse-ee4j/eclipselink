@@ -571,6 +571,167 @@ public class TestHistoryTransactionTime {
         }
     }
 
+    /**
+     * A bulk update closes the open version of each row it changes and starts one with the new values,
+     * with a bound parameter and a literal, and leaves the rows it does not select or change alone.
+     */
+    @Test
+    public void testBulkUpdate() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HEmployee(10, "Ann", 100));
+                em.persist(new HEmployee(11, "Bob", 200));
+                em.persist(new HEmployee(12, "Cy", 300));
+            });
+            pause();
+            inTransaction(factory, em -> {
+                int updated = em.createQuery("UPDATE HEmployee e SET e.salary = e.salary + 50 WHERE e.salary < :max")
+                        .setParameter("max", 250).executeUpdate();
+                assertEquals(2, updated);
+                // selects a row but changes nothing
+                em.createQuery("UPDATE HEmployee e SET e.name = 'Cy' WHERE e.id = 12").executeUpdate();
+            });
+            for (long id : new long[] {10, 11}) {
+                List<Object[]> versions = rows("SELECT SALARY, ROW_START, ROW_END FROM HT_EMP_HIST WHERE ID = " + id + " ORDER BY ROW_START");
+                assertEquals(factory + " " + id, 2, versions.size());
+                assertEquals("ends when the new version starts", toTimestamp(versions.get(0)[2]), toTimestamp(versions.get(1)[1]));
+                assertEquals(((Number) versions.get(0)[0]).intValue() + 50, ((Number) versions.get(1)[0]).intValue());
+                assertNull(versions.get(1)[2]);
+            }
+            assertEquals("not selected", 1, count("HT_EMP_HIST WHERE ID = 12"));
+            assertEquals("secondary table unchanged", 3, count("HT_EMP_X_HIST"));
+            assertNull(single("SELECT ROW_END FROM HT_EMP_HIST WHERE ID = 12"));
+        }
+    }
+
+    /** A bulk update of rows this transaction inserted updates their versions in place. */
+    @Test
+    public void testBulkUpdateInTransactionOfInsert() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HEmployee(10, "Ann", 100));
+                em.flush();
+                em.createQuery("UPDATE HEmployee e SET e.salary = 400").executeUpdate();
+                em.createQuery("UPDATE HEmployee e SET e.salary = 500 WHERE e.id = 10").executeUpdate();
+            });
+            List<Object[]> versions = rows("SELECT SALARY, ROW_END FROM HT_EMP_HIST WHERE ID = 10");
+            assertEquals(factory.toString(), 1, versions.size());
+            assertEquals(500, ((Number) versions.get(0)[0]).intValue());
+            assertNull(versions.get(0)[1]);
+        }
+    }
+
+    /** A bulk update of a row with no version writes the version it is missing first. */
+    @Test
+    public void testBulkUpdateMissingVersion() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            existingEmployee();
+            inTransaction(factory, em -> em.createQuery("UPDATE HEmployee e SET e.salary = 200, e.note = 'new'").executeUpdate());
+            List<Object[]> versions = rows("SELECT SALARY, CITY, ROW_START, ROW_END FROM HT_EMP_HIST WHERE ID = 10 ORDER BY ROW_START");
+            assertEquals(factory.toString(), 2, versions.size());
+            assertEquals(100, ((Number) versions.get(0)[0]).intValue());
+            assertEquals("Toronto", versions.get(0)[1]);
+            assertEquals(unknownStart(), toTimestamp(versions.get(0)[2]));
+            assertEquals(toTimestamp(versions.get(0)[3]), toTimestamp(versions.get(1)[2]));
+            assertEquals(200, ((Number) versions.get(1)[0]).intValue());
+            List<Object[]> notes = rows("SELECT NOTE, ROW_START FROM HT_EMP_X_HIST WHERE ID = 10 ORDER BY ROW_START");
+            assertEquals("secondary table", 2, notes.size());
+            assertEquals("old", notes.get(0)[0]);
+            assertEquals("new", notes.get(1)[0]);
+        }
+    }
+
+    /**
+     * A bulk delete closes the open versions of its rows, in every table, and of their join and collection
+     * table rows; a row with no version gets the version it is missing.
+     */
+    @Test
+    public void testBulkDelete() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HProject(5, "P5"));
+                HEmployee emp = new HEmployee(10, "Ann", 100);
+                emp.setNote("first");
+                emp.getProjects().add(em.find(HProject.class, 5L));
+                emp.getNicknames().add("A");
+                em.persist(emp);
+                em.persist(new HEmployee(11, "Bob", 200));
+            });
+            execute("INSERT INTO HT_EMP (ID, NAME, SALARY) VALUES (12, 'Cy', 300)");
+            execute("INSERT INTO HT_EMP_X (ID, NOTE) VALUES (12, 'old')");
+            pause();
+            inTransaction(factory, em -> {
+                int deleted = em.createQuery("DELETE FROM HEmployee e WHERE e.salary <> :salary")
+                        .setParameter("salary", 200).executeUpdate();
+                assertEquals(2, deleted);
+            });
+            assertEquals(factory.toString(), 0, count("HT_EMP WHERE ID <> 11"));
+            Object end = single("SELECT ROW_END FROM HT_EMP_HIST WHERE ID = 10");
+            assertNotNull(end);
+            assertOnly(end, "SELECT ROW_END FROM HT_EMP_X_HIST WHERE ID = 10");
+            assertOnly(end, "SELECT ROW_END FROM HT_EMP_PROJ_HIST");
+            assertOnly(end, "SELECT ROW_END FROM HT_EMP_NICK_HIST");
+            assertNull("not selected", single("SELECT ROW_END FROM HT_EMP_HIST WHERE ID = 11"));
+            List<Object[]> missing = rows("SELECT SALARY, ROW_START, ROW_END FROM HT_EMP_HIST WHERE ID = 12");
+            assertEquals("missing version", 1, missing.size());
+            assertEquals(300, ((Number) missing.get(0)[0]).intValue());
+            assertEquals(unknownStart(), toTimestamp(missing.get(0)[1]));
+            assertEquals(toTimestamp(end), toTimestamp(missing.get(0)[2]));
+            assertEquals("old", single("SELECT NOTE FROM HT_EMP_X_HIST WHERE ID = 12"));
+        }
+    }
+
+    /** A bulk delete of rows this transaction inserted leaves no versions. */
+    @Test
+    public void testBulkDeleteInTransactionOfInsert() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> em.persist(new HProject(5, "P5")));
+            inTransaction(factory, em -> {
+                HEmployee emp = new HEmployee(10, "Ann", 100);
+                emp.getProjects().add(em.find(HProject.class, 5L));
+                emp.getNicknames().add("A");
+                em.persist(emp);
+                em.flush();
+                em.createQuery("DELETE FROM HEmployee e").executeUpdate();
+            });
+            assertEquals(factory.toString(), 0, count("HT_EMP_HIST"));
+            assertEquals(0, count("HT_EMP_X_HIST"));
+            assertEquals(0, count("HT_EMP_PROJ_HIST"));
+            assertEquals(0, count("HT_EMP_NICK_HIST"));
+        }
+    }
+
+    /** Bulk queries of a JOINED hierarchy write the history of the tables they change, subclass tables too. */
+    @Test
+    public void testBulkJoinedSubclass() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HManager(20, "Bob", 1));
+                em.persist(new HClerk(30, "Cy", "D1"));
+            });
+            pause();
+            inTransaction(factory, em -> em.createQuery("UPDATE HManager m SET m.grade = 2").executeUpdate());
+            assertEquals(factory.toString(), 2, count("HT_MANAGER_HIST"));
+            assertEquals("root table unchanged", 2, count("HT_PERSON_HIST"));
+            pause();
+            inTransaction(factory, em -> em.createQuery("UPDATE HPerson p SET p.name = 'X'").executeUpdate());
+            assertEquals(4, count("HT_PERSON_HIST"));
+            assertEquals("subclass table unchanged", 2, count("HT_MANAGER_HIST"));
+            pause();
+            inTransaction(factory, em -> em.createQuery("DELETE FROM HPerson p").executeUpdate());
+            assertEquals(0, count("HT_PERSON"));
+            assertEquals(0, count("HT_PERSON_HIST WHERE ROW_END IS NULL"));
+            assertEquals(0, count("HT_MANAGER_HIST WHERE ROW_END IS NULL"));
+            assertEquals(4, count("HT_PERSON_HIST"));
+        }
+    }
+
     /** Policies with different clocks get a warning when the persistence unit is deployed. */
     @Test
     public void testMixedClocksWarning() {

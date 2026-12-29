@@ -72,7 +72,8 @@ NOTE: Releases before 6.0 read a new time for each history row (and,
 with database time, run one time query for each row), so the rows of one
 transaction can have different times; with database time on PostgreSQL
 the time is the start of the transaction, and a second flush that
-changes the same row fails on the history table's primary key.
+changes the same row fails on the history table's primary key. Bulk
+`UPDATE` and `DELETE` queries write no history before 6.0.
 
 The recorded time is the time the transaction wrote its history, which
 is shortly before it commits. A query as of a time between the two does
@@ -81,12 +82,31 @@ the transactions that change audited data short, and do not depend on
 history times to order transactions that ran at the same moment on
 different servers.
 
+[[HISTORY003C]]
+
+==== Bulk Updates and Deletes
+
+A JPQL or Criteria bulk `UPDATE` or `DELETE` of a class with history
+writes its history too. Before the statement runs, EclipseLink reads the
+primary keys of the rows it selects. For an update it reads their values
+before and after the statement, and for each row and table whose values
+changed it ends the open version and starts one with the new values, or
+updates the version in place when the same transaction started it. For a
+delete it ends the open versions of the rows, in every table of the
+class and its subclasses, and of their join and collection table rows.
+A row with no version gets the version it is missing (see
+link:#HISTORY003B[Rows Without a Version]).
+
+So a bulk query reads and writes each row it changes, one statement at a
+time, and its cost grows with the number of rows. For large changes of
+tables with history, consider running them in smaller batches.
+
 [[HISTORY003B]]
 
 ==== Rows Without a Version
 
 A row has no open version in its history table when it was written
-before history was turned on, by native SQL, or by a bulk query. When
+before history was turned on, or by native SQL. When
 EclipseLink updates or deletes such a row, ending its open version
 changes no history row. EclipseLink then writes the version the row is
 missing: the row's values before the transaction, with the
