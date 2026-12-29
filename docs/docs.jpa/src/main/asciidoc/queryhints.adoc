@@ -1501,7 +1501,11 @@ link:#CACFHAJC[Table 4-11] describes this query hint's values.
 |==========================================================
 |*Value* |*Description*
 |Timestamp |A `String` in the form `YYYY/MM/DD HH:MM:SS.n` or
-`YYYY-MM-DD HH:MM:SS.n`, in the time zone of the history columns
+`YYYY-MM-DD HH:MM:SS.n`, in the time zone of the history columns, or a
+`java.util.Date` (such as a `java.sql.Timestamp`), `Calendar`,
+`LocalDateTime`, `LocalDate` (its midnight), `Instant`,
+`OffsetDateTime` or `ZonedDateTime`
+|`null` or `""` |No `AS OF`: the query reads the current data
 |==========================================================
 
 [[sthref584]]
@@ -1598,7 +1602,8 @@ link:#CBACAFGG[Table 4-12] describes this query hint's values.
 
 |========================
 |*Value* |*Description*
-|value |Integer SCN value
+|value |The SCN, as a number or a `String` of digits; it can be larger than an `int`
+|`null` or `""` |No `AS OF`: the query reads the current data
 |========================
 
 [[sthref589]]
