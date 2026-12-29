@@ -998,6 +998,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPrimaryKeyJoinColumnMapping());
         descriptor.addMapping(getUniqueConstraintMapping());
         descriptor.addMapping(getIndexesMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -3116,6 +3117,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(PrimaryKeyJoinColumnMetadata.class);
         descriptor.addMapping(getForeignKeyMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());

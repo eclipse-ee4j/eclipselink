@@ -10,13 +10,15 @@
 
     SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 -->
-<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
     <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaCheckConstraints$XmlChecked" access="FIELD">
         <table name="XCHK_CHECKED">
             <check-constraint name="XCHK_TABLE" constraint="AMOUNT &lt; 1000"/>
         </table>
         <secondary-table name="XCHK_SECOND">
-            <primary-key-join-column name="SECOND_ID"/>
+            <primary-key-join-column name="SECOND_ID">
+                <check-constraint name="XCHK_SECOND_ID" constraint="SECOND_ID > 0"/>
+            </primary-key-join-column>
             <check-constraint name="XCHK_SECOND" constraint="NOTE &lt;> 'x'"/>
         </secondary-table>
         <attributes>
@@ -48,9 +50,13 @@
                 </join-table>
             </many-to-many>
             <element-collection name="scores">
-                <map-key-column name="SCORE_KEY"/>
+                <map-key-column name="SCORE_KEY">
+                    <check-constraint name="XCHK_KEY" constraint="SCORE_KEY > 0"/>
+                </map-key-column>
                 <column name="SCORE"/>
-                <collection-table name="XCHK_SCORES"/>
+                <collection-table name="XCHK_SCORES">
+                    <check-constraint name="XCHK_COLLECTION" constraint="SCORE &lt; 10"/>
+                </collection-table>
             </element-collection>
         </attributes>
     </entity>

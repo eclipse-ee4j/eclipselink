@@ -35,6 +35,8 @@ import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
+import jakarta.persistence.Inheritance;
+import jakarta.persistence.InheritanceType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
@@ -42,6 +44,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PrimaryKeyJoinColumn;
@@ -94,10 +97,10 @@ public class TestSchemaCheckConstraints {
                 "CHK_PRICE", "PRICE > 0", "CHK_CHK_ONE_STOCK", "STOCK >= 0", "CHK_TARGET", "TARGET_ID > 0",
                 "CHK_DEFINED", "DEFINED > 0", "CHK_WIDTH", "WIDTH > 0", "CHK_HEIGHT", "OTHER_HEIGHT > 0"),
                 constraints(emf, "CHK_ONE"));
-        assertEquals(Map.of("CHK_NOTE", "NOTE <> 'x'"), constraints(emf, "CHK_SECOND"));
+        assertEquals(Map.of("CHK_NOTE", "NOTE <> 'x'", "CHK_SECOND_ID", "SECOND_ID > 0"), constraints(emf, "CHK_SECOND"));
         assertEquals(Map.of("CHK_JOIN", "SOURCE_ID <> LINK_ID", "CHK_SOURCE", "SOURCE_ID > 0", "CHK_LINK", "LINK_ID > 0"),
                 constraints(emf, "CHK_JOINED"));
-        assertEquals(Map.of("CHK_SCORE", "SCORE > 0", "CHK_OWNER", "OWNER_ID > 0"),
+        assertEquals(Map.of("CHK_COLLECTION", "SCORE < 10", "CHK_KEY", "SCORE_KEY > 0", "CHK_SCORE", "SCORE > 0", "CHK_OWNER", "OWNER_ID > 0"),
                 constraints(emf, "CHK_SCORES"));
     }
 
@@ -140,6 +143,16 @@ public class TestSchemaCheckConstraints {
     @Test
     public void columnOfTwoEmbeddables() {
         assertEquals(Map.of("CHK_PART", "TARGET_ID > 2"), constraints("CHK_O", TwoEmbeddables.class, ReadOnlyPart.class, TargetPart.class, Target.class));
+    }
+
+    @Test
+    public void keyColumnOfASecondaryTable() {
+        assertEquals(Map.of("CHK_JOIN_KEY", "SECOND_ID > 0", "CHK_READ_KEY", "SECOND_ID > 1"), constraints("CHK_P2", SecondaryKey.class));
+    }
+
+    @Test
+    public void primaryKeyJoinColumnOfAOneToOne() {
+        assertEquals(Map.of("CHK_ONE_TO_ONE", "ID > 0"), constraints("CHK_Q", OneToOneByKey.class, Target.class));
     }
 
     @Test
@@ -232,6 +245,21 @@ public class TestSchemaCheckConstraints {
         }
     }
 
+    // The key column of the subclass table is checked, not the one of the parent table.
+    @Test
+    public void primaryKeyJoinColumnOfASubclass() {
+        Assume.assumeTrue(session(emf).getPlatform().supportsCheckConstraints());
+        PersistenceConfiguration configuration = new PersistenceConfiguration("CheckConstraintsSubclass")
+                .managedClass(Base.class).managedClass(Sub.class).managedClass(Target.class)
+                .property(PersistenceConfiguration.SCHEMAGEN_DATABASE_ACTION, "drop-and-create");
+        try (EntityManagerFactory factory = configuration.createEntityManagerFactory()) {
+            factory.runInTransaction(em -> em.persist(new Base(-1)));
+            assertEquals(Map.of("SUB_ONLY", "ID > 0"), constraints(factory, "CHK_SUB"));
+            assertEquals(Map.of(), constraints(factory, "CHK_BASE"));
+            assertThrows(PersistenceException.class, () -> factory.runInTransaction(em -> em.persist(new Sub(-2))));
+        }
+    }
+
     // An entity table and a generator table would get the same generated name, and the next one is declared.
     @Test
     public void generatedNamesOfEntityAndGeneratorTables() {
@@ -310,8 +338,9 @@ public class TestSchemaCheckConstraints {
     public void xmlConstraints() {
         assertEquals(Map.of("XCHK_TABLE", "AMOUNT < 1000", "XCHK_AMOUNT", "AMOUNT > 0", "XCHK_TARGET", "TARGET_ID > 0"),
                 constraints(xmlEmf, "XCHK_CHECKED"));
-        assertEquals(Map.of("XCHK_SECOND", "NOTE <> 'x'"), constraints(xmlEmf, "XCHK_SECOND"));
+        assertEquals(Map.of("XCHK_SECOND", "NOTE <> 'x'", "XCHK_SECOND_ID", "SECOND_ID > 0"), constraints(xmlEmf, "XCHK_SECOND"));
         assertEquals(Map.of("XCHK_JOIN", "SOURCE_ID <> LINK_ID"), constraints(xmlEmf, "XCHK_JOINED"));
+        assertEquals(Map.of("XCHK_COLLECTION", "SCORE < 10", "XCHK_KEY", "SCORE_KEY > 0"), constraints(xmlEmf, "XCHK_SCORES"));
     }
 
     @Test
@@ -393,7 +422,7 @@ public class TestSchemaCheckConstraints {
     @Table(name = "CHK_ONE", check = { @CheckConstraint(name = "CHK_AMOUNT", constraint = "AMOUNT > 0"),
             @CheckConstraint(constraint = "AMOUNT < 1000", options = "/* CHK options */") })
     @SecondaryTable(name = "CHK_SECOND", check = @CheckConstraint(name = "CHK_NOTE", constraint = "NOTE <> 'x'"),
-            pkJoinColumns = @PrimaryKeyJoinColumn(name = "SECOND_ID"))
+            pkJoinColumns = @PrimaryKeyJoinColumn(name = "SECOND_ID", check = @CheckConstraint(name = "CHK_SECOND_ID", constraint = "SECOND_ID > 0")))
     public static class Checked {
         @Id
         private int id;
@@ -419,9 +448,9 @@ public class TestSchemaCheckConstraints {
                 inverseJoinColumns = @JoinColumn(name = "LINK_ID", check = @CheckConstraint(name = "CHK_LINK", constraint = "LINK_ID > 0")))
         private List<Target> links = new ArrayList<>();
         @ElementCollection
-        @CollectionTable(name = "CHK_SCORES",
+        @CollectionTable(name = "CHK_SCORES", check = @CheckConstraint(name = "CHK_COLLECTION", constraint = "SCORE < 10"),
                 joinColumns = @JoinColumn(name = "OWNER_ID", check = @CheckConstraint(name = "CHK_OWNER", constraint = "OWNER_ID > 0")))
-        @MapKeyColumn(name = "SCORE_KEY")
+        @MapKeyColumn(name = "SCORE_KEY", check = @CheckConstraint(name = "CHK_KEY", constraint = "SCORE_KEY > 0"))
         @Column(name = "SCORE", check = @CheckConstraint(name = "CHK_SCORE", constraint = "SCORE > 0"))
         private Map<Integer, Integer> scores = new HashMap<>();
 
@@ -622,6 +651,28 @@ public class TestSchemaCheckConstraints {
         private TargetPart second;
     }
 
+    @Entity(name = "CheckConstraintSecondaryKey")
+    @Table(name = "CHK_P")
+    @SecondaryTable(name = "CHK_P2", pkJoinColumns = @PrimaryKeyJoinColumn(name = "SECOND_ID",
+            check = @CheckConstraint(name = "CHK_JOIN_KEY", constraint = "SECOND_ID > 0")))
+    public static class SecondaryKey {
+        @Id
+        private int id;
+        @Column(table = "CHK_P2", name = "SECOND_ID", insertable = false, updatable = false,
+                check = @CheckConstraint(name = "CHK_READ_KEY", constraint = "SECOND_ID > 1"))
+        private Integer readOnly;
+    }
+
+    @Entity(name = "CheckConstraintOneToOneByKey")
+    @Table(name = "CHK_Q")
+    public static class OneToOneByKey {
+        @Id
+        private int id;
+        @OneToOne
+        @PrimaryKeyJoinColumn(name = "ID", check = @CheckConstraint(name = "CHK_ONE_TO_ONE", constraint = "ID > 0"))
+        private Target target;
+    }
+
     @Entity(name = "CheckConstraintPartCollection")
     @Table(name = "CHK_R")
     public static class PartCollection {
@@ -735,6 +786,36 @@ public class TestSchemaCheckConstraints {
                 account = new Target();
                 account.id = accountId;
             }
+        }
+    }
+
+    @Entity(name = "CheckConstraintBase")
+    @Table(name = "CHK_BASE")
+    @Inheritance(strategy = InheritanceType.JOINED)
+    public static class Base {
+        @Id
+        private int id;
+
+        public Base() {
+        }
+
+        Base(int id) {
+            this.id = id;
+        }
+    }
+
+    @Entity(name = "CheckConstraintSub")
+    @Table(name = "CHK_SUB")
+    public static class Sub extends Base {
+        @OneToOne
+        @PrimaryKeyJoinColumn(name = "ID", check = @CheckConstraint(name = "SUB_ONLY", constraint = "ID > 0"))
+        private Target peer;
+
+        public Sub() {
+        }
+
+        Sub(int id) {
+            super(id);
         }
     }
 
