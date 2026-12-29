@@ -10,14 +10,15 @@
 # SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 #
 
-name: EclipseLink PR build
+name: EclipseLink master build
 
+# Pull requests are tested by pr-split.yml. This file is the single MySQL
+# verify, etc/check-versions.sh, and the OWASP dependency check. It runs on a
+# push to master, which also saves the Maven cache pr-split.yml restores, and
+# when someone starts it by hand.
 on:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 concurrency:

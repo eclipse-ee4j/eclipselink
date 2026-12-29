@@ -17,8 +17,11 @@
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
-# Runs on every pull request to master, alongside maven.yml and Jenkins (which it does not affect),
-# and can also be started by hand. The last job fails unless the build and all required test jobs passed.
+# Runs on every pull request to master, and can also be started by hand.
+# It does not affect Jenkins. On a push to master, maven.yml runs one MySQL
+# verify and the OWASP check, and saves the Maven cache this workflow restores.
+# This workflow also runs etc/check-versions.sh. The last job fails unless the
+# build, the version check, the JDK 25 build, and all required test jobs passed.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
@@ -26,13 +29,14 @@
 # With repository and ref left empty, the run tests the branch it was started from.
 # With only repository set, it tests that repository's master.
 #
-# Apart from SDO, coverage is meant to be a superset of maven.yml:
+# Coverage is meant to be a superset of the maven.yml MySQL verify:
 #   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
 #   - every other module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
 #     job whose module list is computed from the reactor, so a new module can't be left out;
-#   - no SDO tests: SDO is built, but it is being removed in 6.0 (issue 3186);
+#   - etc/check-versions.sh runs beside the build, same as maven.yml;
 #   - no OWASP dependency check: vulnerability tracking is left to Dependabot alerts (default branch)
-#     and sbom.eclipse.org (released versions); maven.yml still runs OWASP;
+#     and sbom.eclipse.org (released versions); maven.yml still runs OWASP on a push to master;
+#   - SDO is gone (issue 3186), so there is no SDO exception;
 #   - extra: jpa.test.jse also runs on Derby (the continuous master build's database);
 #   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
 #   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
@@ -124,8 +128,6 @@ jobs:
                                                      ':org.eclipse.persistence.jpa.spring.test',
                                                      ':org.eclipse.persistence.jpa.wdf.test']},
           ]
-          # Built but not tested: SDO is being removed in 6.0 (issue 3186). Delete this with the modules.
-          not_tested = {'org.eclipse.persistence.sdo', 'org.eclipse.persistence.sdo.server.test'}
           header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
           def reactor(log_lines):
               return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
@@ -142,8 +144,7 @@ jobs:
           missing = sorted(p.lstrip(':') for leg in legs for p in leg['pl'] if p.lstrip(':') not in everything)
           if missing:
               raise SystemExit(f'Modules named in the plan are not in the reactor: {missing}')
-          rest = [a for a in everything if a not in covered and a not in not_tested]
-          print('Not tested:', [a for a in everything if a in not_tested])
+          rest = [a for a in everything if a not in covered]
           print(f'{len(everything)} modules in the reactor, {len(covered)} in named jobs, {len(rest)} in "Remaining modules":')
           print('\n'.join(rest))
           include = []
@@ -298,9 +299,40 @@ jobs:
           rm -rf ~/.m2/repository/org/eclipse/persistence
           mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests
 
+  # Same check maven.yml runs before its verify. Parallel with the build so a
+  # qualifier failure does not wait behind the reactor, and the reactor does not
+  # wait behind this check. Reads the Maven caches and does not save them.
+  versions:
+    name: Check versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: pr-split-m2-
+      - name: Check versions derived from the last commit
+        run: etc/check-versions.sh -ntp
+
   summary:
     name: Result
-    needs: [build, test, build-jdk25]
+    needs: [build, test, build-jdk25, versions]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -343,9 +375,9 @@ jobs:
           REF: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
       # Runs whatever happened above, so a failed, cancelled or skipped job can't leave this check green.
       # Jobs that are allowed to fail don't count.
-      - name: Fail unless the build and all required test jobs passed
+      - name: Fail unless the build, version check, and all required test jobs passed
         if: always()
         run: |
-          echo "build: ${{ needs.build.result }}, tests: ${{ needs.test.result }}, build JDK 25: ${{ needs.build-jdk25.result }}"
-          test "${{ needs.build.result }}" = success && test "${{ needs.test.result }}" = success \
-            && test "${{ needs.build-jdk25.result }}" = success
+          echo "build: ${{ needs.build.result }}, versions: ${{ needs.versions.result }}, tests: ${{ needs.test.result }}, build JDK 25: ${{ needs.build-jdk25.result }}"
+          test "${{ needs.build.result }}" = success && test "${{ needs.versions.result }}" = success \
+            && test "${{ needs.test.result }}" = success && test "${{ needs.build-jdk25.result }}" = success
