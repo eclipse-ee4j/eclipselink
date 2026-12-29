@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026-6.0 Doug Clarke
+//       - documented session lookup, caching and destroy, written with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy
 package org.eclipse.persistence.sessions.factories;
 
 import org.eclipse.persistence.platform.server.ServerPlatformException;
@@ -51,6 +54,24 @@ import java.util.concurrent.ConcurrentMap;
  * <li> Store a global session.
  * <li> Allow the storage of alternative sessions as well.
  * </ul>
+ *
+ * <p><b>Usage</b>:</p>
+ * {@snippet :
+ *  SessionManager manager = SessionManager.getManager();
+ *  Server server = (Server) manager.getSession("employee");
+ *  // ... at application shutdown
+ *  manager.destroySession("employee");
+ * }
+ * <p>
+ * A {@code getSession} call without an {@link XMLSessionConfigLoader} reads the resource
+ * {@code sessions.xml}, then {@code META-INF/sessions.xml}. Without a class loader argument it
+ * uses EclipseLink's default class loader, the one that loaded EclipseLink, both to find the
+ * file and to load the classes it names: pass the application's class loader when EclipseLink
+ * is loaded by another class loader, for example as a shared library of an application server.
+ * The first call builds the session and, unless told otherwise, logs in to it; later calls with
+ * the same name return the same session without reading the file again. Session names must be
+ * unique within the manager, which an application server can share between applications.
+ * </p>
  *
  * @author James Sutherland
  * @since TOPLink/Java 3.0
@@ -188,7 +209,10 @@ public class SessionManager {
 
     /**
      * INTERNAL:
-     * Destroy the session defined by sessionName on this manager.
+     * Destroy the session defined by sessionName on this manager:
+     * log out of it if it is connected, and remove it.
+     * Throws a {@link ValidationException} (error 7033) if no session has that name.
+     * Destroy a session only when no thread is using it.
      *
      * @param sessionName name of the session to be destroyed
      */
@@ -218,7 +242,8 @@ public class SessionManager {
 
     /**
      * INTERNAL:
-     * Destroy all sessions held onto by this manager.
+     * Destroy all sessions held onto by this manager: log out of each connected session
+     * and remove it.
      */
     public void destroyAllSessions() {
         Iterator<Session> toRemoveSessions = new ArrayList<>(getSessions().values()).iterator();
@@ -529,6 +554,10 @@ public class SessionManager {
      * Pass true for shouldCheckClassLoader will cause the class loader to be compared with the classloader
      * used to load the original session of this name.
      * If they are not the same then the session will be refreshed, this can be used for re-deployment.
+     * <p>
+     * Pass false for shouldLoginSession to configure the session in code, for example to set the
+     * password at run time, before calling {@code login()}. A refresh logs out of the existing
+     * session before replacing it, so refresh only when no thread is using that session.
      *
      * @param loader {@link XMLSessionConfigLoader} containing session configuration
      * @param sessionName session name

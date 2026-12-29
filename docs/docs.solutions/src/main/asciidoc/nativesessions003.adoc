@@ -217,44 +217,19 @@ transport in a session customizer to pass a configuration file with
 The JMS, JGroups and custom broadcast transports rely on the messaging
 system to reach the other sessions. The RMI transport instead keeps a
 direct connection to each other session, and uses a `DiscoveryManager`
-to find them:
+to find them: at login each session binds its RMI object under its URL
+and announces the URL once to a multicast group, and the sessions on the
+same channel connect to it. The `DiscoveryManager` Javadoc describes the
+steps and lists the settings (multicast group `226.10.12.64`, port
+`3121`, announcement delay 1000 ms and packet time-to-live 2 by default)
+with their `sessions.xml` elements and persistence properties.
 
-. At login, the session exports its RMI connection object and binds it
-under its URL, in JNDI or in the RMI registry.
-. After the announcement delay, the session sends an announcement with
-its channel and URL to the multicast group.
-. Each session on the same channel that receives the announcement looks
-up the new session by its URL, connects to it, and asks it to connect
-back.
-. When sending a message to a session fails, the connection to that
-session is dropped. A session announces itself only when it logs in, so
-the connection comes back only after that session logs in again. With
-`on-connection-error` set to `KeepConnection` (or
-`setShouldRemoveConnectionOnError(false)`), the connection is kept and
-the error goes to the session's exception handler instead.
-
-The discovery settings are:
-
-[cols="2,1,3",options="header"]
-|===
-|Setting (`DiscoveryManager` method / sessions.xml element / persistence property) |Default |Notes
-|`setMulticastGroupAddress` / `multicast-group-address` / `eclipselink.cache.coordination.rmi.multicast-group`
-|`226.10.12.64`
-|Use the same group on every session of the cluster. An address in the
-administratively scoped range (`239.0.0.0` to `239.255.255.255`) keeps
-the traffic inside your network.
-|`setMulticastPort` / `multicast-port` / `eclipselink.cache.coordination.rmi.multicast-group.port`
-|`3121`
-|
-|`setAnnouncementDelay` / `announcement-delay` / `eclipselink.cache.coordination.rmi.announcement-delay`
-|`1000` ms
-|How long to wait after login before announcing. Increase it when the
-RMI object or JNDI binding takes longer to become reachable.
-|`setPacketTimeToLive` / `packet-time-to-live` / `eclipselink.cache.coordination.rmi.packet-time-to-live`
-|`2`
-|How many network hops (routers) the announcement can cross. `0` keeps
-it on the local host.
-|===
+A session announces itself only when it logs in. If sending to a session
+fails, its connection is dropped and comes back only after that session
+logs in again, unless `on-connection-error` is `KeepConnection` (or
+`setShouldRemoveConnectionOnError(false)`). Use the same multicast group
+on every session of the cluster; an address in `239.0.0.0` to
+`239.255.255.255` keeps the traffic inside your network.
 
 The URL is the address that other sessions use to reach this one, for
 example `rmi://appserver1:1099` for an RMI registry or `t3://appserver1:7001`
@@ -334,7 +309,7 @@ public class InMemoryTransportManager extends BroadcastTransportManager {
 
     @Override
     public void removeLocalConnection() {
-        // discardConnections() has already closed it as an external connection.
+        // discardConnections() closes it next, as an external connection.
         localConnection = null;
     }
 
@@ -388,24 +363,16 @@ public class InMemoryTransportManager extends BroadcastTransportManager {
 }
 ----
 
-How the parts fit together:
-
-* At login the `RemoteCommandManager` calls `createConnections`. A
-broadcast transport has no discovery; its one connection goes into
-`connectionsToExternalServices`, the map that the RCM sends commands
-through.
-* On commit, the RCM serializes the command with its serializer and
-passes the bytes to `executeCommandInternal` of each connection in that
-map.
-* When a message arrives, deserialize it with
-`JavaSerializer.deserializeRemoteCommand`, which checks the classes in
-the stream against EclipseLink's deserialization filter, then pass the
-result to `processReceivedObject`. That method ignores messages from
-other channels and hands the command to the session. Never deserialize
-the bytes with a plain `ObjectInputStream`: a message from the network
-is untrusted input.
-* At logout the RCM calls `discardConnections`, which closes the
-connections (`closeInternal`).
+At login the `RemoteCommandManager` calls `createConnections`, which
+puts the one connection into `connectionsToExternalServices`, the map
+that commands are sent through. On commit, the serialized command reaches
+`executeCommandInternal`; on receipt, `onMessage` deserializes it with
+`JavaSerializer.deserializeRemoteCommand`, which applies EclipseLink's
+deserialization filter, and passes it to `processReceivedObject`. Never
+deserialize the bytes with a plain `ObjectInputStream`: a message from
+the network is untrusted input. The `BroadcastTransportManager` Javadoc
+describes each step, including the order in which logout closes the
+connections.
 
 If your application sends its own `Command` subclasses with
 `rcm.propagateCommand(...)` (an advanced use: `Command.executeWithSession`

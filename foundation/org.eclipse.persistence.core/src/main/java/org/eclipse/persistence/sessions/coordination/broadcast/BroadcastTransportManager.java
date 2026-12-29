@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026-6.0 Doug Clarke
+//       - documented how to write a custom broadcast transport, written with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy
 package org.eclipse.persistence.sessions.coordination.broadcast;
 
 import org.eclipse.persistence.internal.sessions.coordination.RemoteConnection;
@@ -22,13 +25,42 @@ import org.eclipse.persistence.sessions.coordination.TransportManager;
 
 /**
  * <p>
- * <b>Purpose</b>: Base class transport manager for broadcasting RCM protocols: JMS and Oc4jJGroups.
+ * <b>Purpose</b>: Base class transport manager for broadcasting RCM protocols: JMS and JGroups.
  * </p><p>
  * <b>Description</b>: The class doesn't use DiscoveryManager - instead
  * the class (and it's ancestors) implement createConnections method
  * that creates all the necessary connections. This method is called
  * by RemoteCommendManager during initialization.
+ * </p><p>
+ * <b>Custom transports</b>: extend this class to coordinate caches over a messaging system
+ * that EclipseLink does not support, with one connection that publishes each message to
+ * every member of the channel and receives the messages of the other members.
+ * The connection extends the internal class
+ * {@code org.eclipse.persistence.internal.sessions.coordination.broadcast.BroadcastRemoteConnection},
+ * which can change between releases.
  * </p>
+ * <ul>
+ * <li>Give the transport a public no-argument constructor. It is then usable as the value of
+ * the {@code eclipselink.cache.coordination.protocol} persistence unit property, in a
+ * {@code sessions.xml} {@code user-defined-transport} element, or with
+ * {@link RemoteCommandManager#setTransportManager(TransportManager)} before login.
+ * <li>{@link #createLocalConnection()} creates the connection and sets {@code localConnection}.
+ * Override {@link #createConnections()} to also put it into
+ * {@code connectionsToExternalServices} under {@code rcm.getServiceId().getId()}: the remote
+ * command manager sends commands only through the connections in that map.
+ * <li>When a session commits, the remote command manager serializes each command with its
+ * serializer and passes the bytes to the connection's {@code executeCommandInternal(Object)},
+ * which publishes them.
+ * <li>When a message arrives, the connection deserializes it with
+ * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#deserializeRemoteCommand},
+ * which applies EclipseLink's deserialization filter, and passes the result to
+ * {@code processReceivedObject}, which ignores other channels and runs the command.
+ * Never deserialize received bytes with a plain {@code ObjectInputStream}.
+ * <li>At logout the remote command manager calls {@link #removeLocalConnection()} and then
+ * closes every connection in {@code connectionsToExternalServices} ({@code closeInternal()}).
+ * When the local connection is also in that map, {@code removeLocalConnection()} should only
+ * clear the field, so that the connection is closed once.
+ * </ul>
  * @author Andrei Ilitchev
  * @since OracleAS TopLink 11<i>g</i> (11.1.1)
  */

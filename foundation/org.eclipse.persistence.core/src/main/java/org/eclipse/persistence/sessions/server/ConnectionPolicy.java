@@ -13,6 +13,9 @@
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
 //     ailitchev - bug  235433: Can't customize ConnectionPolicy through JPA + some comments.
+//     12/29/2026-6.0 Doug Clarke
+//       - documented exclusive modes and usage, written with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy
 package org.eclipse.persistence.sessions.server;
 
 import org.eclipse.persistence.config.ExclusiveConnectionMode;
@@ -31,7 +34,25 @@ import java.util.Map;
  * session will interact with the internal or external JDBC connection pool/data
  * source. The default ConnectionPolicy is held on the ServerSession but this
  * can be overridden for any specific client session when it is acquired.
+ * <p>
+ * Example: a client session that keeps one connection until it is released, with a value
+ * for the session event listeners:
+ * {@snippet :
+ *  ConnectionPolicy policy = new ConnectionPolicy();
+ *  policy.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+ *  policy.setProperty("userLevel", 5);
+ *  Session client = server.acquireClientSession(policy);
+ *  try {
+ *      // queries and units of work of this client session
+ *  } finally {
+ *      client.release(); // returns the exclusive connection to the pool
+ *  }
+ * }
+ * A client session with an exclusive connection returns it to the pool only on
+ * {@code release()}, so always release it.
  *
+ * @see org.eclipse.persistence.sessions.SessionEventListener#postAcquireExclusiveConnection
+ * @see org.eclipse.persistence.sessions.SessionEventListener#preReleaseExclusiveConnection
  * @see ServerSession#getDefaultConnectionPolicy()
  * @see ServerSession#acquireClientSession(ConnectionPolicy)
  * @see ServerSession#acquireClientSession(ConnectionPolicy, Map)
@@ -74,8 +95,22 @@ public class ConnectionPolicy implements Cloneable, Serializable {
      * @see ExclusiveConnectionMode
      */
     public enum ExclusiveMode {
+        /**
+         * The default. The client session holds a write connection only during a
+         * transaction; reads outside a transaction use the server session's read pool.
+         */
         Transactional,
+        /**
+         * The client session holds one connection from its first use until it is released.
+         * Writes, and reads of isolated classes, use that connection. Requires at least one
+         * class with an isolated cache ({@code CacheIsolationType.ISOLATED}): otherwise
+         * acquiring the client session throws a {@code ValidationException} (error 7115).
+         */
         Isolated,
+        /**
+         * The client session holds one connection from its first use until it is released,
+         * and uses it for all reads and writes.
+         */
         Always
     }
 
@@ -270,6 +305,9 @@ public class ConnectionPolicy implements Cloneable, Serializable {
      * PUBLIC:
      * Set if a lazy connection should be used, a lazy connection only acquire a physical connection
      * when a transaction is started and releases the connection when the transaction completes.
+     * With an Isolated or Always exclusive mode, a lazy policy acquires the exclusive connection
+     * at the first query, and a policy that is not lazy acquires it with the client session.
+     * Either way the exclusive connection is held until the client session is released.
      */
     public void setIsLazy(boolean isLazy) {
         this.isLazy = isLazy;
@@ -298,6 +336,8 @@ public class ConnectionPolicy implements Cloneable, Serializable {
      * Use this method to set custom properties on the Connection Policy.  These
      * properties will be available from within connection events but have no
      * effect on the connection directly.
+     * In an event, read them with
+     * {@code ((ClientSession) event.getSession()).getConnectionPolicy().getProperty(key)}.
      */
     public void setProperty(Object key, Object property) {
         getProperties().put(key, property);
