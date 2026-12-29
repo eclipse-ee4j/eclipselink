@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -232,13 +233,9 @@ public class EclipseLinkMethodVisitor extends MethodVisitor {
     }
 
     @Override
-    @SuppressWarnings({"unchecked"})
     public <T> T unwrap() {
-        if (this.methodVisitor instanceof org.eclipse.persistence.asm.internal.platform.ow2.MethodVisitorImpl) {
-            return (T)((org.eclipse.persistence.asm.internal.platform.ow2.MethodVisitorImpl)this.methodVisitor).getInternal(this.customMethodVisitor);
-        } else {
-            return null;
-        }
+        this.methodVisitor.setCustomMethodVisitor(this.customMethodVisitor);
+        return this.methodVisitor.unwrap();
     }
 
 }

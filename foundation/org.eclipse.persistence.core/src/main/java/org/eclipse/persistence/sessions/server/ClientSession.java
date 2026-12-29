@@ -285,7 +285,7 @@ public class ClientSession extends AbstractSession {
      */
     @Override
     public boolean containsQuery(String queryName) {
-        boolean containsQuery = getQueries().containsKey(queryName);
+        boolean containsQuery = super.containsQuery(queryName);
         if (containsQuery == false) {
             containsQuery = this.parent.containsQuery(queryName);
         }
@@ -883,7 +883,12 @@ public class ClientSession extends AbstractSession {
             this.parent.releaseFailedConnection(this, poolName, failure);
             throw failure;
         }
-        return getWriteConnections().get(poolName);
+        Accessor accessor = getWriteConnections().get(poolName);
+        if (accessor == null) {
+            // The retry failed too, and the exception handler ignored the failure.
+            throw DatabaseException.databaseAccessorNotConnected();
+        }
+        return accessor;
     }
 
     /**

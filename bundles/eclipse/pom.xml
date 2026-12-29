@@ -116,11 +116,6 @@ Signing: the "sign" profile in site/pom.xml
                                 </dependency>
                                 <dependency>
                                     <groupId>org.eclipse.persistence</groupId>
-                                    <artifactId>org.eclipse.persistence.sdo</artifactId>
-                                    <version>${project.parent.version}</version>
-                                </dependency>
-                                <dependency>
-                                    <groupId>org.eclipse.persistence</groupId>
                                     <artifactId>org.eclipse.persistence.nosql</artifactId>
                                     <version>${project.parent.version}</version>
                                 </dependency>

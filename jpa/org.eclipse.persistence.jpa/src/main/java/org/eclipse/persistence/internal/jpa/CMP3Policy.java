@@ -200,11 +200,12 @@ public class CMP3Policy extends CMPPolicy {
      */
     @Override
     public Object getPKClassInstance() {
-        try {
-            return getPKClass().getConstructor().newInstance();
-        } catch (ReflectiveOperationException ex) {
-            throw DescriptorException.exceptionAccessingPrimaryKeyInstance(this.getDescriptor(), ex);
-        }
+        // the constructor of an embeddable can be protected
+        Class<?> type = getPKClass();
+        return PrivilegedAccessHelper.callDoPrivilegedWithException(
+                () -> PrivilegedAccessHelper.invokeConstructor(
+                        PrivilegedAccessHelper.getDeclaredConstructorFor(type, new Class<?>[0], true), new Object[0]),
+                failure -> DescriptorException.exceptionAccessingPrimaryKeyInstance(getDescriptor(), failure));
     }
 
     /**

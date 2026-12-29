@@ -7,4 +7,4 @@ specification, plus extensions beyond what is defined in JPA.
 EclipseLink also includes the Java API for XML Binding (JAXB)
 specification. These extensions include persistence unit properties,
 query hints, annotations, EclipseLink's XML metadata, and EclipseLink's
-custom API. which contains JPA, JAX/SDO, and DBWS.
+custom API. which contains JPA, JAXB, and DBWS.

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -565,14 +566,8 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                 for (Iterator i = addObjects.keySet().iterator(); i.hasNext();) {
                     Object keyToAdd = i.next();
                     Object nextItem = addObjects.get(keyToAdd);
-                    if (mergeManager.shouldMergeChangesIntoDistributedCache()) {
-                        //bug#4458089 and 4454532- check if collection contains new item before adding during merge into distributed cache
-                        if (!containerPolicy.contains(nextItem, valueOfTarget, session)) {
-                            containerPolicy.addInto(keyToAdd, nextItem, valueOfTarget, session);
-                        }
-                    } else {
-                        containerPolicy.addInto(keyToAdd, nextItem, valueOfTarget, session);
-                    }
+                    // Also into a distributed cache: another key can have the same value.
+                    containerPolicy.addInto(keyToAdd, nextItem, valueOfTarget, session);
                 }
             }
         }

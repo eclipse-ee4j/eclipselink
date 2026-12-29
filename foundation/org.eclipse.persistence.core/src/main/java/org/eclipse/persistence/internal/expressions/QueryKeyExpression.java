@@ -860,7 +860,9 @@ public class QueryKeyExpression extends ObjectExpression {
                 normalizer.addAdditionalExpression(mappingExpression.and(additionalExpressionCriteria()));
                 return this;
             } else if ((shouldUseOuterJoin() && (!getSession().getPlatform().shouldPrintOuterJoinInWhereClause()))
-                    || (!getSession().getPlatform().shouldPrintInnerJoinInWhereClause((normalizer.getStatement().getParentStatement() != null ? normalizer.getStatement().getParentStatement().getQuery() : normalizer.getStatement().getQuery())))) {
+                    || (!getSession().getPlatform().shouldPrintInnerJoinInWhereClause((normalizer.getStatement().getParentStatement() != null ? normalizer.getStatement().getParentStatement().getQuery() : normalizer.getStatement().getQuery()))
+                        // The join replaces a comparison in the WHERE clause, or its source is not in the FROM clause.
+                        && foreignKeyJoinPointer == null && !isJoinedToEnclosingStatement(statement))) {
                 setOuterJoinExpIndex(statement.addOuterJoinExpressionsHolders(this, mappingExpression, additionalExpressionCriteriaMap(), null));
                 if ((getDescriptor() != null) && (getDescriptor().getHistoryPolicy() != null)) {
                     Expression historyOnClause = getDescriptor().getHistoryPolicy().additionalHistoryExpression(this, this, 0);
@@ -890,6 +892,24 @@ public class QueryKeyExpression extends ObjectExpression {
         }
         // For bug 2900974 special code for DirectCollectionMappings moved to printSQL.
         return this;
+    }
+
+    /**
+     * Is the source of this relationship a table of an enclosing statement (e.g. the sub-select counts outer.friends)?
+     * The FROM clause of the sub-select cannot join such a relationship, because it does not contain the source table.
+     */
+    private boolean isJoinedToEnclosingStatement(SQLSelectStatement statement) {
+        if (!statement.isSubSelect()) {
+            return false;
+        }
+        Expression source = this.baseExpression;
+        // An embeddable is in the tables of its owner.
+        while (source.isQueryKeyExpression() && ((QueryKeyExpression)source).getMapping() != null
+                && ((QueryKeyExpression)source).getMapping().isAggregateObjectMapping()) {
+            source = ((QueryKeyExpression)source).getBaseExpression();
+        }
+        // Sub-selects are normalized after the enclosing statement has assigned its aliases, and before their own are assigned.
+        return source.getTableAliases() != null && !source.getTableAliases().isEmpty();
     }
 
     /**

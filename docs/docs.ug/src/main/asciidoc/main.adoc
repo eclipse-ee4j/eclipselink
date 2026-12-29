@@ -2,4 +2,3 @@
 :toc:
 :doctype: book
 
-include::sdo/sdo-main.adoc[]

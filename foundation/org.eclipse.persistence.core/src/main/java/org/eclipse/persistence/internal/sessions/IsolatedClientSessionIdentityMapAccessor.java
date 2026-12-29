@@ -54,6 +54,10 @@ import java.util.Vector;
  */
 public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persistence.internal.sessions.IdentityMapAccessor {
 
+    /** The value computed for the class in earlier versions, adding a method does not change the serialized form. */
+    @java.io.Serial
+    private static final long serialVersionUID = 1594001473035536867L;
+
     protected Map objectsLockedForClone;
 
     /**
@@ -163,6 +167,17 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
         getIdentityMapManager().acquireWriteLock();
         // must lock the parents cache as well.
         return ((IsolatedClientSession)session).getParent().getIdentityMapAccessorInstance().acquireWriteLock();
+    }
+
+    /**
+     * ADVANCED:
+     * Clear the cached results of the query, in this session and in the server session.
+     */
+    @Override
+    public void clearQueryCache(ReadQuery query) {
+        // One name can have results in both, for example if only some of its queries use the exclusive connection.
+        getIdentityMapManager().clearQueryCache(query);
+        ((IsolatedClientSession)session).getParent().getIdentityMapAccessorInstance().clearQueryCache(query);
     }
 
     /**

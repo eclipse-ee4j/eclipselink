@@ -802,8 +802,8 @@
                                  other.
                                  moxy is the one jar added that the distribution lacks, under the
                                  name GlassFish 7 shipped it with: jpa.test.lob maps entities with
-                                 the XML and JSON serializers, which need it on the server. nosql
-                                 and sdo, absent too, are not needed by any test run here. asm is
+                                 the XML and JSON serializers, which need it on the server. nosql,
+                                 absent too, is not needed by any test run here. asm is
                                  left alone, GlassFish pins its own repackaging of it. -->
                             <execution>
                                 <id>configure-glassfish-modules</id>

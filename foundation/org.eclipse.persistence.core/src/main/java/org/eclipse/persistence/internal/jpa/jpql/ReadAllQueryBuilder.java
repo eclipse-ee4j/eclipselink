@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,6 +37,9 @@ import org.eclipse.persistence.queries.ReportQuery;
  * @author John Bracken
  */
 final class ReadAllQueryBuilder extends JPQLFunctionsAbstractBuilder {
+
+    // Consumed by the JPA result-class adapter; core must not depend on that module.
+    private static final String RESULT_VARIABLE = "eclipselink.jpql.result-variable";
 
     /**
      * The query that was created based on the type of select clause.
@@ -125,6 +129,11 @@ final class ReadAllQueryBuilder extends JPQLFunctionsAbstractBuilder {
         // Make sure to traverse the select expression since
         // it has a result variable assigned to it
         expression.getSelectExpression().accept(this);
+
+        if (!query.isReportQuery() && expression.getResultVariable() instanceof IdentificationVariable variable) {
+            // There is no select item which could keep the variable
+            query.setProperty(RESULT_VARIABLE, variable.getText());
+        }
     }
 
     @Override

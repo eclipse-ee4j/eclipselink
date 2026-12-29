@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.oxm.schema;
 
 import org.eclipse.persistence.internal.oxm.Constants;
@@ -54,7 +57,7 @@ import java.util.ArrayList;
 
 /**
  * <p><b>Purpose</b>: TopLink OX project to map org.eclipse.persistence.internal.schema.model.*
- * Used by TopLink SDO and JAXB implementations
+ * Used by the MOXy JAXB schema generator and by DBWS.
  */
 public class SchemaModelProject extends Project {
     private NamespaceResolver namespaceResolver;

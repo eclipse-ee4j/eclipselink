@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -70,21 +71,12 @@ public class ClassWriterImpl extends org.eclipse.persistence.asm.ClassWriter {
 
     private OW2ClassWriter ow2ClassWriter;
 
-    public ClassWriterImpl() {
-        this.ow2ClassWriter = new OW2ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
-    }
-
     public ClassWriterImpl(final int flags) {
         this(null, flags);
     }
 
     public ClassWriterImpl(final org.eclipse.persistence.asm.ClassReader classReader, final int flags) {
         ow2ClassWriter = new OW2ClassWriter((classReader != null) ? classReader.unwrap() : null, flags);
-    }
-
-    public ClassWriter getInternal(final org.eclipse.persistence.asm.ClassWriter classWriter) {
-        this.customClassWriter = classWriter;
-        return this.ow2ClassWriter;
     }
 
     @Override

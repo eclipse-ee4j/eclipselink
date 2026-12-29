@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -66,6 +67,8 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
     private Node currentNode;
     private XMLField lastUpdatedField;
     private ReferenceResolver referenceResolver;
+    /** Set by add and put, because a null value or an empty collection leaves nothing in the DOM. */
+    private boolean hasWrittenValues;
 
     /**
      * INTERNAL:
@@ -205,6 +208,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
      */
     @Override
     public void add(DatabaseField key, Object value) {
+        this.hasWrittenValues = true;
         // Value may be a direct value, nested record, or collection of values.
         Object nodeValue = convertToNodeValue(value);
         XPathEngine.getInstance().create(convertToXMLField(key), dom, nodeValue, session);
@@ -245,6 +249,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
             this.dom = createNewDocument(domName, null);
             this.currentNode = this.dom;
         }
+        this.hasWrittenValues = false;
     }
 
     /**
@@ -304,6 +309,14 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
         XMLField xmlField = convertToXMLField(key);
         NodeList nodeList = UnmarshalXPathEngine.getInstance().selectNodes(dom, xmlField, xmlField.getNamespaceResolver());
         return nodeList.getLength() > 0;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if add or put was called, also with a null value or an empty collection.
+     */
+    public boolean hasWrittenValues() {
+        return this.hasWrittenValues;
     }
 
     /**
@@ -369,7 +382,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
         // For Attributes and Text nodes return their value
         if (Node.ELEMENT_NODE != node.getNodeType()) {
             if (node.getNodeType() == Node.ATTRIBUTE_NODE) {
-                getValueFromAttribute((Attr)node, field);
+                return getValueFromAttribute((Attr)node, field);
             }
             // For Text, must handle typed elements
             return getValueFromElement((Element)node.getParentNode(), node, field);
@@ -578,6 +591,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
     */
     @Override
     public Object put(DatabaseField key, Object value) {
+        this.hasWrittenValues = true;
         // Value may be a direct value, nested record, or collection of values.
         XMLField field = convertToXMLField(key);
         Object nodeValue = convertToNodeValue(value);
@@ -605,6 +619,7 @@ public class DOMRecord extends XMLRecord implements TransformationRecord {
     }
 
     public Object put(List<XMLField> xmlFields, List<XMLEntry> values) {
+        this.hasWrittenValues = true;
         Vector valuesToWrite = (Vector)convertToNodeValue(values);
         List<XMLEntry> replaced = null;
 

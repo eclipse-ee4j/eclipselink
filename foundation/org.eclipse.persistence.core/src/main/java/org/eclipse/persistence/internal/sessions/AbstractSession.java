@@ -134,6 +134,7 @@ import org.eclipse.persistence.sessions.serializers.Serializer;
 import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.sessions.server.ServerSession;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.io.StringWriter;
 import java.io.Writer;
@@ -149,6 +150,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -181,6 +183,10 @@ import java.util.concurrent.TimeUnit;
  * @see org.eclipse.persistence.sessions.Session
  */
 public abstract class AbstractSession extends CoreAbstractSession<ClassDescriptor, Login, Platform, Project, SessionEventManager> implements org.eclipse.persistence.sessions.Session, CommandProcessor, Serializable, Cloneable {
+
+    // The value computed for the class before queries was volatile, which didn't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = 8839566584597623605L;
 
     /**
      * See <a href="https://github.com/eclipse-ee4j/eclipselink/issues/2094">issue 2094</a>.
@@ -217,8 +223,12 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
     /** Allow the datasource platform to be cached. */
     transient protected Platform platform;
 
-    /** Stores predefine reusable queries.*/
-    transient protected Map<String, List<DatabaseQuery>> queries;
+    /**
+     * Stores predefine reusable queries. Threads look for queries without a lock while others add some,
+     * so a list in the map never changes its size, a new one takes its place.
+     * A query in a list may be replaced by a changed copy, see QueryHintsHandler, so the lists are CopyOnWriteArrayLists.
+     */
+    transient protected volatile Map<String, List<DatabaseQuery>> queries;
 
     /**
      * Stores predefined reusable AttributeGroups.
@@ -667,29 +677,29 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * Add the query to the session queries.
      */
     protected synchronized void addQuery(DatabaseQuery query, boolean nameMustBeUnique) {
-        List<DatabaseQuery> queriesByName = getQueries().get(query.getName());
-        if (queriesByName == null) {
-            // lazily create Vector in Hashtable.
-            queriesByName = new ArrayList<>();
-            getQueries().put(query.getName(), queriesByName);
+        if (query.getName() == null) {
+            // JPA has no way to look for it. It comes from an orm.xml without the name, which must not stop the deployment.
+            return;
         }
+        List<DatabaseQuery> existingQueries = getQueries().getOrDefault(query.getName(), List.of());
+        List<DatabaseQuery> queriesByName = new ArrayList<>(existingQueries.size() + 1);
 
         if (nameMustBeUnique){ // JPA addNamedQuery
-            if (queriesByName.size() <= 1){
-                queriesByName.clear();
-            }else{
+            if (existingQueries.size() > 1){
                 throw new IllegalStateException(ExceptionLocalization.buildMessage("argument_keyed_named_query_with_JPA", new Object[]{query.getName()}));
             }
         }else{
             // Check that we do not already have a query that matched it
-            for (Iterator<DatabaseQuery> enumtr = queriesByName.iterator(); enumtr.hasNext();) {
-                DatabaseQuery existingQuery = enumtr.next();
+            for (DatabaseQuery existingQuery : existingQueries) {
                 if (Helper.areTypesAssignable(query.getArgumentTypes(), existingQuery.getArgumentTypes())) {
                     throw ValidationException.existingQueryTypeConflict(query, existingQuery);
                 }
             }
+            queriesByName.addAll(existingQueries);
         }
         queriesByName.add(query);
+        // Other threads see the old or the new list, never an empty one.
+        getQueries().put(query.getName(), new CopyOnWriteArrayList<>(queriesByName));
     }
 
     /**
@@ -752,21 +762,22 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         if (accessors == null) {
             return;
     }
-        Accessor failedAccessor = null;
+        // A copy, a retry replaces the dead connection in the map of a client session.
+        List<Accessor> notStarted = new ArrayList<>(accessors);
         try {
-            for (Accessor accessor : accessors) {
-                failedAccessor = accessor;
-                basicBeginTransaction(accessor);
+            while (!notStarted.isEmpty()) {
+                basicBeginTransaction(notStarted.get(0));
+                notStarted.remove(0);
             }
         } catch (RuntimeException exception) {
-            // If begin failed, rollback ones already started.
-            for (Accessor accessor : accessors) {
-                if (accessor == failedAccessor) {
-                    break;
+            // If begin failed, rollback ones already started, also those that replaced a dead one.
+            // The others may be in a transaction of another session, a server session shares its accessor with the pool.
+            for (Accessor accessor : new ArrayList<>(accessors)) {
+                if (!notStarted.contains(accessor) && accessor.isInTransaction()) {
+                    try {
+                        accessor.rollbackTransaction(this);
+                    } catch (RuntimeException ignore) { }
                 }
-                try {
-                    accessor.rollbackTransaction(this);
-                } catch (RuntimeException ignore) { }
             }
             throw exception;
         }
@@ -1129,7 +1140,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      */
     @Override
     public boolean containsQuery(String queryName) {
-        return getQueries().containsKey(queryName);
+        Map<String, List<DatabaseQuery>> queries = this.queries;
+        return queries != null && queryName != null && queries.containsKey(queryName);
     }
 
     /**
@@ -3202,8 +3214,15 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
     @Override
     public Map<String, List<DatabaseQuery>> getQueries() {
         // PERF: lazy init, not normally required.
+        Map<String, List<DatabaseQuery>> queries = this.queries;
         if (queries == null) {
-            queries = new HashMap<>(5);
+            synchronized (this) {
+                queries = this.queries;
+                if (queries == null) {
+                    queries = new ConcurrentHashMap<>(5);
+                    this.queries = queries;
+                }
+            }
         }
         return queries;
     }
@@ -3299,7 +3318,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * @see #getQuery(String, List)
      */
     public DatabaseQuery getQuery(String name, Vector arguments, boolean shouldSearchParent) {
-        List<DatabaseQuery> queries = getQueries().get(name);
+        // PERF: most sessions have no queries of their own, do not create the map for them.
+        Map<String, List<DatabaseQuery>> queriesByName = this.queries;
+        List<DatabaseQuery> queries = (queriesByName == null) || (name == null) ? null : queriesByName.get(name);
         if ((queries != null) && !queries.isEmpty()) {
             // Short circuit the simple, most common case of only one query.
             if (queries.size() == 1) {
@@ -4088,28 +4109,28 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * @see #removeQuery(String, Vector)
      */
     @Override
-    public void removeQuery(String queryName) {
-        getQueries().remove(queryName);
+    public synchronized void removeQuery(String queryName) {
+        if (queryName != null) {
+            getQueries().remove(queryName);
+        }
     }
 
     /**
      * PUBLIC:
      * Remove the specific query with the given queryName and argumentTypes.
      */
-    public void removeQuery(String queryName, Vector argumentTypes) {
-        List<DatabaseQuery> queries = getQueries().get(queryName);
+    public synchronized void removeQuery(String queryName, Vector argumentTypes) {
+        List<DatabaseQuery> queries = queryName == null ? null : getQueries().get(queryName);
         if (queries == null) {
             return;
-        } else {
-            DatabaseQuery query = null;
-            for (DatabaseQuery q: queries) {
-                if (Helper.areTypesAssignable(argumentTypes, q.getArgumentTypes())) {
-                    query = q;
-                    break;
-                }
-            }
-            if (query != null) {
-                queries.remove(query);
+        }
+        for (int index = 0; index < queries.size(); index++) {
+            if (Helper.areTypesAssignable(argumentTypes, queries.get(index).getArgumentTypes())) {
+                // By index, queries with other arguments may be equal.
+                List<DatabaseQuery> remaining = new ArrayList<>(queries);
+                remaining.remove(index);
+                getQueries().put(queryName, new CopyOnWriteArrayList<>(remaining));
+                return;
             }
         }
     }

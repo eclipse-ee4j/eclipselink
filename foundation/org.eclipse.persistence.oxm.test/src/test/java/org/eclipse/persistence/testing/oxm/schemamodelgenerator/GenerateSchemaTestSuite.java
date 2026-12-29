@@ -10,6 +10,10 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
+// Contributors:
+//     12/27/2026 - Doug Clarke
+//       - #3186: OXM coverage formerly provided only by the SDO tests,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.testing.oxm.schemamodelgenerator;
 
 import junit.framework.Test;
@@ -35,6 +39,7 @@ public class GenerateSchemaTestSuite extends TestCase {
         suite.addTestSuite(PathbasedMappingTestCases.class);
         suite.addTestSuite(NillableSchemaTestCases.class);
         suite.addTestSuite(RequiredSchemaTestCases.class);
+        suite.addTestSuite(SchemaModelReadTestCases.class);
         return suite;
     }
 

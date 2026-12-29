@@ -61,6 +61,7 @@ import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.internal.queries.FetchedLockContext;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.QueryByExampleMechanism;
+import org.eclipse.persistence.internal.queries.ResultRow;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -629,6 +630,9 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         if (this.fetchGroup != null) {
             cloneQuery.fetchGroup = fetchGroup.clone();
             // don't clone immutable entityFetchGroup
+        }
+        if (this.loadGroup != null) {
+            cloneQuery.loadGroup = this.loadGroup.clone();
         }
         return cloneQuery;
     }
@@ -1519,10 +1523,12 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                         Object obj = i.next();
 
                         if (obj != null) {
-                            // If it is a report query the result could be an array of objects. Must
-                            // also deal with null results.
-                            if (obj instanceof Object[]) {
-                                for (Object o : (Object[]) obj) {
+                            // If it is a report query the result could be an array of objects, or a JPA tuple.
+                            // Must also deal with null results.
+                            Object[] row = obj instanceof ResultRow resultRow ? resultRow.toArray()
+                                    : obj instanceof Object[] array ? array : null;
+                            if (row != null) {
+                                for (Object o : row) {
                                     if (o != null && unitOfWork.isObjectRegistered(o)) {
                                         unitOfWork.forceUpdateToVersionField(o, forceUpdateToVersionField);
                                     }
@@ -3452,6 +3458,24 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         this.nativeFetchGroup = newFetchGroup != null;
         this.fetchGroupName = null;
         setIsPrePrepared(false);
+    }
+
+    /**
+     * INTERNAL:
+     * Return a fetch group that can be changed for this query only, create it if the query has none.
+     * Once the query is prepared, a named or default fetch group is the one of the descriptor, which all
+     * queries use. The query gets a copy of it, a new one with each call. A group that was set in the query
+     * is returned as it is.
+     */
+    public FetchGroup getFetchGroupForUpdate() {
+        if (this.fetchGroup == null) {
+            setFetchGroup(new FetchGroup());
+        } else if (this.fetchGroupName != null || !(this.nativeFetchGroup || this.entityGraphFetchGroup)) {
+            this.fetchGroup = this.fetchGroup.clone();
+        }
+        // The prepared SQL only reads the attributes of the unchanged group.
+        setIsPrePrepared(false);
+        return this.fetchGroup;
     }
 
     /**

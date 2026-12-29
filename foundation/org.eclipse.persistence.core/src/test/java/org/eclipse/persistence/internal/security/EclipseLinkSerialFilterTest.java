@@ -33,8 +33,10 @@ import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
 import org.eclipse.persistence.internal.sessions.remote.RemoteSessionController;
 import org.eclipse.persistence.internal.sessions.remote.Transporter;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.mappings.DirectMapMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.mappings.converters.EnumTypeConverter;
 import org.eclipse.persistence.mappings.converters.SerializedObjectConverter;
 import org.eclipse.persistence.queries.DataReadQuery;
@@ -110,6 +112,16 @@ class EclipseLinkSerialFilterTest {
     @Test
     void transporterKeepsHistoricalUid() {
         assertEquals(4566077026610656584L, ObjectStreamClass.lookup(Transporter.class).getSerialVersionUID());
+    }
+
+    @Test
+    void directCollectionMappingKeepsHistoricalUid() {
+        assertEquals(-3852975357158899073L, ObjectStreamClass.lookup(DirectCollectionMapping.class).getSerialVersionUID());
+    }
+
+    @Test
+    void abstractDirectMappingKeepsHistoricalUid() {
+        assertEquals(4300882826080152421L, ObjectStreamClass.lookup(AbstractDirectMapping.class).getSerialVersionUID());
     }
 
     @Test

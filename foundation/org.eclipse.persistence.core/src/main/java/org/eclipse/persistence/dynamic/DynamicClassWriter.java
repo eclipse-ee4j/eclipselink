@@ -15,6 +15,9 @@
 //       http://wiki.eclipse.org/EclipseLink/Development/Dynamic
 //       (https://bugs.eclipse.org/bugs/show_bug.cgi?id=200045)
 //     dclarke - Bug 387240: added field and method calls to allow extensibility
+//     12/27/2026 - Doug Clarke
+//       - #3186: Remove the deprecated SDO component,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 //
 package org.eclipse.persistence.dynamic;
 
@@ -45,7 +48,7 @@ import static org.eclipse.persistence.internal.dynamic.DynamicPropertiesManager.
  * <p>
  * The intent is to provide a common writer for dynamic JPA entities but also
  * allow for subclasses of this to be used in more complex writing situations
- * such as SDO and DBWS.
+ * such as DBWS.
  * <p>
  * Instances of this class and any subclasses are maintained within the
  * {@link DynamicClassLoader#getClassWriters()} and
@@ -332,9 +335,8 @@ public class DynamicClassWriter implements EclipseLinkClassWriter {
     }
 
     /**
-     * Interfaces the dynamic entity class implements. By default, this is none
-     * but in the case of SDO a concrete interface must be implemented.
-     * Subclasses should override this as required.
+     * Interfaces the dynamic entity class implements. By default, this is none.
+     * Subclasses that need the class to implement an interface should override this.
      *
      * @return Interfaces implemented by Dynamic class. May be null
      */

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -30,16 +31,8 @@ public class ClassReaderImpl extends org.eclipse.persistence.asm.ClassReader {
         ow2ClassReader = new ClassReader(inputStream);
     }
 
-    public ClassReaderImpl(final byte[] classFileBuffer) throws IOException {
-        ow2ClassReader = new ClassReader(classFileBuffer);
-    }
-
     public ClassReaderImpl(final byte[] classFileBuffer, final int classFileOffset, final int classFileLength) throws IOException {
         ow2ClassReader = new ClassReader(classFileBuffer, classFileOffset, classFileLength);
-    }
-
-    public ClassReader getInternal() {
-        return this.ow2ClassReader;
     }
 
     @Override

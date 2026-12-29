@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -91,11 +92,6 @@ public class AnnotationVisitorImpl extends org.eclipse.persistence.asm.Annotatio
 
     public AnnotationVisitorImpl(AnnotationVisitor annotationVisitor) {
         this.ow2AnnotationVisitor = annotationVisitor;
-    }
-
-      public AnnotationVisitor getInternal(final org.eclipse.persistence.asm.AnnotationVisitor annotationVisitor) {
-        this.customAnnotationVisitor = annotationVisitor;
-        return this.ow2AnnotationVisitor;
     }
 
     @Override

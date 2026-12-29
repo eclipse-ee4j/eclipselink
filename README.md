@@ -29,7 +29,7 @@ to virtually any type of data source, including relational databases, XML, JSON,
 EclipseLink will focus on providing leading edge support, including advanced feature extensions,
 for the dominant persistence standards for each target data source;
 Jakarta Persistence for relational databases, Jakarta XML Binding for XML,
-Jakarta Connectors for EIS and other types of legacy systems, and Service Data Objects (SDO).
+and Jakarta Connectors for EIS and other types of legacy systems.
 
 
 This project is part of [the EclipseLink project](https://projects.eclipse.org/projects/ee4j.eclipselink).

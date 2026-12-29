@@ -76,6 +76,7 @@ import org.eclipse.persistence.history.AsOfClause;
 import org.eclipse.persistence.history.AsOfSCNClause;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.identitymaps.GraphResultKey;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -1269,18 +1270,7 @@ public class QueryHintsHandler {
                 continue;
             }
             ObjectLevelReadQuery query = (ObjectLevelReadQuery) next;
-            ObjectLevelReadQuery changed;
-            // The query changes while another thread prepares it. This lock is not taken together with
-            // the one of the session, which the preparation may need.
-            synchronized (query) {
-                changed = query.isExpressionQuery() ? query.cloneForSharedQuery() : (ObjectLevelReadQuery) query.clone();
-            }
-            if (hasGroupsOf(replaced, hint, changed, session)) {
-                applyGraph(hint, graph, changed);
-            } else {
-                // Remember it, its groups may be equal to those of a later graph.
-                changed.setProperty(CHANGED_GRAPH_PROPERTY, Boolean.TRUE);
-            }
+            ObjectLevelReadQuery changed = withGraph(query, hint, replaced, graph, session);
             synchronized (session) {
                 // Another query may have got the name since. Others may read the list, so it keeps its size.
                 List<DatabaseQuery> queries = session.getQueries().getOrDefault(query.getName(), List.of());
@@ -1291,6 +1281,56 @@ public class QueryHintsHandler {
                 }
             }
         }
+    }
+
+    /** Return a copy of the query that uses the new graph, if the query has nothing but the replaced one. */
+    private static ObjectLevelReadQuery withGraph(ObjectLevelReadQuery query, String hint, AttributeGroup replaced,
+            AttributeGroup graph, AbstractSession session) {
+        ObjectLevelReadQuery changed;
+        // The query changes while another thread prepares it. This lock is not taken together with
+        // the one of the session, which the preparation may need.
+        synchronized (query) {
+            changed = query.isExpressionQuery() ? query.cloneForSharedQuery() : (ObjectLevelReadQuery) query.clone();
+        }
+        if (hasGroupsOf(replaced, hint, changed, session)) {
+            applyGraph(hint, graph, changed);
+        } else {
+            // Remember it, its groups may be equal to those of a later graph.
+            changed.setProperty(CHANGED_GRAPH_PROPERTY, Boolean.TRUE);
+        }
+        return changed;
+    }
+
+    /**
+     * With a table per tenant, the session of an entity manager has its own copies of the named queries,
+     * which {@link #namedGraphReplaced} does not reach. Replace such a copy if its graph is not the current one.
+     */
+    static DatabaseQuery withCurrentGraph(DatabaseQuery namedQuery, AbstractSession session) {
+        if (namedQuery == null) {
+            return null;
+        }
+        Object fetchGraph = namedQuery.getProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
+        Object applied = fetchGraph != null ? fetchGraph : namedQuery.getProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
+        if (!(applied instanceof AttributeGroup used) || used.getName() == null) {
+            return namedQuery;
+        }
+        AttributeGroup graph = namedGraph(used.getName(), session);
+        String hint = graph == null || graph == used ? null : graphHint(namedQuery, used.getName());
+        if (hint == null) {
+            return namedQuery;
+        }
+        // The queries of the factory's session, which has no parent, are already up to date.
+        for (AbstractSession owner = session; owner.getParent() != null; owner = owner.getParent()) {
+            List<DatabaseQuery> queries = owner.getQueries().getOrDefault(namedQuery.getName(), List.of());
+            for (int index = 0; index < queries.size(); index++) {
+                if (queries.get(index) == namedQuery) {
+                    DatabaseQuery changed = withGraph((ObjectLevelReadQuery) namedQuery, hint, used, graph, owner);
+                    queries.set(index, changed);
+                    return changed;
+                }
+            }
+        }
+        return namedQuery;
     }
 
     /** Return the hint that gave the graph to the query by its name, null if there is none or another hint for the groups. */
@@ -1409,12 +1449,17 @@ public class QueryHintsHandler {
         FetchGroup fetchGroup = graphFetchGroup(graph, false);
         fetchGroup.setShouldLoadAll(true);
         query.setEntityGraphFetchGroup(fetchGroup);
+        // It takes the place of a load graph.
+        query.removeProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
+        query.setProperty(GraphResultKey.FETCH_GRAPH_PROPERTY, graph);
     }
 
     private static void applyLoadGraph(AttributeGroup graph, ObjectLevelReadQuery query) {
         // A normal LoadGroup is additive. The optional fetch-group overlay
         // suppresses explicitly excluded mappings before eager construction.
         query.setEntityGraphLoadGroup(graph.toLoadGroup(new IdentityHashMap<>(), false), graphFetchGroup(graph, true));
+        query.removeProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
+        query.setProperty(GraphResultKey.LOAD_GRAPH_PROPERTY, graph);
     }
 
     protected static class FetchGraphHint extends Hint {
@@ -1440,6 +1485,7 @@ public class QueryHintsHandler {
                     }
                 } else {
                     ((ObjectLevelReadQuery)query).setEntityGraphFetchGroup(null);
+                    query.removeProperty(GraphResultKey.FETCH_GRAPH_PROPERTY);
                 }
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
@@ -1456,12 +1502,7 @@ public class QueryHintsHandler {
         @Override
         DatabaseQuery applyToDatabaseQuery(Object valueToApply, DatabaseQuery query, ClassLoader loader, AbstractSession activeSession) {
             if (query.isObjectLevelReadQuery()) {
-                FetchGroup fetchGroup = ((ObjectLevelReadQuery)query).getFetchGroup();
-                if (fetchGroup == null) {
-                    fetchGroup = new FetchGroup();
-                    ((ObjectLevelReadQuery)query).setFetchGroup(fetchGroup);
-                }
-                fetchGroup.addAttribute((String)valueToApply);
+                ((ObjectLevelReadQuery)query).getFetchGroupForUpdate().addAttribute((String)valueToApply);
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
             }
@@ -1481,12 +1522,7 @@ public class QueryHintsHandler {
         @Override
         DatabaseQuery applyToDatabaseQuery(Object valueToApply, DatabaseQuery query, ClassLoader loader, AbstractSession activeSession) {
             if (query.isObjectLevelReadQuery()) {
-                FetchGroup fetchGroup = ((ObjectLevelReadQuery)query).getFetchGroup();
-                if (fetchGroup == null) {
-                    fetchGroup = new FetchGroup();
-                    ((ObjectLevelReadQuery)query).setFetchGroup(fetchGroup);
-                }
-                fetchGroup.setShouldLoadAll((Boolean)valueToApply);
+                ((ObjectLevelReadQuery)query).getFetchGroupForUpdate().setShouldLoadAll((Boolean)valueToApply);
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));
             }
@@ -1537,6 +1573,7 @@ public class QueryHintsHandler {
                     }
                 } else {
                     ((ObjectLevelReadQuery)query).setEntityGraphLoadGroup(null, null);
+                    query.removeProperty(GraphResultKey.LOAD_GRAPH_PROPERTY);
                 }
             } else {
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("ejb30-wrong-type-for-query-hint",new Object[]{getQueryId(query), name, getPrintValue(valueToApply)}));

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -19,6 +20,7 @@ package org.eclipse.persistence.exceptions.i18n;
 
 import org.eclipse.persistence.internal.helper.ConversionManager;
 
+import java.math.BigDecimal;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +73,9 @@ public final class ExceptionMessageGenerator {
         for (int i = 0; i < arguments.length; i++) {
             if (arguments[i] == null) {
                 arguments[i] = "null";
+            } else if (arguments[i] instanceof BigDecimal number && Math.abs((long) number.scale()) >= 1000) {
+                // MessageFormat would write out a huge exponent
+                arguments[i] = number.toString();
             }
         }
 

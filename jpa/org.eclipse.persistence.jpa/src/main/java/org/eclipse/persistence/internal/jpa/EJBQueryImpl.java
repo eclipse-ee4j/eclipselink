@@ -41,6 +41,7 @@ import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.Statement;
 import jakarta.persistence.TemporalType;
 import jakarta.persistence.Timeout;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.metamodel.Type;
 import jakarta.persistence.sql.ResultSetMapping;
@@ -58,6 +59,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Vector;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
@@ -72,6 +74,7 @@ import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.helper.GenericTypes;
 import org.eclipse.persistence.internal.helper.ConversionManager;
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.querydef.ParameterExpressionImpl;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.queries.ReportItem;
@@ -341,7 +344,12 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
         target.copyFromQuery(source);
         if (source.getDatasourceCall() instanceof DatasourceCall call) {
             // preparing the target sets the fields of its result class in the call
-            target.setDatasourceCall(call.clone());
+            var clone = (DatasourceCall) call.clone();
+            if (target instanceof TupleResultQuery && clone instanceof DatabaseCall databaseCall && databaseCall.isFieldMatchingRequired()) {
+                // the source was prepared with the fields of its entity, they don't have the labels of the columns
+                databaseCall.setFields((Vector<DatabaseField>) null);
+            }
+            target.setDatasourceCall(clone);
         }
         if (source.isDataReadQuery() && !source.shouldMaintainCache()
                 && (QueryHintsHandler.get(source) == null || !QueryHintsHandler.get(source).containsKey(MAINTAIN_CACHE))) {
@@ -528,7 +536,8 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
             query = new ReadAllQuery(resultClass);
         }
         else {
-            ResultSetMappingQuery resultSetMappingQuery = new ResultSetMappingQuery();
+            ResultSetMappingQuery resultSetMappingQuery = resultClass == Tuple.class
+                    ? new TupleResultQuery() : new ResultSetMappingQuery();
             resultSetMappingQuery.setResultClass(resultClass);
             query = resultSetMappingQuery;
         }

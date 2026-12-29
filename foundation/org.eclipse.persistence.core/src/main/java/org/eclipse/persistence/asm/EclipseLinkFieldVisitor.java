@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,12 +37,8 @@ public class EclipseLinkFieldVisitor extends FieldVisitor {
     }
 
     @Override
-    @SuppressWarnings({"unchecked"})
     public <T> T unwrap() {
-        if (this.fieldVisitor instanceof org.eclipse.persistence.asm.internal.platform.ow2.FieldVisitorImpl) {
-            return (T)((org.eclipse.persistence.asm.internal.platform.ow2.FieldVisitorImpl)this.fieldVisitor).getInternal(this.customFieldVisitor);
-        } else {
-            return null;
-        }
+        this.fieldVisitor.setCustomFieldVisitor(this.customFieldVisitor);
+        return this.fieldVisitor.unwrap();
     }
 }

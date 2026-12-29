@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -24,8 +25,11 @@ import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedGetConstructorFor;
+import org.eclipse.persistence.internal.security.PrivilegedInvokeConstructor;
+import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.Serial;
 import java.lang.reflect.Constructor;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -51,6 +55,10 @@ import java.util.Map;
  * @since TopLink Essentials 1.0
  */
 public class ConstructorReportItem extends ReportItem  {
+
+    /** The computed value of the released classes. */
+    @Serial
+    private static final long serialVersionUID = -897900355437999056L;
 
     /**
      * String prefix of {@link #toString()} output.
@@ -209,6 +217,33 @@ public class ConstructorReportItem extends ReportItem  {
             } catch (NoSuchMethodException exception) {
                 throw QueryException.exceptionWhileUsingConstructorExpression(exception, query);
             }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the row has no result for this item, which is null then.
+     */
+    protected boolean isMissing(AbstractRecord row) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Create the result of this item from the values of its report items.
+     */
+    public Object buildResult(Object[] values, ReportQuery query) throws QueryException {
+        try {
+            if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()) {
+                try {
+                    return AccessController.doPrivileged(new PrivilegedInvokeConstructor<>(getConstructor(), values));
+                } catch (PrivilegedActionException exception) {
+                    throw QueryException.exceptionWhileUsingConstructorExpression(exception.getException(), query);
+                }
+            }
+            return PrivilegedAccessHelper.invokeConstructor(getConstructor(), values);
+        } catch (ReflectiveOperationException exception) {
+            throw QueryException.exceptionWhileUsingConstructorExpression(exception, query);
         }
     }
 

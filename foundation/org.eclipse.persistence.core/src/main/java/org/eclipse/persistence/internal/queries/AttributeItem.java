@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -114,13 +115,21 @@ public class AttributeItem extends CoreAttributeItem<AttributeGroup> implements 
         if (this.subGroups != null){
             clone.subGroups = new HashMap<>();
             for (Entry<Object, AttributeGroup> group : this.subGroups.entrySet()){
-                clone.subGroups.put(group.getKey(), group.getValue().toLoadGroup(cloneMap, loadOnly));
+                LoadGroup loadGroup = group.getValue().toLoadGroup(cloneMap, loadOnly);
+                // null if the nested group is not loaded
+                if (loadGroup != null) {
+                    clone.subGroups.put(group.getKey(), loadGroup);
+                }
             }
         }
         if (this.keyGroups != null){
             clone.keyGroups = new HashMap<>();
             for (Entry<Object, AttributeGroup> group : this.keyGroups.entrySet()){
-                clone.keyGroups.put(group.getKey(), group.getValue().toLoadGroup(cloneMap, loadOnly));
+                LoadGroup loadGroup = group.getValue().toLoadGroup(cloneMap, loadOnly);
+                // null if the nested group is not loaded
+                if (loadGroup != null) {
+                    clone.keyGroups.put(group.getKey(), loadGroup);
+                }
             }
         }
         return clone;

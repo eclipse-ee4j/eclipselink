@@ -332,7 +332,7 @@ public class SessionBroker extends DatabaseSessionImpl {
      */
     @Override
     public boolean containsQuery(String queryName) {
-        boolean containsQuery = getQueries().containsKey(queryName);
+        boolean containsQuery = super.containsQuery(queryName);
         if (isClientSessionBroker() && (containsQuery == false)) {
             String sessionName = null;
             AbstractSession ssession = null;
