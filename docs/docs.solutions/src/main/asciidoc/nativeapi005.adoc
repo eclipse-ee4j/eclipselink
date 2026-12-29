@@ -135,7 +135,16 @@ mapped to a Java class with an `ObjectRelationalDataTypeDescriptor`. The
 descriptor names the database type and lists its attributes in the order
 in which the type defines them. A `StructureMapping` stores such an
 object in a column of a table, and an `ArrayMapping` maps a `VARRAY` of
-simple values. In JPA, the same mappings are made with the `@Struct`,
+simple values. The descriptor of the table that holds these columns must
+also be an `ObjectRelationalDataTypeDescriptor`, without a structure
+name: a `RelationalDescriptor` with these mappings fails at login with
+`DescriptorException` 157 ("Normal descriptors do not support
+non-relational extensions"). Mappings that write arrays (`ArrayMapping`,
+`ObjectArrayMapping`, `NestedTableMapping`) also need a platform from the
+`org.eclipse.persistence.oracle` module, such as
+`org.eclipse.persistence.platform.database.oracle.Oracle23Platform`; with
+the core `OraclePlatform` the insert fails because the Oracle JDBC driver
+does not support `Connection.createArrayOf`. In JPA, the same mappings are made with the `@Struct`,
 `@Structure` and `@Array` annotations, described in _Jakarta Persistence
 API (JPA) Extensions Reference for EclipseLink_.
 
@@ -162,9 +171,9 @@ location.addFieldOrdering("COUNTRY");
 location.addDirectMapping("city", "CITY");
 location.addDirectMapping("country", "COUNTRY");
 
-RelationalDescriptor person = new RelationalDescriptor();
+ObjectRelationalDataTypeDescriptor person = new ObjectRelationalDataTypeDescriptor();
 person.setJavaClass(Person.class);
-person.setTableName("PERSON");
+person.setTableName("PERSON");             // a table, so no structure name
 person.setPrimaryKeyFieldName("ID");
 person.addDirectMapping("id", "ID");
 person.addDirectMapping("name", "NAME");
@@ -181,6 +190,13 @@ nicknames.setFieldName("NICKNAMES");
 nicknames.setStructureName("NICKNAME_LIST");
 nicknames.useCollectionClass(ArrayList.class);
 person.addMapping(nicknames);
+----
+
+and the login uses the Oracle platform:
+
+[source,java]
+----
+DatabaseLogin login = new DatabaseLogin(new Oracle23Platform());
 ----
 
 Queries can use the attributes of the structure, for example
