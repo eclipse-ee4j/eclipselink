@@ -91,6 +91,8 @@ import org.eclipse.persistence.sessions.JNDIConnector;
 import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.SessionBrokerFactory;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 import org.eclipse.persistence.sessions.SessionEventListener;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.coordination.DiscoveryManager;
@@ -1296,7 +1298,9 @@ public class SessionsFactory {
      * Builds a session broker from the given SessionBrokerConfig.
      */
     protected SessionBroker buildSessionBrokerConfig(SessionBrokerConfig sessionBrokerConfig) {
-        SessionBroker sessionBroker = new SessionBroker();
+        SessionBroker sessionBroker = SessionComponentRegistry.constructionRegistry()
+                .get(SessionBrokerFactory.class)
+                .create();
 
         // Session names
 

@@ -375,6 +375,7 @@ public final class ValidationExceptionResource extends ListResourceBundle {
                                            { "7359", "No any ASM service available."},
                                            { "7360", "Password could not be decrypted with the current encryptor. Set eclipselink.security.encryptor.aes.key to a hex-encoded AES key. A password encrypted with the previous built-in key cannot be decrypted. Obtain the original clear password and encrypt that clear password."},
                                            { "7364", "In the entity [{0}] in NamedNativeQuery [{1}], an implicit SqlResultSetMapping (\"entities\", \"classes\", or \"columns\" attribute) is used together with an external SqlResultSetMapping that is referred to by the \"resultSetMapping\" attribute. This combination is not allowed."},
+                                           { "7366", "Could not use class [{2}] for session component role [{0}] (property [{1}])."},
  };
 
     /**

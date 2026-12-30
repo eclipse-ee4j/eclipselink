@@ -245,7 +245,10 @@ import org.eclipse.persistence.sessions.DefaultConnector;
 import org.eclipse.persistence.sessions.ExternalTransactionController;
 import org.eclipse.persistence.sessions.JNDIConnector;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.ServerSessionFactory;
 import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.SessionBrokerFactory;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.sessions.SessionEventListener;
 import org.eclipse.persistence.sessions.SessionProfiler;
@@ -1988,6 +1991,29 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
     }
 
+    SessionComponentRegistry createRegistry(Map predeployProperties, ClassLoader loader) {
+        return SessionComponentRegistry.fromProperties(predeployProperties, loader);
+    }
+
+    private void logSessionComponentClass(AbstractSession currentSession) {
+        if (currentSession == null || currentSession.getSessionLog() == null) {
+            return;
+        }
+        if (!currentSession.getSessionLog().shouldLog(SessionLog.FINE, SessionLog.PROPERTIES)) {
+            return;
+        }
+        Class<?> type = currentSession.getClass();
+        if (currentSession.isSessionBroker()) {
+            if (type != SessionBroker.class) {
+                currentSession.log(SessionLog.FINE, SessionLog.PROPERTIES, "session_component_class",
+                        SessionBrokerFactory.class.getSimpleName(), PersistenceUnitProperties.SESSION_BROKER_CLASS, type.getName());
+            }
+        } else if (type != ServerSession.class) {
+            currentSession.log(SessionLog.FINE, SessionLog.PROPERTIES, "session_component_class",
+                    ServerSessionFactory.class.getSimpleName(), PersistenceUnitProperties.SESSION_SERVER_CLASS, type.getName());
+        }
+    }
+
     /**
      * Perform any steps necessary prior to actual deployment.  This includes any steps in the session
      * creation that do not require the real loaded domain classes.
@@ -2037,11 +2063,18 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
 
         // state is INITIAL or PREDEPLOY_FAILED or STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER, session == null
+        boolean entered = false;
+        SessionComponentRegistry unitRegistry = null;
         try {
             // properties not used in STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER
             Map predeployProperties = null;
             // composite can't be in STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER
             boolean isComposite = false;
+            if (state == STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER) {
+                unitRegistry = SessionComponentRegistry.forSession(session);
+                SessionComponentRegistry.enter(unitRegistry);
+                entered = true;
+            }
             if(state != STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER) {
                 //set the claasloader early on and change it if needed
                 classLoaderToUse = persistenceUnitInfo.getClassLoader();
@@ -2059,14 +2092,17 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // Create session (it needs to be done before initializing ServerPlatform and logging).
                 // If a sessions-xml is used this will get replaced later, but is required for logging.
                 isComposite = isComposite(persistenceUnitInfo);
+                unitRegistry = createRegistry(predeployProperties, classLoaderToUse);
+                SessionComponentRegistry.enter(unitRegistry);
+                entered = true;
                 if (isComposite) {
                     if (isSessionLoadedFromSessionsXML) {
                         throw EntityManagerSetupException.compositeIncompatibleWithSessionsXml(persistenceUnitInfo.getPersistenceUnitName());
                     }
-                    session = new SessionBroker();
+                    session = unitRegistry.get(SessionBrokerFactory.class).create();
                     ((SessionBroker)session).setShouldUseDescriptorAliases(true);
                 } else {
-                    session = new ServerSession(new Project(new DatabaseLogin()));
+                    session = unitRegistry.get(ServerSessionFactory.class).create(new Project(new DatabaseLogin()));
 
                     //set the listener to process RCM metadata refresh commands
                     session.setRefreshMetadataListener(this);
@@ -2086,6 +2122,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             session.getSessionLog().log(SessionLog.FINE, SessionLog.SERVER,
                                     "configured_server_platform", session.getServerPlatform().getClass().getName()); // NOI18N
                         }
+                        logSessionComponentClass(session);
                         // Get the temporary classLoader based on the platform
 
                         //Update performance profiler
@@ -2128,6 +2165,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             tempSession.setRefreshMetadataListener(this);
 
                             session = tempSession;
+                            SessionComponentRegistry.attach(session, unitRegistry);
+                            logSessionComponentClass(session);
                             // reusing the serverPlatform from the existing session would have been preferred,
                             //  but its session is only set through the ServerPlatform constructor.
                             updateServerPlatform(predeployProperties, classLoaderToUse);
@@ -2170,6 +2209,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     // Currently the session must be either a ServerSession or a SessionBroker, cannot be just a DatabaseSessionImpl.
                     if (tempSession.isServerSession() || tempSession.isSessionBroker()) {
                        session = (DatabaseSessionImpl) tempSession;
+                       SessionComponentRegistry.attach(session, unitRegistry);
+                       logSessionComponentClass(session);
                        if (tempSessionName != sessionName) {
                            // set back the original session name
                            session.setName(sessionName);
@@ -2448,6 +2489,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             session = null;
             mode = null;
             throw persistenceEx;
+        } finally {
+            if (entered) {
+                SessionComponentRegistry.exit();
+            }
         }
     }
 

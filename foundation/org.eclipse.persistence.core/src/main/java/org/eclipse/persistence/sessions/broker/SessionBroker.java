@@ -40,6 +40,8 @@ import org.eclipse.persistence.queries.AttributeGroup;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sequencing.Sequence;
+import org.eclipse.persistence.sessions.SessionBrokerFactory;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 import org.eclipse.persistence.sessions.ExternalTransactionController;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.server.ClientSession;
@@ -358,7 +360,9 @@ public class SessionBroker extends DatabaseSessionImpl {
      * Return a copy (not using clone) of a session broker.
      */
     protected SessionBroker copySessionBroker() {
-        SessionBroker broker = new SessionBroker(getSessionNamesByClass());
+        SessionComponentRegistry registry = SessionComponentRegistry.forSession(this);
+        SessionBroker broker = registry.get(SessionBrokerFactory.class).create(getSessionNamesByClass());
+        SessionComponentRegistry.attach(broker, registry);
 
         broker.accessors = getAccessors();
         broker.name = getName();

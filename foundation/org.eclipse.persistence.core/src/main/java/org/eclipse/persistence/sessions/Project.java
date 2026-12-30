@@ -665,7 +665,7 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
      * with 32 min/max connections and an initial of 1 connection.
      */
     public Server createServerSession() {
-        return new ServerSession(this);
+        return SessionComponentRegistry.constructionRegistry().get(ServerSessionFactory.class).create(this);
     }
 
     /**
@@ -676,7 +676,7 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
      * Configure the min and max number of connections for the default shared read/write pool.
      */
     public Server createServerSession(int min, int max) {
-        return new ServerSession(this, min, max);
+        return SessionComponentRegistry.constructionRegistry().get(ServerSessionFactory.class).create(this, min, max);
     }
 
     /**
@@ -687,7 +687,7 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
      * Configure the min and max number of connections for the default shared read/write pool.
      */
     public Server createServerSession(int initial, int min, int max) {
-        return new ServerSession(this, initial, min, max);
+        return SessionComponentRegistry.constructionRegistry().get(ServerSessionFactory.class).create(this, initial, min, max);
     }
 
     /**
@@ -702,7 +702,7 @@ public class Project extends CoreProject<ClassDescriptor, Login, DatabaseSession
      * with 32 min/max connections and an initial of 1 connection.
      */
     public Server createServerSession(ConnectionPolicy defaultConnectionPolicy) {
-        return new ServerSession(this, defaultConnectionPolicy);
+        return SessionComponentRegistry.constructionRegistry().get(ServerSessionFactory.class).create(this, defaultConnectionPolicy);
     }
 
     /**

@@ -99,7 +99,8 @@ import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
-import org.eclipse.persistence.sessions.server.ServerSession;
+import org.eclipse.persistence.sessions.ServerSessionFactory;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 
 /**
  * The main APT processor to generate the JPA 2.0 Canonical model.
@@ -216,7 +217,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                         // persistence unit. Doing this is going to need careful
                         // cleanup thoughts though. Adding classes ok, but what
                         // about removing some?
-                        AbstractSession session = new ServerSession(new Project(new DatabaseLogin()));
+                        AbstractSession session = SessionComponentRegistry.global()
+                                .get(ServerSessionFactory.class)
+                                .create(new Project(new DatabaseLogin()));
                         session.setSessionLog(log);
                         final MetadataLogger logger = new MetadataLogger(session);
                         staticFactory = new MetadataMirrorFactory(logger,
@@ -227,7 +230,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                     factory = staticFactory;
                 } else {
                     if (nonStaticFactory == null) {
-                        AbstractSession session = new ServerSession(new Project(new DatabaseLogin()));
+                        AbstractSession session = SessionComponentRegistry.global()
+                                .get(ServerSessionFactory.class)
+                                .create(new Project(new DatabaseLogin()));
                         session.setSessionLog(log);
                         final MetadataLogger logger = new MetadataLogger(session);
                         nonStaticFactory = new MetadataMirrorFactory(logger,

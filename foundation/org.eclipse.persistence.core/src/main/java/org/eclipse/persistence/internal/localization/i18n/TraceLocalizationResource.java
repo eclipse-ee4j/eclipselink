@@ -523,6 +523,7 @@ Total number of cacheKeys to describe: {0}\s
 
         { "detect_server_platform","Detected server platform: {0}."},
         { "configured_server_platform", "Configured server platform: {0}"},
+        { "session_component_class", "Session component {0} class {2} from property {1}"},
         { "dbPlatformHelper_detectedVendorPlatform", "Detected database platform: {0}"},
         { "dbPlatformHelper_regExprDbPlatform", "Database platform: {1}, regular expression: {0}"},
         { "dbPlatformHelper_patternSyntaxException", "Exception while using regular expression: {0}" },
