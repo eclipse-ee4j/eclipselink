@@ -73,7 +73,9 @@ import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.descriptors.CascadeLockingPolicy;
+import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.InstantiationPolicy;
+import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.descriptors.PersistenceObject;
@@ -81,6 +83,7 @@ import org.eclipse.persistence.internal.descriptors.PersistenceObjectAttributeAc
 import org.eclipse.persistence.internal.descriptors.PersistenceObjectInstantiationPolicy;
 import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
 import org.eclipse.persistence.internal.descriptors.SerializedObjectPolicyWrapper;
+import org.eclipse.persistence.internal.descriptors.VirtualAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.VirtualAttributeMethodInfo;
 import org.eclipse.persistence.internal.dynamic.DynamicEntityImpl;
 import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
@@ -92,11 +95,15 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.helper.MappingCompare;
 import org.eclipse.persistence.internal.identitymaps.IdentityMap;
+import org.eclipse.persistence.internal.indirection.BasicIndirectionPolicy;
 import org.eclipse.persistence.internal.indirection.ProxyIndirectionPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.weaving.PersistenceWeaved;
 import org.eclipse.persistence.internal.weaving.PersistenceWeavedChangeTracking;
+import org.eclipse.persistence.internal.weaving.PersistenceWeavedLazy;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 import org.eclipse.persistence.mappings.AggregateMapping;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
@@ -3286,6 +3293,14 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             getFetchGroupManager().initialize(session);
         }
 
+        // Woven change events have the value of the field, but a custom accessor can return another one.
+        ObjectChangePolicy configuredPolicy = getObjectChangePolicyInternal();
+        if ((configuredPolicy == null || !configuredPolicy.isDeferredChangeDetectionPolicy()) && usesCustomAttributeAccessor()) {
+            if (configuredPolicy != null) {
+                session.log(SessionLog.CONFIG, SessionLog.METADATA, "change_tracking_not_used_custom_accessor", getJavaClassName());
+            }
+            setObjectChangePolicy(new DeferredChangeDetectionPolicy());
+        }
         // By default if change policy is not configured set to attribute change tracking if weaved.
         if ((getObjectChangePolicyInternal() == null) && (ChangeTracker.class.isAssignableFrom(getJavaClass()))) {
             // Only auto init if this class "itself" was weaved for change tracking, i.e. not just a superclass.
@@ -4028,12 +4043,13 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
                         if (!mapping.isOneToOneMapping() || !((ForeignReferenceMapping)mapping).usesIndirection()) {
                             isMethodAccess = true;
                         }
-                    } else if (!mapping.isWriteOnly()) {
+                    } else if (!mapping.isWriteOnly() && !usesCustomAttributeAccessor(mapping)) {
                         // Avoid reflection.
                         mapping.setAttributeAccessor(new PersistenceObjectAttributeAccessor(mapping.getAttributeName()));
                     }
                 }
-                if (!isMethodAccess) {
+                // A custom accessor may not have simple fields either.
+                if (!isMethodAccess && !usesCustomAttributeAccessor(session)) {
                     if (this.copyPolicy == null) {
                         setCopyPolicy(new PersistenceEntityCopyPolicy());
                     }
@@ -5678,6 +5694,85 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
             }
         }
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this class is woven, and one of its mappings or a mapping of its embeddables uses an attribute accessor
+     * set by the application. The mappings must be initialized.
+     */
+    private boolean usesCustomAttributeAccessor() {
+        // Not only classes with woven change tracking. A class can implement it itself or be configured to compare.
+        boolean isWoven = PersistenceWeaved.class.isAssignableFrom(getJavaClass());
+        for (DatabaseMapping mapping : getMappings()) {
+            if (isWoven && usesCustomAttributeAccessor(mapping)) {
+                return true;
+            }
+            if (mapping.isAggregateObjectMapping() || mapping.isAggregateCollectionMapping()) {
+                ClassDescriptor embeddable = mapping.getReferenceDescriptor();
+                if (embeddable != null && embeddable.embeddableUsesCustomAttributeAccessor()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this embeddable or one of its subclasses uses an attribute accessor set by the application.
+     */
+    private boolean embeddableUsesCustomAttributeAccessor() {
+        if (usesCustomAttributeAccessor()) {
+            return true;
+        }
+        if (hasInheritance()) {
+            for (ClassDescriptor child : getInheritancePolicy().getChildDescriptors()) {
+                if (child.embeddableUsesCustomAttributeAccessor()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if a mapping of this woven class or of one of its parents uses an attribute accessor set by the application.
+     */
+    private boolean usesCustomAttributeAccessor(AbstractSession session) {
+        for (DatabaseMapping mapping : getMappings()) {
+            if (usesCustomAttributeAccessor(mapping)) {
+                return true;
+            }
+        }
+        if (isChildDescriptor()) {
+            // The mappings of the parent are added later, and a parent that is the class itself is reported later.
+            Class<?> parentClass = getInheritancePolicy().getParentClass();
+            ClassDescriptor parentDescriptor = parentClass == getJavaClass() ? null : session.getDescriptor(parentClass);
+            return parentDescriptor != null && parentDescriptor.usesCustomAttributeAccessor(session);
+        }
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the mapping of this woven class uses an attribute accessor set by the application, for example by a
+     * {@link DescriptorCustomizer}, and not one of EclipseLink for field, property or virtual access.
+     */
+    private boolean usesCustomAttributeAccessor(DatabaseMapping mapping) {
+        if (mapping.isWriteOnly()) {
+            return false;
+        }
+        // A woven value holder needs the woven methods, see ForeignReferenceMapping.preInitialize.
+        if (mapping.isForeignReferenceMapping()
+                && ((ForeignReferenceMapping)mapping).getIndirectionPolicy() instanceof BasicIndirectionPolicy
+                && PersistenceWeavedLazy.class.isAssignableFrom(getJavaClass())) {
+            return false;
+        }
+        Class<?> accessorClass = mapping.getAttributeAccessor().getClass();
+        return accessorClass != InstanceVariableAttributeAccessor.class && accessorClass != PersistenceObjectAttributeAccessor.class
+                && accessorClass != MethodAttributeAccessor.class && accessorClass != VirtualAttributeAccessor.class;
     }
 
     /**
