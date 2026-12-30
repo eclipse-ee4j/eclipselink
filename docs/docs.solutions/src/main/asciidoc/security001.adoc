@@ -66,14 +66,20 @@ EclipseLink reads the property the first time it needs it, so set it
 before the first persistence unit is deployed.
 
 The default is `false`, except on the GlassFish and WebSphere 7 server
-platforms, which change the default to `true`. A value set on the
-command line still wins.
+platforms, which change the default to `true`. The WebSphere Liberty
+and WebSphere EJB embeddable platforms extend the WebSphere 7 platform,
+so they also default to `true`. A value set on the command line still
+wins. Without a Security Manager the property has no effect, so it has
+no effect on JDK 24 and later.
 
 With `doPrivileged` blocks, the JVM checks EclipseLink's own operations
 against the permissions of the EclipseLink libraries only, so you grant
 those permissions to EclipseLink rather than to all of your application
 code. Without them, every class on the call stack, including your
 application classes, needs every permission that EclipseLink uses.
+The property only changes the operations that EclipseLink wraps in
+`doPrivileged` blocks; it doesn't reduce the permissions needed by
+anything else the application calls.
 
 NOTE: `doPrivileged` blocks add overhead to every reflective call, so
 use them only when your policy requires them. Using them doesn't make
@@ -85,7 +91,11 @@ of your overall security policy.
 
 The simplest policy grants the EclipseLink, Jakarta Persistence and JDBC
 driver libraries all permissions, and grants the application only what
-it needs. For example, for a Java SE application that keeps its
+it needs. The policy below is a test example: its recursive
+`AllPermission` grant covers every JAR under `/opt/app/lib`, so put only
+trusted libraries there, and for production grant the libraries only the
+permissions they need (see the `java.security.AllPermission` Javadoc).
+For example, for a Java SE application that keeps its
 libraries in `/opt/app/lib` and its classes and `META-INF/persistence.xml`
 in `/opt/app/classes`:
 

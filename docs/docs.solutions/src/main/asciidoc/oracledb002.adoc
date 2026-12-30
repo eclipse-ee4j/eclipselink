@@ -869,7 +869,6 @@ Oracle Database hierarchical queries (`START WITH ... CONNECT BY`) read
 the rows of a self-referencing table in tree order: each row is followed
 by its children. EclipseLink supports them for entities with a
 self-referencing relationship, in JPQL and with the native query API.
-Other databases don't support this syntax.
 
 For example, with this entity:
 

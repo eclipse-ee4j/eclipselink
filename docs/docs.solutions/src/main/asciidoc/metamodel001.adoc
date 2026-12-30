@@ -97,22 +97,36 @@ To pass processor options, add them as compiler arguments:
 === Generating the Metamodel with javac
 
 Put the processor jar and its dependencies (EclipseLink and the Jakarta
-Persistence API) on the processor path, and either copy
-`META-INF/persistence.xml` to the class output directory first, or name
-its location with the `eclipselink.persistencexml` option:
+Persistence API) on the processor path. The processor reads
+`META-INF/persistence.xml` and the mapping files it uses (such as
+`META-INF/orm.xml`) from the class output directory, so copy the
+resources there before you compile:
 
 [source,oac_no_warn]
 ----
+mkdir -p target/classes
+cp -R src/main/resources/. target/classes/
 javac -cp "$CLASSPATH" \
       --processor-path "$CLASSPATH:org.eclipse.persistence.jpa.modelgen.processor.jar" \
       -d target/classes -s target/generated-sources \
-      -Aeclipselink.persistencexml=src/main/resources/META-INF/persistence.xml \
       src/main/java/example/*.java
+----
+
+If the persistence unit has no XML mapping files, you can instead name
+the location of `persistence.xml` with the `eclipselink.persistencexml`
+option and skip the copy:
+
+[source,oac_no_warn]
+----
+javac ... -Aeclipselink.persistencexml=src/main/resources/META-INF/persistence.xml ...
 ----
 
 The processor first looks for the `eclipselink.persistencexml` value as a
 resource in the class output directory, and then as a file path relative
-to the current directory.
+to the current directory. A file path only locates `persistence.xml`:
+mapping files are still looked up in the class output directory, so
+without the copy their settings, such as an attribute marked transient
+in `orm.xml`, are silently ignored.
 
 In an IDE, enable annotation processing for the project and add the
 same jars to its processor path. The IDE then generates the metamodel
@@ -133,8 +147,10 @@ persistence units to generate the metamodel for. By default the
 processor uses all of them. The processor uses this option, although
 `javac` warns that no processor recognized it.
 
-|`eclipselink.canonicalmodel.load_xml` |Set to `false` to skip the XML
-files and use only the annotations. The default is `true`.
+|`eclipselink.canonicalmodel.load_xml` |Leave this at the default,
+`true`, also when every mapping uses annotations. With `false` the
+processor doesn't read the persistence units at all, so it generates no
+metamodel classes.
 
 |`eclipselink.canonicalmodel.use_static_factory` |Set to `false` so
 that the processor doesn't keep the metadata of earlier compile rounds,

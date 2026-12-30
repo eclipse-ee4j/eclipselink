@@ -31,8 +31,9 @@ documentation.
 
 *aggregate*::
 The EclipseLink term for an embeddable: an object that has no identity
-of its own and is stored in the table of the object that owns it. See
-also _embeddable_.
+of its own and is stored with the object that owns it: in the owner's
+table, or in a collection table when the owner has a collection of
+them. See also _embeddable_.
 
 *attribute*::
 A field or property of a persistent class. Each persistent attribute has
@@ -40,7 +41,8 @@ one mapping.
 
 *batch reading*::
 A query optimization that reads a relationship for all the objects of a
-query result in one extra query, instead of one query for each object.
+query result in one extra query, or with `IN` batch fetching in one
+query for each batch of keys, instead of one query for each object.
 See also _join fetching_.
 
 *branch class*::
@@ -61,7 +63,9 @@ says which subclass a row belongs to. In JPA, the discriminator column.
 *client session*::
 A session that a server session hands out to one client, for example
 for one entity manager. It shares the server session's cache and
-connection pools, and has its own unit of work.
+connection pools. Changes go through a unit of work acquired from it,
+but it can also work without one, as a Jakarta Persistence
+`EntityAgent` does.
 
 *composite persistence unit*::
 A persistence unit made of several persistence units, possibly on
@@ -99,7 +103,8 @@ a number or a date, to a column, possibly with a converter.
 
 *embeddable*::
 A class whose instances are stored as part of the object that owns them,
-in the owner's table. See also _aggregate_.
+in the owner's table or, for an element collection, in a collection
+table. See also _aggregate_.
 
 *entity*::
 A persistent class with its own identity (primary key).

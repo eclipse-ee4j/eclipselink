@@ -188,8 +188,10 @@ Profiler_*
 
 |`class` |The entity class that the query reads or writes.
 
-|`number of objects` |The number of objects that the query returned
-or wrote.
+|`number of objects` |The size of the result when the query returns a
+collection; otherwise 1, even when the query found nothing or a bulk
+update changed several rows. The line is left out when the number is 0
+(an empty collection).
 
 |`total time` |The execution time of the query, including any nested
 queries, such as the queries that load relationships.
