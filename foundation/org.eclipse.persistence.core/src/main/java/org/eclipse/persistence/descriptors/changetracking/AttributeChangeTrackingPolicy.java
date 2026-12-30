@@ -25,6 +25,7 @@ import org.eclipse.persistence.internal.sessions.ChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.AggregateMapping;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
@@ -77,6 +78,7 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
 
             // The changes can be null if forceUpdate is used in CMP, so an empty change must be created.
             if (changes != null) {
+                AggregateMapping.compareRecords(changes, (UnitOfWorkImpl)session);
                 // PERF: Only merge the change set if merging into a new uow change set.
                 // merge the changeSet locally (ie the UOW's copy not the tracking policies copy) ; the local changeset will be returned.
                 if (changes.getUOWChangeSet() != changeSet) {
@@ -179,6 +181,9 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
                 Object nestedAggregate = aggregateMapping.getAttributeValueFromObject(aggregate);
                 if (nestedAggregate != null && nestedAggregate instanceof ChangeTracker){
                     descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, aggregateMapping.getReferenceDescriptor(), aggregateMapping.getAttributeName());
+                } else if (nestedAggregate instanceof Record) {
+                    // The collections of the record report their changes.
+                    aggregateMapping.setChangeListener(aggregate, ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener(), uow);
                 }
             }
         }

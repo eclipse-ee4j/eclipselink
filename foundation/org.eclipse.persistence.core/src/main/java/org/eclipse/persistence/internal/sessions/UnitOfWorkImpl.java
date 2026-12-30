@@ -3954,7 +3954,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
 
             try {
-                return manager.mergeChanges(implementation, null, this);
+                Object mergedObject = manager.mergeChanges(implementation, null, this);
+                manager.runRepeatedMerges();
+                return mergedObject;
             } catch (RuntimeException exception) {
                 return handleException(exception);
             }
@@ -4081,6 +4083,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         Object implementation = builder.unwrapObject(rmiClone, this);
 
         Object mergedObject = manager.mergeChanges(implementation, null, this);
+        manager.runRepeatedMerges();
         if (isSmartMerge()) {
             return builder.wrapObject(mergedObject, this);
         } else {

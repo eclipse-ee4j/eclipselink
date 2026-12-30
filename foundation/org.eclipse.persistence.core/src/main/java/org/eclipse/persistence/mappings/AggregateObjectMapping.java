@@ -1080,7 +1080,7 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      * <p>
-     * Record embeddables only. Classic aggregates historically used
+     * Record embeddables and class embeddables that contain or are contained in one. Other aggregates historically use
      * {@link DatabaseMapping}'s no-op for this overload; walking them discovers
      * orphanRemoval / private-owned targets that lack cascade PERSIST.
      * Records still need the walk so a transient child of a record relationship
@@ -1088,9 +1088,21 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
      */
     @Override
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
-        if (this.getReferenceClass() != null && this.getReferenceClass().isRecord()) {
+        if (object instanceof Record || containsRecord(this)) {
             cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
         }
+    }
+
+    private static boolean containsRecord(AggregateObjectMapping mapping) {
+        if (mapping.getReferenceClass() != null && mapping.getReferenceClass().isRecord()) {
+            return true;
+        }
+        for (DatabaseMapping nested : mapping.getReferenceDescriptor().getMappings()) {
+            if (nested instanceof AggregateObjectMapping aggregate && containsRecord(aggregate)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1106,6 +1118,14 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
         visitedObjects.put(objectReferenced, objectReferenced);
         ObjectBuilder builder = getReferenceDescriptor(objectReferenced, uow).getObjectBuilder();
         builder.cascadeDiscoverAndPersistUnregisteredNewObjects(objectReferenced, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        if (!(objectReferenced instanceof Record)) {
+            // The walk above does not enter the class embeddables of a class embeddable.
+            for (DatabaseMapping mapping : getReferenceDescriptor(objectReferenced, uow).getMappings()) {
+                if (mapping instanceof AggregateObjectMapping nested && !nested.getReferenceClass().isRecord()) {
+                    nested.cascadeDiscoverAndPersistUnregisteredNewObjects(objectReferenced, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+                }
+            }
+        }
     }
 
     /**
