@@ -16,6 +16,7 @@
     Contributors:
         Doug Clarke - cause and action text carried over from the EclipseLink
                       User's Guide error reference and brought up to date
+        Doug Clarke - 5013, history versions (#3454)
     Generated with the assistance of Claude Code (Anthropic)
 ////
 ////
@@ -977,6 +978,10 @@ Action:: Change the value of the attribute to be an instance of java.sql.Timesta
 === 5009
 Cause:: Attempt to unwrap an object of class className with primary key key-the object was deleted since it had been last read.
 Action:: Ensure the existence of the object being unwrapped.
+
+=== 5013
+Cause:: A transaction uses one history time for all its history rows, read when it writes its first one. Another transaction changed, removed or added the same row, join table row or collection value after that time and committed first. Writing this transaction's version would give two versions of the row for the same period.
+Action:: Roll back the transaction and retry it, as for any optimistic lock failure; the retry gets a new history time. Keep transactions that change data with history short. On MySQL and MariaDB, use `READ COMMITTED` isolation for them, so that the check sees changes committed after the transaction's first read.
 
 == QueryException
 
