@@ -338,10 +338,8 @@ public final class SystemProperties {
      * change the default to {@code true}. Setting the property to "{@code false}" overrides
      * that default.
      * <p>
-     * The property only has an effect while a Security Manager is installed. Without one,
-     * EclipseLink never uses {@code doPrivileged} blocks, whatever the value. The Security
-     * Manager cannot be enabled on JDK 24 and later
-     * (<a href="https://openjdk.org/jeps/486">JEP 486</a>), so there the property has no effect.
+     * Without a Security Manager, this property has no effect. The Security Manager cannot be
+     * enabled on JDK 24 and later (<a href="https://openjdk.org/jeps/486">JEP 486</a>).
      * <p>
      * EclipseLink reads the property the first time it needs it, and again when one of those
      * server platforms changes the default, so set it on the command line, for example

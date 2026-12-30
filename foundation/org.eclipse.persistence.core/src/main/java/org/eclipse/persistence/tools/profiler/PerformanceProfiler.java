@@ -94,7 +94,8 @@ import java.util.Vector;
  * All times are in nanoseconds.
  * <ul>
  * <li>{@code class} - the entity class that the query reads or writes.
- * <li>{@code number of objects} - the number of objects that the query returned or wrote.
+ * <li>{@code number of objects} - the size of the result when the query returns a
+ * collection, and 1 otherwise, even when the result is {@code null}.
  * <li>{@code total time} - the time of the query, including nested queries, such as the
  * queries that load relationships.
  * <li>{@code local time} - the time of the query, excluding nested queries.

@@ -53,8 +53,15 @@ import static org.eclipse.persistence.expressions.ExpressionOperator.SDO_WITHIN_
  * {@code OraclePlatform} doesn't define them.
  * <li>the attribute mapped as a {@code JGeometry}, with
  * {@code org.eclipse.persistence.platform.database.oracle.converters.JGeometryConverter}
- * (in JPA, {@code @StructConverter(name = "JGeometry", converter = "JGEOMETRY")}), and the
- * Oracle Spatial Java library ({@code com.oracle.database.spatial:sdoapi}) on the class path.
+ * and the Oracle Spatial Java library ({@code com.oracle.database.spatial:sdoapi}) on the
+ * class path. In JPA, declare the converter and also apply it with the EclipseLink
+ * {@code @Convert} annotation. With {@code @StructConverter} alone, the attribute gets the
+ * default serialized-object conversion, and reading a {@code JGeometry} fails:
+ * {@snippet :
+ * @StructConverter(name = "JGeometry", converter = "JGEOMETRY")
+ * @org.eclipse.persistence.annotations.Convert("JGeometry")
+ * private JGeometry geometry;
+ * }
  * <li>for {@code SDO_NN}, a spatial index on the column. The other operators work without
  * one on Oracle Database 23ai, but are much faster with one.
  * </ul>

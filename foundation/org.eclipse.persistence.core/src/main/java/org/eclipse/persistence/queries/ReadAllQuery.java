@@ -1254,7 +1254,9 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
      * <li>{@code ORDER SIBLINGS BY} sorts the children of each parent and keeps the tree
      * order. Use {@link Expression#descending()} for a descending order. An ordering set with
      * {@link #addOrdering(Expression)} sorts the whole result instead, so the rows are no
-     * longer in tree order.
+     * longer in tree order. To sort that way, pass {@code null} for the
+     * {@code ORDER SIBLINGS BY} expressions: with both, the SQL has {@code ORDER SIBLINGS BY}
+     * and {@code ORDER BY}, which Oracle Database rejects (ORA-00933, or ORA-03048 on 23ai).
      * </ul>
      * The {@link #setSelectionCriteria(Expression) selection criteria} are applied after the
      * hierarchy is built: they remove rows from the result, but the children of a removed row

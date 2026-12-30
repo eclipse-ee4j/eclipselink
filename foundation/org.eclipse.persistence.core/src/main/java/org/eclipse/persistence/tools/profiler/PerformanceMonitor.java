@@ -67,32 +67,46 @@ import java.util.concurrent.ConcurrentHashMap;
  * Counters and timers are kept in total, by query class, and by query. A query is named by
  * its class, the name of its entity class and its query name, for example
  * {@code Timer:ReadAllQuery:example.Employee:Employee.findAll:StatementExecute} for the
- * named query {@code Employee.findAll}. Dividing a timer by
- * the counter of the same operation gives the average time.
+ * named query {@code Employee.findAll}. Dividing a timer by the counter of the same
+ * operation gives the average time, for example {@code Timer:ReadAllQuery} divided by
+ * {@code Counter:ReadAllQuery}.
  * <p>
  * Read a statistic in Java with {@link #getOperationTime(String)}, or all of them with
  * {@link #getOperationTimings()}:
  * {@snippet :
  * PerformanceMonitor monitor = (PerformanceMonitor) session.getProfiler();
- * Long executeTime = (Long) monitor.getOperationTime(SessionProfiler.StatementExecute);
+ * Long time = (Long) monitor.getOperationTime("Timer:ReadAllQuery");
+ * Long count = (Long) monitor.getOperationTime("Counter:ReadAllQuery");
+ * long averageNanos = (time == null || count == null) ? 0 : time / count;
  * }
+ * A statistic that was never recorded, for example because of the profile weight, is
+ * {@code null}.
  *
  * <p><b>Output</b>
  * <p>
  * The monitor writes all the statistics, sorted by name, to the log writer of the session
- * ({@link org.eclipse.persistence.sessions.Session#getLog()}) whatever the log level is. It
- * checks after each query whether {@link #getDumpTime() the dump time} (60000 ms by default)
- * has passed since the last dump, so the dump appears with the first query after that
- * time. Call {@link #dumpResults()} to write it at any time, or {@link #setDumpTime(long)}
- * with {@link Long#MAX_VALUE} to stop the periodic dump.
+ * ({@link org.eclipse.persistence.sessions.Session#getLog()}) whatever the log level is.
+ * With the profile weight {@code HEAVY} or {@code ALL}, it checks after each query whether
+ * {@link #getDumpTime() the dump time} (60000 ms by default) has passed since the last dump,
+ * so the dump appears with the first query after that time. With {@code NORMAL} there is no
+ * automatic dump. Call {@link #dumpResults()} to write it at any time, or
+ * {@link #setDumpTime(long)} with {@link Long#MAX_VALUE} to stop the periodic dump.
  *
  * <p><b>Profile weight</b>
  * <p>
  * {@link #setProfileWeight(int)} sets what is recorded, with the
  * {@link org.eclipse.persistence.sessions.SessionProfiler} weights:
- * {@code NONE} records nothing, {@code NORMAL} records the {@code Info} and
- * {@code Counter} statistics but no timers and no query execution counts, and
- * {@code HEAVY} and {@code ALL} (the default) record everything.
+ * <ul>
+ * <li>{@code NONE} records nothing.
+ * <li>{@code NORMAL} records the {@code Info} and {@code Counter} statistics, but no timers
+ * and no query execution counts.
+ * <li>{@code HEAVY} adds the query counts and times, such as {@code Counter:ReadAllQuery} and
+ * {@code Timer:ReadAllQuery}, and the timers of operations such as {@code Caching} and
+ * {@code ConnectionManagement}.
+ * <li>{@code ALL} (the default) also records the statement-level timers:
+ * {@code SqlGeneration}, {@code SqlPrepare}, {@code StatementExecute}, {@code RowFetch},
+ * {@code ObjectBuilding}, {@code QueryPreparation} and the remote session timers.
+ * </ul>
  *
  * @see PerformanceProfiler
  * @see QueryMonitor
