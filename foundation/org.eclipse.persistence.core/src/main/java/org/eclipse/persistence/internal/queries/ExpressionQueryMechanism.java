@@ -3318,24 +3318,38 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             if (shouldPrepare) {
                 query.setTranslationRow(null);
             }
-            setSQLStatement(buildConcreteSelectStatement());
+            SQLSelectStatement statement = buildConcreteSelectStatement();
+            setSQLStatement(statement);
             // Must also build the call.
             super.prepareSelectAllRows();
             if (shouldPrepare) {
                 if (query.hasJoining()) {
                     query.getConcreteSubclassJoinedMappingIndexes().put(query.getReferenceClass(), query.getJoinedAttributeManager().getJoinedMappingIndexes_());
                 }
-                query.getConcreteSubclassCalls().put(query.getReferenceClass(), (DatabaseCall)this.call);
+                cacheConcreteSubclassCall(query, statement);
                 query.setTranslationRow(translationRow);
             }
         } else {
-            setCall(call);
+            // The query of a call is the one that executes it, so the cached call must not be changed.
+            setCall(call.clone());
             if (shouldPrepare && query.hasJoining()) {
                 query.getJoinedAttributeManager().setJoinedMappingIndexes_(query.getConcreteSubclassJoinedMappingIndexes().get(query.getReferenceClass()));
             }
         }
 
         return super.selectAllRows();
+    }
+
+    /**
+     * Cache the prepared call for the next executions, which share the cache.
+     * It must not reference the query, because the query references the unit of work that executes it.
+     * The parameters of the call reference the statement, which needs the query only until the call is printed.
+     */
+    private void cacheConcreteSubclassCall(ObjectLevelReadQuery query, SQLSelectStatement statement) {
+        DatabaseCall cachedCall = (DatabaseCall)this.call.clone();
+        cachedCall.setQuery(null);
+        statement.setQuery(null);
+        query.getConcreteSubclassCalls().put(query.getReferenceClass(), cachedCall);
     }
 
     /**
@@ -3382,18 +3396,20 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             if (shouldPrepare) {
                 query.setTranslationRow(null);
             }
-            setSQLStatement(buildConcreteSelectStatement());
+            SQLSelectStatement statement = buildConcreteSelectStatement();
+            setSQLStatement(statement);
             // Must also build the call.
             super.prepareSelectOneRow();
             if (shouldPrepare) {
                 if (query.hasJoining()) {
                     query.getConcreteSubclassJoinedMappingIndexes().put(query.getReferenceClass(), query.getJoinedAttributeManager().getJoinedMappingIndexes_());
                 }
-                query.getConcreteSubclassCalls().put(query.getReferenceClass(), (DatabaseCall)this.call);
+                cacheConcreteSubclassCall(query, statement);
                 query.setTranslationRow(translationRow);
             }
         } else {
-            setCall(call);
+            // The query of a call is the one that executes it, so the cached call must not be changed.
+            setCall(call.clone());
             if (shouldPrepare && query.hasJoining()) {
                 query.getJoinedAttributeManager().setJoinedMappingIndexes_(query.getConcreteSubclassJoinedMappingIndexes().get(query.getReferenceClass()));
             }
