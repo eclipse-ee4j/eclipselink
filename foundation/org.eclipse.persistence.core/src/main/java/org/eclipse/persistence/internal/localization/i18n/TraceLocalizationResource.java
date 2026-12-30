@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2017, 2024 IBM Corporation. All rights reserved.
  *
@@ -502,6 +503,7 @@ Total number of cacheKeys to describe: {0}\s
         { "weaved_fetchgroups", "Weaved fetch groups (FetchGroupTracker) [{0}]."},
         { "weaved_changetracker", "Weaved change tracking (ChangeTracker) [{0}]."},
         { "weaved_persistenceentity", "Weaved persistence (PersistenceEntity) [{0}]."},
+        { "weaved_nested_access", "Weaved access to managed classes of the same nest [{0}]."},
         { "weaved_rest", "Weaved REST [{0}]."},
         { "cmp_init_invoke_predeploy", "JavaSECMPInitializer - predeploying {0}."},
         { "cmp_init_register_transformer", "JavaSECMPInitializer - registering transformer for {0}."},

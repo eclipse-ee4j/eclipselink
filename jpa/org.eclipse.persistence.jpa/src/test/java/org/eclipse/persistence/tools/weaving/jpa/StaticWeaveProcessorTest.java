@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -420,6 +421,29 @@ public class StaticWeaveProcessorTest {
         assertArrayEquals(first, Files.readAllBytes(source.resolve("m/Item.class")));
     }
 
+    /** The second unit, or the second run, gets a class which is already woven. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void restEntityIsWovenOnce(int units) throws Exception {
+        Path source = unit("src", "m.Owner", "m.Item");
+        Path xml = source.resolve("META-INF/persistence.xml");
+        String content = Files.readString(xml).replace("</persistence-unit>",
+                "<properties><property name=\"eclipselink.weaving.rest\" value=\"true\"/></properties></persistence-unit>");
+        if (units == 2) {
+            String unit = content.substring(content.indexOf("<persistence-unit "), content.indexOf("</persistence>"));
+            content = content.replace("</persistence>", unit.replace("\"static-weaving\"", "\"other\"") + "</persistence>");
+        }
+        Files.writeString(xml, content);
+        compile(source, null, OWNER, ITEM);
+
+        new StaticWeaveProcessor(source.toFile(), source.toFile()).performWeaving();
+        assertContains(source, "m/Item.class", "_persistence_getRelationships");
+        byte[] first = Files.readAllBytes(source.resolve("m/Item.class"));
+
+        new StaticWeaveProcessor(source.toFile(), source.toFile()).performWeaving();
+        assertArrayEquals(first, Files.readAllBytes(source.resolve("m/Item.class")));
+    }
+
     @Test
     void managedClassesOutsideOfTheSourceAreNoFailure() throws Exception {
         Path library = temp.resolve("library");
@@ -585,6 +609,42 @@ public class StaticWeaveProcessorTest {
         assertTrue(e.getMessage().contains("m.Owner"), e.getMessage());
     }
 
+    /** The access to the outer entity is woven, which must not hide that the nested entity itself is not. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failsIfNestedEntityWithAccessIsMalformed(boolean listed) throws Exception {
+        Path source = listed ? unit("src", "m.Nest", "m.Nest$Part") : unit("src");
+        if (!listed) {
+            discoverClasses(source);
+        }
+        compile(source, null, """
+                package m;
+                import jakarta.persistence.*;
+                @Entity public class Nest {
+                    @Id private long id;
+                    private String name;
+                    @Entity public static class Part {
+                        @Id long id;
+                        String read(Nest nest) { return nest.name; }
+                    }
+                }""");
+        Path part = source.resolve("m/Nest$Part.class");
+        byte[] bytes = Files.readAllBytes(part);
+        // The descriptor "J" of the id becomes an incomplete object descriptor of the same length
+        int offset = new String(bytes, StandardCharsets.ISO_8859_1).indexOf("\001\000\001J");
+        assertTrue(offset >= 0);
+        bytes[offset + 3] = 'L';
+        Files.write(part, bytes);
+        Path target = temp.resolve("out");
+
+        StaticWeaveException e = assertThrows(StaticWeaveException.class,
+                () -> new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving());
+
+        assertEquals(StaticWeaveException.EXCEPTION_CLASSES_NOT_WOVEN, e.getErrorCode());
+        assertTrue(e.getMessage().contains("m.Nest$Part"), e.getMessage());
+        assertEquals(-1, Files.mismatch(part, target.resolve("m/Nest$Part.class")));
+    }
+
     @Test
     void resourcesAreStreamed() throws Exception {
         Path source = unit("src", "m.Owner");
@@ -683,6 +743,64 @@ public class StaticWeaveProcessorTest {
             out.closeEntry();
         }
         return jar;
+    }
+
+    private static final String NEST = """
+            package m;
+            import jakarta.persistence.*;
+            @Entity public class Nest {
+                @Id private long id;
+                private String name;
+                static void check() { }
+                public static class Editor {
+                    public void rename(Nest nest) { nest.name = "x"; }
+                    public static void other() { check(); }
+                }
+            }""";
+
+    @Test
+    void nestedClassIsWoven() throws Exception {
+        Path source = unit("src", "m.Nest");
+        compile(source, null, NEST);
+        Path target = temp.resolve("out");
+
+        new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving();
+
+        assertContains(target, "m/Nest$Editor.class", "_persistence_set_name");
+    }
+
+    /** Nothing is known about the class, so it is treated like any other class which has nothing to do with persistence. */
+    @Test
+    void unreadableNestedClassIsCopied() throws Exception {
+        Path source = unit("src", "m.Nest");
+        compile(source, null, NEST);
+        Path nested = source.resolve("m/Nest$Editor.class");
+        byte[] bytes = Files.readAllBytes(nested);
+        Files.write(nested, java.util.Arrays.copyOf(bytes, bytes.length / 2));
+        Path target = temp.resolve("out");
+
+        new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving();
+
+        assertContains(target, "m/Nest.class", "_persistence_set_name");
+        assertEquals(-1, Files.mismatch(nested, target.resolve("m/Nest$Editor.class")));
+    }
+
+    /** The first method accesses the entity, the second one can not be read. */
+    @Test
+    void failsIfAccessInNestedClassIsNotWoven() throws Exception {
+        Path source = unit("src", "m.Nest");
+        compile(source, null, NEST);
+        Path nested = source.resolve("m/Nest$Editor.class");
+        String content = new String(Files.readAllBytes(nested), java.nio.charset.StandardCharsets.ISO_8859_1);
+        // invokestatic and return
+        String broken = content.replaceFirst("(?s)\u00B8..\u00B1", "\u00B8\u00FF\u00FF\u00B1");
+        assertNotEquals(content, broken);
+        Files.write(nested, broken.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+
+        StaticWeaveException e = assertThrows(StaticWeaveException.class,
+                () -> new StaticWeaveProcessor(source.toFile(), temp.resolve("out").toFile()).performWeaving());
+
+        assertTrue(e.getMessage().contains("m.Nest$Editor"), e.getMessage());
     }
 
     private Path brokenUnit() throws IOException {

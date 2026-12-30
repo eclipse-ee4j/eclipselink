@@ -1448,7 +1448,8 @@ public class ClassWeaver extends ClassVisitor {
         }
         MethodVisitor mv = super.visitMethodSuper(access, methodName, desc, signature, exceptions);
         // skip constructors, they will not changed
-        if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName)) {
+        // the methods added by NestedClassWeaver of another persistence unit access the fields directly on purpose
+        if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName) && !NestedClassWeaver.isAccessMethod(methodName)) {
             // remaining modifications to the 'body' of the class are
             // delegated to MethodWeaver
             mv = new MethodWeaver(this, methodName, desc, mv);
@@ -1540,11 +1541,11 @@ public class ClassWeaver extends ClassVisitor {
                     addFetchGroupMethods(this.classDetails);
                 }
             }
-        }
-        if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
-            weavedRest = true;
-            addPersistenceRestVariables();
-            addPersistenceRestMethods(classDetails);
+            if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
+                weavedRest = true;
+                addPersistenceRestVariables();
+                addPersistenceRestMethods(classDetails);
+            }
         }
         if (cw != null) {
             cw.visitEnd();

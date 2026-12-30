@@ -251,6 +251,14 @@ public class MetadataAsmFactory extends MetadataFactory {
     }
 
     /**
+     * Return the part of a class name which is the same for a class and all classes nested in it.
+     */
+    private static String topLevelClassName(String className) {
+        int end = className.indexOf('$', className.lastIndexOf('.') + 2);
+        return end < 0 ? className : className.substring(0, end);
+    }
+
+    /**
      * Walk the class byte codes and collect the class info.
      */
     public class ClassMetadataVisitor extends EclipseLinkClassVisitor {
@@ -285,6 +293,10 @@ public class MetadataAsmFactory extends MetadataFactory {
 
         @Override
         public void visitInnerClass(String name, String outerName, String innerName, int access) {
+            // The class file also lists nested classes of other classes used by this one.
+            if (topLevelClassName(toClassName(name)).equals(topLevelClassName(this.classMetadata.getName()))) {
+                this.classMetadata.setHasNestedClasses(true);
+            }
             if (outerName != null && innerName != null && toClassName(name).equals(this.classMetadata.getName())) {
                 this.classMetadata.setEnclosingClass(toClassName(outerName), innerName);
             }
