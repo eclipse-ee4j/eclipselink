@@ -104,6 +104,11 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
                     return accessors;
                 }
             }
+            if (client.isRestrictedToPolicyPools() && session.isInTransaction()) {
+                // Held under the name of the pool of the policy, so that it is found again if that pool has failed over.
+                accessors.add(nextAccessorFor(client, query));
+                return accessors;
+            }
             Accessor accessor = nextAccessor((ServerSession)session.getParent(), query);
             // Assign a write connection for the duration of the transaction.
             if (session.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
@@ -147,17 +152,24 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
      * Return the next connection accessor.
      */
     public Accessor nextAccessor(ServerSession session, DatabaseQuery query) {
+        return nextAccessorFor(session, query);
+    }
+
+    /**
+     * Return the accessor of the next pool. A client session holds it under the name of that pool.
+     */
+    private Accessor nextAccessorFor(AbstractSession session, DatabaseQuery query) {
         int index = nextIndex();
         String poolName = this.connectionPools.get(index);
-        Accessor accessor = acquireAccessor(poolName, session, query, true);
+        Accessor accessor = getAccessor(poolName, session, query, true);
         // If the connection pools is dead, check the next one.
         while (accessor == null) {
             int nextIndex = nextIndex();
             poolName = this.connectionPools.get(nextIndex);
             if (index == nextIndex) {
-                return acquireAccessor(poolName, session, query, false);
+                return getAccessor(poolName, session, query, false);
             }
-            accessor = acquireAccessor(poolName, session, query, true);
+            accessor = getAccessor(poolName, session, query, true);
         }
         return accessor;
     }
