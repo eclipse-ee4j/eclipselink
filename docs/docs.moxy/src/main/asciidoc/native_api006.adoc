@@ -1,0 +1,407 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI006]]
+=== Native XML Mapping Types
+
+The mapping classes are in the `org.eclipse.persistence.oxm.mappings`
+package. <<native-table-mappings,Table 11-2>> lists them with the JAXB annotation
+that MOXy turns into each one, which is a useful guide if you already
+know JAXB.
+
+[[native-table-mappings]]
+
+*_Table 11-2 Native XML Mappings_*
+
+|===
+|*Mapping* |*Maps* |*JAXB equivalent*
+|`XMLDirectMapping` |A simple value to an attribute or text node
+|`@XmlAttribute`, `@XmlElement`, `@XmlValue`
+|`XMLCompositeDirectCollectionMapping` |A collection of simple values to
+repeated elements, or to one space-separated list |`@XmlElement` on a
+collection, `@XmlList`
+|`XMLCompositeObjectMapping` |A nested object to an element
+|`@XmlElement`
+|`XMLCompositeCollectionMapping` |A collection of nested objects to
+repeated elements |`@XmlElement`, `@XmlElementWrapper`
+|`XMLObjectReferenceMapping` |A reference to an object elsewhere in the
+document, by key |`@XmlIDREF`
+|`XMLCollectionReferenceMapping` |A collection of such references
+|`@XmlIDREF` on a collection
+|`XMLInverseReferenceMapping` |A back pointer to the owning object
+|`@XmlInverseReference`
+|`XMLChoiceObjectMapping` |One value whose element name depends on its
+type |`@XmlElements`
+|`XMLChoiceCollectionMapping` |A collection of such values
+|`@XmlElements` on a collection
+|`XMLAnyObjectMapping` |Any one element, as a mapped object or a DOM
+`Element` |`@XmlAnyElement`
+|`XMLAnyCollectionMapping` |Any number of elements, as mapped objects
+or DOM elements |`@XmlAnyElement` on a collection, `@XmlMixed`
+|`XMLAnyAttributeMapping` |The attributes that no other mapping uses,
+as a `Map<QName, String>` |`@XmlAnyAttribute`
+|`XMLFragmentMapping` |An element kept as a DOM `Node` |No direct
+equivalent
+|`XMLFragmentCollectionMapping` |Repeated elements kept as DOM nodes
+|No direct equivalent
+|`XMLBinaryDataMapping` |A `byte[]`, image or other binary value, as
+base64 or hex text or as an attachment |`byte[]`, `@XmlMimeType`,
+`@XmlInlineBinaryData`
+|`XMLBinaryDataCollectionMapping` |A collection of binary values
+|A collection of `byte[]`
+|`XMLTransformationMapping` |An attribute built from, and written to,
+several XML values by your own code |`@XmlTransformation`
+|`XMLVariableXPathObjectMapping`, `XMLVariableXPathCollectionMapping`
+|Objects whose element or attribute name comes from one of their own
+values |`@XmlVariableNode`
+|===
+
+The examples in this section map the classes in
+<<native-ex-library-classes,Example 11-13>>. All of the mappings appear in one
+project, and <<native-ex-library-xml,Example 11-14>> shows the XML it writes. Each
+mapping below is added with `descriptor.addMapping(mapping)`.
+
+[[native-ex-library-classes]]
+
+*_Example 11-13 Sample Classes for the Mapping Examples_*
+
+[source,oac_no_warn]
+----
+public class Library {
+    public List<Author> authors = new ArrayList<>();
+    public List<Book> books = new ArrayList<>();
+    public List<Object> extensions = new ArrayList<>();
+    public Map<QName, String> otherAttributes = new HashMap<>();
+}
+
+public class Author {
+    public String id;
+    public String name;
+}
+
+public class Book {
+    public enum Status { IN_PRINT, OUT_OF_PRINT }
+
+    public String isbn;
+    public String title;
+    public String subtitle;
+    public Status status;
+    public Author author;
+    public List<Author> editors = new ArrayList<>();
+    public Object format;                          // Integer pages or String url
+    public List<Object> awards = new ArrayList<>();
+    public Element review;
+    public byte[] cover;
+    public List<String> keywords = new ArrayList<>();
+    public String price;                           // for example "12.50 CAD"
+    public List<Chapter> chapters = new ArrayList<>();
+    public Object sponsor;
+}
+
+public class Chapter {
+    public String title;
+    public Book book;
+}
+----
+
+[[native-ex-library-xml]]
+
+*_Example 11-14 XML Written by the Mapping Examples_*
+
+[source,oac_no_warn]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<library branch="downtown">
+   <authors>
+      <author id="a1">Jane Doe</author>
+      <author id="a2">Sam Lee</author>
+   </authors>
+   <book isbn="978-0-00-000000-1" status="in-print" author="a1">
+      <title>Mapping XML</title>
+      <subtitle xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>
+      <editors>a1 a2</editors>
+      <pages>320</pages>
+      <award>Best Guide</award>
+      <award-year>2025</award-year>
+      <review stars="5">A <b>clear</b> guide.</review>
+      <cover>AQIDBA==</cover>
+      <keywords>xml java</keywords>
+      <price currency="CAD">12.50</price>
+      <chapter title="Introduction"/>
+      <sponsor>
+         <author id="g1">Guest Author</author>
+      </sponsor>
+   </book>
+   <extensions>
+      <opening-hours>9-5</opening-hours>
+   </extensions>
+</library>
+----
+
+==== Direct Mappings, Null Values and Converters
+
+An `XMLDirectMapping` converts between the attribute and the XML text
+with the conversion manager, so numbers, dates, booleans and other
+simple types need no extra code. Two options change how values are
+written:
+
+* A null policy decides how `null` is written and read: as a missing
+node (the default), an empty element, or an element with
+`xsi:nil="true"`.
+* A converter changes the value on the way in and out. An
+`ObjectTypeConverter` maps fixed XML values to fixed attribute values,
+which is how you map an enum to values other than its constant names.
+For the constant names themselves, use an `EnumTypeConverter`, for
+example `new EnumTypeConverter(mapping, Book.Status.class, false)`.
+
+[source,oac_no_warn]
+----
+XMLDirectMapping subtitle = new XMLDirectMapping();
+subtitle.setAttributeName("subtitle");
+subtitle.setXPath("subtitle/text()");
+NullPolicy nullPolicy = new NullPolicy();
+nullPolicy.setMarshalNullRepresentation(XMLNullRepresentationType.XSI_NIL);
+subtitle.setNullPolicy(nullPolicy);
+
+XMLDirectMapping status = new XMLDirectMapping();
+status.setAttributeName("status");
+status.setXPath("@status");
+ObjectTypeConverter statusConverter = new ObjectTypeConverter(status);
+statusConverter.addConversionValue("in-print", Book.Status.IN_PRINT);
+statusConverter.addConversionValue("out-of-print", Book.Status.OUT_OF_PRINT);
+status.setConverter(statusConverter);
+----
+
+==== Collections of Simple Values
+
+An `XMLCompositeDirectCollectionMapping` writes one element for each
+value, as the `nickname` mapping in <<native-ex-project,Example 11-2>> does. To
+write all the values in one space-separated node, as `@XmlList` does,
+call `setUsesSingleNode(true)`:
+
+[source,oac_no_warn]
+----
+XMLCompositeDirectCollectionMapping keywords = new XMLCompositeDirectCollectionMapping();
+keywords.setAttributeName("keywords");
+keywords.setXPath("keywords/text()");
+keywords.setUsesSingleNode(true);
+----
+
+==== Nested Objects
+
+`XMLCompositeObjectMapping` and `XMLCompositeCollectionMapping` map
+objects of a class that has its own descriptor, named with
+`setReferenceClass`. The XPath names the element of each object, and
+can include a grouping element, as `authors/author` does here:
+
+[source,oac_no_warn]
+----
+XMLCompositeCollectionMapping authors = new XMLCompositeCollectionMapping();
+authors.setAttributeName("authors");
+authors.setXPath("authors/author");
+authors.setReferenceClass(Author.class);
+----
+
+==== References by Key
+
+When an object appears once in the document and other objects refer
+to it by an identifier, map the identifier as the primary key of the
+target descriptor and use a reference mapping. The unmarshaller
+resolves each reference to the same instance after it has read the
+whole document, and the marshaller writes the key of the referenced
+object.
+
+[source,oac_no_warn]
+----
+// in the Author descriptor
+descriptor.addPrimaryKeyFieldName("@id");
+descriptor.addDirectMapping("id", "@id");
+
+// in the Book descriptor
+XMLObjectReferenceMapping author = new XMLObjectReferenceMapping();
+author.setAttributeName("author");
+author.setReferenceClass(Author.class);
+author.addSourceToTargetKeyFieldAssociation("@author", "@id");
+
+XMLCollectionReferenceMapping editors = new XMLCollectionReferenceMapping();
+editors.setAttributeName("editors");
+editors.setReferenceClass(Author.class);
+editors.addSourceToTargetKeyFieldAssociation("editors/text()", "@id");
+editors.setUsesSingleNode(true);
+----
+
+The referenced objects must be mapped somewhere in the same document,
+here by the `authors` mapping of `Library`. Keys must be unique among
+the objects of the target class in the document.
+
+==== Back Pointers
+
+An `XMLInverseReferenceMapping` fills in the owner of an object when it
+is unmarshalled. It writes nothing. `setMappedBy` names the attribute
+of the owner that holds the object or collection.
+
+[source,oac_no_warn]
+----
+// in the Chapter descriptor
+XMLInverseReferenceMapping book = new XMLInverseReferenceMapping();
+book.setAttributeName("book");
+book.setReferenceClass(Book.class);
+book.setMappedBy("chapters");
+----
+
+==== Choice Mappings
+
+A choice mapping picks the element name from the type of the value,
+like `@XmlElements`. Each `addChoiceElement` call pairs an XPath with a
+type, which can be a simple type or a class with a descriptor:
+
+[source,oac_no_warn]
+----
+XMLChoiceObjectMapping format = new XMLChoiceObjectMapping();
+format.setAttributeName("format");
+format.addChoiceElement("pages/text()", Integer.class);
+format.addChoiceElement("url/text()", String.class);
+
+XMLChoiceCollectionMapping awards = new XMLChoiceCollectionMapping();
+awards.setAttributeName("awards");
+awards.addChoiceElement("award/text()", String.class);
+awards.addChoiceElement("award-year/text()", Integer.class);
+----
+
+==== Any Mappings
+
+Any mappings hold content whose type is not fixed. An element that
+matches a descriptor's root element becomes an object of that class;
+other elements become DOM `Element` objects, depending on the keep as
+element policy:
+
+* `KEEP_NONE_AS_ELEMENT` (the default): unknown elements are skipped.
+* `KEEP_UNKNOWN_AS_ELEMENT`: unknown elements are kept as DOM elements.
+* `KEEP_ALL_AS_ELEMENT`: every element is kept as a DOM element, even
+if a descriptor could read it.
+
+`XMLAnyObjectMapping` holds one element, `XMLAnyCollectionMapping`
+holds any number of them, and `XMLAnyAttributeMapping` holds the
+attributes that other mappings do not use. With an XPath, an any
+mapping reads the children of that element. Without one, it reads the
+children of the object's own element that no other mapping uses.
+
+[source,oac_no_warn]
+----
+// in the Book descriptor: <sponsor> holds any one element
+XMLAnyObjectMapping sponsor = new XMLAnyObjectMapping();
+sponsor.setAttributeName("sponsor");
+sponsor.setXPath("sponsor");
+
+// in the Library descriptor
+XMLAnyCollectionMapping extensions = new XMLAnyCollectionMapping();
+extensions.setAttributeName("extensions");
+extensions.setXPath("extensions");
+extensions.setKeepAsElementPolicy(UnmarshalKeepAsElementPolicy.KEEP_UNKNOWN_AS_ELEMENT);
+
+XMLAnyAttributeMapping otherAttributes = new XMLAnyAttributeMapping();
+otherAttributes.setAttributeName("otherAttributes");
+----
+
+Here `<author id="g1">` in `sponsor` is read as an `Author`, because
+`author` is the root element of the `Author` descriptor, and
+`<opening-hours>` is kept as a DOM element.
+
+Use an `XMLAnyObjectMapping` and an `XMLAnyCollectionMapping` in
+different descriptors, as above. When one descriptor has both, the
+collection can also pick up the element of the object mapping.
+
+==== Keeping Part of the Document as DOM
+
+An `XMLFragmentMapping` keeps one element, with its attributes and
+mixed content, as a DOM `Node`, and writes it back unchanged.
+`XMLFragmentCollectionMapping` does the same for repeated elements.
+
+[source,oac_no_warn]
+----
+XMLFragmentMapping review = new XMLFragmentMapping();
+review.setAttributeName("review");
+review.setXPath("review");
+----
+
+==== Binary Data
+
+An `XMLBinaryDataMapping` maps a `byte[]` (or an image, `DataHandler`
+or `Source`) to text in the document, or to an attachment when the
+marshaller has an attachment marshaller. Always set the schema type of
+the field to `base64Binary` or `hexBinary`. If you do not, the
+marshaller writes hex text and the unmarshaller reads the text as
+base64, so the value read back is not the value written.
+
+[source,oac_no_warn]
+----
+XMLBinaryDataMapping cover = new XMLBinaryDataMapping();
+cover.setAttributeName("cover");
+cover.setXPath("cover");
+cover.setShouldInlineBinaryData(true);
+((XMLField) cover.getField()).setSchemaType(XMLConstants.BASE_64_BINARY_QNAME);
+----
+
+`setShouldInlineBinaryData(true)` writes the data as text even when an
+attachment marshaller is set. Use `setMimeType` to record the MIME type
+of an attachment.
+
+==== Transformation Mappings
+
+An `XMLTransformationMapping` builds an attribute from several XML
+values with an attribute transformer, and writes each XML value with a
+field transformer. Here the price `"12.50 CAD"` is split into the text
+and the `currency` attribute of `<price>`:
+
+[source,oac_no_warn]
+----
+XMLTransformationMapping price = new XMLTransformationMapping();
+price.setAttributeName("price");
+price.setAttributeTransformer(new AttributeTransformerAdapter() {
+    @Override
+    public Object buildAttributeValue(DataRecord record, Object object, Session session) {
+        Object amount = record.get("price/text()");
+        Object currency = record.get("price/@currency");
+        return amount == null ? null : amount + " " + currency;
+    }
+});
+price.addFieldTransformer("price/text()", new FieldTransformerAdapter() {
+    @Override
+    public Object buildFieldValue(Object instance, String fieldName, Session session) {
+        String value = ((Book) instance).price;
+        return value == null ? null : value.split(" ")[0];
+    }
+});
+price.addFieldTransformer("price/@currency", new FieldTransformerAdapter() {
+    @Override
+    public Object buildFieldValue(Object instance, String fieldName, Session session) {
+        String value = ((Book) instance).price;
+        return value == null ? null : value.split(" ")[1];
+    }
+});
+----
+
+You can also name methods of the mapped class instead of transformer
+objects, with `setAttributeTransformation(methodName)` and
+`addFieldTransformation(xpath, methodName)`.
+
+==== More Information
+
+See the Javadoc of the `org.eclipse.persistence.oxm` packages for the
+full API of each class.
