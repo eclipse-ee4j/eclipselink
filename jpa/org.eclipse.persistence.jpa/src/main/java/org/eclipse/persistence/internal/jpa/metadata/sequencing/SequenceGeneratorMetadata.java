@@ -22,6 +22,7 @@
 package org.eclipse.persistence.internal.jpa.metadata.sequencing;
 
 import org.eclipse.persistence.internal.helper.SQLIdentifiers;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataHelper;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
@@ -346,6 +347,27 @@ public class SequenceGeneratorMetadata extends ORMetadata {
      */
     public void setSequenceName(String sequenceName) {
         m_sequenceName = sequenceName;
+    }
+
+    /**
+     * INTERNAL:
+     * Apply the default catalog and schema of the persistence unit. The name of
+     * the sequence can contain them, which then replace the defaults, as for
+     * the table of a table generator.
+     */
+    public void applyDefaults(String catalog, String schema, MetadataLogger logger) {
+        String declaredCatalog = m_catalog;
+        String declaredSchema = m_schema;
+        String catalogToUse = MetadataHelper.getName(declaredCatalog, catalog, getCatalogContext(), logger, getLocation());
+        String schemaToUse = MetadataHelper.getName(declaredSchema, schema, getSchemaContext(), logger, getLocation());
+
+        if (m_sequenceName != null && !m_sequenceName.isEmpty()) {
+            setCatalog(TableGeneratorMetadata.catalogInFrontOf(m_sequenceName, declaredCatalog, declaredSchema, catalogToUse, schemaToUse));
+            setSchema(TableGeneratorMetadata.schemaInFrontOf(m_sequenceName, declaredSchema, schemaToUse));
+        } else {
+            setCatalog(catalogToUse);
+            setSchema(schemaToUse);
+        }
     }
 
     /**

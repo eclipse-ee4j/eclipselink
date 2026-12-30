@@ -735,7 +735,8 @@ public class SchemaManager {
             Platform platform = getSession().getPlatform();
             SequenceObjectDefinition definition = initSequenceDefinition(
                     new SequenceObjectDefinition(SQLIdentifiers.withPlatformDelimiters(platform, sequence.getName())), sequence);
-            definition.setQualifier(SQLIdentifiers.withPlatformDelimiters(platform, sequence.getQualifier()));
+            definition.setQualifier(nativeSequence.hasOwnQualifier(sequence.getName())
+                    ? "" : SQLIdentifiers.withPlatformDelimiters(platform, sequence.getQualifier()));
             return definition;
         } else {
             return null;

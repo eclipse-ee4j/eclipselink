@@ -37,6 +37,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataF
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataMethod;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.Sequence;
+import org.eclipse.persistence.sequencing.UUIDSequence;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_GENERATION_AUTO;
@@ -154,9 +155,9 @@ public class GeneratedValueMetadata extends ORMetadata {
                 if (isUuid()) {
                     // JPA Spec says to treat AUTO on java.util.UUID types as UUIDGenerator.
                     if (generator.isEmpty()) {
-                        sequence = sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR);
+                        sequence = getDefaultUuidSequence(sequences);
                     } else {
-                        sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR).clone();
+                        sequence = (Sequence) getDefaultUuidSequence(sequences).clone();
                         sequence.setName(generator);
                     }
                 } else if (sequences.containsKey(MetadataProject.DEFAULT_AUTO_GENERATOR)) {
@@ -185,9 +186,9 @@ public class GeneratedValueMetadata extends ORMetadata {
                 }
             } else if (m_strategy.equals(JPA_GENERATION_UUID)) {
                 if (generator.isEmpty()) {
-                    sequence = sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR);
+                    sequence = getDefaultUuidSequence(sequences);
                 } else {
-                    sequence = (Sequence) sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR).clone();
+                    sequence = (Sequence) getDefaultUuidSequence(sequences).clone();
                     sequence.setName(generator);
                 }
             }
@@ -207,6 +208,16 @@ public class GeneratedValueMetadata extends ORMetadata {
            descriptor.setSequenceNumberName(implicit.getName());
            getProject().useImplicitSequence(implicit, descriptor.getJavaClass());
        }
+    }
+
+    /**
+     * A repeated generator of a package can have the name of the default UUID
+     * generator. It was ignored before and can't create a UUID.
+     */
+    private Sequence getDefaultUuidSequence(Map<String, Sequence> sequences) {
+        Sequence sequence = sequences.get(MetadataProject.DEFAULT_UUID_GENERATOR);
+        return getProject().isRepeatedPackageGenerator(sequence)
+                ? new UUIDSequence(MetadataProject.DEFAULT_UUID_GENERATOR) : sequence;
     }
 
     /** Whether the strategy is UUID, or AUTO for a field of this type. */

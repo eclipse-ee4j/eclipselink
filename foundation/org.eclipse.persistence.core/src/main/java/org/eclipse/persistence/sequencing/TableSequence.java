@@ -239,25 +239,41 @@ public class TableSequence extends QuerySequence {
         if (!tableName.equals(this.table.getName())) {
             this.table.setName(tableName);
         }
+        this.nameFieldName = withPlatformDelimiter(this.nameFieldName);
+        this.counterFieldName = withPlatformDelimiter(this.counterFieldName);
         for (IndexDefinition index : getTableIndexes()) {
+            index.getFields().replaceAll(this::withPlatformDelimiter);
             index.setTargetTable(withPlatformDelimiters(index.getTargetTable()));
             index.setQualifier(withPlatformDelimiters(index.getQualifier()));
         }
+    }
+
+    /** Convert a column, which can be followed by its order in an index. */
+    private String withPlatformDelimiter(String column) {
+        int order = column.lastIndexOf(' ');
+        String suffix = order > 0 && SQLIdentifiers.isDelimited(column.substring(0, order)) ? column.substring(order) : "";
+        String name = column.substring(0, column.length() - suffix.length());
+        return SQLIdentifiers.withDelimitersOf(getDatasourcePlatform(), name) + suffix;
     }
 
     private String withPlatformDelimiters(String name) {
         return SQLIdentifiers.withPlatformDelimiters(getDatasourcePlatform(), name);
     }
 
+    /** A delimited column name can't be the name of a parameter. */
+    private String getNameParameter() {
+        return SQLIdentifiers.isDelimited(getNameFieldName()) ? "SEQ_NAME" : getNameFieldName();
+    }
+
     @Override
     protected ValueReadQuery buildSelectQuery() {
         ValueReadQuery query = new ValueReadQuery();
-        query.addArgument(getNameFieldName());
+        query.addArgument(getNameParameter());
         StringWriter writer = new StringWriter();
         writer.write("SELECT " + getCounterFieldName());
         writer.write(" FROM " + getQualifiedTableName());
         writer.write(" WHERE " + getNameFieldName());
-        writer.write(" = #" + getNameFieldName());
+        writer.write(" = #" + getNameParameter());
         query.setSQLString(writer.toString());
 
         return query;
@@ -266,14 +282,14 @@ public class TableSequence extends QuerySequence {
     @Override
     protected DataModifyQuery buildUpdateQuery() {
         DataModifyQuery query = new DataModifyQuery();
-        query.addArgument(getNameFieldName());
+        query.addArgument(getNameParameter());
         query.addArgument("PREALLOC_SIZE");
         StringWriter writer = new StringWriter();
         writer.write("UPDATE " + getQualifiedTableName());
         writer.write(" SET " + getCounterFieldName());
         writer.write(" = " + getCounterFieldName());
         writer.write(" + #PREALLOC_SIZE");
-        writer.write(" WHERE " + getNameFieldName() + " = #" + getNameFieldName());
+        writer.write(" WHERE " + getNameFieldName() + " = #" + getNameParameter());
         query.setSQLString(writer.toString());
 
         return query;

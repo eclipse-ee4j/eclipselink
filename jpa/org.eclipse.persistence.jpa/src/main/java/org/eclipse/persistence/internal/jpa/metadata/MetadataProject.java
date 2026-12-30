@@ -786,8 +786,7 @@ public class MetadataProject {
             addSequenceGenerator(sequenceGenerator, catalog, schema, null);
         } else {
             sequenceGenerator.setUseDelimiters(useDelimitedIdentifier());
-            sequenceGenerator.setCatalog(MetadataHelper.getName(sequenceGenerator.getCatalog(), catalog, sequenceGenerator.getCatalogContext(), m_logger, sequenceGenerator.getLocation()));
-            sequenceGenerator.setSchema(MetadataHelper.getName(sequenceGenerator.getSchema(), schema, sequenceGenerator.getSchemaContext(), m_logger, sequenceGenerator.getLocation()));
+            sequenceGenerator.applyDefaults(catalog, schema, m_logger);
             if (sequenceGenerator.shouldOverride(m_packageSequenceGenerators.get(packageName))) {
                 m_packageSequenceGenerators.put(packageName, sequenceGenerator);
             }
@@ -910,6 +909,11 @@ public class MetadataProject {
                 + ", initial value " + sequence.getInitialValue() + ")";
     }
 
+    /** Whether the generator or sequence is a repeated generator of a package. */
+    public boolean isRepeatedPackageGenerator(Object generator) {
+        return m_repeatedPackageGenerators.contains(generator);
+    }
+
     /** Repeated generators of a package are checked later, and only if they are used. */
     private boolean isRepeated(SequenceGeneratorMetadata sequenceGenerator, TableGeneratorMetadata tableGenerator) {
         return m_repeatedPackageGenerators.contains(sequenceGenerator) || m_repeatedPackageGenerators.contains(tableGenerator);
@@ -965,10 +969,8 @@ public class MetadataProject {
             throw ValidationException.sequenceGeneratorUsingAReservedName(DEFAULT_IDENTITY_GENERATOR, sequenceGenerator.getLocation());
         }
 
-        // Catalog could be "" or null, need to check for an XML default.
-        sequenceGenerator.setCatalog(MetadataHelper.getName(sequenceGenerator.getCatalog(), defaultCatalog, sequenceGenerator.getCatalogContext(), m_logger, sequenceGenerator.getLocation()));
-        // Schema could be "" or null, need to check for an XML default.
-        sequenceGenerator.setSchema(MetadataHelper.getName(sequenceGenerator.getSchema(), defaultSchema, sequenceGenerator.getSchemaContext(), m_logger, sequenceGenerator.getLocation()));
+        // Catalog and schema could be "" or null, need to check for XML defaults.
+        sequenceGenerator.applyDefaults(defaultCatalog, defaultSchema, m_logger);
 
         // Check if the name is used with a table generator.
         TableGeneratorMetadata tableGenerator = m_tableGenerators.get(name);

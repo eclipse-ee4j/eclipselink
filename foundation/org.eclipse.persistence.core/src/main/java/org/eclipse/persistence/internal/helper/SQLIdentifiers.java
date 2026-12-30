@@ -62,17 +62,29 @@ public final class SQLIdentifiers {
         return identifier.substring(1, identifier.length() - 1).replace(end + end, end);
     }
 
-    /** Add the standard delimiters to each identifier of the name that has none. */
+    /**
+     * Add the standard delimiters to each identifier of the name, for persistence units with delimited identifiers.
+     * Delimiters that are already there are part of the identifier then.
+     */
     public static String delimit(String sqlName) {
         List<String> identifiers = split(sqlName);
-        identifiers.replaceAll(identifier -> identifier.isEmpty() || isDelimited(identifier) ? identifier : '"' + identifier + '"');
+        identifiers.replaceAll(identifier -> identifier.isEmpty() ? identifier : quote(identifier));
         return String.join(".", identifiers);
+    }
+
+    /** Add the standard delimiters to the identifier, which is taken literally. */
+    public static String quote(String identifier) {
+        return '"' + identifier.replace("\"", "\"\"") + '"';
     }
 
     /** Replace the delimiters of a delimited identifier with those of the platform. */
     public static String withDelimitersOf(Platform platform, String identifier) {
-        return isDelimited(identifier)
-                ? platform.getStartDelimiter() + withoutDelimiters(identifier) + platform.getEndDelimiter() : identifier;
+        if (!isDelimited(identifier)) {
+            return identifier;
+        }
+        String end = platform.getEndDelimiter();
+        String name = withoutDelimiters(identifier);
+        return platform.getStartDelimiter() + (end.isEmpty() ? name : name.replace(end, end + end)) + end;
     }
 
     /** Replace the standard delimiters in a qualified name, which not all databases accept, with those of the platform. */

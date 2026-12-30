@@ -166,9 +166,19 @@ public class NativeSequence extends QuerySequence {
             return ((DatabasePlatform)getDatasourcePlatform()).buildSelectQueryForIdentity(getQualified(seqName), size);
         } else {
             // The name itself stays, because the login finds the sequence by it.
-            String sequenceName = SQLIdentifiers.withPlatformDelimiters(getDatasourcePlatform(), getQualified(seqName));
+            String sequenceName = SQLIdentifiers.withPlatformDelimiters(getDatasourcePlatform(),
+                    hasOwnQualifier(seqName) ? seqName : getQualified(seqName));
             return ((DatasourcePlatform)getDatasourcePlatform()).buildSelectQueryForSequenceObject(sequenceName, size);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the name of the sequence object contains its schema, which then
+     * replaces the default one of the platform.
+     */
+    public boolean hasOwnQualifier(String seqName) {
+        return !isCustomQualifier() && SQLIdentifiers.split(seqName).size() > 1;
     }
 
     /**

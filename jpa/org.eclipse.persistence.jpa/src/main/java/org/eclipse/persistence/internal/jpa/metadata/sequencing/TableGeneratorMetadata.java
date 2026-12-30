@@ -22,6 +22,7 @@
 package org.eclipse.persistence.internal.jpa.metadata.sequencing;
 
 import java.util.List;
+import java.util.Locale;
 
 import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
@@ -31,6 +32,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.tables.TableMetadata;
 import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.tools.schemaframework.IndexDefinition;
 
 /**
  * A wrapper class to a table generator metadata.
@@ -56,6 +58,7 @@ public class TableGeneratorMetadata extends TableMetadata {
     private String m_pkColumnName;
     private String m_valueColumnName;
     private boolean m_keepsTableDelimiters;
+    private boolean m_delimitsNames;
 
     /**
      * INTERNAL:
@@ -271,7 +274,41 @@ public class TableGeneratorMetadata extends TableMetadata {
             sequence.setCounterFieldName(m_valueColumnName);
         }
 
+        if (m_delimitsNames) {
+            sequence.setNameFieldName(delimitColumn(sequence.getNameFieldName(), m_pkColumnName));
+            sequence.setCounterFieldName(delimitColumn(sequence.getCounterFieldName(), m_valueColumnName));
+        }
+
         return sequence;
+    }
+
+    /**
+     * The default columns of a table without a name of its own stay, because
+     * the table of the platform is shared with other generators.
+     */
+    private String delimitColumn(String column, String declared) {
+        boolean isShared = (declared == null || declared.isEmpty()) && (getName() == null || getName().isEmpty());
+        return isShared ? column : SQLIdentifiers.quote(column);
+    }
+
+    /**
+     * INTERNAL:
+     * The columns of the indexes are delimited like the columns of the table.
+     */
+    @Override
+    public void processIndexes() {
+        super.processIndexes();
+
+        if (m_delimitsNames) {
+            for (IndexDefinition index : getDatabaseTable().getIndexes()) {
+                index.getFields().replaceAll(field -> {
+                    // The column can be followed by its order.
+                    int order = field.toUpperCase(Locale.ROOT).endsWith(" DESC") ? field.length() - 5
+                            : field.toUpperCase(Locale.ROOT).endsWith(" ASC") ? field.length() - 4 : field.length();
+                    return SQLIdentifiers.quote(field.substring(0, order).trim()) + field.substring(order);
+                });
+            }
+        }
     }
 
     /**
@@ -289,21 +326,34 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     @Override
     public String buildQualifiedName(String catalog, String schema, String name) {
+        return super.buildQualifiedName(catalogInFrontOf(name, getCatalog(), getSchema(), catalog, schema),
+                schemaInFrontOf(name, getSchema(), schema), name);
+    }
+
+    /** The schema to add in front of a name that can contain one. */
+    static String schemaInFrontOf(String name, String declaredSchema, String schema) {
         List<String> identifiers = SQLIdentifiers.split(name);
         int count = identifiers.size();
-        if (count > 1 && isDefaultOrEqual(getSchema(), identifiers.get(count - 2))) {
-            schema = "";
+        return count > 1 && isDefaultOrEqual(declaredSchema, identifiers.get(count - 2)) ? "" : schema;
+    }
+
+    /**
+     * The catalog to add in front of a name that can contain one. A declared
+     * catalog is only left out if the name contains it as its catalog.
+     */
+    static String catalogInFrontOf(String name, String declaredCatalog, String declaredSchema, String catalog, String schema) {
+        List<String> identifiers = SQLIdentifiers.split(name);
+        int count = identifiers.size();
+        String remainingSchema = schemaInFrontOf(name, declaredSchema, schema);
+        if (count > 2) {
+            return isDefaultOrEqual(declaredCatalog, identifiers.get(count - 3)) ? "" : catalog;
         }
-        // A schema in front of a qualified name is the catalog.
-        if (count > 2 && isDefaultOrEqual(getCatalog(), identifiers.get(count - 3))
-                || count == 2 && !schema.isEmpty() && isDefaultOrEqual(getCatalog(), schema)) {
-            catalog = "";
+        if (count < 2 || declaredCatalog != null && !declaredCatalog.isEmpty()) {
+            return catalog;
         }
-        // Databases without schemas have the catalog in front of the table.
-        if (count == 2 && schema.isEmpty() && isEqual(catalog, identifiers.get(0))) {
-            catalog = "";
-        }
-        return super.buildQualifiedName(catalog, schema, name);
+        // A schema in front of a qualified name is the catalog. Databases
+        // without schemas have the catalog in front of the name.
+        return !remainingSchema.isEmpty() || isEqual(catalog, identifiers.get(0)) ? "" : catalog;
     }
 
     private static boolean isDefaultOrEqual(String declared, String identifier) {
@@ -370,7 +420,8 @@ public class TableGeneratorMetadata extends TableMetadata {
     @Override
     public void setUseDelimiters(boolean useDelimiters) {
         super.setUseDelimiters(useDelimiters);
-        if (useDelimiters && m_keepsTableDelimiters) {
+        m_delimitsNames = useDelimiters && m_keepsTableDelimiters;
+        if (m_delimitsNames) {
             getDatabaseTable().setName(SQLIdentifiers.delimit(getDatabaseTable().getName()));
             getDatabaseTable().setTableQualifier(SQLIdentifiers.delimit(getDatabaseTable().getTableQualifier()));
         }

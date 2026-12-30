@@ -30,14 +30,18 @@ import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.names.Nam
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.other.OtherModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.qualified.QualifiedEntity;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.repeated.RepeatedModels;
+import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.uuid.UuidModels;
 import org.eclipse.persistence.internal.jpa.metadata.packagegenerators.schemas.SchemaModels;
+import org.eclipse.persistence.internal.jpa.metadata.sequencing.SequenceGeneratorMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.sequencing.TableGeneratorMetadata;
+import org.eclipse.persistence.platform.database.H2Platform;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.sequencing.UUIDSequence;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -202,6 +206,28 @@ class PackageGeneratorMetadataTest {
         assertEquals("C.\"s.1\".\"G.en\"", tableName(null, null, "\"s.1\".\"G.en\""));
     }
 
+    @Test
+    void declaredCatalogIsNotLeftOutOfATableName() {
+        assertEquals("BILLING.BILLING.GEN", tableName("BILLING", null, "BILLING.GEN"));
+        assertEquals("C1.C1.GEN", tableName("C1", null, "C1.GEN"));
+    }
+
+    @Test
+    void sequenceNameCanContainItsSchema() {
+        assertEquals("PKG.INV_SEQ", sequenceName(null, null, "PKG.INV_SEQ"));
+        assertEquals("C1.PKG.INV_SEQ", sequenceName("C1", null, "PKG.INV_SEQ"));
+        assertEquals("PKG.INV_SEQ", sequenceName(null, "PKG", "PKG.INV_SEQ"));
+        assertEquals("S.INV_SEQ", sequenceName(null, null, "INV_SEQ"));
+    }
+
+    private static String sequenceName(String catalog, String schema, String name) {
+        MetadataLogger logger = new MetadataLogger(new ServerSession(new Project(new DatabaseLogin())));
+        SequenceGeneratorMetadata generator = new SequenceGeneratorMetadata(name, 1, catalog, schema, false);
+        generator.applyDefaults(null, "S", logger);
+        Sequence sequence = generator.process(logger, "generator");
+        return sequence.getQualified(sequence.getName());
+    }
+
     private static String tableName(String catalog, String schema, String table) {
         MetadataLogger logger = new MetadataLogger(new ServerSession(new Project(new DatabaseLogin())));
         TableGeneratorMetadata generator = generator(logger, catalog, schema, table);
@@ -237,7 +263,11 @@ class PackageGeneratorMetadataTest {
                 MixedModels.ByDirectTable.class, MixedModels.ByPlainTable.class, MixedModels.ByDirectSequence.class,
                 MixedModels.ByRepeatedSequence.class, MixedModels.ByDefaultSequence.class, QualifiedEntity.class);
 
-        assertEquals("\"PKG\".\"Pkg_Ids\"", connectedTableName(session, QualifiedEntity.class));
+        // With delimited identifiers, the quotes of the name are part of it.
+        assertEquals("\"PKG\".\"\"\"Pkg_Ids\"\"\"", connectedTableName(session, QualifiedEntity.class));
+        TableSequence columns = (TableSequence) sequence(session, MixedModels.ByPlainTable.class);
+        assertEquals("\"SEQ_NAME\"", columns.getNameFieldName());
+        assertEquals("\"SEQ_COUNT\"", columns.getCounterFieldName());
         assertEquals("\"own\".\"Plain\"", connectedTableName(session, MixedModels.ByPlainTable.class));
         assertEquals("\"own\".\"Repeated\"", qualifiedName(sequence(session, MixedModels.ByRepeatedSequence.class)));
         assertEquals("\"unit\".\"Default\"", qualifiedName(sequence(session, MixedModels.ByDefaultSequence.class)));
@@ -272,6 +302,53 @@ class PackageGeneratorMetadataTest {
             // Repeated generators of a package were ignored before.
             assertEquals(isRepeated ? "\"Gen\"" : "Gen", generator.process(logger, null).getQualifiedTableName());
         }
+    }
+
+    @Test
+    void delimitedColumnsUseTheDelimitersOfThePlatform() {
+        ServerSession session = process(List.of(MIXED), List.of("META-INF/package-generators-delimited-orm.xml"),
+                MixedModels.ByPlainTable.class);
+        TableSequence sequence = (TableSequence) sequence(session, MixedModels.ByPlainTable.class);
+        sequence.onConnect(new MySQLPlatform());
+
+        assertEquals("`own`.`Plain`", sequence.getQualifiedTableName());
+        assertEquals("`SEQ_NAME`", sequence.getNameFieldName());
+        assertEquals("`SEQ_COUNT`", sequence.getCounterFieldName());
+    }
+
+    @Test
+    void delimitedColumnsAreNotUsedAsParameterNames() {
+        TableSequence sequence = new TableSequence("row", "\"Gen\"", "\"Row Key\"", "\"Next Value\"");
+        sequence.onConnect(new H2Platform());
+
+        assertEquals("SELECT \"Next Value\" FROM \"Gen\" WHERE \"Row Key\" = #SEQ_NAME", sequence.getSelectQuery().getSQLString());
+        assertEquals(List.of("SEQ_NAME"), sequence.getSelectQuery().getArguments());
+        assertEquals(List.of("SEQ_NAME", "PREALLOC_SIZE"), sequence.getUpdateQuery().getArguments());
+    }
+
+    @Test
+    void schemaInTheNameOfASequenceReplacesTheOneOfThePlatform() {
+        H2Platform platform = new H2Platform();
+        platform.setTableQualifier("UNIT");
+
+        assertEquals("CALL NEXT VALUE FOR PKG.INV_SEQ", nextValueSQL("PKG.INV_SEQ", platform));
+        assertEquals("CALL NEXT VALUE FOR UNIT.INV_SEQ", nextValueSQL("INV_SEQ", platform));
+    }
+
+    private static String nextValueSQL(String name, H2Platform platform) {
+        String sequenceName = name;
+        class Query extends NativeSequence {
+            Query() {
+                super(sequenceName, 1, false);
+            }
+
+            String sql() {
+                return buildSelectQuery(sequenceName, 1).getSQLString();
+            }
+        }
+        Query sequence = new Query();
+        sequence.onConnect(platform);
+        return sequence.sql();
     }
 
     private static String connectedTableName(ServerSession session, Class<?> entity) {
@@ -358,6 +435,15 @@ class PackageGeneratorMetadataTest {
         assertRepeatedRefused(RepeatedModels.Implicit.class, RepeatedModels.NamedAuto.class);
         // The generator SEQ_GEN of the package defines the sequence of AUTO.
         assertRepeatedRefused(RepeatedModels.Auto.class, RepeatedModels.ClassAuto.class);
+    }
+
+    @Test
+    void repeatedGeneratorWithTheNameOfTheUuidDefaultDoesNotCreateUuids() {
+        ServerSession session = process(List.of(SHARED + ".uuid"), UuidModels.ByUuid.class);
+
+        assertInstanceOf(UUIDSequence.class, sequence(session, UuidModels.ByUuid.class));
+        assertThrows(ValidationException.class, () -> process(List.of(SHARED + ".uuid"), UuidModels.ByUuid.class,
+                UuidModels.ByName.class));
     }
 
     @Test
