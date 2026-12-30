@@ -3486,31 +3486,6 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
-     * True if this instance is a delete already written by writeChanges().
-     * The clone, backup, or original may still be reachable from a reference.
-     */
-    protected boolean isFlushedExplicitDelete(Object object) {
-        if (wasDeleted(object)) {
-            return true;
-        }
-        Map<Object, Object> flushed = this.unregisteredDeletedObjectsCloneToBackupAndOriginal;
-        if (flushed == null) {
-            return false;
-        }
-        if (flushed.containsKey(object)) {
-            return true;
-        }
-        for (Object value : flushed.values()) {
-            Object[] backupAndOriginal = (Object[]) value;
-            if (backupAndOriginal != null && (object == backupAndOriginal[0] || object == backupAndOriginal[1])) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * INTERNAL:
      * Return if the object has been deleted in this unit of work.
      */
     public boolean isObjectDeleted(Object object) {
@@ -4832,11 +4807,6 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
         // If this object is deleted, avoid any discovery and return.
         if (isObjectDeleted(object)) {
-            return;
-        }
-        // writeChanges() unregisters a flushed delete. Keep it from being
-        // persisted again when a later flush still sees it from a reference.
-        if (shouldKeepExplicitDelete() && isFlushedExplicitDelete(object)) {
             return;
         }
 

@@ -336,6 +336,17 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         if (this.discoverUnregisteredNewObjectsWithoutPersist){
             super.discoverUnregisteredNewObjects(clones, newObjects, unregisteredExistingObjects, visitedObjects);
         }else{
+            // isObjectDeleted() handles flushed clones. Skip their backups and originals
+            // by identity once per walk, instead of scanning every delete for each object.
+            if (shouldKeepExplicitDelete() && unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
+                for (Object value : unregisteredDeletedObjectsCloneToBackupAndOriginal.values()) {
+                    for (Object alias : (Object[]) value) {
+                        if (alias != null) {
+                            visitedObjects.put(alias, alias);
+                        }
+                    }
+                }
+            }
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
             Set<Object> cascadePersistErrors = new IdentityHashSet();
