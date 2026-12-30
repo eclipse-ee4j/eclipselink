@@ -74,11 +74,12 @@ class path; another constructor takes the name of a different resource.
 XMLContext context = new XMLContext("customers:orders");
 ----
 
-A session can also have an `xml-login` element, to choose the XML
-platform with `platform-class`. When it has none, MOXy uses its SAX
+A session can also have a login of type `xml-login`
+(`<login xsi:type="xml-login">`), to choose the XML platform with
+`platform-class`. When it has none, MOXy uses its SAX
 platform. The `document-preservation-policy` and
 `equal-namespace-resolvers` elements that the sessions schema allows
-in `xml-login` have no effect at run time; turn document preservation
+in this login have no effect at run time; turn document preservation
 on in the descriptors instead (see
 xref:{relativedir}/native_api005.adoc#native-descriptor-preservation[Preserving Documents without a Binder]).
 

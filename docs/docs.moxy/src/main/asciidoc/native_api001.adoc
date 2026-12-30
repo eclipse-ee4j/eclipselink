@@ -39,6 +39,11 @@ needs neither the `org.eclipse.persistence.moxy` module nor the Jakarta
 XML Binding API at run time. Reading JSON (see
 xref:{relativedir}/native_api004.adoc#native-json[Using JSON]) also
 needs a Jakarta JSON Processing implementation, such as Eclipse Parsson.
+Binary data mappings (see
+xref:{relativedir}/native_api006.adoc#NATIVEAPI006[Native XML Mapping Types])
+need the Jakarta Activation and Jakarta Mail APIs, which are optional
+dependencies of `org.eclipse.persistence.core`, so add them to the
+class path when you use these mappings.
 
 <<native-table-classes,Table 11-1>> lists the main classes.
 

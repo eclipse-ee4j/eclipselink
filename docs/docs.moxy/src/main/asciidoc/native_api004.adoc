@@ -186,8 +186,12 @@ To validate objects, set a schema reference on the descriptor. The
 schema context is the XPath of the type in the schema: `/` followed by
 the type name, with a prefix from the descriptor's namespace resolver.
 `XMLValidator.validateRoot` then marshals the object and validates the
-result; it returns `false` when the object is not valid, and reports
-the errors to the error handler set with `setErrorHandler`.
+result. With the default error handler, `validateRoot` returns `false`
+on a schema validation error. If you install a custom error handler
+with `setErrorHandler`, either throw on validation errors or check the
+errors your handler collected before treating the object as valid: a
+handler that only logs the error and returns makes `validateRoot`
+return `true` for an object that is not valid.
 
 [[native-ex-validator]]
 

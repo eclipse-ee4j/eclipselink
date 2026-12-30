@@ -56,8 +56,8 @@ type |`@XmlElements`
 or DOM elements |`@XmlAnyElement` on a collection, `@XmlMixed`
 |`XMLAnyAttributeMapping` |The attributes that no other mapping uses,
 as a `Map<QName, String>` |`@XmlAnyAttribute`
-|`XMLFragmentMapping` |An element kept as a DOM `Node` |`@XmlAnyElement`
-with a DOM `Element` field
+|`XMLFragmentMapping` |An element kept as a DOM `Node` |No direct
+equivalent
 |`XMLFragmentCollectionMapping` |Repeated elements kept as DOM nodes
 |No direct equivalent
 |`XMLBinaryDataMapping` |A `byte[]`, image or other binary value, as

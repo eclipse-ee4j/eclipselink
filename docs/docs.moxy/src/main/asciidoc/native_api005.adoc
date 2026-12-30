@@ -116,11 +116,19 @@ mapping, as in the example above. To change this, set another
 binder.getDocumentPreservationPolicy().setNodeOrderingPolicy(new AppendNewElementsOrderingPolicy());
 ----
 
-* `RelativePositionOrderingPolicy`: after the previous mapped element
-(the default for a binder).
+The policy applies to the element of a mapping that had no element in
+the document before, for example a first nickname:
+
+* `RelativePositionOrderingPolicy`: after the element written for the
+previous mapping (the default for a binder).
 * `AppendNewElementsOrderingPolicy`: at the end of the parent element.
-* `IgnoreNewElementsOrderingPolicy`: new elements are not added; only
+* `IgnoreNewElementsOrderingPolicy`: the element is not added; only
 existing nodes are updated.
+
+An additional item of a collection that already has elements in the
+document is different: with all three policies it is written right
+after the last existing item, as the second phone number is in
+<<native-ex-binder,Example 11-11>>.
 
 [[native-descriptor-preservation]]
 ==== Preserving Documents without a Binder
