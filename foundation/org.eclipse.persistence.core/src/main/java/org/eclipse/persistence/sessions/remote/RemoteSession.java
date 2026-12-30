@@ -134,6 +134,8 @@ public class RemoteSession extends DistributedSession {
      * PUBLIC:
      * Return a repeatable write unit of work for this session.
      * A repeatable write unit of work allows multiple writeChanges (flushes).
+     * An explicit {@code deleteObject} stays deleted. An {@code EntityManager}
+     * still follows the Jakarta Persistence rule.
      *
      * @see RepeatableWriteUnitOfWork
      */

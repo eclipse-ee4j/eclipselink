@@ -609,6 +609,12 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * PUBLIC:
      * Return a repeatable write unit of work for this session.
      * A repeatable write unit of work allows multiple writeChanges (flushes).
+     * <p>
+     * An explicit {@code deleteObject} stays deleted when another registered
+     * object still references it, including through cascade persist.
+     * {@code assignSequenceNumbers()} does not restore that object.
+     * An {@code EntityManager} still follows Jakarta Persistence and can make
+     * the removed instance managed again.
      *
      * @see RepeatableWriteUnitOfWork
      */
