@@ -25,6 +25,7 @@ import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * PUBLIC:
@@ -97,14 +98,21 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
             ClientSession client = (ClientSession)session;
             // If the client session already has a connection for the transaction, then just use it.
             if (client.hasWriteConnection() && (session.isExclusiveIsolatedClientSession() || session.isInTransaction())) {
-                accessors.add(client.getWriteConnection());
-                return accessors;
+                Accessor held = client.isRestrictedToPolicyPools() ? getAccessorOfOwnPool(client) : client.getWriteConnection();
+                if (held != null) {
+                    accessors.add(held);
+                    return accessors;
+                }
             }
-            Accessor accessor = nextAccessor((ServerSession)session.getParent(), query);
+            // The internal client holds the connection under the name of the selected pool of the policy, so that it
+            // is found again if that pool has failed over to another one.
+            String[] selected = new String[1];
+            ServerSession server = (ServerSession)session.getParent();
+            Accessor accessor = client.isRestrictedToPolicyPools() ? nextAccessor(server, query, selected) : nextAccessor(server, query);
             // Assign a write connection for the duration of the transaction.
             if (session.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
                 // Use the returned connection, the acquired one may have been dead and replaced.
-                accessor = client.addWriteConnection(accessor.getPool().getName(), accessor);
+                accessor = client.addWriteConnection(selected[0] != null ? selected[0] : accessor.getPool().getName(), accessor);
             }
             accessors.add(accessor);
         } else if (session.isServerSession()) {
@@ -114,6 +122,15 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
             throw QueryException.partitioningNotSupported(session, query);
         }
         return accessors;
+    }
+
+    private Accessor getAccessorOfOwnPool(ClientSession client) {
+        for (Map.Entry<String, Accessor> connection : client.getWriteConnections().entrySet()) {
+            if (this.connectionPools.contains(connection.getKey())) {
+                return connection.getValue();
+            }
+        }
+        return null;
     }
 
     /**
@@ -134,6 +151,13 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
      * Return the next connection accessor.
      */
     public Accessor nextAccessor(ServerSession session, DatabaseQuery query) {
+        return nextAccessor(session, query, new String[1]);
+    }
+
+    /**
+     * Return the next connection accessor, and set the name of the pool that was selected for it.
+     */
+    private Accessor nextAccessor(ServerSession session, DatabaseQuery query, String[] selected) {
         int index = nextIndex();
         String poolName = this.connectionPools.get(index);
         Accessor accessor = acquireAccessor(poolName, session, query, true);
@@ -142,10 +166,12 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
             int nextIndex = nextIndex();
             poolName = this.connectionPools.get(nextIndex);
             if (index == nextIndex) {
+                selected[0] = poolName;
                 return acquireAccessor(poolName, session, query, false);
             }
             accessor = acquireAccessor(poolName, session, query, true);
         }
+        selected[0] = poolName;
         return accessor;
     }
 

@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -77,6 +77,7 @@ import java.util.Vector;
 public class ClientSession extends AbstractSession {
     protected ServerSession parent;
     protected ConnectionPolicy connectionPolicy;
+    private transient boolean restrictedToPolicyPools;
     protected Map<String, Accessor> writeConnections;
     protected boolean isActive;
     /** Connections that a failed event listener may have changed, no pool may use them again. */
@@ -315,46 +316,21 @@ public class ClientSession extends AbstractSession {
         boolean shouldReleaseConnection = false;
         if (query.getAccessors() == null) {
             // First check for a partitioning policy.
-            // An exclusive session will always use a single connection once allocated.
-            if (!hasWriteConnection()  || !isExclusiveIsolatedClientSession()) {
-                Collection<Accessor> accessors = getAccessors(call, translationRow, query);
-                if (accessors != null && !accessors.isEmpty()) {
-                    query.setAccessors(oncePerPool(accessors));
-                    // the session has been already released and this query is likely instantiates a ValueHolder -
-                    // release exclusive connection immediately after the query is executed, otherwise it may never be released.
-                    shouldReleaseConnection = !this.isActive;
-                }
+            Collection<Accessor> accessors = getPartitionAccessors(call, translationRow, query);
+            if (accessors != null) {
+                query.setAccessors(accessors);
+                // the session has been already released and this query is likely instantiates a ValueHolder -
+                // release exclusive connection immediately after the query is executed, otherwise it may never be released.
+                shouldReleaseConnection = !this.isActive;
             }
         }
         if (query.getAccessors() == null) {
-            // If the connection has not yet been acquired then do it here.
             if (!hasWriteConnection()) {
-                this.parent.acquireClientConnection(this);
                 // The session has been already released and this query is likely instantiates a ValueHolder -
                 // release exclusive connection immediately after the query is executed, otherwise it may never be released.
                 shouldReleaseConnection = !this.isActive;
-                query.setAccessors(getAccessors());
-            } else {
-                // Must use the default write connection if there are multiple connections.
-                if (!isExclusiveIsolatedClientSession() && this.connectionPolicy.isPooled()) {
-                    Accessor defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
-                    if (defaultWriteConnection == null) {
-                        // No default connection yet, must acquire it.
-                        this.parent.acquireClientConnection(this);
-                        defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
-                    }
-                    if (this.writeConnections.size() == 1) {
-                        // Connection is the default, just use it.
-                        query.setAccessors(getAccessors());
-                    } else {
-                        List<Accessor> accessors = new ArrayList(1);
-                        accessors.add(defaultWriteConnection);
-                        query.setAccessors(accessors);
-                    }
-                } else {
-                    query.setAccessors(getAccessors());
-                }
             }
+            query.setAccessors(acquireDefaultAccessors());
         }
         Object result = null;
         RuntimeException exception = null;
@@ -828,6 +804,67 @@ public class ClientSession extends AbstractSession {
             this.uncertainConnections.addAll(getWriteConnections().values());
             throw failure;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the connections that a partitioning policy selects for the query, or null if the query uses the
+     * connection of the session. In a transaction, the session keeps the connections until its end.
+     */
+    public Collection<Accessor> getPartitionAccessors(Call call, AbstractRecord translationRow, DatabaseQuery query) {
+        // An exclusive session will always use a single connection once allocated.
+        if (hasWriteConnection() && isExclusiveIsolatedClientSession()) {
+            return null;
+        }
+        Collection<Accessor> accessors = getAccessors(call, translationRow, query);
+        return accessors == null || accessors.isEmpty() ? null : oncePerPool(accessors);
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if a partitioning policy must not use a connection of a pool that it doesn't list.
+     */
+    public boolean isRestrictedToPolicyPools() {
+        return this.restrictedToPolicyPools;
+    }
+
+    /**
+     * INTERNAL:
+     * Set for a session that EclipseLink uses for a single query, where a listener may have acquired a connection
+     * before the policy of the query selects one.
+     */
+    public void setRestrictedToPolicyPools(boolean restrictedToPolicyPools) {
+        this.restrictedToPolicyPools = restrictedToPolicyPools;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the connections for a query without a partitioning policy, acquire one if there is none yet.
+     * An application-owned unpooled session uses all its connections.
+     */
+    public Collection<Accessor> acquireDefaultAccessors() {
+        // If the connection has not yet been acquired then do it here.
+        if (!hasWriteConnection()) {
+            // A listener may acquire a connection of another pool meanwhile.
+            this.parent.acquireClientConnection(this);
+        }
+        // Must use the default write connection if there are multiple connections.
+        if (!isExclusiveIsolatedClientSession() && (this.connectionPolicy.isPooled() || this.restrictedToPolicyPools)) {
+            // A listener may have added a pooled connection to the unpooled client of a single bulk operation.
+            String connectionName = this.connectionPolicy.isPooled() ? this.connectionPolicy.getPoolName() : ServerSession.NOT_POOLED;
+            Accessor defaultWriteConnection = this.writeConnections.get(connectionName);
+            if (defaultWriteConnection == null) {
+                // No default connection yet, must acquire it.
+                this.parent.acquireClientConnection(this);
+                defaultWriteConnection = this.writeConnections.get(connectionName);
+            }
+            if (this.writeConnections.size() > 1) {
+                List<Accessor> accessors = new ArrayList<>(1);
+                accessors.add(defaultWriteConnection);
+                return accessors;
+            }
+        }
+        return getAccessors();
     }
 
     /**

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,6 +15,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.internal.expressions;
 
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -30,6 +32,8 @@ import java.util.List;
 public class SQLDeleteAllStatementForTempTable extends SQLModifyAllStatementForTempTable {
     protected DatabaseTable targetTable;
     protected List<DatabaseField> targetPrimaryKeyFields;
+    /** Used instead if the target table refers to fields that the temporary table doesn't have. */
+    private SQLDeleteStatement statementWithSelect;
 
     public SQLDeleteAllStatementForTempTable() {
     }
@@ -45,6 +49,21 @@ public class SQLDeleteAllStatementForTempTable extends SQLModifyAllStatementForT
     }
     public List<DatabaseField> getTargetPrimaryKeyFields() {
         return targetPrimaryKeyFields;
+    }
+
+    /**
+     * Execute this statement, which selects the objects in the temporary table with other fields.
+     */
+    public void setStatementWithSelect(SQLDeleteStatement statementWithSelect) {
+        this.statementWithSelect = statementWithSelect;
+    }
+    public SQLDeleteStatement getStatementWithSelect() {
+        return statementWithSelect;
+    }
+
+    @Override
+    public DatabaseCall buildCall(AbstractSession session) {
+        return statementWithSelect == null ? super.buildCall(session) : statementWithSelect.buildCall(session);
     }
 
     @Override
