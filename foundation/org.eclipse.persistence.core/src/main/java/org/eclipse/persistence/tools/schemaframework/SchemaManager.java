@@ -46,7 +46,7 @@
 //         transaction at INFO
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/29/2026: Doug Clarke
-//       - #3455: document the class and its public methods, replacing the removed user guide page
+//       - #3495: document the class and its public methods, replacing the removed user guide page
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -105,10 +105,10 @@ import org.eclipse.persistence.transaction.AbstractTransactionController;
  * <ul>
  * <li>{@link #createDefaultTables(boolean)} creates the tables that do not exist yet, with their constraints, and
  * the sequences. Existing tables are left as they are.
- * <li>{@link #dropDefaultTables()} drops the constraints, the tables and the sequences. The rows of table
- * sequences are deleted, and the sequence tables are kept, unless database schemas are dropped too (see below)
- * and the sequence declares its table in a schema.
- * <li>{@link #replaceDefaultTables()} drops and creates the tables, so all their rows are lost.
+ * <li>{@link #dropDefaultTables()} drops the constraints, the tables and the sequences. How a table sequence is
+ * dropped depends on whether its table is named explicitly (see "Sequence tables" below).
+ * <li>{@link #replaceDefaultTables()} drops and creates the tables, so all their rows are lost. Sequences are
+ * created if missing, and keep their values.
  * <li>{@link #extendDefaultTables(boolean)} creates missing tables and adds missing columns to existing ones.
  * Columns are never removed or changed.
  * <li>{@link #truncateDefaultTables(boolean)} empties the tables, and keeps the tables and sequence counters.
@@ -118,15 +118,45 @@ import org.eclipse.persistence.transaction.AbstractTransactionController;
  * mappings. The table creator is built on the first call and reused, so the value passed first applies to later
  * calls on the same schema manager.
  *
+ * <h2>Sequence tables</h2>
+ * A table sequence keeps its counter in a row of a sequence table. Which rows a drop or replace removes depends on
+ * how the table is named:
+ * <ul>
+ * <li>The project's default sequence table, and a table sequence whose table is not named explicitly, are an
+ * implicit store that other projects and applications may share. {@link #dropDefaultTables()} deletes only the
+ * project's own rows and keeps the table. With database schemas dropped too (see below), this also applies to a
+ * sequence that names only a schema.
+ * <li>A table that a sequence names explicitly ({@link org.eclipse.persistence.sequencing.TableSequence#setTableDeclaredInSchema(boolean)
+ * setTableDeclaredInSchema(true)}, as for {@code @TableGenerator(table = "...")} in Jakarta Persistence) belongs to
+ * the project. {@link #dropDefaultTables()} drops it, with every row in it, including the rows of other
+ * sequences that share it. This does not depend on {@link #setCreateDatabaseSchemas(boolean)}.
+ * </ul>
+ * In the {@code replaceDefaultTables} methods, {@code createSequenceTables = false} drops and creates every
+ * sequence table again, so all their counters restart, including rows that other applications keep in a shared
+ * table, whatever {@code createSequences} says. {@code createSequences = false} drops and creates the sequences,
+ * which resets them; a table that a sequence names explicitly is dropped with them. Only
+ * {@link #replaceDefaultTables()}, which is {@code replaceDefaultTables(true, true, true)}, keeps every counter.
+ *
  * <h2>Writing DDL instead of running it</h2>
  * By default every statement runs on the database. After {@link #outputDDLToWriter(Writer)},
  * {@link #outputDDLToFile(String)}, or the separate create and drop variants
  * ({@link #outputCreateDDLToWriter(Writer)}, {@link #outputDropDDLToWriter(Writer)},
  * {@link #outputCreateDDLToFile(String)}, {@link #outputDropDDLToFile(String)}), the create and drop statements are
- * written there instead, and the database is not changed. Drop statements go to the create writer when no drop
- * writer is set. Call {@link #closeDDLWriter()} when done, and {@link #outputDDLToDatabase()} to go back to the
- * database. {@link #truncateDefaultTables(boolean)} and {@link #validateDefaultTables(Consumer, boolean, boolean)}
+ * written there instead. Drop statements go to the create writer when no drop writer is set. Call
+ * {@link #closeDDLWriter()} when done, and {@link #outputDDLToDatabase()} to go back to the database.
+ * <p>
+ * Only some operations follow the writers, so check before scripting a change to a live database:
+ * <ul>
+ * <li>Set a create writer, or a combined one, whenever you set a drop writer. With only a drop writer, create
+ * statements have no writer and run on the database: {@link #createObject(DatabaseObjectDefinition)} creates
+ * the object, although {@link #shouldWriteToDatabase()} returns {@code false}. The example below sets both.
+ * <li>With {@link #FAST_TABLE_CREATOR} set, {@link #replaceObject(DatabaseObjectDefinition)} runs
+ * {@code DELETE FROM} on the database even when a writer is set.
+ * <li>{@link #extendDefaultTables(boolean)} cannot read the database while writing, so the script holds
+ * {@code CREATE TABLE} statements for every table, not {@code ALTER TABLE} statements for the missing columns.
+ * <li>{@link #truncateDefaultTables(boolean)} and {@link #validateDefaultTables(Consumer, boolean, boolean)}
  * read and change the database even when a writer is set, so call them on a schema manager without one.
+ * </ul>
  *
  * <h2>Database schemas</h2>
  * With {@link #setCreateDatabaseSchemas(boolean) setCreateDatabaseSchemas(true)}, creating an object also creates
@@ -187,8 +217,9 @@ public class SchemaManager {
 
     /**
      * When {@code true}, {@link #replaceObject(DatabaseObjectDefinition)} deletes all the rows of a table instead of
-     * dropping and creating it, and sequences are not created or replaced. Meant for test suites that recreate the
-     * same tables many times. This is a global setting for all schema managers; the default is {@code false}.
+     * dropping and creating it, and sequences are not created or replaced. The {@code DELETE} always runs on the
+     * database, also when DDL is written to a file or writer. Meant for test suites that recreate the same tables
+     * many times. This is a global setting for all schema managers; the default is {@code false}.
      */
     public static boolean FAST_TABLE_CREATOR = false;
 
@@ -357,7 +388,8 @@ public class SchemaManager {
      * Create one database object, such as a table, view, sequence or stored procedure, or write its DDL. A table
      * is created with its primary key and indexes, but without its foreign key constraints (see
      * {@link #createConstraints(TableDefinition)}). With {@link #setCreateDatabaseSchemas(boolean)
-     * setCreateDatabaseSchemas(true)}, the object's database schema is created first, if needed.
+     * setCreateDatabaseSchemas(true)}, the object's database schema is created first, if needed. The DDL goes to
+     * the create writer if one is set; with only a drop writer set, the object is created on the database.
      *
      * @param databaseObjectDefinition the object to create
      * @throws EclipseLinkException if a statement fails, for example because the object already exists
@@ -894,7 +926,9 @@ public class SchemaManager {
     }
 
     /**
-     * Drop the foreign key constraints of a table, so that it and the tables it refers to can be dropped.
+     * Drop the foreign key constraints of a table, so that it and the tables it refers to can be dropped. Its
+     * separately created unique constraints are dropped too, on platforms that create them apart from the table.
+     * On the database, a constraint that fails to drop, for example because it does not exist, is skipped.
      *
      * @param tableDefinition the table whose constraints to drop
      * @throws EclipseLinkException if a statement fails
@@ -1334,7 +1368,8 @@ public class SchemaManager {
     }
 
     /**
-     * Write the drop statements to a file instead of running them. The file is replaced.
+     * Write the drop statements to a file instead of running them. The file is replaced. Set a create file or
+     * writer too: without one, create statements still run on the database.
      *
      * @param fileName a file name or a {@code file:} URL
      */
@@ -1377,7 +1412,8 @@ public class SchemaManager {
     }
 
     /**
-     * Write the drop statements to a writer instead of running them.
+     * Write the drop statements to a writer instead of running them. Set a create writer or file too: without
+     * one, create statements still run on the database.
      *
      * @param dropWriter the writer
      */
@@ -1387,7 +1423,8 @@ public class SchemaManager {
 
     /**
      * Drop one database object and create it again. A failure to drop it, for example because it does not exist
-     * yet, is ignored. A table loses its rows.
+     * yet, is ignored. A table loses its rows. With {@link #FAST_TABLE_CREATOR} set, a table is emptied with
+     * {@code DELETE FROM} on the database instead, even when a writer is set.
      *
      * @param databaseDefinition the object to replace
      * @throws EclipseLinkException if creating the object fails
@@ -2035,9 +2072,11 @@ public class SchemaManager {
 
     /**
      * Drop the constraints, tables and sequences that the session's project maps, and then, with
-     * {@link #setCreateDatabaseSchemas(boolean) setCreateDatabaseSchemas(true)}, their database schemas. The rows
-     * of table sequences are deleted. A sequence table is kept, unless database schemas are dropped too and the
-     * sequence declares its table in a schema. Failures are logged at {@code FINEST} instead of thrown.
+     * {@link #setCreateDatabaseSchemas(boolean) setCreateDatabaseSchemas(true)}, their database schemas. For a
+     * table sequence in the default sequence table, or in a table it does not name explicitly, only its own row is
+     * deleted and the table is kept. A sequence table that a sequence names explicitly is dropped, with the rows of
+     * every sequence in it; see "Sequence tables" in the class comment. Failures are logged at {@code FINEST}
+     * instead of thrown.
      */
     public void dropDefaultTables() {
         // Drop each table w/o throwing exception and/or exit if some don't exist.
@@ -2080,10 +2119,12 @@ public class SchemaManager {
 
     /**
      * Drop and create the tables and constraints that the session's project maps. Sequences are dropped and
-     * created again, which resets them. See {@link #replaceDefaultTables(boolean, boolean, boolean)}.
+     * created again, which resets them, and a sequence table that a sequence names explicitly is dropped. See
+     * {@link #replaceDefaultTables(boolean, boolean, boolean)}.
      *
      * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
-     *                             {@code false} to drop and create them again
+     *                             {@code false} to drop and create them again, which loses every row in them,
+     *                             also the counters of other applications in a shared table
      * @param generateFKConstraints whether to generate foreign key constraints from the mappings
      */
     public void replaceDefaultTables(boolean createSequenceTables, boolean generateFKConstraints) throws EclipseLinkException {
@@ -2096,9 +2137,12 @@ public class SchemaManager {
      * then dropped where possible. Failures are logged at {@code FINEST} instead of thrown.
      *
      * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
-     *                             {@code false} to drop and create them again
+     *                             {@code false} to drop and create them again, which loses every row in them,
+     *                             also the counters of other applications in a shared table
      * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        {@code false} to drop and create them again, which resets them to their initial values
+     *                        as long as their sequence tables are kept too; {@code false} to drop and create them
+     *                        again, which resets them to their initial values and drops a sequence table that a
+     *                        sequence names explicitly. See "Sequence tables" in the class comment.
      * @param generateFKConstraints whether to generate foreign key constraints from the mappings
      */
     public void replaceDefaultTables(boolean createSequenceTables, boolean createSequences, boolean generateFKConstraints) throws EclipseLinkException {
@@ -2223,7 +2267,8 @@ public class SchemaManager {
      * Create the tables that the session's project maps and the database lacks, add missing columns to existing
      * tables, and create constraints and sequences. Columns are never removed or changed. See
      * {@link TableCreator#extendTables(DatabaseSession, SchemaManager)}. Failures are logged at {@code FINEST}
-     * instead of thrown.
+     * instead of thrown. With a writer set the database is not read, so the script creates every table instead
+     * of adding the missing columns.
      *
      * @param generateFKConstraints whether to generate foreign key constraints from the mappings
      */

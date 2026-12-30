@@ -35,7 +35,7 @@
 //       - #3076: delimit the table qualifier in DDL as runtime SQL does
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/29/2026: Doug Clarke
-//       - #3455: document the class and its public methods, replacing the removed user guide page
+//       - #3495: document the class and its public methods, replacing the removed user guide page
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -101,12 +101,13 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * map) tables, inheritance, secondary tables, version and timestamp locking columns, multitenant columns, and
  * large object columns. Column types come from the Java types of the mapped attributes, or from the column
  * definitions and sizes in the mappings; the database platform of the session that later runs the table creator
- * turns them into that database's types. Foreign key constraints are generated from the mappings when the
- * platform supports them, unless {@code generateFKConstraints} is {@code false}.
+ * turns them into that database's types. Foreign key constraints are inferred from the mappings when the
+ * platform supports them, unless {@code generateFKConstraints} is {@code false}. That flag only controls the
+ * inferred constraints: foreign keys declared on a table, for example with {@code @ForeignKey} in Jakarta
+ * Persistence, are still added.
  * <p>
  * Only relational projects are supported. If the project has an XML, EIS or object-relational data type
- * descriptor, a warning is logged and the returned table creator is incomplete: it holds only the main tables of
- * the descriptors before that one, without join tables or foreign keys.
+ * descriptor, a warning is logged and the returned table creator is empty, with no table definitions at all.
  * <p>
  * {@link SchemaManager} uses this class for its {@code ...DefaultTables} methods, which is the simplest way to
  * create the tables of a project:

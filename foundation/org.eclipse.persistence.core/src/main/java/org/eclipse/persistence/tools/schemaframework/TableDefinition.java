@@ -29,7 +29,7 @@
 //         track created schemas by that name
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/29/2026: Doug Clarke
-//       - #3455: document the class and its public methods, replacing the removed user guide page
+//       - #3495: document the class and its public methods, replacing the removed user guide page
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -187,7 +187,9 @@ public class TableDefinition extends DatabaseObjectDefinition {
 
     /**
      * Add a nullable column whose type is given by its database name, such as {@code "CLOB"} or the name of a
-     * user-defined type. The name is written into the DDL as given, so it is not portable between databases.
+     * user-defined type. A type name that the platform knows may be written as that platform's type instead, for
+     * example {@code "VARCHAR2"} as {@code VARCHAR} on H2; a name it does not know is written into the DDL as
+     * given. Either way the result depends on the database, so prefer a Java type where one fits.
      *
      * @param fieldName the column name
      * @param typeName the database type name

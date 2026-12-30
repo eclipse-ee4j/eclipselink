@@ -22,7 +22,7 @@
 //       - #3103: truncate and its DELETE fallback use the schema-qualified, delimited table name
 //         (with Claude Code (Anthropic) AI assistance)
 //     12/29/2026: Doug Clarke
-//       - #3455: document the class and its operations, replacing the removed user guide page
+//       - #3495: document the class and its operations, replacing the removed user guide page
 //         (with Claude Code (Anthropic) AI assistance)
 package org.eclipse.persistence.tools.schemaframework;
 
@@ -82,7 +82,8 @@ import org.eclipse.persistence.sessions.Session;
  * missing, surplus or different columns.
  * </ul>
  * The default sequence table (see {@link TableSequence}) is never created or dropped as one of the definitions:
- * it is handled with the sequences, which keep their counters.
+ * it is handled with the sequences. Whether the counters survive a drop or replace depends on the operation and
+ * on whether a sequence names its table explicitly; see "Sequence tables" in {@link SchemaManager}.
  * <p>
  * By default a {@link DatabaseException} from a statement is thrown and stops the operation. After
  * {@link #setIgnoreDatabaseException(boolean) setIgnoreDatabaseException(true)} failed statements are skipped and the
@@ -285,10 +286,14 @@ public class TableCreator {
      * @param check whether to skip tables that already exist; when {@code false}, creating a table that exists
      *              fails
      * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
-     *                             {@code false} to drop and recreate them
+     *                             {@code false} to drop and recreate them, which loses every row in them, also
+     *                             the counters of other applications in a shared table
      * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        {@code false} to drop and create them again, which resets them to their initial
-     *                        values (for a table sequence, its row is deleted and inserted again)
+     *                        as long as their sequence tables are kept too; {@code false} to drop and create
+     *                        them again, which resets them to their initial values (for a sequence in a shared
+     *                        table, its row is deleted and inserted again; a table that a sequence names
+     *                        explicitly is dropped and created). See "Sequence tables" in
+     *                        {@link SchemaManager}.
      * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
     public void createTables(final DatabaseSession session, final SchemaManager schemaManager, final boolean build,
@@ -326,8 +331,9 @@ public class TableCreator {
     }
 
     /**
-     * Drop the foreign key constraints of all the tables. A constraint that cannot be dropped, for example because
-     * its table does not exist, is skipped.
+     * Drop the foreign key constraints of all the tables, and their separately created unique constraints on
+     * platforms that create them apart from the table. A constraint that cannot be dropped, for example because
+     * it or its table does not exist, is skipped.
      *
      * @param session the session to run on
      */
@@ -472,7 +478,8 @@ public class TableCreator {
      * Drop the tables and create them again, with their constraints. All rows in the tables are lost.
      * <p>
      * Failures while dropping are ignored, so tables that do not exist yet are simply created. Sequence tables
-     * and sequences are created if missing, and existing ones keep their values.
+     * and sequences are created if missing, and existing ones keep their values (the other {@code replaceTables}
+     * methods can reset them).
      *
      * @param session the session to run on
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
@@ -499,7 +506,7 @@ public class TableCreator {
      * @param session the session to run on
      * @param schemaManager the schema manager that runs or writes the statements
      * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
-     *                             {@code false} to drop and recreate them
+     *                             {@code false} to drop and recreate them, which loses every row in them
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session, SchemaManager schemaManager, boolean createSequenceTables) {
@@ -512,10 +519,14 @@ public class TableCreator {
      * @param session the session to run on
      * @param schemaManager the schema manager that runs or writes the statements
      * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
-     *                             {@code false} to drop and recreate them
+     *                             {@code false} to drop and recreate them, which loses every row in them, also
+     *                             the counters of other applications in a shared table
      * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        {@code false} to drop and create them again, which resets them to their initial
-     *                        values (for a table sequence, its row is deleted and inserted again)
+     *                        as long as their sequence tables are kept too; {@code false} to drop and create
+     *                        them again, which resets them to their initial values (for a sequence in a shared
+     *                        table, its row is deleted and inserted again; a table that a sequence names
+     *                        explicitly is dropped and created). See "Sequence tables" in
+     *                        {@link SchemaManager}.
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
     public void replaceTables(DatabaseSession session, SchemaManager schemaManager, boolean createSequenceTables, boolean createSequences) {
@@ -664,8 +675,9 @@ public class TableCreator {
      * failed statements are skipped.
      * <p>
      * Columns are matched by name, as the database's JDBC metadata reports them. The unique and foreign key
-     * constraints of all the tables are then created; those that already exist fail and are skipped. Indexes are
-     * only created with new tables.
+     * constraints of all the tables are then created. A constraint that already exists fails, and the
+     * constraints of the same kind (unique or foreign key) that follow it on that table are then not created
+     * either, so add a new constraint to an existing table yourself. Indexes are only created with new tables.
      * <p>
      * Column names are compared with the names the database reports, which on PostgreSQL are in lower case for
      * unquoted names. With upper case names in the definitions, call

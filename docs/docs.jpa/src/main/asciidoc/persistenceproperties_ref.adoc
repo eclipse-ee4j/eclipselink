@@ -3931,7 +3931,7 @@ PostgreSQL EclipseLink uses `CREATE SCHEMA IF NOT EXISTS`, and on
 PostgreSQL and SQL Server it skips the statement when the catalog already
 lists the schema. If creating the schema fails, for example because it
 already exists on a database without either check, the failure is logged
-and the tables and sequences are still created in it.
+and EclipseLink still attempts to create the tables and sequences in it.
 * A schema is only dropped when it is empty. A schema that still holds
 objects the persistence unit does not map is kept.
 * A table generator that names a schema but no table keeps its counter in
@@ -4007,7 +4007,9 @@ properties are built on EclipseLink's native schema framework, in the
 applications with a native `DatabaseSession` can use directly. The
 behaviour described above for database schemas, truncation and
 transactions applies to it too, except that its truncate does not run the
-SQL load script. Its `SchemaManager` class creates, drops,
+SQL load script. The native equivalent of `SchemaManager.truncate()` is
+`truncateDefaultTables(true)` on a new native `SchemaManager` that has no
+DDL file or writer set. Its `SchemaManager` class creates, drops,
 replaces, extends, truncates and validates the tables that a project maps,
 or writes their DDL to a file. `TableDefinition` describes a table in a
 database-independent way, with Java types for its columns, `TableCreator`
