@@ -61,6 +61,11 @@ import java.util.Map;
  */
 public class QueryKeyExpression extends ObjectExpression {
 
+    /**
+     * Pinned so a FunctionExpression serialized by an earlier build can still be read.
+     */
+    private static final long serialVersionUID = -6826898363693800178L;
+
     /** The name of the query key. */
     protected String name;
 

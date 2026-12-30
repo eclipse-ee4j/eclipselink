@@ -42,6 +42,12 @@ import java.util.Set;
  * <p><b>Purpose</b>:Used for all relation operators except for between.
  */
 public class RelationExpression extends CompoundExpression {
+
+    /**
+     * Pinned so a relation serialized by an earlier build can still be read.
+     */
+    private static final long serialVersionUID = 1891416460151721233L;
+
     /** PERF: Cache if the expression is an object comparison expression. */
     protected Boolean isObjectComparisonExpression;
 
@@ -133,12 +139,7 @@ public class RelationExpression extends CompoundExpression {
                     if (leftValue instanceof List<?> leftVector) {
                         return doesAnyOfLeftValuesConform(leftVector, rightValue, session);
                     } else {
-                        boolean matches = this.operator.doesRelationConform(leftValue, rightValue);
-                        boolean extra = inListContains(leftValue, collection, session);
-                        if (this.operator.getSelector() == ExpressionOperator.In) {
-                            return matches || extra;
-                        }
-                        return matches && !extra;
+                        return this.operator.doesRelationConform(leftValue, rightValue);
                     }
                 }
             }
@@ -242,7 +243,12 @@ public class RelationExpression extends CompoundExpression {
      * relationship is stored as the foreign-key field, not the related object.
      */
     private static boolean valuesMatchByPrimaryKey(Object left, Object right, AbstractSession session) {
-        if (left == null || right == null) {
+        if (left == null || right == null || session == null) {
+            return false;
+        }
+        // Two mapped objects keep the original path, including aggregate
+        // comparisons that cannot conform in memory.
+        if (session.getDescriptor(left.getClass()) != null && session.getDescriptor(right.getClass()) != null) {
             return false;
         }
         if (idsEqual(left, right)) {

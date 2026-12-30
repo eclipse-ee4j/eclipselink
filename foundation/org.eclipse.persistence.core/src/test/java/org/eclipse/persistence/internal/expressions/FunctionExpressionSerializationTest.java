@@ -77,6 +77,8 @@ class FunctionExpressionSerializationTest {
     @Test
     void serialVersionUidMatchesEarlierComputedValue() {
         assertEquals(4805230343843516409L, ObjectStreamClass.lookup(FunctionExpression.class).getSerialVersionUID());
+        assertEquals(-6826898363693800178L, ObjectStreamClass.lookup(QueryKeyExpression.class).getSerialVersionUID());
+        assertEquals(1891416460151721233L, ObjectStreamClass.lookup(RelationExpression.class).getSerialVersionUID());
     }
 
     @Test
