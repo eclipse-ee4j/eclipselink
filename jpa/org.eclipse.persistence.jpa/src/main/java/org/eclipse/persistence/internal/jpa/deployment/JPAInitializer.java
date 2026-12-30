@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -163,7 +164,8 @@ public abstract class JPAInitializer {
 
     /**
      * Find custom PersistenceUnitInfo in custom persistence unit cache by provided {@link PersistenceConfiguration}.
-     * Reuse a cached instance with the same to-one default, otherwise create a new snapshot.
+     * Reuse a cached instance with the same to-one default and the same module and package
+     * descriptors, otherwise create a new snapshot.
      *
      * @param configuration configuration of the persistence unit
      * @param rootURL root {@link URL} of the persistence unit
@@ -173,11 +175,17 @@ public abstract class JPAInitializer {
         validateCustomPersistenceUnitName(configuration);
         return customPuInfos.compute(configuration.name(), (name, persistenceUnitInfo) -> {
             if (persistenceUnitInfo != null
-                    && persistenceUnitInfo.getDefaultToOneFetchType() == configuration.defaultToOneFetchType()) {
+                    && persistenceUnitInfo.getDefaultToOneFetchType() == configuration.defaultToOneFetchType()
+                    && sameElements(persistenceUnitInfo.getManagedModuleDescriptors(), configuration.managedModuleDescriptors())
+                    && sameElements(persistenceUnitInfo.getManagedPackageDescriptors(), configuration.managedPackageDescriptors())) {
                 return persistenceUnitInfo;
             }
             return new SEPersistenceUnitInfo(configuration, rootURL);
         });
+    }
+
+    private static boolean sameElements(Collection<String> first, Collection<String> second) {
+        return new HashSet<>(first).equals(new HashSet<>(second));
     }
 
     /**

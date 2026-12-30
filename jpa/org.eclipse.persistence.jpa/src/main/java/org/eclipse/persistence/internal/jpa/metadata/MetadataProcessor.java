@@ -204,13 +204,14 @@ public class MetadataProcessor {
     }
 
     private void addDefaultAnnotationListeners(EntityAccessor accessor, EntityListeners annotation) {
-        if (annotation != null) {
+        // value() fails for an absent class, so only read it for listeners that apply.
+        if (annotation != null && takesDefaultListeners(accessor)) {
             addDefaultListeners(accessor, Arrays.stream(annotation.value()).map(Class::getName).toArray());
         }
     }
 
     private void addDefaultListeners(EntityAccessor accessor, Object[] listenerClassNames) {
-        if (!accessor.isMetadataComplete()) {
+        if (takesDefaultListeners(accessor)) {
             for (Object listenerClassName : listenerClassNames) {
                 EntityListenerMetadata listener = new EntityListenerMetadata(null,
                         m_factory.getMetadataClass((String) listenerClassName, false), accessor);
@@ -218,6 +219,24 @@ public class MetadataProcessor {
                 listener.process(accessor, m_loader, true);
             }
         }
+    }
+
+    /**
+     * Returns whether the listeners declared by module and package descriptors apply to the entity.
+     * The metadata-complete flag of an entity only covers annotations of that class, but before 4.0
+     * it also suppressed these listeners. Excluding default listeners covers subclasses too.
+     */
+    private boolean takesDefaultListeners(EntityAccessor accessor) {
+        if (usesLegacyPackageDiscovery() ? accessor.isMetadataComplete() : m_project.isXMLMappingMetadataComplete()) {
+            return false;
+        }
+        for (MetadataDescriptor descriptor = accessor.getDescriptor(); descriptor != null;
+                descriptor = descriptor.getInheritanceParentDescriptor()) {
+            if (descriptor.getClassDescriptor().getEventManager().excludeDefaultListeners()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

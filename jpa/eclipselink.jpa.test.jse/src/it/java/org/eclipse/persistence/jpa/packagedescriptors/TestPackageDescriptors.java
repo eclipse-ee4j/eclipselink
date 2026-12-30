@@ -307,11 +307,12 @@ public class TestPackageDescriptors {
     }
 
     @Test
-    public void metadataCompleteEntitySuppressesPackageCallbacks() {
+    public void metadataCompleteEntityKeepsPackageCallbacks() {
         try (Unit unit = new Unit(Record.class)) {
             unit.packages(MODEL_PACKAGE);
             unit.info.setMappingFileNames(List.of("META-INF/package-descriptors/complete.xml"));
-            verifyInsert(unit.create(), false, List.of());
+            // The annotations on the entity are ignored, those of the package are not.
+            verifyInsert(unit.create(), false, List.of("package-first-pre", "package-second-pre"));
         }
     }
 

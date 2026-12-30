@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -525,6 +526,17 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     }
 
     /**
+     * The metadata-complete flag of an entity covers the annotations of that
+     * class, not those of the listeners declared by module and package descriptors.
+     */
+    private boolean isCallback(MetadataMethod method, String annotation, ClassAccessor classAccessor) {
+        if (m_listenerType == JPAEntityListenerHolder.PACKAGE_LISTENER && !getProject().isXMLMappingMetadataComplete()) {
+            return method.isAnnotationPresent(annotation);
+        }
+        return method.isAnnotationPresent(annotation, classAccessor);
+    }
+
+    /**
      * INTERNAL:
      * Process the callback methods. The XML defined callback methods are
      * always added first, followed by those defined by annotations (only if not
@@ -600,59 +612,59 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
                 MetadataMethod metadataMethod = getMetadataClass(method.getDeclaringClass().getName(), false).getMethod(method.getName(), method.getParameterTypes());
                 // Metadata method can be null when dealing with jdk methods: equals, notify, toString, wait etc..
                 if (metadataMethod != null) {
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_UPSERT, classAccessor) && m_preUpsert == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_UPSERT, classAccessor) && m_preUpsert == null) {
                         processCallbackMethod(JPA_PRE_UPSERT, method, otherEntityListeners, this::setPreUpsert);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_MERGE, classAccessor) && m_preMerge == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_MERGE, classAccessor) && m_preMerge == null) {
                         processCallbackMethod(JPA_PRE_MERGE, method, otherEntityListeners, this::setPreMerge);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_INSERT, classAccessor) && m_preInsert == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_INSERT, classAccessor) && m_preInsert == null) {
                         processCallbackMethod(JPA_PRE_INSERT, method, otherEntityListeners, this::setPreInsert);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_DELETE, classAccessor) && m_preDelete == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_DELETE, classAccessor) && m_preDelete == null) {
                         processCallbackMethod(JPA_PRE_DELETE, method, otherEntityListeners, this::setPreDelete);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_UPSERT, classAccessor) && m_postUpsert == null) {
+                    if (isCallback(metadataMethod, JPA_POST_UPSERT, classAccessor) && m_postUpsert == null) {
                         processCallbackMethod(JPA_POST_UPSERT, method, otherEntityListeners, this::setPostUpsert);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_INSERT, classAccessor) && m_postInsert == null) {
+                    if (isCallback(metadataMethod, JPA_POST_INSERT, classAccessor) && m_postInsert == null) {
                         processCallbackMethod(JPA_POST_INSERT, method, otherEntityListeners, this::setPostInsert);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_DELETE, classAccessor) && m_postDelete == null) {
+                    if (isCallback(metadataMethod, JPA_POST_DELETE, classAccessor) && m_postDelete == null) {
                         processCallbackMethod(JPA_POST_DELETE, method, otherEntityListeners, this::setPostDelete);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_LOAD, classAccessor) && m_postLoad == null) {
+                    if (isCallback(metadataMethod, JPA_POST_LOAD, classAccessor) && m_postLoad == null) {
                         processCallbackMethod(JPA_POST_LOAD, method, otherEntityListeners, this::setPostLoad);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_PERSIST, classAccessor) && m_postPersist == null) {
+                    if (isCallback(metadataMethod, JPA_POST_PERSIST, classAccessor) && m_postPersist == null) {
                         processCallbackMethod(JPA_POST_PERSIST, method, otherEntityListeners, this::setPostPersist);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_REMOVE, classAccessor) && m_postRemove == null) {
+                    if (isCallback(metadataMethod, JPA_POST_REMOVE, classAccessor) && m_postRemove == null) {
                         processCallbackMethod(JPA_POST_REMOVE, method, otherEntityListeners, this::setPostRemove);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_POST_UPDATE, classAccessor) && m_postUpdate == null) {
+                    if (isCallback(metadataMethod, JPA_POST_UPDATE, classAccessor) && m_postUpdate == null) {
                         processCallbackMethod(JPA_POST_UPDATE, method, otherEntityListeners, this::setPostUpdate);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_PERSIST, classAccessor) && m_prePersist == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_PERSIST, classAccessor) && m_prePersist == null) {
                         processCallbackMethod(JPA_PRE_PERSIST, method, otherEntityListeners, this::setPrePersist);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_REMOVE, classAccessor) && m_preRemove == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_REMOVE, classAccessor) && m_preRemove == null) {
                         processCallbackMethod(JPA_PRE_REMOVE, method, otherEntityListeners, this::setPreRemove);
                     }
 
-                    if (metadataMethod.isAnnotationPresent(JPA_PRE_UPDATE, classAccessor) && m_preUpdate == null) {
+                    if (isCallback(metadataMethod, JPA_PRE_UPDATE, classAccessor) && m_preUpdate == null) {
                         processCallbackMethod(JPA_PRE_UPDATE, method, otherEntityListeners, this::setPreUpdate);
                     }
                 }

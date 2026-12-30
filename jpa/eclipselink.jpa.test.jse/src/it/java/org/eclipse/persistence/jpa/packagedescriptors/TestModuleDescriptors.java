@@ -262,7 +262,7 @@ public class TestModuleDescriptors {
     }
 
     @Test
-    public void metadataCompleteEntityHasNoListenersOfItsModule() throws Exception {
+    public void metadataCompleteEntityRetainsListenersOfItsModule() throws Exception {
         Files.writeString(classes.resolve("module-complete.xml"), """
                 <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="descriptor.module.ModuleEntity" name="ModuleEntity" metadata-complete="true">
@@ -280,7 +280,8 @@ public class TestModuleDescriptors {
         unit.addManagedModuleDescriptor(MODULE);
         EntityManagerFactory factory = create(unit);
         verifyQueries(factory);
-        verifyEvents(factory, loader, "ModuleEntity", List.of());
+        // The annotation on the entity is ignored, those of the module are not.
+        verifyEvents(factory, loader, "ModuleEntity", List.of("module-first", "module-second"));
     }
 
     /** Before 4.0, only the listeners and statements of a module count without a registration. */
@@ -541,5 +542,140 @@ public class TestModuleDescriptors {
             }
         }
         return properties;
+    }
+
+    @Test
+    public void nestedModuleJar() throws Exception {
+        for (boolean multiRelease : List.of(false, true)) {
+            URL jar = jar(multiRelease);
+            Path war = Files.createTempFile(directory, "app-", ".war");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(war))) {
+                out.putNextEntry(new JarEntry("WEB-INF/lib/pu.jar"));
+                Files.copy(Path.of(jar.toURI()), out);
+                out.closeEntry();
+            }
+            ClassLoader loader = classPathLoader(jar);
+            SEPersistenceUnitInfo info = unit(loader);
+            info.setJarFileUrls(List.of(java.net.URI.create("jar:" + war.toUri() + "!/WEB-INF/lib/pu.jar").toURL()));
+            assertEquals("Multi-Release=" + multiRelease, List.of(MODULE), info.getAllModuleDescriptors());
+        }
+    }
+
+    @Test
+    public void subclassInheritsDefaultListenerExclusion() throws Exception {
+        Path source = directory.resolve("ExcludedChild.java");
+        Files.writeString(source, """
+                package descriptor.module;
+                @jakarta.persistence.Entity(name="ExcludedChild")
+                public class ExcludedChild extends ExcludedEntity {
+                }
+                """);
+        compile(List.of("--class-path", apiPath(), source.toString()));
+        ClassLoader loader = classPathLoader(classes.toUri().toURL());
+        SEPersistenceUnitInfo unit = unit(loader);
+        unit.setManagedClassNames(List.of(MODULE + ".ModuleEntity", MODULE + ".ExcludedEntity", MODULE + ".ExcludedChild"));
+        unit.addManagedModuleDescriptor(MODULE);
+        verifyEvents(create(unit), loader, "ExcludedChild", ENTITY_EVENTS);
+    }
+
+    @Test
+    public void moduleThenPackageThenEntity() throws Exception {
+        Path source = directory.resolve("package-info.java");
+        Path listener = directory.resolve("PackageListener.java");
+        Files.writeString(source, """
+                @jakarta.persistence.EntityListeners(PackageListener.class)
+                package descriptor.module;
+                """);
+        Files.writeString(listener, listener("PackageListener", "package")
+                .replace("package descriptor.module;", "package descriptor.module; import jakarta.persistence.*;"));
+        compile(List.of("--class-path", apiPath(), source.toString(), listener.toString()));
+        ClassLoader loader = classPathLoader(classes.toUri().toURL());
+        SEPersistenceUnitInfo unit = unit(loader);
+        unit.addManagedModuleDescriptor(MODULE);
+        unit.addManagedPackageDescriptor(MODULE);
+        verifyEvents(create(unit), loader, "ModuleEntity", List.of("module-first", "module-second", "package", "declared"));
+    }
+
+    @Test
+    public void metadataCompletePackageWithAbsentListener() throws Exception {
+        Path source = directory.resolve("package-info.java");
+        Path listener = directory.resolve("OptionalListener.java");
+        Files.writeString(source, """
+                @jakarta.persistence.EntityListeners(OptionalListener.class)
+                package descriptor.module;
+                """);
+        Files.writeString(listener, listener("OptionalListener", "optional")
+                .replace("package descriptor.module;", "package descriptor.module; import jakarta.persistence.*;"));
+        compile(List.of("--class-path", apiPath(), source.toString(), listener.toString()));
+        Files.delete(classes.resolve("descriptor/module/OptionalListener.class"));
+        Files.writeString(classes.resolve("complete-with-package.xml"), """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="descriptor.module.ModuleEntity" name="ModuleEntity" metadata-complete="true">
+                        <table name="JPA_PD_RECORD"/>
+                        <exclude-default-listeners/>
+                        <attributes>
+                            <id name="id"><column name="ROW_ID"/></id>
+                            <basic name="value"><column name="ROW_VALUE"/></basic>
+                        </attributes>
+                    </entity>
+                </entity-mappings>
+                """);
+        ClassLoader loader = classPathLoader(classes.toUri().toURL());
+        SEPersistenceUnitInfo unit = unit(loader);
+        unit.setManagedClassNames(List.of(MODULE + ".ModuleEntity"));
+        unit.setMappingFileNames(List.of("complete-with-package.xml"));
+        unit.addManagedPackageDescriptor(MODULE);
+        verifyEvents(create(unit), loader, "ModuleEntity", List.of());
+    }
+
+    @Test
+    public void moduleViaPersistenceXml() throws Exception {
+        Path meta = Files.createDirectories(classes.resolve("META-INF"));
+        Files.writeString(meta.resolve("persistence.xml"), """
+                <persistence xmlns="https://jakarta.ee/xml/ns/persistence" version="4.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_4_0.xsd">
+                  <persistence-unit name="pu-xml-module" transaction-type="RESOURCE_LOCAL">
+                    <class>descriptor.module.ModuleEntity</class>
+                    <module-descriptor>descriptor.module</module-descriptor>
+                    <exclude-unlisted-classes>true</exclude-unlisted-classes>
+                  </persistence-unit>
+                </persistence>
+                """);
+        ClassLoader loader = classPathLoader(classes.toUri().toURL());
+        var props = properties();
+        props.put(PersistenceUnitProperties.CLASSLOADER, loader);
+        try (EntityManagerFactory factory = Persistence.createEntityManagerFactory("pu-xml-module", props)) {
+            verifyQueries(factory);
+            verifyEvents(factory, loader, "ModuleEntity", MODULE_EVENTS);
+        }
+    }
+
+    @Test
+    public void xmlExclusionAndGlobalCompleteSuppressModuleListeners() throws Exception {
+        ClassLoader loader = classPathLoader(classes.toUri().toURL());
+        for (int testCase : List.of(1, 2)) {
+            String mapping = "module-complete-" + testCase + ".xml";
+            Files.writeString(classes.resolve(mapping), """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    %s
+                    <entity class="descriptor.module.ModuleEntity" name="ModuleEntity" metadata-complete="true">
+                        <table name="JPA_PD_RECORD"/>
+                        %s
+                        <attributes>
+                            <id name="id"><column name="ROW_ID"/></id>
+                            <basic name="value"><column name="ROW_VALUE"/></basic>
+                        </attributes>
+                    </entity>
+                </entity-mappings>
+                """.formatted(testCase == 2 ? "<persistence-unit-metadata><xml-mapping-metadata-complete/></persistence-unit-metadata>" : "",
+                    testCase == 1 ? "<exclude-default-listeners/>" : ""));
+            SEPersistenceUnitInfo unit = unit(loader);
+            unit.setManagedClassNames(List.of(MODULE + ".ModuleEntity"));
+            unit.setMappingFileNames(List.of(mapping));
+            unit.addManagedModuleDescriptor(MODULE);
+            EntityManagerFactory factory = create(unit);
+            verifyEvents(factory, loader, "ModuleEntity", List.of());
+        }
     }
 }
