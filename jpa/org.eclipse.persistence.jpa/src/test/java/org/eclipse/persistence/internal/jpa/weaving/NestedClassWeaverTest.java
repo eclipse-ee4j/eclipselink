@@ -59,6 +59,9 @@ import org.eclipse.persistence.tools.weaving.jpa.StaticWeaveProcessor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,6 +83,104 @@ class NestedClassWeaverTest {
     @TempDir
     private Path temp;
     private Path source;
+
+    @ParameterizedTest(name = "property access, static weaving = {0}")
+    @ValueSource(booleans = {true, false})
+    void propertyAcrossUnits(boolean statically) throws Exception {
+        writeUnits(unit("first", property("internal", "false"), List.of(NestedProperty.class)),
+                unit("second", "", List.of(NestedProperty.class)));
+        try (URLClassLoader woven = statically ? weaveStatically(source, "woven") : null) {
+            ClassLoader loader = statically ? woven : new WeavingLoader(weavers());
+            Object item = newObject(loader, NestedProperty.class);
+            writers(loader, "propertyWriters").get("property access:name").accept(item, "changed");
+            assertEquals("changed", field(item, "name"));
+        }
+    }
+
+    @ParameterizedTest(name = "child field, static weaving = {0}, second unit fetch groups = {1}")
+    @CsvSource({"true,true", "false,true", "true,false", "false,false"})
+    void childAcrossUnits(boolean statically, boolean fetchGroups) throws Exception {
+        writeUnits(unit("first", NO_TRACKING, List.of(NestedRoot.class)),
+                unit("second", property("fetchgroups", Boolean.toString(fetchGroups)),
+                        List.of(NestedRoot.class, NestedRoot.Child.class)));
+        try (URLClassLoader woven = statically ? weaveStatically(source, "woven") : null) {
+            ClassLoader loader = statically ? woven : new WeavingLoader(weavers());
+            Object child = newObject(loader, NestedRoot.Child.class);
+            call(loader, NestedRoot.Access.class, "setCopy", child, "changed");
+            assertEquals("changed", field(child, "copy"));
+        }
+    }
+
+    @ParameterizedTest(name = "hidden field, static weaving = {0}")
+    @ValueSource(booleans = {true, false})
+    void hiddenFieldAcrossUnits(boolean statically) throws Exception {
+        writeUnits(unit("first", "", List.of(NestedParent.class, NestedSibling.class)),
+                unit("second", "", List.of(NestedParent.class, NestedSameName.class)));
+        try (URLClassLoader woven = statically ? weaveStatically(source, "woven") : null) {
+            ClassLoader loader = statically ? woven : new WeavingLoader(weavers());
+            Object child = newObject(loader, NestedSameName.class);
+            call(loader, NestedSameName.Access.class, "setOwnName", child, "child");
+            call(loader, NestedParent.Access.class, "setName", child, "parent");
+            Field parentName = loader.loadClass(NestedParent.class.getName()).getDeclaredField("name");
+            parentName.setAccessible(true);
+            assertEquals("child", field(child, "name"));
+            assertEquals("parent", parentName.get(child));
+        }
+    }
+
+    @Test
+    void childWhenOnlyParentIsUnwoven() throws Exception {
+        writeUnits(unit("nested", "", List.of(NestedRoot.class, NestedRoot.Child.class)));
+        WeavingLoader loader = new WeavingLoader(weavers());
+        loader.notWoven = Set.of(NestedRoot.class.getName());
+        Object child = newObject(loader, NestedRoot.Child.class);
+        call(loader, NestedRoot.Access.class, "setCopy", child, "changed");
+        assertEquals("changed", field(child, "copy"));
+    }
+
+    /** A reload must return a valid class with the same methods, even when given already woven bytes. */
+    @Test
+    void redefineWovenInput() throws Exception {
+        PersistenceWeaver weaver = weavers().get(0);
+        String editor = NestedItem.class.getName() + "$Editor";
+        EditorLoader loader = new EditorLoader();
+        byte[] original = classFile(editor);
+        byte[] transformed = weaver.transform(loader, editor.replace('.', '/'), null, null, original);
+        byte[] installed = transformed == null ? original : transformed;
+        Class<?> loaded = loader.define(editor, installed);
+        byte[] replacement = weaver.transform(loader, editor.replace('.', '/'), loaded, null, installed);
+        assertSameMethodCount(loaded, replacement);
+    }
+
+    /** The editor in the first loader predates weaving. The second loader must not affect its redefinition. */
+    @Test
+    void redefineOtherLoader() throws Exception {
+        PersistenceWeaver weaver = weavers().get(0);
+        String editor = NestedItem.class.getName() + "$Editor";
+        EditorLoader first = new EditorLoader();
+        byte[] original = classFile(editor);
+        Class<?> loaded = first.define(editor, original);
+        new WeavingLoader(List.of(weaver)).loadClass(editor);
+        byte[] replacement = weaver.transform(first, editor.replace('.', '/'), loaded, null, original);
+        assertSameMethodCount(loaded, replacement);
+    }
+
+    private static void assertSameMethodCount(Class<?> loaded, byte[] replacement) {
+        if (replacement != null) {
+            Class<?> redefined = new EditorLoader().define(loaded.getName(), replacement);
+            assertEquals(loaded.getDeclaredMethods().length, redefined.getDeclaredMethods().length);
+        }
+    }
+
+    private static final class EditorLoader extends ClassLoader {
+        EditorLoader() {
+            super(NestedCases.class.getClassLoader());
+        }
+
+        Class<?> define(String name, byte[] bytes) {
+            return defineClass(name, bytes, 0, bytes.length);
+        }
+    }
 
     @BeforeEach
     void copyClasses() throws Exception {
@@ -262,10 +363,10 @@ class NestedClassWeaverTest {
         assertNull(call(loader, NestedParent.Access.class, "getName", sameName));
     }
 
-    /** The woven methods of the child override those of the parent. */
+    /** The woven methods of the child override those of the parent, so only the child has to use the field directly. */
     @Test
     void parentAttributeWithNameOfChildAttribute() throws Exception {
-        writeUnits(unit("nested", "", List.of(NestedParent.class, NestedSameName.class)));
+        writeUnits(unit("nested", "", List.of(NestedParent.class, NestedSameName.class, NestedSibling.class)));
         WeavingLoader loader = new WeavingLoader(weavers());
         Object child = newObject(loader, NestedSameName.class);
         List<String> events = listen(child);
@@ -275,6 +376,12 @@ class NestedClassWeaverTest {
         assertEquals("child", field(child, "name"));
         assertEquals("parent", call(loader, NestedParent.Access.class, "getName", child));
         assertEquals(List.of("name=child", "text=text"), events);
+
+        // A child without such a field uses the woven method of the parent
+        Object sibling = newObject(loader, NestedSibling.class);
+        List<String> siblingEvents = listen(sibling);
+        call(loader, NestedParent.Access.class, "setName", sibling, "sibling");
+        assertEquals(List.of("name=sibling"), siblingEvents);
     }
 
     /** A transient field hides the attribute of the parent. */
@@ -373,6 +480,24 @@ class NestedClassWeaverTest {
         // loaded before the weaver was there
         String reader = NestedItem.class.getName() + "$Reader";
         assertNull(transform(weaver, reader, Class.forName(reader)));
+    }
+
+    /** The first unit weaves the parent without the methods which the woven methods of the child call. */
+    @Test
+    void parentWithoutSupportMethods() throws Exception {
+        for (String settings : List.of(NO_TRACKING, property("fetchgroups", "false"), property("changetracking", "false"))) {
+            writeUnits(unit("first", settings, List.of(NestedParent.class, NestedSibling.class)),
+                    unit("second", "", List.of(NestedParent.class, NestedSameName.class)));
+            assertChildAccess(new WeavingLoader(weavers()));
+        }
+    }
+
+    private static void assertChildAccess(ClassLoader loader) throws Exception {
+        Object child = newObject(loader, NestedSameName.class);
+        call(loader, NestedSameName.Access.class, "setOwnName", child, "child");
+        call(loader, NestedParent.Access.class, "setText", child, "text");
+        assertEquals("child", field(child, "name"));
+        assertEquals("text", call(loader, NestedParent.Access.class, "getText", child));
     }
 
     private void assertChangesTracked(ClassLoader loader) throws Exception {

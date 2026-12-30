@@ -54,11 +54,10 @@ final class NestedClassAccess {
     NestedClassAccess(Collection<ClassDetails> managedClasses) {
         this.attributes = new HashMap<>();
         this.managedClassesOfNests = new HashMap<>();
-        Set<String> overriddenAttributes = collectOverriddenAttributes(managedClasses);
         for (ClassDetails details : managedClasses) {
             MetadataClass describedClass = details.getDescribedClass();
             if (describedClass != null && describedClass.hasNestedClasses()) {
-                attributes.put(details.getClassName(), collectAttributes(details, overriddenAttributes));
+                attributes.put(details.getClassName(), collectAttributes(details));
                 managedClassesOfNests.computeIfAbsent(topLevelClassName(details.getClassName()), name -> new HashSet<>())
                         .add(details.getClassName());
             }
@@ -99,7 +98,7 @@ final class NestedClassAccess {
         return attribute != null && attribute.descriptor().equals(descriptor) ? attribute : null;
     }
 
-    private static Map<String, Attribute> collectAttributes(ClassDetails managedClass, Set<String> overriddenAttributes) {
+    private static Map<String, Attribute> collectAttributes(ClassDetails managedClass) {
         Map<String, Attribute> result = new HashMap<>();
         String packageName = packageName(managedClass.getClassName());
         for (ClassDetails details = managedClass; details != null; details = details.getSuperClassDetails()) {
@@ -108,8 +107,7 @@ final class NestedClassAccess {
             // class with the code, javac uses a method of the managed class for all other cases.
             if (describedClass != null && !describedClass.isRecord() && packageName.equals(packageName(details.getClassName()))) {
                 for (AttributeDetails attributeDetails : details.getAttributesMap().values()) {
-                    if (isDeclaredField(attributeDetails)
-                            && !overriddenAttributes.contains(details.getClassName() + '.' + attributeDetails.getAttributeName())) {
+                    if (isDeclaredField(attributeDetails)) {
                         result.putIfAbsent(attributeDetails.getAttributeName(), createAttribute(details, attributeDetails));
                     }
                 }
@@ -122,24 +120,6 @@ final class NestedClassAccess {
             }
         }
         result.values().removeIf(attribute -> attribute.getterMarker() == null && attribute.setterMarker() == null);
-        return result;
-    }
-
-    /**
-     * Collect the attributes of parents with the same name as an attribute of a child. The woven methods of the child
-     * override those of the parent, although the fields are different, so the field of the parent is accessed directly.
-     */
-    private static Set<String> collectOverriddenAttributes(Collection<ClassDetails> managedClasses) {
-        Set<String> result = new HashSet<>();
-        for (ClassDetails details : managedClasses) {
-            for (AttributeDetails attributeDetails : details.getAttributesMap().values()) {
-                if (isDeclaredField(attributeDetails)) {
-                    for (ClassDetails parent = details.getSuperClassDetails(); parent != null; parent = parent.getSuperClassDetails()) {
-                        result.add(parent.getClassName() + '.' + attributeDetails.getAttributeName());
-                    }
-                }
-            }
-        }
         return result;
     }
 

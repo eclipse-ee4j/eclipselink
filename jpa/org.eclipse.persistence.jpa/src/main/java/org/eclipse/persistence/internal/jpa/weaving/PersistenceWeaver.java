@@ -20,9 +20,11 @@ package org.eclipse.persistence.internal.jpa.weaving;
 // J2SE imports
 import java.io.IOException;
 import java.security.ProtectionDomain;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.persistence.spi.ClassTransformer;
@@ -54,7 +56,8 @@ public class PersistenceWeaver implements ClassTransformer {
     private volatile NestedClassAccess nestedClassAccess;
 
     /** Methods added to classes which access managed classes in the same nest, needed if such a class is redefined. */
-    private final Map<String, Set<NestedClassWeaver.AccessMethod>> accessMethods = new ConcurrentHashMap<>();
+    private final Map<ClassLoader, Map<String, Set<NestedClassWeaver.AccessMethod>>> accessMethods =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * INTERNAL:
@@ -275,7 +278,8 @@ public class PersistenceWeaver implements ClassTransformer {
         if (classDetails != null && managedClasses.stream().allMatch(classDetails::isInMetadataHierarchy)) {
             return null;
         }
-        final Set<NestedClassWeaver.AccessMethod> loadedMethods = isRedefined ? accessMethods.getOrDefault(internalName, Set.of()) : null;
+        final Set<NestedClassWeaver.AccessMethod> loadedMethods = isRedefined
+                ? accessMethods.getOrDefault(loader, Map.of()).getOrDefault(internalName, Set.of()) : null;
         if (loadedMethods != null && loadedMethods.isEmpty()) {
             return null;
         }
@@ -300,7 +304,7 @@ public class PersistenceWeaver implements ClassTransformer {
             return null;
         }
         final byte[] bytes = classWriter.toByteArray();
-        accessMethods.put(internalName, weaver.getAccessMethods());
+        accessMethods.computeIfAbsent(loader, key -> new ConcurrentHashMap<>()).put(internalName, weaver.getAccessMethods());
         final String outputPath = PrivilegedAccessHelper.getSystemProperty(SystemProperties.WEAVING_OUTPUT_PATH, "");
         if (!outputPath.isEmpty()) {
             Helper.outputClassFile(className, bytes, outputPath);

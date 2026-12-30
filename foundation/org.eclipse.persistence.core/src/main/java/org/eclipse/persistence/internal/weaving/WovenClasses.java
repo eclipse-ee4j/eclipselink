@@ -11,19 +11,28 @@
  */
 package org.eclipse.persistence.internal.weaving;
 
+import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * INTERNAL:
  * Used by code which the EclipseLink weaver adds to classes nested in managed classes.
  */
 public final class WovenClasses {
 
+    /** Prefixes of the accessors added by the weaver, both have the same length. */
+    private static final String GETTER_PREFIX = "_persistence_get_";
+    private static final String SETTER_PREFIX = "_persistence_set_";
+
     /**
-     * The interfaces a class declares itself. PERF: {@link Class#getInterfaces()} returns a new array each time.
+     * For each class of the accessed objects, the class whose field an accessor reads or writes, or {@code void.class}
+     * if the accessor can not be used. PERF: reflection is only used for the first call.
      */
-    private static final ClassValue<Class<?>[]> INTERFACES = new ClassValue<>() {
+    private static final ClassValue<Map<String, Class<?>>> TARGETS = new ClassValue<>() {
         @Override
-        protected Class<?>[] computeValue(Class<?> type) {
-            return type.getInterfaces();
+        protected Map<String, Class<?>> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
         }
     };
 
@@ -32,23 +41,96 @@ public final class WovenClasses {
     }
 
     /**
-     * Return if the weaver added the marker interface to this class. It is not enough if a parent has the interface:
-     * the parent can be woven although the class is not, or it can be woven with other settings.
+     * Return if the accessor can be called instead of accessing the field of the declaring class directly. It is not
+     * enough to know how the persistence unit weaves the declaring class: the class can be woven by another persistence
+     * unit with other settings, its parent may be not woven, or a child can have a field with the same name, so that the
+     * accessor of the child is called, which uses the other field.
+     *
+     * @param object         the object whose field is accessed, may be {@code null}
+     * @param declaringClass the class which declares the field
+     * @param accessor       name of the {@code _persistence_get_} or {@code _persistence_set_} method
      */
-    public static boolean isWoven(Class<?> type, Class<?> marker) {
-        if (!marker.isAssignableFrom(type)) {
+    public static boolean canCall(Object object, Class<?> declaringClass, String accessor) {
+        if (object == null) {
+            // The direct access throws the exception.
             return false;
         }
-        // PERF: The compiler replaces these checks by constants, so the lookup is only needed for children of woven classes.
-        Class<?> parent = type.getSuperclass();
-        if (parent == null || !marker.isAssignableFrom(parent)) {
-            return true;
+        Class<?> type = object.getClass();
+        Map<String, Class<?>> targets = TARGETS.get(type);
+        Class<?> target = targets.get(accessor);
+        if (target == null) {
+            target = findTarget(type, accessor);
+            targets.put(accessor, target);
         }
-        for (Class<?> declared : INTERFACES.get(type)) {
-            if (declared == marker) {
+        return target == declaringClass;
+    }
+
+    private static Class<?> findTarget(Class<?> type, String accessor) {
+        try {
+            // the method which the JVM selects
+            Class<?> implementation = type;
+            while (implementation != null && !declaresMethod(implementation, accessor)) {
+                implementation = implementation.getSuperclass();
+            }
+            if (implementation == null || !hasSupportMethods(implementation, accessor.startsWith(SETTER_PREFIX))) {
+                return void.class;
+            }
+            // the field which this method uses
+            String field = accessor.substring(GETTER_PREFIX.length());
+            Class<?> target = implementation;
+            while (target != null && !declaresField(target, field)) {
+                target = target.getSuperclass();
+            }
+            // The call is only linked if the class with the field has the method, too.
+            return target != null && declaresMethod(target, accessor) ? target : void.class;
+        } catch (LinkageError e) {
+            // a type used by the class is missing
+            return void.class;
+        }
+    }
+
+    /**
+     * Return if the class has the methods which its accessor calls. They are added to the topmost woven class only, so
+     * they are missing if the parent was woven without fetch groups or change tracking, or not at all.
+     */
+    private static boolean hasSupportMethods(Class<?> type, boolean isSetter) {
+        for (Class<?> declared : type.getInterfaces()) {
+            if (declared == PersistenceWeavedFetchGroups.class
+                    && !hasMethod(type, isSetter ? "_persistence_checkFetchedForSet" : "_persistence_checkFetched", String.class)) {
+                return false;
+            }
+            if (isSetter && declared == PersistenceWeavedChangeTracking.class
+                    && !hasMethod(type, "_persistence_propertyChange", String.class, Object.class, Object.class)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasMethod(Class<?> type, String name, Class<?>... parameterTypes) {
+        try {
+            type.getMethod(name, parameterTypes);
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    private static boolean declaresMethod(Class<?> type, String name) {
+        for (Method method : type.getDeclaredMethods()) {
+            if (method.getName().equals(name)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean declaresField(Class<?> type, String name) {
+        try {
+            type.getDeclaredField(name);
+            return true;
+        } catch (NoSuchFieldException e) {
+            return false;
+        }
     }
 }
