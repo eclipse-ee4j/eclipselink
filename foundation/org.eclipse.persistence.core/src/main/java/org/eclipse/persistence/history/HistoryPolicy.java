@@ -19,10 +19,8 @@
 package org.eclipse.persistence.history;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
-import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
-import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
@@ -49,23 +47,14 @@ import org.eclipse.persistence.mappings.ManyToManyMapping;
 import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.queries.DataModifyQuery;
 import org.eclipse.persistence.queries.DataReadQuery;
-import org.eclipse.persistence.queries.DeleteAllQuery;
-import org.eclipse.persistence.queries.ModifyAllQuery;
 import org.eclipse.persistence.queries.ModifyQuery;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
-import org.eclipse.persistence.queries.ReportQuery;
-import org.eclipse.persistence.queries.ReportQueryResult;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 
 /**
  * <b>Purpose:</b>Expresses how historical data is saved on the data store.
@@ -416,11 +405,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
     public void initialize(AbstractSession session) {
         if (getMapping() != null) {
             setDescriptor(getMapping().getDescriptor());
-        }
-        if (!isValid(session)) {
-            return;
-        }
-        if (getMapping() != null) {
             if (getMapping().isDirectCollectionMapping()) {
                 DatabaseTable refTable = ((DirectCollectionMapping)getMapping()).getReferenceTable();
                 DatabaseTable histTable = getHistoricalTables().get(0);
@@ -446,11 +430,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
         // In this configuration descriptor tables, history tables, and start/end fields
         // are all in the same order.
         if (!getHistoricalTables().isEmpty() && getHistoricalTables().get(0).getName().isEmpty()) {
-            if (offset < 0) {
-                session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTooManyTables(
-                        getHistoricalTables().size(), getDescriptor().getTables().size(), getDescriptor()));
-                return;
-            }
             for (int i = 0; i < getHistoricalTables().size(); i++) {
                 DatabaseTable table = getHistoricalTables().get(i);
                 if (table.getName().isEmpty()) {
@@ -509,25 +488,30 @@ public class HistoryPolicy implements Cloneable, Serializable {
                     DatabaseField historyField = getStart(0).clone();
                     historyField.setTable(historicalTable);
                     sortedStartFields.add(historyField);
-                } else if (!addFieldOf(historicalTable, getStartFields(), sortedStartFields)) {
-                    session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTableFieldNotSet(
-                            "start", historicalTable.getQualifiedName(), getDescriptor()));
-                    return;
+                } else {
+                    for (DatabaseField field : getStartFields()) {
+                        if (field.getTable().equals(historicalTable)) {
+                            sortedStartFields.add(field);
+                            break;
+                        }
+                    }
                 }
                 if (universalEndField) {
                     DatabaseField historyField = getEnd(0).clone();
                     historyField.setTable(historicalTable);
                     sortedEndFields.add(historyField);
-                } else if (!addFieldOf(historicalTable, getEndFields(), sortedEndFields)) {
-                    session.getIntegrityChecker().handleError(DescriptorException.historyPolicyTableFieldNotSet(
-                            "end", historicalTable.getQualifiedName(), getDescriptor()));
-                    return;
+                } else {
+                    for (DatabaseField field : getEndFields()) {
+                        if (field.getTable().equals(historicalTable)) {
+                            sortedEndFields.add(field);
+                            break;
+                        }
+                    }
                 }
             }
             setHistoricalTables(sortedTables);
             setStartFields(sortedStartFields);
             setEndFields(sortedEndFields);
-            logTablesNotMapped(otherTables, session);
         }
         verifyTableQualifiers(session.getPlatform());
 
@@ -549,77 +533,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
     }
 
     /**
-     * Report a policy that names no start field, no end field or no history table, which could only fail
-     * later, at the first write or historical query.
-     */
-    private boolean isValid(AbstractSession session) {
-        DescriptorException error = null;
-        if ((getStartFields() == null) || getStartFields().isEmpty()) {
-            error = DescriptorException.historyPolicyFieldNotSet("start", getDescriptor());
-        } else if ((getEndFields() == null) || getEndFields().isEmpty()) {
-            error = DescriptorException.historyPolicyFieldNotSet("end", getDescriptor());
-        } else if (getHistoricalTables().isEmpty()) {
-            error = DescriptorException.historyPolicyTableNotSet(getDescriptor());
-        }
-        if (error != null) {
-            session.getIntegrityChecker().handleError(error);
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * Add the field of this history table, from fields named with a table: the history table, as the
-     * {@link #addStartFieldName} documentation says, or its source table. Return false if there is none.
-     */
-    private static boolean addFieldOf(DatabaseTable table, List<DatabaseField> fields, List<DatabaseField> sorted) {
-        for (DatabaseField field : fields) {
-            if (field.getTable().equals(table) || isHistoryTableName(field.getTable(), table)) {
-                field.setTable(table);
-                sorted.add(field);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isHistoryTableName(DatabaseTable named, DatabaseTable historyTable) {
-        String historyName = historyTable.getQualifiedName();
-        return historyName.equals(named.getQualifiedName()) || historyName.equals(named.getName())
-                || (DatabasePlatform.shouldIgnoreCaseOnFieldComparisons
-                        && (historyName.equalsIgnoreCase(named.getQualifiedName()) || historyName.equalsIgnoreCase(named.getName())));
-    }
-
-    /**
-     * Warn of history tables named for a source table that neither the class nor its subclasses have,
-     * for example because of a typing error: their history is not written.
-     */
-    private void logTablesNotMapped(List<DatabaseTable> tables, AbstractSession session) {
-        if (tables.isEmpty() || (getDescriptor().getInheritancePolicyOrNull() != null && getDescriptor().getInheritancePolicy().getParentDescriptor() != null)) {
-            // a subclass policy is a clone of its parent's, which has already warned
-            return;
-        }
-        for (DatabaseTable table : tables) {
-            if (!isTableOfSubclass(table)) {
-                session.log(SessionLog.WARNING, SessionLog.METADATA, "history_table_not_mapped",
-                        new Object[] {getDescriptor().getJavaClassName(), table.getQualifiedName(), table.getName()});
-            }
-        }
-    }
-
-    private boolean isTableOfSubclass(DatabaseTable table) {
-        if (getDescriptor().getInheritancePolicyOrNull() == null) {
-            return false;
-        }
-        for (ClassDescriptor child : getDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
-            if (child.getTables().contains(table)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * PUBLIC:
      * Use to specify the names of the mirroring historical tables.
      * <p>
@@ -628,7 +541,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * descriptor.addHistoryTableName().
      */
     public void addHistoryTableName(String name) {
-        checkName(name, "history table");
         HistoricalDatabaseTable table = new HistoricalDatabaseTable("");
         table.setHistoricalName(name);
         getHistoricalTables().add(table);
@@ -649,8 +561,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
             addHistoryTableName(historyTableName);
             return;
         }
-        checkName(sourceTableName, "source table");
-        checkName(historyTableName, "history table");
         HistoricalDatabaseTable table = new HistoricalDatabaseTable(sourceTableName);
         table.setHistoricalName(historyTableName);
         // Note that the equality check is only on sourceTableName, not historyTableName.
@@ -659,27 +569,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
             getHistoricalTables().add(table);
         } else {
             getHistoricalTables().set(index, table);
-        }
-    }
-
-    /**
-     * Refuse a null, empty or blank name, which can only fail later, in SQL.
-     */
-    private static void checkName(String name, String kind) {
-        if ((name == null) || name.isBlank()) {
-            throw new IllegalArgumentException("The " + kind + " name of a history policy cannot be null, empty or blank: [" + name + "]");
-        }
-    }
-
-    /**
-     * Refuse a null type, or a type set before the fields it applies to.
-     */
-    private static void checkFieldType(Class<?> type, List<DatabaseField> fields, String kind) {
-        if (type == null) {
-            throw new IllegalArgumentException("The " + kind + " field type of a history policy cannot be null");
-        }
-        if (fields == null) {
-            throw new IllegalStateException("Add the " + kind + " field name of the history policy before setting its type");
         }
     }
 
@@ -716,9 +605,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * name for a single historical table.
      */
     public void addStartFieldName(String startFieldName) {
-        checkName(startFieldName, "start field");
         DatabaseField startField = new DatabaseField(startFieldName);
-        checkName(startField.getName(), "start field");
         startField.setType(ClassConstants.TIMESTAMP);
         // #440278
         startField.setLength(6);
@@ -744,7 +631,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * of Timestamp is assumed.
      */
     public void setStartFieldType(Class<?> type) {
-        checkFieldType(type, startFields, "start");
         for (DatabaseField existing : startFields) {
             existing.setType(type);
         }
@@ -762,9 +648,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * @see #addStartFieldName
      */
     public void addEndFieldName(String endFieldName) {
-        checkName(endFieldName, "end field");
         DatabaseField endField = new DatabaseField(endFieldName);
-        checkName(endField.getName(), "end field");
         endField.setType(ClassConstants.TIMESTAMP);
         // #440278
         endField.setLength(6);
@@ -789,7 +673,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * @see #setStartFieldType
      */
     public void setEndFieldType(String fieldName, Class<?> type) {
-        checkFieldType(type, endFields, "end");
         for (DatabaseField existing : endFields) {
             existing.setType(type);
         }
@@ -1554,401 +1437,5 @@ public class HistoryPolicy implements Cloneable, Serializable {
         }
         Object result = writeQuery.getSession().executeQuery(historyQuery, translationRow);
         return (result instanceof Integer count) ? count : 1;
-    }
-
-    /**
-     * INTERNAL:
-     * Prepare the history of a bulk update or delete of the policy's class, before its statements run.
-     * The rows it changes are read by their primary keys. For a delete their open versions are closed,
-     * the versions this transaction started are removed, a row with no version gets the version it is
-     * missing, and their join and collection table rows are closed. For an update the rows' values are
-     * read, and the returned state is passed to {@link #postModifyAll}.
-     * <p>
-     * A bulk query therefore reads and writes the history of each row it changes.
-     */
-    public Object preModifyAll(ModifyAllQuery query) {
-        if (!shouldHandleWrites()) {
-            // the database maintains the history tables
-            return null;
-        }
-        AbstractSession session = query.getSession();
-        List<Object> keys = readModifyAllKeys(query);
-        if (keys.isEmpty()) {
-            return null;
-        }
-        Object time = getTransactionTime(session);
-        List<BulkTable> tables = buildBulkTables();
-        if (query.isDeleteAllQuery()) {
-            List<DatabaseMapping> mappings = buildBulkMappings();
-            for (Object key : keys) {
-                for (BulkTable table : tables) {
-                    table.policy().bulkDeleteVersion(key, table.index(), time, session);
-                }
-                for (DatabaseMapping mapping : mappings) {
-                    bulkCloseMappingVersions(mapping, key, time, session);
-                }
-            }
-            return null;
-        }
-        Map<Object, AbstractRecord[]> rows = new LinkedHashMap<>();
-        for (Object key : keys) {
-            AbstractRecord[] before = new AbstractRecord[tables.size()];
-            for (int i = 0; i < tables.size(); i++) {
-                BulkTable table = tables.get(i);
-                before[i] = table.policy().readSourceRow(key, table.index(), session);
-            }
-            rows.put(key, before);
-        }
-        return new BulkUpdate(tables, rows);
-    }
-
-    /**
-     * INTERNAL:
-     * Write the history of a bulk update after its statements ran: each changed row's open version is
-     * closed, or updated in place if this transaction started it, and a version with its new values starts.
-     */
-    public void postModifyAll(ModifyAllQuery query, Object state) {
-        if (!(state instanceof BulkUpdate update)) {
-            return;
-        }
-        AbstractSession session = query.getSession();
-        Object time = getTransactionTime(session);
-        HistoryTransaction transaction = getHistoryTransaction(session);
-        for (Map.Entry<Object, AbstractRecord[]> entry : update.rows().entrySet()) {
-            Object key = entry.getKey();
-            for (int i = 0; i < update.tables().size(); i++) {
-                BulkTable table = update.tables().get(i);
-                AbstractRecord before = entry.getValue()[i];
-                if (before == null) {
-                    // the row is not in that table, for example a subclass table of another subclass
-                    continue;
-                }
-                HistoryPolicy policy = table.policy();
-                AbstractRecord after = policy.readSourceRow(key, table.index(), session);
-                if ((after == null) || sameValues(before, after)) {
-                    continue;
-                }
-                policy.bulkUpdateVersion(key, table.index(), before, after, time, transaction, session);
-            }
-        }
-    }
-
-    /**
-     * INTERNAL:
-     * Return the primary keys of the rows a bulk query changes: of its objects, or read with its selection criteria.
-     */
-    protected List<Object> readModifyAllKeys(ModifyAllQuery query) {
-        AbstractSession session = query.getSession();
-        List<Object> keys = new ArrayList<>();
-        if (query.isDeleteAllQuery() && (((DeleteAllQuery) query).getObjects() != null)) {
-            for (Object object : ((DeleteAllQuery) query).getObjects()) {
-                keys.add(getDescriptor().getObjectBuilder().extractPrimaryKeyFromObject(object, session));
-            }
-            return keys;
-        }
-        ExpressionBuilder builder = new ExpressionBuilder();
-        ReportQuery keyQuery = new ReportQuery(query.getReferenceClass(), builder);
-        if (query.getSelectionCriteria() != null) {
-            keyQuery.setSelectionCriteria(query.getSelectionCriteria().rebuildOn(builder));
-        }
-        keyQuery.retrievePrimaryKeys();
-        keyQuery.dontMaintainCache();
-        AbstractRecord arguments = query.getTranslationRow();
-        Object result = session.executeQuery(keyQuery, (arguments == null) ? new DatabaseRecord() : arguments);
-        if (result instanceof List<?> results) {
-            for (Object each : results) {
-                keys.add(((ReportQueryResult) each).getId());
-            }
-        }
-        return keys;
-    }
-
-    /**
-     * INTERNAL:
-     * Return the history tables a bulk query of the policy's class can change: the policy's own, and those
-     * of its subclasses' policies that it does not have.
-     */
-    protected List<BulkTable> buildBulkTables() {
-        List<BulkTable> tables = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-        addBulkTables(this, tables, names);
-        ClassDescriptor descriptor = getDescriptor();
-        if (descriptor.hasInheritance()) {
-            for (ClassDescriptor child : descriptor.getInheritancePolicy().getAllChildDescriptors()) {
-                if ((child.getHistoryPolicy() != null) && child.getHistoryPolicy().shouldHandleWrites()) {
-                    addBulkTables(child.getHistoryPolicy(), tables, names);
-                }
-            }
-        }
-        return tables;
-    }
-
-    private static void addBulkTables(HistoryPolicy policy, List<BulkTable> tables, Set<String> names) {
-        for (int i = 0; i < policy.getHistoricalTables().size(); i++) {
-            if (names.add(policy.historyTableKey(policy.getHistoricalTables().get(i)))) {
-                tables.add(new BulkTable(policy, i));
-            }
-        }
-    }
-
-    /**
-     * INTERNAL:
-     * Return the join and collection table mappings with history that a bulk delete of the policy's class
-     * removes rows of, including those of its subclasses.
-     */
-    protected List<DatabaseMapping> buildBulkMappings() {
-        List<ClassDescriptor> descriptors = new ArrayList<>();
-        descriptors.add(getDescriptor());
-        if (getDescriptor().hasInheritance()) {
-            descriptors.addAll(getDescriptor().getInheritancePolicy().getAllChildDescriptors());
-        }
-        List<DatabaseMapping> mappings = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-        for (ClassDescriptor descriptor : descriptors) {
-            for (DatabaseMapping mapping : descriptor.getMappings()) {
-                HistoryPolicy policy = null;
-                if (mapping instanceof ManyToManyMapping manyToMany) {
-                    policy = manyToMany.getHistoryPolicy();
-                } else if (mapping instanceof DirectCollectionMapping directCollection) {
-                    policy = directCollection.getHistoryPolicy();
-                }
-                if ((policy != null) && policy.shouldHandleWrites() && names.add(policy.historyTableKey(policy.getHistoricalTables().get(0)))) {
-                    mappings.add(mapping);
-                }
-            }
-        }
-        return mappings;
-    }
-
-    /**
-     * INTERNAL:
-     * Return the values of the row with this primary key in the source table of history table {@code index},
-     * or null if the table has no such row.
-     */
-    protected AbstractRecord readSourceRow(Object key, int index, AbstractSession session) {
-        ClassDescriptor descriptor = getDescriptor();
-        DatabaseTable historyTable = getHistoricalTables().get(index);
-        DatabaseTable source = null;
-        for (DatabaseTable table : descriptor.getTables()) {
-            if (historyTable.equals(table)) {
-                source = table;
-                break;
-            }
-        }
-        if (source == null) {
-            return null;
-        }
-        return readRow(descriptor, source, key, session);
-    }
-
-    private static AbstractRecord readRow(ClassDescriptor descriptor, DatabaseTable source, Object key, AbstractSession session) {
-        SQLSelectStatement statement = new SQLSelectStatement();
-        statement.addTable(source);
-        for (DatabaseField field : descriptor.getFields()) {
-            if (source.equals(field.getTable()) && !statement.getFields().contains(field)) {
-                statement.addField(field.clone());
-            }
-        }
-        statement.setWhereClause(descriptor.getObjectBuilder().buildPrimaryKeyExpression(source));
-        statement.setRequiresAliases(false);
-        statement.normalize(session, null);
-        DataReadQuery query = new DataReadQuery();
-        query.setSQLStatement(statement);
-        Object result = session.executeQuery(query, descriptor.getObjectBuilder().buildRowFromPrimaryKeyValues(key, session));
-        if ((result instanceof List<?> rows) && !rows.isEmpty()) {
-            return (AbstractRecord) rows.get(0);
-        }
-        return null;
-    }
-
-    private static boolean sameValues(AbstractRecord before, AbstractRecord after) {
-        for (DatabaseField field : before.getFields()) {
-            if (!Objects.deepEquals(before.get(field), after.get(field))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * INTERNAL:
-     * Record a bulk delete of the row with this primary key in history table {@code index}.
-     */
-    protected void bulkDeleteVersion(Object key, int index, Object time, AbstractSession session) {
-        AbstractRecord keyRow = getDescriptor().getObjectBuilder().buildRowFromPrimaryKeyValues(key, session);
-        DatabaseTable table = getHistoricalTables().get(index);
-        HistoryTransaction transaction = getHistoryTransaction(session);
-        String tableKey = historyTableKey(table);
-        Expression whereClause = getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table);
-        ExpressionBuilder builder = whereClause.getBuilder();
-        whereClause = builder.getField(getEnd(index)).isNull().and(whereClause);
-        if ((transaction != null) && transaction.isStartedVersion(tableKey, key)) {
-            SQLDeleteStatement deleteStatement = new SQLDeleteStatement();
-            deleteStatement.setTable(table);
-            deleteStatement.setWhereClause(whereClause);
-            executeBulkStatement(deleteStatement, new DatabaseRecord(), keyRow, session);
-            transaction.removeStartedVersion(tableKey, key);
-            return;
-        }
-        SQLUpdateStatement updateStatement = new SQLUpdateStatement();
-        updateStatement.setTable(table);
-        updateStatement.setWhereClause(whereClause);
-        AbstractRecord modifyRow = new DatabaseRecord();
-        modifyRow.add(getEnd(index), time);
-        updateStatement.setModifyRow(modifyRow);
-        AbstractRecord translationRow = keyRow.clone();
-        translationRow.put(getEnd(index), time);
-        int closed = executeBulkStatement(updateStatement, modifyRow, translationRow, session);
-        if ((closed == 0) && !hasVersion(table, getEnd(index), getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table), keyRow, session)) {
-            AbstractRecord previous = readSourceRow(key, index, session);
-            if (previous != null) {
-                insertBulkVersion(index, previous, getUnknownStart(), time, session);
-                logMissingVersion(session, table);
-            }
-        }
-    }
-
-    /**
-     * INTERNAL:
-     * Record a bulk update of the row with this primary key in history table {@code index}.
-     */
-    protected void bulkUpdateVersion(Object key, int index, AbstractRecord before, AbstractRecord after, Object time,
-            HistoryTransaction transaction, AbstractSession session) {
-        AbstractRecord keyRow = getDescriptor().getObjectBuilder().buildRowFromPrimaryKeyValues(key, session);
-        DatabaseTable table = getHistoricalTables().get(index);
-        String tableKey = historyTableKey(table);
-        Expression whereClause = getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table);
-        ExpressionBuilder builder = whereClause.getBuilder();
-        whereClause = builder.getField(getEnd(index)).isNull().and(whereClause);
-        SQLUpdateStatement updateStatement = new SQLUpdateStatement();
-        updateStatement.setTable(table);
-        updateStatement.setWhereClause(whereClause);
-        if ((transaction != null) && transaction.isStartedVersion(tableKey, key)) {
-            // the open version is this transaction's: it takes the new values
-            AbstractRecord modifyRow = new DatabaseRecord();
-            for (DatabaseField field : after.getFields()) {
-                modifyRow.put(field, after.get(field));
-            }
-            updateStatement.setModifyRow(modifyRow);
-            AbstractRecord translationRow = keyRow.clone();
-            for (DatabaseField field : modifyRow.getFields()) {
-                translationRow.put(field, modifyRow.get(field));
-            }
-            executeBulkStatement(updateStatement, modifyRow, translationRow, session);
-            return;
-        }
-        AbstractRecord modifyRow = new DatabaseRecord();
-        modifyRow.add(getEnd(index), time);
-        updateStatement.setModifyRow(modifyRow);
-        AbstractRecord translationRow = keyRow.clone();
-        translationRow.put(getEnd(index), time);
-        int closed = executeBulkStatement(updateStatement, modifyRow, translationRow, session);
-        if ((closed == 0) && !hasVersion(table, getEnd(index), getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table), keyRow, session)) {
-            insertBulkVersion(index, before, getUnknownStart(), time, session);
-            logMissingVersion(session, table);
-        }
-        insertBulkVersion(index, after, time, null, session);
-        if (transaction != null) {
-            transaction.addStartedVersion(tableKey, key);
-        }
-    }
-
-    /**
-     * INTERNAL:
-     * Close the open versions of the join or collection table rows of the source row with this primary key,
-     * which a bulk delete removes, and remove those this transaction inserted.
-     */
-    protected void bulkCloseMappingVersions(DatabaseMapping mapping, Object key, Object time, AbstractSession session) {
-        List<DatabaseField> sourceFields;
-        List<DatabaseField> relationFields;
-        HistoryPolicy policy;
-        if (mapping instanceof ManyToManyMapping manyToMany) {
-            sourceFields = manyToMany.getRelationTableMechanism().getSourceKeyFields();
-            relationFields = manyToMany.getRelationTableMechanism().getSourceRelationKeyFields();
-            policy = manyToMany.getHistoryPolicy();
-        } else {
-            DirectCollectionMapping directCollection = (DirectCollectionMapping) mapping;
-            sourceFields = directCollection.getSourceKeyFields();
-            relationFields = directCollection.getReferenceKeyFields();
-            policy = directCollection.getHistoryPolicy();
-        }
-        ClassDescriptor descriptor = mapping.getDescriptor();
-        AbstractRecord sourceRow = descriptor.getObjectBuilder().buildRowFromPrimaryKeyValues(key, session);
-        for (DatabaseField field : sourceFields) {
-            if (!sourceRow.containsKey(field)) {
-                // a source key that is not the primary key
-                AbstractRecord row = readRow(descriptor, field.getTable(), key, session);
-                if (row == null) {
-                    return;
-                }
-                sourceRow = row;
-                break;
-            }
-        }
-        DatabaseTable historyTable = policy.getHistoricalTables().get(0);
-        ExpressionBuilder builder = new ExpressionBuilder();
-        Expression sourceWhere = null;
-        AbstractRecord translationRow = new DatabaseRecord();
-        for (int i = 0; i < sourceFields.size(); i++) {
-            DatabaseField relationField = relationFields.get(i);
-            sourceWhere = builder.getField(relationField).equal(builder.getParameter(relationField)).and(sourceWhere);
-            translationRow.put(relationField, sourceRow.get(sourceFields.get(i)));
-        }
-        SQLUpdateStatement closeStatement = new SQLUpdateStatement();
-        closeStatement.setTable(historyTable);
-        closeStatement.setWhereClause(builder.getField(policy.getEnd()).isNull().and(sourceWhere));
-        AbstractRecord modifyRow = new DatabaseRecord();
-        modifyRow.add(policy.getEnd(), time);
-        closeStatement.setModifyRow(modifyRow);
-        AbstractRecord closeRow = translationRow.clone();
-        closeRow.put(policy.getEnd(), time);
-        executeBulkStatement(closeStatement, modifyRow, closeRow, session);
-        HistoryTransaction transaction = getHistoryTransaction(session);
-        if ((transaction != null) && transaction.hasStartedMappingTable(policy.historyTableKey(historyTable))) {
-            // rows this transaction inserted now start where they end, see mappingLogicalDelete
-            ExpressionBuilder removeBuilder = new ExpressionBuilder();
-            Expression removeWhere = removeBuilder.getField(policy.getStart()).equal(removeBuilder.getField(policy.getEnd()));
-            for (int i = 0; i < relationFields.size(); i++) {
-                DatabaseField relationField = relationFields.get(i);
-                removeWhere = removeBuilder.getField(relationField).equal(removeBuilder.getParameter(relationField)).and(removeWhere);
-            }
-            SQLDeleteStatement removeStatement = new SQLDeleteStatement();
-            removeStatement.setTable(historyTable);
-            removeStatement.setWhereClause(removeWhere);
-            executeBulkStatement(removeStatement, new DatabaseRecord(), translationRow, session);
-        }
-    }
-
-    private void insertBulkVersion(int index, AbstractRecord values, Object start, Object end, AbstractSession session) {
-        AbstractRecord insertRow = new DatabaseRecord();
-        for (DatabaseField field : values.getFields()) {
-            insertRow.put(field, values.get(field));
-        }
-        insertRow.put(getStart(index), start);
-        if (end != null) {
-            insertRow.put(getEnd(index), end);
-        }
-        SQLInsertStatement insertStatement = new SQLInsertStatement();
-        insertStatement.setTable(getHistoricalTables().get(index));
-        insertStatement.setModifyRow(insertRow);
-        executeBulkStatement(insertStatement, insertRow, insertRow, session);
-    }
-
-    private static int executeBulkStatement(org.eclipse.persistence.internal.expressions.SQLModifyStatement statement,
-            AbstractRecord modifyRow, AbstractRecord translationRow, AbstractSession session) {
-        DataModifyQuery query = new DataModifyQuery();
-        query.setSQLStatement(statement);
-        query.setModifyRow(modifyRow);
-        query.setIsBatchExecutionSupported(false);
-        Object result = session.executeQuery(query, translationRow);
-        return (result instanceof Integer count) ? count : 1;
-    }
-
-    /** A history table of a bulk query: its policy, and its index in the policy. */
-    protected record BulkTable(HistoryPolicy policy, int index) {
-    }
-
-    /** The rows a bulk update changes, by primary key, with their values before it in each table. */
-    private record BulkUpdate(List<BulkTable> tables, Map<Object, AbstractRecord[]> rows) {
     }
 }

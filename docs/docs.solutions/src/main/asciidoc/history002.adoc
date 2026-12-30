@@ -225,20 +225,6 @@ tables. The triggers must keep the start and end columns in the form
 described in
 xref:{relativedir}/history001.adoc#HISTORY001[Introduction to the Solution].
 
-A policy is checked when the persistence unit is deployed. A null,
-empty or blank table or field name is refused when it is set, with an
-`IllegalArgumentException`. Deployment fails if a policy has no start
-field, no end field, or no history table (errors 224 and 225), if a
-history table has no start or end field because the fields are named
-for other tables (error 226), or if more history tables are named by
-position than the entity has tables (error 227). A history table named
-for a table that neither the entity nor its subclasses have is logged
-as a warning, and nothing is written to it.
-
-A start or end field named with a table, such as
-`EMPLOYEE_HIST.ROW_START`, applies to that history table only. The
-history table, or the table it mirrors, can be named.
-
 [[HISTORY002C]]
 
 ==== Task 3: Choose the Clock
