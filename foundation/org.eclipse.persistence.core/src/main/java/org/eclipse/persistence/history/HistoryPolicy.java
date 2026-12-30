@@ -58,6 +58,7 @@ import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 
@@ -941,10 +942,18 @@ public class HistoryPolicy implements Cloneable, Serializable {
             Object time = getTransactionTime(session);
             modifyRow.add(getStart(), time);
             translationRow.add(getStart(), time);
-            if ((values != null) && ((transaction == null)
-                    || !transaction.isClosedMappingRow(historyTableKey(histTable), values))) {
+            String key = historyTableKey(histTable);
+            int ownerSize = mappingOwnerFields().size();
+            if ((values != null) && ((transaction == null) || !transaction.isClosedMappingRow(key, values, ownerSize))) {
                 // the row may be added again: a version another transaction ended after this time would overlap
-                checkNoMappingVersionEndsLater(histTable, arguments, modifyRow, values, time, session);
+                checkNoMappingVersionEndsLater(histTable, mappingRowFields(), values, time, session);
+            }
+            List<Object> position = mappingPositionValues(arguments, modifyRow);
+            if ((position != null)
+                    && ((transaction == null) || !transaction.isClosedMappingRow(positionKey(key), position, ownerSize))) {
+                // a value at a position of an ordered collection: the previous value at that position may have
+                // been removed by another transaction after this time
+                checkNoMappingVersionEndsLater(histTable, mappingPositionFields(), position, time, session);
             }
         }
         historyQuery.setSQLStatement(historyStatement);
@@ -980,6 +989,100 @@ public class HistoryPolicy implements Cloneable, Serializable {
             return null;
         }
         return fields;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the join or collection table fields that hold the source key, which identify the owner of a row.
+     */
+    protected List<DatabaseField> mappingOwnerFields() {
+        DatabaseMapping mapping = getMapping();
+        if (mapping instanceof ManyToManyMapping manyToMany) {
+            return manyToMany.getSourceRelationKeyFields();
+        } else if (mapping instanceof DirectCollectionMapping directCollection) {
+            return directCollection.getReferenceKeyFields();
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * INTERNAL:
+     * Return the source key values of the owner of the join or collection table rows these arguments select,
+     * read from the join or collection table fields or from the source object's fields, or null if the
+     * arguments do not have them all.
+     */
+    protected List<Object> mappingOwnerValues(AbstractRecord arguments) {
+        DatabaseMapping mapping = getMapping();
+        List<DatabaseField> sourceFields;
+        if (mapping instanceof ManyToManyMapping manyToMany) {
+            sourceFields = manyToMany.getSourceKeyFields();
+        } else if (mapping instanceof DirectCollectionMapping directCollection) {
+            sourceFields = directCollection.getSourceKeyFields();
+        } else {
+            return null;
+        }
+        List<DatabaseField> ownerFields = mappingOwnerFields();
+        if (ownerFields.isEmpty() || (ownerFields.size() != sourceFields.size())) {
+            return null;
+        }
+        List<Object> values = new ArrayList<>(ownerFields.size());
+        for (int i = 0; i < ownerFields.size(); i++) {
+            if (arguments.containsKey(ownerFields.get(i))) {
+                values.add(arguments.get(ownerFields.get(i)));
+            } else if (arguments.containsKey(sourceFields.get(i))) {
+                values.add(arguments.get(sourceFields.get(i)));
+            } else {
+                return null;
+            }
+        }
+        return values;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the fields that identify a position in an ordered basic collection (the source key and the
+     * order column), or null if this policy is not that of an ordered basic collection.
+     */
+    protected List<DatabaseField> mappingPositionFields() {
+        if ((getMapping() instanceof DirectCollectionMapping directCollection)
+                && (directCollection.getListOrderField() != null)) {
+            List<DatabaseField> fields = new ArrayList<>(directCollection.getReferenceKeyFields());
+            fields.add(directCollection.getListOrderField());
+            return fields;
+        }
+        return null;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the values that identify a position in an ordered basic collection, or null if this policy is
+     * not that of an ordered basic collection or the arguments do not have them all.
+     */
+    protected List<Object> mappingPositionValues(AbstractRecord arguments, AbstractRecord modifyRow) {
+        List<DatabaseField> fields = mappingPositionFields();
+        if (fields == null) {
+            return null;
+        }
+        List<Object> values = new ArrayList<>(fields.size());
+        for (DatabaseField field : fields) {
+            if (arguments.containsKey(field)) {
+                values.add(arguments.get(field));
+            } else if ((modifyRow != null) && modifyRow.containsKey(field)) {
+                values.add(modifyRow.get(field));
+            } else {
+                return null;
+            }
+        }
+        return values;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the key under which a transaction records the positions of an ordered collection it ended
+     * in this history table.
+     */
+    private static String positionKey(String historyTableKey) {
+        return historyTableKey + "#position";
     }
 
     /**
@@ -1110,11 +1213,22 @@ public class HistoryPolicy implements Cloneable, Serializable {
 
         HistoryTransaction transaction = getHistoryTransaction(session);
         if (transaction != null) {
+            String key = historyTableKey(histTable);
             List<Object> closedValues = mappingRowValues(arguments, null);
+            List<Object> closedPosition = mappingPositionValues(arguments, null);
+            List<Object> owner = mappingOwnerValues(arguments);
             if (complete && (closedValues != null)) {
-                transaction.addClosedMappingRow(historyTableKey(histTable), closedValues);
+                transaction.addClosedMappingRow(key, closedValues);
+                if (closedPosition != null) {
+                    transaction.addClosedMappingRow(positionKey(key), closedPosition);
+                }
+            } else if (owner != null) {
+                // a delete of all the rows of one owner: only that owner's rows were ended
+                transaction.addClosedMappingOwner(key, owner);
+                transaction.addClosedMappingOwner(positionKey(key), owner);
             } else {
-                transaction.addClosedTable(historyTableKey(histTable));
+                transaction.addClosedTable(key);
+                transaction.addClosedTable(positionKey(key));
             }
         }
         if ((transaction != null) && transaction.hasStartedMappingTable(historyTableKey(histTable))) {
@@ -1371,11 +1485,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
     /**
      * INTERNAL:
      * Called before this transaction starts a version of a join or collection table row, given by the values
-     * that identify it. See {@link #checkNoVersionEndsLater(ObjectLevelModifyQuery, int, Object)}.
+     * of these fields: the values that identify the row, or for an ordered basic collection also the owner and
+     * the position. See {@link #checkNoVersionEndsLater(ObjectLevelModifyQuery, int, Object)}.
      */
-    protected void checkNoMappingVersionEndsLater(DatabaseTable historyTable, AbstractRecord arguments, AbstractRecord modifyRow,
+    protected void checkNoMappingVersionEndsLater(DatabaseTable historyTable, List<DatabaseField> fields,
             List<Object> values, Object time, AbstractSession session) {
-        List<DatabaseField> fields = mappingRowFields();
         ExpressionBuilder builder = new ExpressionBuilder();
         Expression where = builder.getField(getEnd()).greaterThan(time);
         AbstractRecord row = new DatabaseRecord();
@@ -1474,7 +1588,8 @@ public class HistoryPolicy implements Cloneable, Serializable {
         DatabaseTable table = getHistoricalTables().get(index);
         AbstractRecord updateRow = new DatabaseRecord();
         for (DatabaseField field : row.getFields()) {
-            if (table.equals(field.getTable()) && !field.equals(getStart(index)) && !field.equals(getEnd(index))) {
+            if (table.equals(field.getTable()) && !field.equals(getStart(index)) && !field.equals(getEnd(index))
+                    && isUpdatableField(field)) {
                 updateRow.put(field, row.get(field));
             }
         }
@@ -1495,6 +1610,23 @@ public class HistoryPolicy implements Cloneable, Serializable {
             translationRow.put(field, updateRow.get(field));
         }
         executeHistoryQuery(writeQuery, updateStatement, updateRow, translationRow, true);
+    }
+
+    /**
+     * INTERNAL:
+     * Return false for a column that is only written on insert. The database keeps the value such a column
+     * was inserted with, and so does the version this transaction started, which already holds it: a later
+     * flush has no record of an earlier change to the column, and would write the object's value.
+     */
+    protected boolean isUpdatableField(DatabaseField field) {
+        if (!field.isUpdatable()) {
+            return false;
+        }
+        DatabaseMapping mapping = getDescriptor().getObjectBuilder().getMappingForField(field);
+        if ((mapping != null) && mapping.isAbstractDirectMapping()) {
+            return ((AbstractDirectMapping) mapping).getField().isUpdatable();
+        }
+        return true;
     }
 
     /**

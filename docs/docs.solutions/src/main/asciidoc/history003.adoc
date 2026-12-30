@@ -107,9 +107,12 @@ before the other version ends. EclipseLink refuses this too, with the
 same error: before starting the version, it reads whether a version of
 the row ends after the transaction's time, one indexed `SELECT` for
 each entity row inserted, each join or collection table row added, and
-each update of a row that has no open version. A row that the same
-transaction removed is not read again, as the new version starts
-exactly where the one it ended stops. With a history column that
+each update of a row that has no open version. For an ordered
+collection of basic values (`@OrderColumn`) it also reads whether the
+value that held the same position ended after that time. A row that the
+same transaction removed, or a row of a source object whose rows the
+same transaction removed together, is not read again, as the new
+version starts exactly where the one it ended stops. With a history column that
 rounds the time up to a coarser step than the clock gives, a removal
 by another transaction less than one step earlier can be refused
 although it came first; the retry succeeds.
