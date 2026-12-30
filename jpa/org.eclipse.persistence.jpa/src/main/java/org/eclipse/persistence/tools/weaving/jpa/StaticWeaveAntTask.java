@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -49,7 +50,8 @@ import java.util.List;
 * then it must specify both its source and persistenceInfo of its composite.
 * Otherwise composite persistence unit member may or may not specify persistenceInfo of its composite.
 * <li>log - specify a logging file. This is optional.
-* <li>loglevel - specify a literal value of EclipseLink logging level(OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST) The default value is OFF(8). This is optional.
+* <li>loglevel - specify a literal value of EclipseLink logging level(OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST) The default value is WARNING. This is optional.
+* <li>failonerror - specify whether the task fails if a managed class of the source could not be woven. With false it logs a warning and copies the class unwoven. The default value is true. This is optional.
 * </ul>
 * <li>The weaving will be performed in place if source and target point to the same location. Weaving in place is ONLY applicable for directory-based sources.
 * </ul>
@@ -76,7 +78,8 @@ public class StaticWeaveAntTask extends Task{
     private String persistencexml;
     private String target;
     private List<Path> classPaths = new ArrayList<>();
-    private int logLevel = SessionLog.OFF;
+    private int logLevel = SessionLog.WARNING;
+    private Boolean failOnError;
     private Writer logWriter;
 
     /**
@@ -124,6 +127,13 @@ public class StaticWeaveAntTask extends Task{
         } else{
             throw StaticWeaveException.illegalLoggingLevel(logLevel);
         }
+    }
+
+    /**
+     * Set whether the task fails if a managed class of the source could not be woven.
+     */
+    public void setFailOnError(boolean failOnError) {
+        this.failOnError = failOnError;
     }
 
     public void setPersistenceinfo(String persistenceinfo) {
@@ -216,6 +226,9 @@ public class StaticWeaveAntTask extends Task{
                weave.setLog(logWriter);
            }
            weave.setLogLevel(this.logLevel);
+           if (failOnError != null) {
+               weave.setFailOnError(failOnError);
+           }
            weave.performWeaving();
        } catch (Exception e) {
            AbstractSessionLog.getLog().logThrowable(AbstractSessionLog.SEVERE, AbstractSessionLog.WEAVER, e);

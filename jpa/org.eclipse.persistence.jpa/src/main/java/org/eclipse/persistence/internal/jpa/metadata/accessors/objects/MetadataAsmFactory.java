@@ -33,7 +33,9 @@ import java.io.InputStream;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.persistence.asm.ASMFactory;
 import org.eclipse.persistence.asm.AnnotationVisitor;
@@ -72,6 +74,9 @@ public class MetadataAsmFactory extends MetadataFactory {
     public static final String PRIMITIVES = "VJIBZCSFD";
     /** Set of desc token characters. */
     public static final String TOKENS = "()<>;";
+
+    /** The classes whose bytes could not be read, with the reason. */
+    private final Map<String, Throwable> readFailures = new LinkedHashMap<>();
 
     /**
      * INTERNAL:
@@ -118,8 +123,10 @@ public class MetadataAsmFactory extends MetadataFactory {
                         ? "unsupported_classfile_version_jdk" : "unsupported_classfile_version";
                 log.log(new SessionLogEntry(SessionLog.SEVERE, SessionLog.METADATA, sessionId, ExceptionLocalization.buildMessage(message, new Object[] {className, ASMFactory.JAVA_LATEST_VERSION}), iae));
             }
+            readFailures.put(className, iae);
             addMetadataClass(getVirtualMetadataClass(className));
         } catch (Exception exception) {
+            readFailures.put(className, exception);
             addMetadataClass(getVirtualMetadataClass(className));
         } finally {
             try {
@@ -130,6 +137,15 @@ public class MetadataAsmFactory extends MetadataFactory {
                 // Ignore.
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the classes whose bytes could not be read, with the reason. Their metadata is missing.
+     */
+    @Override
+    public Map<String, Throwable> getReadFailures() {
+        return readFailures;
     }
 
     /**

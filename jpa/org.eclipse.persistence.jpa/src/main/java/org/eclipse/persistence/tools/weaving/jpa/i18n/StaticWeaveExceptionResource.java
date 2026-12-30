@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,8 +24,9 @@ public final class StaticWeaveExceptionResource extends ListResourceBundle {
                                            { "40003", "No target was specified for weaving"},
                                            { "40004", "Performing weaving in place for JAR file is not allowed"},
                                            { "40005", "An exception was thrown while trying to open a logging file: {0}"},
-                                           { "40006", "Logging level was specified in wrong value, must be one of (OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST)"},
-                                           { "40007", "An exception was thrown while weaving: {0}"}
+                                           { "40006", "Logging level was specified in wrong value, must be one of (OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST,ALL)"},
+                                           { "40007", "An exception was thrown while weaving: {0}"},
+                                           { "40008", "Managed classes of {0} could not be woven, and were copied without weaving:{1}"}
     };
 
     /**

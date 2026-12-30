@@ -43,6 +43,15 @@ public final class SystemProperties {
     public static final String WEAVING_OUTPUT_PATH = "eclipselink.weaving.output.path";
 
     /**
+     * This property is the default for static weaving which has no explicit setting for errors, for example because the
+     * build plugin which runs it does not offer one. With {@code true} (default) static weaving fails if a managed class
+     * of the source could not be woven. With {@code false} it logs a warning and copies the class unwoven. A class
+     * which can't be processed is a failure too if all weaving features of its persistence unit are switched off.
+     * The command line option {@code -failonerror} and the attribute {@code failonerror} of the Ant task override it.
+     */
+    public static final String WEAVING_STATIC_FAIL_ON_ERROR = "eclipselink.weaving.static.fail-on-error";
+
+    /**
      * This property is used in conjunction with WEAVING_OUTPUT_PATH.  By default, existing classes
      * on the path provided to WEAVING_OUTPUT_PATH will not be overridden.  If this is set to true, they will be
      */

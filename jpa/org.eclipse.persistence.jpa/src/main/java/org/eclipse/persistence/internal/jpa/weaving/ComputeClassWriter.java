@@ -192,6 +192,9 @@ class ComputeClassWriter extends ClassWriter {
      */
     private ClassReader typeInfo(final String type) throws IOException {
         try (InputStream is = l.getResourceAsStream(type + ".class")) {
+            if (is == null) {
+                throw new IOException("Class not found: " + type);
+            }
             return ASMFactory.createClassReader(is);
         }
     }
