@@ -285,14 +285,11 @@ public class TableCreator {
      * @param build whether to first turn the foreign keys declared on fields into constraints
      * @param check whether to skip tables that already exist; when {@code false}, creating a table that exists
      *              fails
-     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     * @param createSequenceTables {@code true} to create missing sequence tables without first replacing them,
      *                             {@code false} to drop and recreate them, which loses every row in them, also
      *                             the counters of other applications in a shared table
-     * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        as long as their sequence tables are kept too; {@code false} to drop and create
-     *                        them again, which resets them to their initial values (for a sequence in a shared
-     *                        table, its row is deleted and inserted again; a table that a sequence names
-     *                        explicitly is dropped and created). See "Sequence tables" in
+     * @param createSequences {@code true} to create missing sequences or {@code false} to reset them.
+     *                        For the effect on generator tables, see "Sequence tables" in
      *                        {@link SchemaManager}.
      * @throws DatabaseException if a statement fails and database exceptions are not ignored
      */
@@ -478,8 +475,8 @@ public class TableCreator {
      * Drop the tables and create them again, with their constraints. All rows in the tables are lost.
      * <p>
      * Failures while dropping are ignored, so tables that do not exist yet are simply created. Sequence tables
-     * and sequences are created if missing, and existing ones keep their values (the other {@code replaceTables}
-     * methods can reset them).
+     * and sequences are created if missing. Replacing a generator table as an ordinary mapped table loses
+     * all its counters. See "Sequence tables" in {@link SchemaManager}.
      *
      * @param session the session to run on
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
@@ -501,11 +498,11 @@ public class TableCreator {
 
     /**
      * Drop the tables and create them again. See {@link #replaceTables(DatabaseSession)}.
-     * Sequences are dropped and created again, which resets them to their initial values.
+     * Sequences are reset. For the effect on generator tables, see "Sequence tables" in {@link SchemaManager}.
      *
      * @param session the session to run on
      * @param schemaManager the schema manager that runs or writes the statements
-     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     * @param createSequenceTables {@code true} to create missing sequence tables without first replacing them,
      *                             {@code false} to drop and recreate them, which loses every row in them
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */
@@ -518,14 +515,11 @@ public class TableCreator {
      *
      * @param session the session to run on
      * @param schemaManager the schema manager that runs or writes the statements
-     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     * @param createSequenceTables {@code true} to create missing sequence tables without first replacing them,
      *                             {@code false} to drop and recreate them, which loses every row in them, also
      *                             the counters of other applications in a shared table
-     * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        as long as their sequence tables are kept too; {@code false} to drop and create
-     *                        them again, which resets them to their initial values (for a sequence in a shared
-     *                        table, its row is deleted and inserted again; a table that a sequence names
-     *                        explicitly is dropped and created). See "Sequence tables" in
+     * @param createSequences {@code true} to create missing sequences or {@code false} to reset them.
+     *                        For the effect on generator tables, see "Sequence tables" in
      *                        {@link SchemaManager}.
      * @throws DatabaseException if creating a table fails and database exceptions are not ignored
      */

@@ -108,7 +108,7 @@ import org.eclipse.persistence.transaction.AbstractTransactionController;
  * <li>{@link #dropDefaultTables()} drops the constraints, the tables and the sequences. How a table sequence is
  * dropped depends on whether its table is named explicitly (see "Sequence tables" below).
  * <li>{@link #replaceDefaultTables()} drops and creates the tables, so all their rows are lost. Sequences are
- * created if missing, and keep their values.
+ * created if missing. For existing counters, see "Sequence tables" below.
  * <li>{@link #extendDefaultTables(boolean)} creates missing tables and adds missing columns to existing ones.
  * Columns are never removed or changed.
  * <li>{@link #truncateDefaultTables(boolean)} empties the tables, and keeps the tables and sequence counters.
@@ -131,11 +131,17 @@ import org.eclipse.persistence.transaction.AbstractTransactionController;
  * the project. {@link #dropDefaultTables()} drops it, with every row in it, including the rows of other
  * sequences that share it. This does not depend on {@link #setCreateDatabaseSchemas(boolean)}.
  * </ul>
- * In the {@code replaceDefaultTables} methods, {@code createSequenceTables = false} drops and creates every
- * sequence table again, so all their counters restart, including rows that other applications keep in a shared
- * table, whatever {@code createSequences} says. {@code createSequences = false} drops and creates the sequences,
- * which resets them; a table that a sequence names explicitly is dropped with them. Only
- * {@link #replaceDefaultTables()}, which is {@code replaceDefaultTables(true, true, true)}, keeps every counter.
+ * The sequence settings apply to tables used only for sequencing. If a descriptor also maps the table,
+ * a drop or replacement can remove it as an ordinary mapped table, including every generator row.
+ * <p>
+ * {@link #replaceDefaultTables()} creates missing sequences and keeps existing counters in sequence-only
+ * tables. Passing {@code false} for {@code createSequenceTables} replaces the tables themselves, losing
+ * all rows, including counters used by other applications.
+ * <p>
+ * With {@code createSequenceTables = true} and {@code createSequences = false}, a live replacement
+ * normally resets just the generator's row. A generated drop script can instead drop an explicitly
+ * named table. With {@link #setCreateDatabaseSchemas(boolean) setCreateDatabaseSchemas(true)}, a live
+ * replacement can also drop a schema-qualified, explicitly named table and leave it missing.
  *
  * <h2>Writing DDL instead of running it</h2>
  * By default every statement runs on the database. After {@link #outputDDLToWriter(Writer)},
@@ -2110,7 +2116,8 @@ public class SchemaManager {
 
     /**
      * Drop and create the tables and constraints that the session's project maps, with foreign key constraints.
-     * All rows are lost. Sequences are created if missing and keep their values. Failures are logged at
+     * All rows are lost. Missing sequences are created. Existing counters survive unless their table is
+     * itself replaced as a mapped table. See "Sequence tables" in the class comment. Failures are logged at
      * {@code FINEST} instead of thrown.
      */
     public void replaceDefaultTables() throws EclipseLinkException {
@@ -2119,10 +2126,10 @@ public class SchemaManager {
 
     /**
      * Drop and create the tables and constraints that the session's project maps. Sequences are dropped and
-     * created again, which resets them, and a sequence table that a sequence names explicitly is dropped. See
+     * created again. For the effect on generator rows and tables, see
      * {@link #replaceDefaultTables(boolean, boolean, boolean)}.
      *
-     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     * @param createSequenceTables {@code true} to create missing sequence tables without first replacing them,
      *                             {@code false} to drop and create them again, which loses every row in them,
      *                             also the counters of other applications in a shared table
      * @param generateFKConstraints whether to generate foreign key constraints from the mappings
@@ -2136,13 +2143,12 @@ public class SchemaManager {
      * {@link #setCreateDatabaseSchemas(boolean) setCreateDatabaseSchemas(true)}, the collected database schemas are
      * then dropped where possible. Failures are logged at {@code FINEST} instead of thrown.
      *
-     * @param createSequenceTables {@code true} to create missing sequence tables and keep existing ones,
+     * @param createSequenceTables {@code true} to create missing sequence tables without first replacing them,
      *                             {@code false} to drop and create them again, which loses every row in them,
      *                             also the counters of other applications in a shared table
-     * @param createSequences {@code true} to create missing sequences and keep existing ones with their values,
-     *                        as long as their sequence tables are kept too; {@code false} to drop and create them
-     *                        again, which resets them to their initial values and drops a sequence table that a
-     *                        sequence names explicitly. See "Sequence tables" in the class comment.
+     * @param createSequences {@code true} to create missing sequences or {@code false} to reset them.
+     *                        For the effect on generator tables, see "Sequence tables" in
+     *                        the class comment.
      * @param generateFKConstraints whether to generate foreign key constraints from the mappings
      */
     public void replaceDefaultTables(boolean createSequenceTables, boolean createSequences, boolean generateFKConstraints) throws EclipseLinkException {
