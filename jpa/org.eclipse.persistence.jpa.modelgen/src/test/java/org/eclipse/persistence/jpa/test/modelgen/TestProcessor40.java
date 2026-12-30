@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class TestProcessor40 extends ProcessorTestBase {
 
     @Test
-    public void testPackageDescriptorsInPersistenceXml() {
+    public void testPackageAndModuleDescriptorsInPersistenceXml() {
         String descriptor = """
                         <persistence xmlns="https://jakarta.ee/xml/ns/persistence" version="4.0">
                             <persistence-unit name="packages">
@@ -48,6 +48,7 @@ public class TestProcessor40 extends ProcessorTestBase {
                                 <package-descriptor>example.metadata</package-descriptor>
                                 <package-descriptor>example.metadata</package-descriptor>
                                 <package-descriptor>example.other</package-descriptor>
+                                <module-descriptor>example.module</module-descriptor>
                             </persistence-unit>
                         </persistence>
                         """;
@@ -84,6 +85,7 @@ public class TestProcessor40 extends ProcessorTestBase {
         Assert.assertEquals("4.0", info.getPersistenceXMLSchemaVersion());
         Assert.assertEquals(List.of("example.Entity"), info.getManagedClassNames());
         Assert.assertEquals(List.of("example.metadata", "example.other"), info.getManagedPackageDescriptors());
+        Assert.assertEquals(List.of("example.module"), info.getManagedModuleDescriptors());
     }
 
     @Test

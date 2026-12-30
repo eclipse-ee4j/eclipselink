@@ -64,6 +64,22 @@ class SEPersistenceUnitInfoTest {
     }
 
     @Test
+    void moduleConfigurationIsSnapshottedAndIncludedInIdentity() {
+        PersistenceConfiguration configuration = new PersistenceConfiguration("modules")
+                .managedModuleDescriptor("example.first")
+                .managedModuleDescriptor("example.first");
+        SEPersistenceUnitInfo first = info(configuration);
+        configuration.managedModuleDescriptor("example.second");
+        SEPersistenceUnitInfo second = info(configuration);
+        assertEquals(List.of("example.first"), first.getManagedModuleDescriptors());
+        assertEquals(List.of("example.first"), first.getAllModuleDescriptors());
+        assertEquals(List.of("example.first", "example.second"), second.getAllModuleDescriptors());
+        assertNotEquals(first.getConfigHash(), second.getConfigHash());
+        assertTrue(first.getAllPackageDescriptors().isEmpty());
+        assertTrue(first.getManagedClassNames().isEmpty(), "A module declaration does not register its classes");
+    }
+
+    @Test
     void packageSetterCopiesInputAndRetainsExplicitUnannotatedNames() {
         List<String> names = new ArrayList<>(List.of("example.unannotated", "example.unannotated"));
         SEPersistenceUnitInfo unit = new SEPersistenceUnitInfo();

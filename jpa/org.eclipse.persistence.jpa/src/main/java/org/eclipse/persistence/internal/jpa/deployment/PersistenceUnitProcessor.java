@@ -32,15 +32,19 @@ import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JP
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_MAPPED_SUPERCLASS;
 import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_STATIC_METAMODEL;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
+import java.lang.module.InvalidModuleDescriptorException;
+import java.lang.module.ModuleDescriptor;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -50,11 +54,14 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
@@ -107,6 +114,9 @@ import org.xml.sax.XMLReader;
  * persistence.xml and searching for Entities in a Persistence archive
  */
 public class PersistenceUnitProcessor {
+    /** The resource name of every module descriptor. */
+    public static final String MODULE_DESCRIPTOR = "module-info.class";
+
     /**
      * Passed to processORMetadata method to indicate processing mode.
      * ALL used when independent persistence unit is created.
@@ -179,36 +189,43 @@ public class PersistenceUnitProcessor {
      */
     public static Set<String> getPackageDescriptors(PersistenceUnitInfo persistenceUnitInfo) {
         Set<String> packageNames = new LinkedHashSet<>();
-        try {
-            if (hasPackageDescriptorMethod(persistenceUnitInfo, "getManagedPackageDescriptors")) {
-                List<String> managed = persistenceUnitInfo.getManagedPackageDescriptors();
-                if (managed != null) {
-                    packageNames.addAll(managed);
-                }
-            }
-        } catch (AbstractMethodError ignored) {
-            // A container compiled against an earlier SPI has no package list.
-        }
-        try {
-            if (hasPackageDescriptorMethod(persistenceUnitInfo, "getAllPackageDescriptors")) {
-                List<String> all = persistenceUnitInfo.getAllPackageDescriptors();
-                if (all != null) {
-                    packageNames.addAll(all);
-                }
-            }
-        } catch (AbstractMethodError ignored) {
-            // Preserve any explicit list even when the new discovery SPI is absent.
-        }
+        addDescriptors(packageNames, persistenceUnitInfo, "getManagedPackageDescriptors", PersistenceUnitInfo::getManagedPackageDescriptors);
+        addDescriptors(packageNames, persistenceUnitInfo, "getAllPackageDescriptors", PersistenceUnitInfo::getAllPackageDescriptors);
         return packageNames;
     }
 
     /**
+     * Return module membership supplied by the persistence-unit descriptor or
+     * container, following the rules of the package descriptors.
+     */
+    private static Set<String> getModuleDescriptors(PersistenceUnitInfo persistenceUnitInfo) {
+        Set<String> moduleNames = new LinkedHashSet<>();
+        addDescriptors(moduleNames, persistenceUnitInfo, "getManagedModuleDescriptors", PersistenceUnitInfo::getManagedModuleDescriptors);
+        addDescriptors(moduleNames, persistenceUnitInfo, "getAllModuleDescriptors", PersistenceUnitInfo::getAllModuleDescriptors);
+        return moduleNames;
+    }
+
+    private static void addDescriptors(Set<String> names, PersistenceUnitInfo persistenceUnitInfo, String methodName,
+                                       Function<PersistenceUnitInfo, List<String>> method) {
+        try {
+            if (hasDescriptorMethod(persistenceUnitInfo, methodName)) {
+                List<String> supplied = method.apply(persistenceUnitInfo);
+                if (supplied != null) {
+                    names.addAll(supplied);
+                }
+            }
+        } catch (AbstractMethodError ignored) {
+            // A container compiled against an earlier SPI has no such list.
+        }
+    }
+
+    /**
      * Spring's smart persistence-unit proxy resolves SPI methods on its enclosing
-     * public class. Older versions of that class lack the package-descriptor
+     * public class. Older versions of that class lack the descriptor
      * methods. Probe only this known adapter; failures from actual SPI calls or
      * other proxies must remain visible.
      */
-    private static boolean hasPackageDescriptorMethod(PersistenceUnitInfo persistenceUnitInfo, String methodName) {
+    private static boolean hasDescriptorMethod(PersistenceUnitInfo persistenceUnitInfo, String methodName) {
         if (Proxy.isProxyClass(persistenceUnitInfo.getClass())) {
             Class<?> handler = Proxy.getInvocationHandler(persistenceUnitInfo).getClass();
             if (handler.getName().equals(
@@ -243,6 +260,20 @@ public class PersistenceUnitProcessor {
     }
 
     /**
+     * Resolve the module descriptors of a persistence unit.
+     * @see #getPackageDescriptors(PersistenceUnitInfo, ClassLoader, Map)
+     */
+    public static Set<String> getModuleDescriptors(PersistenceUnitInfo persistenceUnitInfo,
+                                                    ClassLoader loader, Map properties) {
+        if (persistenceUnitInfo.getClass() == SEPersistenceUnitInfo.class) {
+            Set<String> moduleNames = new LinkedHashSet<>(persistenceUnitInfo.getManagedModuleDescriptors());
+            moduleNames.addAll(getDiscoveredModuleDescriptors((SEPersistenceUnitInfo) persistenceUnitInfo, loader, properties));
+            return moduleNames;
+        }
+        return getModuleDescriptors(persistenceUnitInfo);
+    }
+
+    /**
      * Discover package descriptors for Java SE bootstrap. Containers provide
      * their categorized discovery results through PersistenceUnitInfo instead.
      * Bytecode inspection also finds package annotations with CLASS retention.
@@ -254,94 +285,123 @@ public class PersistenceUnitProcessor {
 
     private static Set<String> getDiscoveredPackageDescriptors(SEPersistenceUnitInfo persistenceUnitInfo,
                                                                ClassLoader loader, Map properties) {
-        if (loader == null) {
-            loader = Thread.currentThread().getContextClassLoader();
-        }
-        if (loader == null) {
-            loader = PersistenceUnitProcessor.class.getClassLoader();
-        }
+        loader = getDiscoveryLoader(loader);
         Set<String> candidates = new LinkedHashSet<>();
-        for (URL url : persistenceUnitInfo.getJarFileUrls()) {
+        for (URL url : getDiscoveryUrls(persistenceUnitInfo)) {
             candidates.addAll(getPackageDescriptorNamesFromURL(url, loader, properties));
-        }
-        if (!persistenceUnitInfo.excludeUnlistedClasses()
-                && persistenceUnitInfo.getPersistenceUnitRootUrl() != null) {
-            candidates.addAll(getPackageDescriptorNamesFromURL(persistenceUnitInfo.getPersistenceUnitRootUrl(),
-                    loader, properties));
         }
         Set<String> packages = new LinkedHashSet<>();
         Map<String, Boolean> discoverableAnnotations = new HashMap<>();
         for (String candidate : candidates) {
             if (candidate.endsWith(".package-info")) {
-                for (String annotation : getClassAnnotations(candidate, loader)) {
-                    Boolean discoverable = discoverableAnnotations.get(annotation);
-                    if (discoverable == null) {
-                        // The API marks the generators as discoverable, but not
-                        // their containers, which repeated generators end up in.
-                        discoverable = annotation.equals(SequenceGenerators.class.getName())
-                                || annotation.equals(TableGenerators.class.getName())
-                                || getClassAnnotations(annotation, loader).contains(Discoverable.class.getName());
-                        discoverableAnnotations.put(annotation, discoverable);
-                    }
-                    if (discoverable) {
-                        packages.add(candidate.substring(0, candidate.length() - ".package-info".length()));
-                        break;
-                    }
+                if (hasDiscoverableAnnotation(getClassAnnotations(candidate, loader), discoverableAnnotations, loader)) {
+                    packages.add(candidate.substring(0, candidate.length() - ".package-info".length()));
                 }
             }
         }
         return packages;
     }
 
+    /**
+     * Discover module descriptors for Java SE bootstrap, as package descriptors.
+     */
+    static Set<String> getDiscoveredModuleDescriptors(SEPersistenceUnitInfo persistenceUnitInfo) {
+        return getDiscoveredModuleDescriptors(persistenceUnitInfo, persistenceUnitInfo.getClassLoader(),
+                persistenceUnitInfo.getProperties());
+    }
+
+    private static Set<String> getDiscoveredModuleDescriptors(SEPersistenceUnitInfo persistenceUnitInfo,
+                                                              ClassLoader loader, Map properties) {
+        loader = getDiscoveryLoader(loader);
+        Set<String> modules = new LinkedHashSet<>();
+        Map<String, Boolean> discoverableAnnotations = new HashMap<>();
+        for (URL url : getDiscoveryUrls(persistenceUnitInfo)) {
+            // All modules use the same resource name, so read the one of this archive.
+            byte[] descriptor = getModuleDescriptorFromURL(url, loader, properties);
+            String name = descriptor == null ? null : getModuleName(descriptor);
+            if (name != null && hasDiscoverableAnnotation(getClassAnnotations(new ByteArrayInputStream(descriptor), loader),
+                    discoverableAnnotations, loader)) {
+                modules.add(name);
+            }
+        }
+        return modules;
+    }
+
+    /**
+     * Return the declared name of a module, or null if the running JDK can't
+     * read its descriptor.
+     */
+    public static String getModuleName(byte[] descriptor) {
+        try {
+            return ModuleDescriptor.read(ByteBuffer.wrap(descriptor)).name();
+        } catch (InvalidModuleDescriptorException unreadable) {
+            return null;
+        }
+    }
+
+    private static ClassLoader getDiscoveryLoader(ClassLoader loader) {
+        if (loader == null) {
+            loader = Thread.currentThread().getContextClassLoader();
+        }
+        return loader == null ? PersistenceUnitProcessor.class.getClassLoader() : loader;
+    }
+
+    private static List<URL> getDiscoveryUrls(SEPersistenceUnitInfo persistenceUnitInfo) {
+        List<URL> urls = new ArrayList<>(persistenceUnitInfo.getJarFileUrls());
+        if (!persistenceUnitInfo.excludeUnlistedClasses()
+                && persistenceUnitInfo.getPersistenceUnitRootUrl() != null) {
+            urls.add(persistenceUnitInfo.getPersistenceUnitRootUrl());
+        }
+        return urls;
+    }
+
+    private static boolean hasDiscoverableAnnotation(Set<String> annotations, Map<String, Boolean> discoverableAnnotations,
+                                                     ClassLoader loader) {
+        for (String annotation : annotations) {
+            Boolean discoverable = discoverableAnnotations.get(annotation);
+            if (discoverable == null) {
+                // The API marks the generators as discoverable, but not
+                // their containers, which repeated generators end up in.
+                discoverable = annotation.equals(SequenceGenerators.class.getName())
+                        || annotation.equals(TableGenerators.class.getName())
+                        || getClassAnnotations(annotation, loader).contains(Discoverable.class.getName());
+                discoverableAnnotations.put(annotation, discoverable);
+            }
+            if (discoverable) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Set<String> getPackageDescriptorNamesFromURL(URL url, ClassLoader loader, Map properties) {
         Set<String> names = new LinkedHashSet<>();
+        // Read the logical resource through the effective loader, so its
+        // multi-release selection supplies the applicable bytes.
+        readArchive(url, loader, properties, archive -> getEffectiveEntries(archive, "/package-info.class").keySet()
+                .forEach(entry -> names.add(buildClassNameFromEntryString(entry))));
+        return names;
+    }
+
+    private static byte[] getModuleDescriptorFromURL(URL url, ClassLoader loader, Map properties) {
+        AtomicReference<byte[]> descriptor = new AtomicReference<>();
+        readArchive(url, loader, properties, archive -> {
+            String entry = getEffectiveEntries(archive, MODULE_DESCRIPTOR).get(MODULE_DESCRIPTOR);
+            if (entry != null) {
+                try (InputStream stream = archive.getEntry(entry)) {
+                    descriptor.set(stream.readAllBytes());
+                }
+            }
+        });
+        return descriptor.get();
+    }
+
+    private static void readArchive(URL url, ClassLoader loader, Map properties, ArchiveReader reader) {
         Archive archive = null;
         try {
             archive = getArchiveFactory(loader, properties).createArchive(url, properties);
             if (archive != null) {
-                Boolean multiRelease = null;
-                for (Iterator<String> entries = archive.getEntries(); entries.hasNext();) {
-                    String entry = entries.next();
-                    if (!entry.endsWith("/package-info.class")) {
-                        continue;
-                    }
-                    if (entry.startsWith("META-INF/versions/")) {
-                        if (multiRelease == null) {
-                            multiRelease = false;
-                            if (!(archive instanceof DirectoryArchive)) {
-                                try (InputStream stream = archive.getEntry(JarFile.MANIFEST_NAME)) {
-                                    if (stream != null) {
-                                        multiRelease = "true".equalsIgnoreCase(new Manifest(stream)
-                                                .getMainAttributes().getValue("Multi-Release"));
-                                    }
-                                }
-                            }
-                        }
-                        if (!multiRelease) {
-                            continue;
-                        }
-                        int versionEnd = entry.indexOf('/', "META-INF/versions/".length());
-                        if (versionEnd < 0) {
-                            continue;
-                        }
-                        try {
-                            String versionName = entry.substring("META-INF/versions/".length(), versionEnd);
-                            int version = Integer.parseInt(versionName);
-                            if (version < 9 || version > Runtime.version().feature()
-                                    || !Integer.toString(version).equals(versionName)) {
-                                continue;
-                            }
-                        } catch (NumberFormatException ignored) {
-                            continue;
-                        }
-                        entry = entry.substring(versionEnd + 1);
-                    }
-                    if (!entry.startsWith("META-INF/")) {
-                        // Read the logical resource through the effective loader below,
-                        // so its multi-release selection supplies the applicable bytes.
-                        names.add(buildClassNameFromEntryString(entry));
-                    }
-                }
+                reader.read(archive);
             }
         } catch (URISyntaxException | IOException exception) {
             throw PersistenceUnitLoadingException.exceptionSearchingForPersistenceResources(loader, exception);
@@ -350,12 +410,75 @@ public class PersistenceUnitProcessor {
                 archive.close();
             }
         }
+    }
+
+    @FunctionalInterface
+    private interface ArchiveReader {
+        void read(Archive archive) throws IOException;
+    }
+
+    /**
+     * Return the entries with the given suffix that apply to the running JDK.
+     * The keys are the logical names, the values the names in the archive, which
+     * differ for the versioned entries of a multi-release jar.
+     */
+    private static Map<String, String> getEffectiveEntries(Archive archive, String suffix) throws IOException {
+        Map<String, String> names = new LinkedHashMap<>();
+        Map<String, Integer> versions = new HashMap<>();
+        Boolean multiRelease = null;
+        for (Iterator<String> entries = archive.getEntries(); entries.hasNext();) {
+            String entry = entries.next();
+            if (!entry.endsWith(suffix)) {
+                continue;
+            }
+            String name = entry;
+            int version = 0;
+            if (entry.startsWith("META-INF/versions/")) {
+                if (multiRelease == null) {
+                    multiRelease = false;
+                    if (!(archive instanceof DirectoryArchive)) {
+                        try (InputStream stream = archive.getEntry(JarFile.MANIFEST_NAME)) {
+                            if (stream != null) {
+                                multiRelease = "true".equalsIgnoreCase(new Manifest(stream)
+                                        .getMainAttributes().getValue("Multi-Release"));
+                            }
+                        }
+                    }
+                }
+                if (!multiRelease) {
+                    continue;
+                }
+                int versionEnd = entry.indexOf('/', "META-INF/versions/".length());
+                if (versionEnd < 0) {
+                    continue;
+                }
+                try {
+                    String versionName = entry.substring("META-INF/versions/".length(), versionEnd);
+                    version = Integer.parseInt(versionName);
+                    if (version < 9 || version > Runtime.version().feature()
+                            || !Integer.toString(version).equals(versionName)) {
+                        continue;
+                    }
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                name = entry.substring(versionEnd + 1);
+            }
+            if (!name.startsWith("META-INF/") && version >= versions.getOrDefault(name, 0)) {
+                versions.put(name, version);
+                names.put(name, entry);
+            }
+        }
         return names;
     }
 
     private static Set<String> getClassAnnotations(String className, ClassLoader loader) {
+        return getClassAnnotations(loader.getResourceAsStream(className.replace('.', '/') + ".class"), loader);
+    }
+
+    private static Set<String> getClassAnnotations(InputStream classFile, ClassLoader loader) {
         Set<String> annotations = new LinkedHashSet<>();
-        try (InputStream stream = loader.getResourceAsStream(className.replace('.', '/') + ".class")) {
+        try (InputStream stream = classFile) {
             if (stream != null) {
                 EclipseLinkClassVisitor visitor = new EclipseLinkClassVisitor() {
                     @Override

@@ -1037,6 +1037,8 @@ public class TestPackageDescriptors {
 
         Unit unit() {
             Unit unit = new Unit(record, other);
+            // Only units before 4.0 use the module of an entity that isn't registered.
+            unit.info.setPersistenceXMLSchemaVersion("3.2");
             unit.info.setClassLoader(loader);
             unit.info.setNewTempClassLoader(loader);
             return unit;
