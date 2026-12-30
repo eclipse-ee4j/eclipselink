@@ -534,11 +534,6 @@ public class AdvancedJunitTest extends JUnitTestCase {
      * can be configured correctly when setting a null parameter on the JDBC statement. 
      */
     public void testCoalesceJPQLQueryWithNullParameterValue() {
-        // see https://github.com/eclipse-ee4j/eclipselink/issues/1679
-        if (getServerSession().getPlatform().isDerby()) {
-            warning("This test fails on DERBY");
-            return;
-        }
         // create test data, Employee.salary values are different
         EntityManager em = createEntityManager();
         Employee emp1, emp2 = null;
