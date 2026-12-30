@@ -32,6 +32,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.ObjectReferenceMapping;
 
 import java.util.Set;
 
@@ -263,14 +264,24 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                     if (each.isQueryKeyExpression()) {
                         DatabaseMapping mapping = mappingFor((QueryKeyExpression) each, descriptor);
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
-                            navigates[0] = true;
+                            // A source foreign key is stored on the cache key. In-memory
+                            // conform can still be selective for that predicate, including IN.
+                            if (!(mapping.isObjectReferenceMapping()
+                                    && ((ObjectReferenceMapping) mapping).isForeignKeyRelationship())) {
+                                navigates[0] = true;
+                            }
                         }
                     } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
                         if (field != null && foreignKeys.contains(field)) {
                             // An uncached collection can use a directly mapped owner ID as its source key.
                             DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
-                            navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
+                            if (mapping != null && mapping.isObjectReferenceMapping()
+                                    && ((ObjectReferenceMapping) mapping).isForeignKeyRelationship()) {
+                                // Source foreign key is on the cache key. Stay selective.
+                            } else {
+                                navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
+                            }
                         }
                     }
                 }

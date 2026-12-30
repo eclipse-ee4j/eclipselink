@@ -13,11 +13,14 @@
 package org.eclipse.persistence.jpa.test.cache;
 
 import java.lang.reflect.Field;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.jpa.JpaEntityManagerFactory;
 import org.eclipse.persistence.jpa.test.cache.model.IsolatedDepartment;
@@ -27,6 +30,7 @@ import org.eclipse.persistence.jpa.test.cache.model.SharedBulkOwner;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.jpa.test.framework.PUPropertiesProvider;
 import org.eclipse.persistence.sessions.IdentityMapAccessor;
 import org.eclipse.persistence.sessions.UnitOfWork;
 import org.junit.Assert;
@@ -35,7 +39,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(EmfRunner.class)
-public class TestProtectedBulkUpdate {
+public class TestProtectedBulkUpdate implements PUPropertiesProvider {
     @Emf(createTables = DDLGen.DROP_CREATE, classes = {ProtectedBulkOwner.class, SharedBulkOwner.class})
     private EntityManagerFactory emf;
 
@@ -133,6 +137,72 @@ public class TestProtectedBulkUpdate {
     @Test
     public void byDepartment() {
         updateThroughDepartment("i.department = :value", true);
+    }
+
+    @Test
+    public void directQueryKeyAliasForForeignKeyDoesNotServeTheOldRow() {
+        seedRelatedItems();
+        relationshipEmf.getCache().evictAll();
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        relationshipEmf.runInTransaction(em -> {
+            int updated = em.createQuery(
+                    "UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE i.deptFk = :id")
+                    .setParameter("id", 1L)
+                    .executeUpdate();
+            Assert.assertEquals(1, updated);
+        });
+        assertAffectedOwnerIsAfterAndOtherOwnerStaysValid();
+    }
+
+    @Test
+    public void relationshipInsideInListDoesNotServeTheOldRow() {
+        seedRelatedItems();
+        relationshipEmf.getCache().evictAll();
+        IsolatedDepartment department;
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 1L).getLabel());
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+            department = em.find(IsolatedDepartment.class, 1L);
+        }
+        IsolatedDepartment inList = department;
+        relationshipEmf.runInTransaction(em -> {
+            IsolatedDepartment managed = em.find(IsolatedDepartment.class, inList.getId());
+            int updated = em.createQuery(
+                    "UPDATE ProtectedRelatedItem i SET i.label = 'after' WHERE i.department IN :depts")
+                    .setParameter("depts", List.of(managed))
+                    .executeUpdate();
+            Assert.assertEquals(1, updated);
+        });
+        assertAffectedOwnerIsAfterAndOtherOwnerStaysValid();
+    }
+
+    private void assertAffectedOwnerIsAfterAndOtherOwnerStaysValid() {
+        String cached;
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            cached = em.find(ProtectedRelatedItem.class, 1L).getLabel();
+        }
+        IdentityMapAccessor cache = relationshipEmf.unwrap(JpaEntityManagerFactory.class)
+                .getServerSession().getIdentityMapAccessor();
+        Assert.assertTrue("The IN or query-key update invalidated the untouched second row",
+                cache.isValid(2L, ProtectedRelatedItem.class));
+        try (EntityManager em = relationshipEmf.createEntityManager()) {
+            Assert.assertEquals("before", em.find(ProtectedRelatedItem.class, 2L).getLabel());
+        }
+        Assert.assertEquals("Before explicit eviction", "after", cached);
+    }
+
+    @Override
+    public Map<String, Object> getAdditionalPersistenceProperties(String puName) {
+        if (!"protected-bulk-relationship".equals(puName)) {
+            return null;
+        }
+        Map<String, Object> properties = new HashMap<>();
+        properties.put(PersistenceUnitProperties.DESCRIPTOR_CUSTOMIZER_ + ProtectedRelatedItem.class.getName(),
+                ProtectedRelatedItemDeptFkCustomizer.class.getName());
+        return properties;
     }
 
     private void seedRelatedItems() {

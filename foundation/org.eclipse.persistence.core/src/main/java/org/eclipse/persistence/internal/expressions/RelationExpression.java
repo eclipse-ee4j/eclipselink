@@ -24,6 +24,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -86,8 +87,19 @@ public class RelationExpression extends CompoundExpression {
     @Override
     public boolean doesConform(Object object, AbstractSession session, AbstractRecord translationRow, int valueHolderPolicy, boolean isObjectUnregistered) {
         if ((this.secondChild.getBuilder().getSession() == null) || (this.firstChild.getBuilder().getSession() == null)) {
-            // Parallel selects are not supported in memory.
-            throw QueryException.cannotConformExpression();
+            int selector = this.operator.getSelector();
+            if (selector == ExpressionOperator.In || selector == ExpressionOperator.NotIn
+                    || selector == ExpressionOperator.Equal || selector == ExpressionOperator.NotEqual) {
+                if (this.firstChild.getBuilder().getSession() == null) {
+                    this.firstChild.getBuilder().setSession(session.getRootSession(null));
+                }
+                if (this.secondChild.getBuilder().getSession() == null) {
+                    this.secondChild.getBuilder().setSession(session.getRootSession(null));
+                }
+            } else {
+                // Parallel selects are not supported in memory.
+                throw QueryException.cannotConformExpression();
+            }
         }
 
         // Extract the value from the right side.
@@ -104,19 +116,29 @@ public class RelationExpression extends CompoundExpression {
         if (rightValue instanceof Collection<?> collection) {
             // Vector may mean anyOf, or an IN.
             // CR#3240862, code for IN was incorrect, and was check for between which is a function not a relation.
-            // Must check for IN and NOTIN, currently object comparison is not supported.
+            // Must check for IN and NOTIN.
             // IN must be handled separately because right is always a vector of values, vector never means anyof.
             if ((this.operator.getSelector() == ExpressionOperator.In) ||
                 (this.operator.getSelector() == ExpressionOperator.NotIn)) {
                 if (isObjectComparison(session)) {
-                    // In object comparisons are not currently supported, in-memory or database.
-                    throw QueryException.cannotConformExpression();
+                    // A protected-cache relationship value is a foreign-key field, not the
+                    // related instance, so identity Collection.contains cannot be used.
+                    boolean inList = inListContains(leftValue, collection, session);
+                    if (this.operator.getSelector() == ExpressionOperator.NotIn) {
+                        return !inList;
+                    }
+                    return inList;
                 } else {
                     // Left may be single value or anyof vector.
                     if (leftValue instanceof List<?> leftVector) {
                         return doesAnyOfLeftValuesConform(leftVector, rightValue, session);
                     } else {
-                        return this.operator.doesRelationConform(leftValue, rightValue);
+                        boolean matches = this.operator.doesRelationConform(leftValue, rightValue);
+                        boolean extra = inListContains(leftValue, collection, session);
+                        if (this.operator.getSelector() == ExpressionOperator.In) {
+                            return matches || extra;
+                        }
+                        return matches && !extra;
                     }
                 }
             }
@@ -193,6 +215,9 @@ public class RelationExpression extends CompoundExpression {
             //both are not null.
             return performSelector(false);
         }
+        if (valuesMatchByPrimaryKey(leftValue, rightValue, session)) {
+            return performSelector(true);
+        }
 
         Class<?> javaClass = leftValue.getClass();
         if (javaClass != rightValue.getClass()) {
@@ -209,6 +234,105 @@ public class RelationExpression extends CompoundExpression {
 
         return performSelector(leftPrimaryKey.equals(rightPrimaryKey));
 
+    }
+
+    /**
+     * True when the values are the same object, the same primary key, or a
+     * primary key compared with the related instance. A protected-cache
+     * relationship is stored as the foreign-key field, not the related object.
+     */
+    private static boolean valuesMatchByPrimaryKey(Object left, Object right, AbstractSession session) {
+        if (left == null || right == null) {
+            return false;
+        }
+        if (idsEqual(left, right)) {
+            return true;
+        }
+        Object leftId = idOf(left, session);
+        Object rightId = idOf(right, session);
+        if (idsEqual(leftId, rightId)) {
+            return true;
+        }
+        if (idsEqual(leftId, right)) {
+            return true;
+        }
+        return idsEqual(rightId, left);
+    }
+
+    private static boolean idsEqual(Object left, Object right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.equals(right)) {
+            return true;
+        }
+        left = unwrapId(left);
+        right = unwrapId(right);
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.equals(right)) {
+            return true;
+        }
+        if (left instanceof Number leftNumber && right instanceof Number rightNumber) {
+            return leftNumber.longValue() == rightNumber.longValue();
+        }
+        return false;
+    }
+
+    private static Object unwrapId(Object value) {
+        if (value instanceof CacheId cacheId) {
+            Object[] primaryKey = cacheId.getPrimaryKey();
+            if (primaryKey != null && primaryKey.length == 1) {
+                return primaryKey[0];
+            }
+        }
+        return value;
+    }
+
+    private static boolean inListContains(Object left, Collection<?> right, AbstractSession session) {
+        if (left instanceof List<?> leftValues) {
+            for (Object eachLeft : leftValues) {
+                if (inListContains(eachLeft, right, session)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        for (Object each : right) {
+            if (each instanceof Collection<?> nested) {
+                if (inListContains(left, nested, session)) {
+                    return true;
+                }
+                continue;
+            }
+            if (valuesMatchByPrimaryKey(left, each, session)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Object idOf(Object value, AbstractSession session) {
+        if (value == null || session == null) {
+            return null;
+        }
+        ClassDescriptor descriptor = session.getDescriptor(value.getClass());
+        if (descriptor == null) {
+            return value;
+        }
+        try {
+            return session.getId(value);
+        } catch (RuntimeException unavailable) {
+            try {
+                return descriptor.getObjectBuilder().extractPrimaryKeyFromObject(value, session);
+            } catch (RuntimeException stillUnavailable) {
+                return null;
+            }
+        }
     }
 
     /**

@@ -24,6 +24,7 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -493,6 +494,85 @@ public class QueryKeyExpression extends ObjectExpression {
             throw QueryException.cannotConformExpression();
         }
         return mapping;
+    }
+
+    /**
+     * A protected shared copy does not store uncached relationships. The foreign
+     * key still lives on the cache key, which is enough to conform a bulk-update
+     * predicate.
+     */
+    private static final Object PROTECTED_FIELD_ABSENT = new Object();
+
+    private Object valueFromProtectedDirectQueryKey(Object object, AbstractSession session) {
+        QueryKey queryKey;
+        try {
+            queryKey = getQueryKeyOrNull();
+        } catch (RuntimeException unavailable) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        if (!(queryKey instanceof DirectQueryKey directQueryKey) || object == null || session == null) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        DatabaseField field = directQueryKey.getField();
+        CacheKey cacheKey = protectedCacheKey(object, session);
+        if (cacheKey == null || field == null || !cacheKey.hasProtectedForeignKeys()) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        AbstractRecord keys = cacheKey.getProtectedForeignKeys();
+        if (!keys.containsKey(field)) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        return keys.get(field);
+    }
+
+    private Object valueFromProtectedRelationship(Object object, AbstractSession session, ForeignReferenceMapping mapping) {
+        if (mapping.isCacheable() || object == null || session == null) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        CacheKey cacheKey = protectedCacheKey(object, session);
+        if (cacheKey == null || !cacheKey.hasProtectedForeignKeys()) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        AbstractRecord keys = cacheKey.getProtectedForeignKeys();
+        List<DatabaseField> fields = mapping.getFields();
+        if (fields == null || fields.isEmpty()) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        if (fields.size() == 1) {
+            return protectedFieldValue(keys, fields.get(0));
+        }
+        List<Object> values = new ArrayList<>(fields.size());
+        for (DatabaseField field : fields) {
+            Object value = protectedFieldValue(keys, field);
+            if (value == PROTECTED_FIELD_ABSENT) {
+                return PROTECTED_FIELD_ABSENT;
+            }
+            values.add(value);
+        }
+        return values;
+    }
+
+    private static Object protectedFieldValue(AbstractRecord keys, DatabaseField field) {
+        if (field != null && keys.containsKey(field)) {
+            return keys.get(field);
+        }
+        if (field == null) {
+            return PROTECTED_FIELD_ABSENT;
+        }
+        for (DatabaseField key : keys.getFields()) {
+            if (key != null && key.getName().equalsIgnoreCase(field.getName())) {
+                return keys.get(key);
+            }
+        }
+        return PROTECTED_FIELD_ABSENT;
+    }
+
+    private static CacheKey protectedCacheKey(Object object, AbstractSession session) {
+        try {
+            return session.getIdentityMapAccessorInstance().getCacheKeyForObject(object);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     @Override
@@ -1163,6 +1243,10 @@ public class QueryKeyExpression extends ObjectExpression {
      * This method iterates through a collection and gets the values from the objects to conform in an in-memory query.
      */
     public Object valuesFromCollection(Object object, AbstractSession session, int valueHolderPolicy, boolean isObjectUnregistered) {
+        Object protectedFieldValue = valueFromProtectedDirectQueryKey(object, session);
+        if (protectedFieldValue != PROTECTED_FIELD_ABSENT) {
+            return protectedFieldValue;
+        }
         // in case the mapping is null - this can happen if a query key is being used
         // In this case, check for the query key and find it's mapping.
         boolean readMappingFromQueryKey = false;
@@ -1176,6 +1260,11 @@ public class QueryKeyExpression extends ObjectExpression {
         // class with its own.
         DatabaseMapping mapping = this.mapping;
         ClassDescriptor descriptor = mapping.getDescriptor();
+        // The parent relationship already returned the foreign-key field.
+        if (mapping.isAbstractColumnMapping() && object != null && descriptor != null
+                && !descriptor.getJavaClass().isInstance(object) && mapping.isPrimaryKeyMapping()) {
+            return object;
+        }
         if (descriptor.hasInheritance() && (descriptor.getJavaClass() != object.getClass())) {
             descriptor = descriptor.getInheritancePolicy().getDescriptor(object.getClass());
             mapping = descriptor.getObjectBuilder().getMappingForAttributeName(mapping.getAttributeName());
@@ -1193,6 +1282,10 @@ public class QueryKeyExpression extends ObjectExpression {
         if (mapping.isAbstractColumnMapping()) {
             return mapping.valueFromObject(object, mapping.getField(), session);
         } else if (mapping.isForeignReferenceMapping()) {
+            Object protectedRelationship = valueFromProtectedRelationship(object, session, (ForeignReferenceMapping) mapping);
+            if (protectedRelationship != PROTECTED_FIELD_ABSENT) {
+                return protectedRelationship;
+            }
             //CR 3677 integration of a ValueHolderPolicy
             Object valueFromMapping = mapping.getAttributeValueFromObject(object);
             if (!((ForeignReferenceMapping)mapping).getIndirectionPolicy().objectIsInstantiated(valueFromMapping)) {
