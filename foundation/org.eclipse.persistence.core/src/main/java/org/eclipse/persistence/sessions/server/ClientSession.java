@@ -840,7 +840,7 @@ public class ClientSession extends AbstractSession {
     /**
      * INTERNAL:
      * Return the connections for a query without a partitioning policy, acquire one if there is none yet.
-     * If the connection isn't from a pool, these are all connections of the session.
+     * An application-owned unpooled session uses all its connections.
      */
     public Collection<Accessor> acquireDefaultAccessors() {
         // If the connection has not yet been acquired then do it here.
@@ -849,12 +849,14 @@ public class ClientSession extends AbstractSession {
             this.parent.acquireClientConnection(this);
         }
         // Must use the default write connection if there are multiple connections.
-        if (!isExclusiveIsolatedClientSession() && this.connectionPolicy.isPooled()) {
-            Accessor defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
+        if (!isExclusiveIsolatedClientSession() && (this.connectionPolicy.isPooled() || this.restrictedToPolicyPools)) {
+            // A listener may have added a pooled connection to the unpooled client of a single bulk operation.
+            String connectionName = this.connectionPolicy.isPooled() ? this.connectionPolicy.getPoolName() : ServerSession.NOT_POOLED;
+            Accessor defaultWriteConnection = this.writeConnections.get(connectionName);
             if (defaultWriteConnection == null) {
                 // No default connection yet, must acquire it.
                 this.parent.acquireClientConnection(this);
-                defaultWriteConnection = this.writeConnections.get(this.connectionPolicy.getPoolName());
+                defaultWriteConnection = this.writeConnections.get(connectionName);
             }
             if (this.writeConnections.size() > 1) {
                 List<Accessor> accessors = new ArrayList<>(1);

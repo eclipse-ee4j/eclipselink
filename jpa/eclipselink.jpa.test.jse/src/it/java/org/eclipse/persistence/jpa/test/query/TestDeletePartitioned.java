@@ -475,4 +475,57 @@ public class TestDeletePartitioned {
             return rows.getInt(1);
         }
     }
+
+    @Test
+    public void unpooledAfterBegin() throws SQLException {
+        unpooledListener(true);
+    }
+
+    @Test
+    public void unpooledAfterAcquire() throws SQLException {
+        unpooledListener(false);
+    }
+
+    private void unpooledListener(boolean begin) throws SQLException {
+        server.setDefaultConnectionPolicy(new ConnectionPolicy(server.getLogin()));
+        execute(0, "INSERT INTO PARTITIONED_PRODUCT VALUES (1, 'a')");
+        execute(1, "INSERT INTO PARTITIONED_PRODUCT VALUES (2, 'b')");
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            boolean first = true;
+
+            @Override
+            public void postBeginTransaction(SessionEvent event) {
+                if (begin) {
+                    read(event);
+                }
+            }
+
+            @Override
+            public void postAcquireConnection(SessionEvent event) {
+                if (!begin) {
+                    read(event);
+                }
+            }
+
+            private void read(SessionEvent event) {
+                if (first && event.getSession().isClientSession()) {
+                    first = false;
+                    DataReadQuery read = new DataReadQuery("SELECT ID FROM PARTITIONED_PRODUCT");
+                    read.setPartitioningPolicy(new PinnedPartitioningPolicy("second"));
+                    event.getSession().executeQuery(read);
+                }
+            }
+        };
+        server.getEventManager().addListener(listener);
+        try {
+            DeleteAllQuery query = new DeleteAllQuery(PartitionedProduct.class);
+            query.setSelectionCriteria(query.getExpressionBuilder().isEmpty(collection));
+            Object changed = server.executeQuery(query);
+            assertEquals("first=" + ids(0) + ", second=" + ids(1) + ", changed=" + changed, List.of(2), ids(1));
+            assertTrue(ids(0).isEmpty());
+            assertEquals(1, changed);
+        } finally {
+            server.getEventManager().removeListener(listener);
+        }
+    }
 }
