@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +16,8 @@
 package org.eclipse.persistence.internal.jpa.deployment;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -22,7 +25,9 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.logging.Logger;
+import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 
 import org.eclipse.persistence.jpa.Archive;
@@ -81,7 +86,8 @@ public class JarInputStreamURLArchive extends ArchiveBase implements Archive {
     @Override
     public InputStream getEntry(String entryPath) throws IOException {
         if (!entries.contains(entryPath)) {
-            return null;
+            // A leading manifest is consumed by JarInputStream and is not listed.
+            return JarFile.MANIFEST_NAME.equals(entryPath) ? getManifest() : null;
         }
         JarInputStream jis = new JarInputStream(
                 new BufferedInputStream(rootURL.openStream()));
@@ -99,6 +105,19 @@ public class JarInputStreamURLArchive extends ArchiveBase implements Archive {
 
         assert(false); // should not reach here
         return null;
+    }
+
+    private InputStream getManifest() throws IOException {
+        try (JarInputStream jis = new JarInputStream(
+                new BufferedInputStream(rootURL.openStream()))) {
+            Manifest manifest = jis.getManifest();
+            if (manifest == null) {
+                return null;
+            }
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            manifest.write(bytes);
+            return new ByteArrayInputStream(bytes.toByteArray());
+        }
     }
 
     @Override

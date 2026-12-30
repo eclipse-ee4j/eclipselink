@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -68,6 +69,7 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
     protected List<URL> jarFileUrls;
     protected List<String> managedClassNames;
     protected List<String> managedPackageDescriptors = new ArrayList<>();
+    protected List<String> managedModuleDescriptors = new ArrayList<>();
     // persistence.xml root URL
     protected URL persistenceUnitRootUrl;
     // PersistenceConfiguration hash of programmatically defined PU, value is null for PU defined in persistence.xml
@@ -126,6 +128,7 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
                 .map(Class::getName)
                 .toList();
         setManagedPackageDescriptors(configuration.managedPackageDescriptors());
+        setManagedModuleDescriptors(configuration.managedModuleDescriptors());
         properties = new Properties();
         properties.putAll(configuration.properties());
         addSchemaAction(properties, PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
@@ -160,6 +163,7 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
                                 configuration.transactionType(),
                                 configuration.managedClasses(),
                                 new LinkedHashSet<>(configuration.managedPackageDescriptors()),
+                                new LinkedHashSet<>(configuration.managedModuleDescriptors()),
                                 configuration.mappingFiles(),
                                 properties);
     }
@@ -542,8 +546,17 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
 
     @Override
     public List<String> getManagedModuleDescriptors() {
-        // TODO Auto-generated method stub
-        return null;
+        return List.copyOf(new LinkedHashSet<>(managedModuleDescriptors));
+    }
+
+    public void setManagedModuleDescriptors(List<String> moduleNames) {
+        managedModuleDescriptors = new ArrayList<>(new LinkedHashSet<>(moduleNames));
+    }
+
+    public void addManagedModuleDescriptor(String moduleName) {
+        if (!managedModuleDescriptors.contains(moduleName)) {
+            managedModuleDescriptors.add(moduleName);
+        }
     }
 
     @Override
@@ -555,7 +568,8 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
 
     @Override
     public List<String> getAllModuleDescriptors() {
-        // TODO Auto-generated method stub
-        return null;
+        LinkedHashSet<String> moduleNames = new LinkedHashSet<>(managedModuleDescriptors);
+        moduleNames.addAll(PersistenceUnitProcessor.getDiscoveredModuleDescriptors(this));
+        return List.copyOf(moduleNames);
     }
 }

@@ -307,11 +307,12 @@ public class TestPackageDescriptors {
     }
 
     @Test
-    public void metadataCompleteEntitySuppressesPackageCallbacks() {
+    public void metadataCompleteEntityKeepsPackageCallbacks() {
         try (Unit unit = new Unit(Record.class)) {
             unit.packages(MODEL_PACKAGE);
             unit.info.setMappingFileNames(List.of("META-INF/package-descriptors/complete.xml"));
-            verifyInsert(unit.create(), false, List.of());
+            // The annotations on the entity are ignored, those of the package are not.
+            verifyInsert(unit.create(), false, List.of("package-first-pre", "package-second-pre"));
         }
     }
 
@@ -1037,6 +1038,8 @@ public class TestPackageDescriptors {
 
         Unit unit() {
             Unit unit = new Unit(record, other);
+            // Only units before 4.0 use the module of an entity that isn't registered.
+            unit.info.setPersistenceXMLSchemaVersion("3.2");
             unit.info.setClassLoader(loader);
             unit.info.setNewTempClassLoader(loader);
             return unit;

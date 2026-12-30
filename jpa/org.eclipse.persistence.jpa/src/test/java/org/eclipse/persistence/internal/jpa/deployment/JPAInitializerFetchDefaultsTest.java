@@ -56,6 +56,21 @@ class JPAInitializerFetchDefaultsTest {
     }
 
     @Test
+    void changedDescriptorsCreateANewSnapshot() {
+        JPAInitializer initializer = initializer();
+        SEPersistenceUnitInfo plain = initializer.customPersistenceUnitInfo(new PersistenceConfiguration("defaults"), null);
+        PersistenceConfiguration module = new PersistenceConfiguration("defaults").managedModuleDescriptor("demo.module");
+        SEPersistenceUnitInfo withModule = initializer.customPersistenceUnitInfo(module, null);
+        assertNotSame(plain, withModule);
+        assertSame(withModule, initializer.customPersistenceUnitInfo(module, null));
+        PersistenceConfiguration both = new PersistenceConfiguration("defaults")
+                .managedModuleDescriptor("demo.module").managedPackageDescriptor("demo.pkg");
+        SEPersistenceUnitInfo withBoth = initializer.customPersistenceUnitInfo(both, null);
+        assertNotSame(withModule, withBoth);
+        assertNotSame(withBoth, initializer.customPersistenceUnitInfo(new PersistenceConfiguration("defaults"), null));
+    }
+
+    @Test
     void sameEffectiveDefaultReusesSnapshot() {
         JPAInitializer initializer = initializer();
         SEPersistenceUnitInfo first = initializer.customPersistenceUnitInfo(new PersistenceConfiguration("defaults"), null);
