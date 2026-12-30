@@ -104,16 +104,15 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
                     return accessors;
                 }
             }
-            if (client.isRestrictedToPolicyPools() && session.isInTransaction()) {
-                // Held under the name of the pool of the policy, so that it is found again if that pool has failed over.
-                accessors.add(nextAccessorFor(client, query));
-                return accessors;
-            }
-            Accessor accessor = nextAccessor((ServerSession)session.getParent(), query);
+            // The internal client holds the connection under the name of the selected pool of the policy, so that it
+            // is found again if that pool has failed over to another one.
+            String[] selected = new String[1];
+            ServerSession server = (ServerSession)session.getParent();
+            Accessor accessor = client.isRestrictedToPolicyPools() ? nextAccessor(server, query, selected) : nextAccessor(server, query);
             // Assign a write connection for the duration of the transaction.
             if (session.isExclusiveIsolatedClientSession() || session.isInTransaction()) {
                 // Use the returned connection, the acquired one may have been dead and replaced.
-                accessor = client.addWriteConnection(accessor.getPool().getName(), accessor);
+                accessor = client.addWriteConnection(selected[0] != null ? selected[0] : accessor.getPool().getName(), accessor);
             }
             accessors.add(accessor);
         } else if (session.isServerSession()) {
@@ -152,25 +151,27 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
      * Return the next connection accessor.
      */
     public Accessor nextAccessor(ServerSession session, DatabaseQuery query) {
-        return nextAccessorFor(session, query);
+        return nextAccessor(session, query, new String[1]);
     }
 
     /**
-     * Return the accessor of the next pool. A client session holds it under the name of that pool.
+     * Return the next connection accessor, and set the name of the pool that was selected for it.
      */
-    private Accessor nextAccessorFor(AbstractSession session, DatabaseQuery query) {
+    private Accessor nextAccessor(ServerSession session, DatabaseQuery query, String[] selected) {
         int index = nextIndex();
         String poolName = this.connectionPools.get(index);
-        Accessor accessor = getAccessor(poolName, session, query, true);
+        Accessor accessor = acquireAccessor(poolName, session, query, true);
         // If the connection pools is dead, check the next one.
         while (accessor == null) {
             int nextIndex = nextIndex();
             poolName = this.connectionPools.get(nextIndex);
             if (index == nextIndex) {
-                return getAccessor(poolName, session, query, false);
+                selected[0] = poolName;
+                return acquireAccessor(poolName, session, query, false);
             }
-            accessor = getAccessor(poolName, session, query, true);
+            accessor = acquireAccessor(poolName, session, query, true);
         }
+        selected[0] = poolName;
         return accessor;
     }
 

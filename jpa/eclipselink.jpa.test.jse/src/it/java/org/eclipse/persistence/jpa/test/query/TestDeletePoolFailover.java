@@ -118,4 +118,66 @@ public class TestDeletePoolFailover {
     private int checkedOut(ConnectionPool pool) {
         return pool.getTotalNumberOfConnections() - pool.getConnectionsAvailable().size();
     }
+
+    private static ConnectionPool offline(ServerSession server, String name, String backup) {
+        DatabaseLogin login = (DatabaseLogin) server.getLogin().clone();
+        login.setConnectionString("jdbc:unavailable:" + name);
+        ConnectionPool primary = new ConnectionPool(name, login, 0, 0, 5, server);
+        primary.addFailoverConnectionPool(backup);
+        server.addConnectionPool(primary);
+        return primary;
+    }
+
+    @Test
+    public void readWithOnlySecondBackupAvailable() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        ConnectionPool first = offline(server, "first", "second");
+        ConnectionPool second = offline(server, "second", "default");
+        ConnectionPool fallback = server.getConnectionPool("default");
+        int inUse = checkedOut(fallback);
+        try {
+            // Let first fail over to second. Second fails over to the default pool.
+            var connection = first.acquireConnection();
+            connection.getPool().releaseConnection(connection);
+            assertTrue(first.isDead());
+            assertTrue(second.isDead());
+            DataReadQuery read = new DataReadQuery("SELECT ID FROM FAILOVER_ITEM");
+            read.setPartitioningPolicy(new RoundRobinPartitioningPolicy(List.of("first", "second")));
+            // A fresh policy starts with second, whose backup is still available.
+            server.executeQuery(read);
+            assertEquals(inUse, checkedOut(fallback));
+        } finally {
+            server.getConnectionPools().remove("first");
+            server.getConnectionPools().remove("second");
+        }
+    }
+
+    @Test
+    public void twoHealthyBackups() {
+        ServerSession server = emf.unwrap(ServerSession.class);
+        var other = new ConnectionPool("other", (DatabaseLogin) server.getLogin().clone(), 0, 0, 5, server);
+        server.addConnectionPool(other);
+        ConnectionPool first = offline(server, "first", "default");
+        ConnectionPool second = offline(server, "second", "other");
+        try {
+            for (var pool : List.of(first, second)) {
+                var connection = pool.acquireConnection();
+                connection.getPool().releaseConnection(connection);
+                assertTrue(pool.isDead());
+            }
+            RoundRobinPartitioningPolicy policy = new RoundRobinPartitioningPolicy(List.of("first", "second"));
+            Set<String> used = new HashSet<>();
+            for (int i = 0; i < 4; i++) {
+                var connection = policy.nextAccessor(server, new DataReadQuery("SELECT ID FROM FAILOVER_ITEM"));
+                used.add(connection.getPool().getName());
+                connection.getPool().releaseConnection(connection);
+            }
+            assertEquals(Set.of("default", "other"), used);
+        } finally {
+            server.getConnectionPools().remove("first");
+            server.getConnectionPools().remove("second");
+            server.getConnectionPools().remove("other");
+            other.shutDown();
+        }
+    }
 }
