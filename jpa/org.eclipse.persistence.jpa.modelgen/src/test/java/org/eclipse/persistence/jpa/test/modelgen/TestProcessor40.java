@@ -956,6 +956,63 @@ public class TestProcessor40 extends ProcessorTestBase {
         }
     }
 
+    /** Each module must be able to read the types referenced by its generated sources. */
+    @Test
+    public void testRepositoriesInDifferentModules() throws Exception {
+        Path root = workDir.toPath();
+        Path src = root.resolve("src");
+        Path out = Files.createDirectories(root.resolve("out"));
+        Path generated = Files.createDirectories(root.resolve("generated"));
+        Path xml = Files.writeString(root.resolve("persistence.xml"), PXML32);
+        Path data = Files.createDirectories(src.resolve("data/jakarta/data/repository"));
+        Files.writeString(src.resolve("data/module-info.java"), "module data { exports jakarta.data.repository; }");
+        Files.writeString(data.resolve("Repository.java"), REPOSITORY.getCharContent(true));
+        for (String name : List.of("books", "authors")) {
+            Path pkg = Files.createDirectories(src.resolve(name).resolve(name));
+            String requires = name.equals("books") ? "requires jakarta.persistence;" : "";
+            Files.writeString(pkg.getParent().resolve("module-info.java"), "module " + name + " { requires data; " + requires + " }");
+            Files.writeString(pkg.resolve("Library.java"), "package " + name + "; @jakarta.data.repository.Repository public interface Library { }");
+        }
+
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        String api = Path.of(Entity.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        try (var manager = compiler.getStandardFileManager(diagnostics, null, null); var paths = Files.walk(src)) {
+            var sources = manager.getJavaFileObjectsFromPaths(paths.filter(p -> p.toString().endsWith(".java")).toList());
+            List<String> options = getFullJavacOptions();
+            options.addAll(List.of("--module-path", api, "--module-source-path", src.toString(),
+                    "-d", out.toString(), "-s", generated.toString(), "-Aeclipselink.persistencexml=" + xml));
+            var task = compiler.getTask(null, manager, diagnostics, options, null, sources);
+            task.setProcessors(List.of(new CanonicalModelProcessor()));
+            boolean success = task.call();
+            Assert.assertTrue(diagnostics.getDiagnostics().toString(), success);
+        }
+        Assert.assertTrue(Files.exists(out.resolve("books/books/Library_.class")));
+        Assert.assertFalse(Files.exists(generated.resolve("authors/authors/Library_.java")));
+    }
+
+    /** An XML-listed converter belongs to the unit even when unlisted classes are excluded. */
+    @Test
+    public void testConverterListedInMappingFile() throws Exception {
+        String code = """
+                package org.eligible;
+                @jakarta.persistence.Converter
+                public class CodeConverter implements jakarta.persistence.AttributeConverter<Integer, String> {
+                    public String convertToDatabaseColumn(Integer value) { return value.toString(); }
+                    public Integer convertToEntityAttribute(String value) { return Integer.valueOf(value); }
+                }
+                """;
+        String xml = OXML32.replace("</entity-mappings>", """
+                <converter class="org.eligible.CodeConverter"/>
+                </entity-mappings>""");
+        Result result = runProject("converter", getFullJavacOptions(), List.of(
+                new TestFO("org.eligible.CodeConverter", code),
+                new TestFO("org.eligible.Unlisted", code.replace("CodeConverter", "Unlisted"))),
+                PXML32.replace(">false</exclude-unlisted-classes>", ">true</exclude-unlisted-classes>"), xml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.CodeConverter_"), getGeneratedClasses(result).keySet());
+    }
+
     /**
      * The module of a repository may not read the Persistence API, or the module of the Generated annotation.
      */

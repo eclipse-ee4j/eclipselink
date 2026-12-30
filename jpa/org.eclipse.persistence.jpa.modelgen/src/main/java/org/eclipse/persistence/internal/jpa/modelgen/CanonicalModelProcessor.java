@@ -593,7 +593,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             MetadataClass roundClass = entry.getValue();
 
             // The class may be managed in another persistence unit than the first one which contains it.
-            PersistenceUnit persistenceUnit = Stream.<Predicate<PersistenceUnit>>of(unit -> unit.containsClass(roundClass), unit -> unit.containsEligibleClass(roundElement))
+            // A type which is not managed may be in a module which cannot read the Persistence API.
+            PersistenceUnit persistenceUnit = Stream.<Predicate<PersistenceUnit>>of(unit -> unit.containsClass(roundClass),
+                    unit -> unit.containsEligibleClass(roundElement) && isVisible(STATIC_METAMODEL, roundElement))
                     .flatMap(condition -> factory.getPersistenceUnits().stream().filter(condition)).findFirst().orElse(null);
             if (persistenceUnit != null) {
                 String file = getQualifiedCanonicalName(getTopLevelClass(roundElement), persistenceUnit);

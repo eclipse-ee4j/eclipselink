@@ -350,9 +350,14 @@ public class PersistenceUnit {
     /**
      * INTERNAL:
      * Return true if the class belongs to this persistence unit and has a metamodel class, although it is not managed.
+     * A converter which a mapping file declares belongs to the unit even if unlisted classes are excluded.
      */
     public boolean containsEligibleClass(TypeElement element) {
-        return MetadataMirrorFactory.isEligible(element) && ! excludeUnlistedClasses(factory.getMetadataClass(element));
+        if (!MetadataMirrorFactory.isEligible(element)) {
+            return false;
+        }
+        MetadataClass cls = factory.getMetadataClass(element);
+        return project.hasConverterAccessor(cls) || !excludeUnlistedClasses(cls);
     }
 
     /**
