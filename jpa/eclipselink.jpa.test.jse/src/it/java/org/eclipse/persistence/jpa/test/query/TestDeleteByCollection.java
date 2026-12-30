@@ -50,6 +50,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaDelete;
 import jakarta.persistence.criteria.Root;
 
+import org.eclipse.persistence.annotations.AdditionalCriteria;
 import org.eclipse.persistence.annotations.Multitenant;
 import org.eclipse.persistence.annotations.TenantDiscriminatorColumn;
 import org.eclipse.persistence.config.QueryHints;
@@ -339,6 +340,38 @@ public class TestDeleteByCollection {
     public static class DeleteTerrier extends DeleteDog {
     }
 
+    @Entity(name = "DeleteFiltered")
+    @Table(name = "DELETE_FILTERED")
+    @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
+    @AdditionalCriteria("this.archived = false")
+    public static class DeleteFiltered {
+        @Id
+        int id;
+        boolean archived;
+        String code;
+        @ElementCollection
+        @CollectionTable(name = "DELETE_FILTERED_MARK")
+        Set<String> marks = new HashSet<>();
+    }
+
+    @Entity(name = "DeleteFilteredDog")
+    public static class DeleteFilteredDog extends DeleteFiltered {
+        @ElementCollection
+        @CollectionTable(name = "DELETE_FILTERED_TRICK")
+        Set<String> tricks = new HashSet<>();
+        /** The same, but it refers to a column other than the key. */
+        @ElementCollection
+        @CollectionTable(name = "DELETE_FILTERED_TOY", joinColumns = @JoinColumn(name = "CODE", referencedColumnName = "CODE"),
+                foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+        Set<String> toys = new HashSet<>();
+    }
+
+    /** Its additional criteria must not filter what a delete of the parent class removes. */
+    @Entity(name = "DeleteFilteredPuppy")
+    @AdditionalCriteria("this.archived = :puppyArchived")
+    public static class DeleteFilteredPuppy extends DeleteFilteredDog {
+    }
+
     /** Its collection has the same table as the one of the dogs. */
     @Entity(name = "DeleteActor")
     public static class DeleteActor {
@@ -370,7 +403,8 @@ public class TestDeleteByCollection {
             DeleteCity.class, DeleteOrderId.class, DeleteOrder.class, DeleteProduct.class,
             DeleteProductInfo.class, DeleteCountry.class, DeletePlace.class, DeleteBuilding.class, DeleteSchool.class, DeleteCollege.class,
             DeleteVehicle.class, DeleteMotorVehicle.class, DeleteCar.class, DeleteTruck.class,
-            DeleteAnimal.class, DeleteMammal.class, DeleteDog.class, DeleteTerrier.class, DeleteActor.class})
+            DeleteAnimal.class, DeleteMammal.class, DeleteDog.class, DeleteTerrier.class, DeleteActor.class,
+            DeleteFiltered.class, DeleteFilteredDog.class, DeleteFilteredPuppy.class})
     private EntityManagerFactory emf;
 
     /** Its tables can't be created on HSQLDB. */
@@ -912,6 +946,31 @@ public class TestDeleteByCollection {
             assertEquals(jpql, 4 - deleted, count(em, "DELETE_ANIMAL"));
             assertEquals(jpql, toys, count(em, "DELETE_TOY"));
         });
+    }
+
+    /** Subclass objects that the additional criteria of the deleted class exclude keep their collections. */
+    @Test
+    public void testAdditionalCriteriaOfDeletedClass() {
+        for (String condition : List.of("", " WHERE a.id > 0", " WHERE a.marks IS EMPTY", " WHERE SIZE(a.marks) = 0",
+                " WHERE NOT EXISTS (SELECT b FROM DeleteFiltered b WHERE b.id = a.id + 100)")) {
+            inRolledBackTransaction(em -> {
+                DeleteFilteredDog[] dogs = {new DeleteFilteredDog(), new DeleteFilteredDog(), new DeleteFilteredPuppy()};
+                for (int i = 0; i < dogs.length; i++) {
+                    dogs[i].id = i + 1;
+                    dogs[i].code = "c" + i;
+                    dogs[i].archived = i == 0;
+                    dogs[i].tricks.add("trick");
+                    dogs[i].toys.add("toy");
+                    em.persist(dogs[i]);
+                }
+                em.flush();
+                // The criteria of the puppies have a parameter that is never set.
+                assertEquals(2, em.createQuery("DELETE FROM DeleteFiltered a" + condition).executeUpdate());
+                assertEquals(1, count(em, "DELETE_FILTERED"));
+                assertEquals(1, count(em, "DELETE_FILTERED_TRICK"));
+                assertEquals(1, count(em, "DELETE_FILTERED_TOY"));
+            });
+        }
     }
 
     /** An object of the parent class has the same id as an object of another entity, which uses the table of a subclass. */

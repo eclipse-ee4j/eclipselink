@@ -77,6 +77,7 @@ import java.util.Vector;
 public class ClientSession extends AbstractSession {
     protected ServerSession parent;
     protected ConnectionPolicy connectionPolicy;
+    private transient boolean restrictedToPolicyPools;
     protected Map<String, Accessor> writeConnections;
     protected boolean isActive;
     /** Connections that a failed event listener may have changed, no pool may use them again. */
@@ -821,14 +822,31 @@ public class ClientSession extends AbstractSession {
 
     /**
      * INTERNAL:
+     * Return true if a partitioning policy must not use a connection of a pool that it doesn't list.
+     */
+    public boolean isRestrictedToPolicyPools() {
+        return this.restrictedToPolicyPools;
+    }
+
+    /**
+     * INTERNAL:
+     * Set for a session that EclipseLink uses for a single query, where a listener may have acquired a connection
+     * before the policy of the query selects one.
+     */
+    public void setRestrictedToPolicyPools(boolean restrictedToPolicyPools) {
+        this.restrictedToPolicyPools = restrictedToPolicyPools;
+    }
+
+    /**
+     * INTERNAL:
      * Return the connections for a query without a partitioning policy, acquire one if there is none yet.
      * If the connection isn't from a pool, these are all connections of the session.
      */
     public Collection<Accessor> acquireDefaultAccessors() {
         // If the connection has not yet been acquired then do it here.
         if (!hasWriteConnection()) {
+            // A listener may acquire a connection of another pool meanwhile.
             this.parent.acquireClientConnection(this);
-            return getAccessors();
         }
         // Must use the default write connection if there are multiple connections.
         if (!isExclusiveIsolatedClientSession() && this.connectionPolicy.isPooled()) {

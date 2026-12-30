@@ -40,6 +40,8 @@ import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 import org.eclipse.persistence.sessions.server.ConnectionPool;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -267,6 +269,89 @@ public class TestDeletePartitioned {
             }
         }
         assertFalse(server.getDefaultConnectionPolicy().isLazy());
+    }
+
+    /** A listener reads before the policy of the delete selects a connection. */
+    @Test
+    public void listenerReadsFromOtherPool() throws SQLException {
+        for (boolean onBegin : List.of(true, false)) {
+            // The delete runs in a client session, whose connection the listener acquires first.
+            String readPool = onBegin ? "default" : "second";
+            SessionEventAdapter listener = new SessionEventAdapter() {
+                private boolean isReading;
+
+                @Override
+                public void postBeginTransaction(SessionEvent event) {
+                    if (onBegin) {
+                        read(event);
+                    }
+                }
+
+                @Override
+                public void postAcquireConnection(SessionEvent event) {
+                    if (!onBegin) {
+                        read(event);
+                    }
+                }
+
+                private void read(SessionEvent event) {
+                    if (!isReading && event.getSession().isClientSession()) {
+                        isReading = true;
+                        try {
+                            DataReadQuery query = new DataReadQuery("SELECT ID FROM PARTITIONED_PRODUCT");
+                            query.setPartitioningPolicy(new PinnedPartitioningPolicy(readPool));
+                            event.getSession().executeQuery(query);
+                        } finally {
+                            isReading = false;
+                        }
+                    }
+                }
+            };
+            insert(0, 1, "a", "wanted");
+            insert(1, 1, "a", "wanted");
+            server.getEventManager().addListener(listener);
+            try {
+                // The policy lists the pool that the listener doesn't read from, or there is none: the default pool.
+                assertEquals(1, delete(onBegin ? new RoundRobinPartitioningPolicy(List.of("second")) : null, true));
+            } finally {
+                server.getEventManager().removeListener(listener);
+            }
+            int deleted = onBegin ? 1 : 0;
+            assertRows(deleted, 0, 0);
+            assertRows(1 - deleted, 1, 1);
+            clear();
+        }
+    }
+
+    /** The session of the user acquires its first connection for the delete, and the listener adds another one. */
+    @Test
+    public void listenerOfClientSessionReadsFromOtherPool() throws SQLException {
+        execute(0, "INSERT INTO PARTITIONED_PRODUCT VALUES (1, 'a')");
+        execute(1, "INSERT INTO PARTITIONED_PRODUCT VALUES (2, 'b')");
+        ClientSession client = server.acquireClientSession("default");
+        try {
+            client.beginTransaction();
+            client.getEventManager().addListener(new SessionEventAdapter() {
+                boolean first = true;
+                @Override
+                public void postAcquireConnection(SessionEvent event) {
+                    if (first) {
+                        first = false;
+                        DataReadQuery read = new DataReadQuery("SELECT ID FROM PARTITIONED_PRODUCT");
+                        read.setPartitioningPolicy(new PinnedPartitioningPolicy("second"));
+                        event.getSession().executeQuery(read);
+                    }
+                }
+            });
+            DeleteAllQuery query = new DeleteAllQuery(PartitionedProduct.class);
+            query.setSelectionCriteria(query.getExpressionBuilder().isEmpty(collection));
+            client.executeQuery(query);
+            client.commitTransaction();
+            assertTrue(ids(0).isEmpty());
+            assertEquals(List.of(2), ids(1));
+        } finally {
+            client.release();
+        }
     }
 
     /** The delete must not commit the transaction of the server session, whose connection is in the pool. */

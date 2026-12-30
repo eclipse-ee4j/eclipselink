@@ -25,6 +25,7 @@ import org.eclipse.persistence.sessions.server.ServerSession;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * PUBLIC:
@@ -97,8 +98,11 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
             ClientSession client = (ClientSession)session;
             // If the client session already has a connection for the transaction, then just use it.
             if (client.hasWriteConnection() && (session.isExclusiveIsolatedClientSession() || session.isInTransaction())) {
-                accessors.add(client.getWriteConnection());
-                return accessors;
+                Accessor held = client.isRestrictedToPolicyPools() ? getAccessorOfOwnPool(client) : client.getWriteConnection();
+                if (held != null) {
+                    accessors.add(held);
+                    return accessors;
+                }
             }
             Accessor accessor = nextAccessor((ServerSession)session.getParent(), query);
             // Assign a write connection for the duration of the transaction.
@@ -114,6 +118,15 @@ public class RoundRobinPartitioningPolicy extends ReplicationPartitioningPolicy 
             throw QueryException.partitioningNotSupported(session, query);
         }
         return accessors;
+    }
+
+    private Accessor getAccessorOfOwnPool(ClientSession client) {
+        for (Map.Entry<String, Accessor> connection : client.getWriteConnections().entrySet()) {
+            if (this.connectionPools.contains(connection.getKey())) {
+                return connection.getValue();
+            }
+        }
+        return null;
     }
 
     /**

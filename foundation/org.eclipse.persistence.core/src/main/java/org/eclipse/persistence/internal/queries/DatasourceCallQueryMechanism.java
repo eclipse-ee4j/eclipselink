@@ -206,6 +206,7 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
         // Otherwise the session has a connection of the default pool before the policy can select one.
         policy.setIsLazy(true);
         ClientSession client = server.acquireClientSession(policy);
+        client.setRestrictedToPolicyPools(true);
         Integer result;
         try {
             result = executeInNewTransaction(client, statements);

@@ -155,6 +155,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
 
     /** The subclasses whose queries built the statements. Only used while a DELETE is prepared. */
     private transient Map<SQLStatement, ClassDescriptor> statementDescriptors;
+    /** The class of the delete, set if this mechanism only prepares the statements of one of its subclasses. */
+    private transient ClassDescriptor deletedDescriptor;
 
     /**
      * How to delete the rows of one table if the criteria don't select the same objects any more.
@@ -641,6 +643,41 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
         }
         return deleteStatements;
+    }
+
+    private ClassDescriptor getDeletedDescriptor() {
+        return this.deletedDescriptor == null ? getDescriptor() : this.deletedDescriptor;
+    }
+
+    /**
+     * Return true for a subclass of the class of a delete. Its rows are deleted with the conditions of that class,
+     * not with its own ones: the delete selects the same objects for all tables.
+     */
+    private boolean isSubclassOfDeletedClass(ClassDescriptor descriptor) {
+        if (!getQuery().isDeleteAllQuery()) {
+            return false;
+        }
+        ClassDescriptor deleted = getDeletedDescriptor();
+        ClassDescriptor current = descriptor;
+        while (current != deleted && current.isChildDescriptor()) {
+            current = current.getInheritancePolicy().getParentDescriptor();
+        }
+        return current == deleted && descriptor != deleted;
+    }
+
+    /** Add the additional criteria, and the tenant, of the class of the delete. */
+    private Expression addFilterOfDelete(Expression whereClause, ExpressionBuilder builder) {
+        Expression filter = getDeletedDescriptor().getQueryManager().getAdditionalJoinExpression();
+        if (filter == null) {
+            return whereClause;
+        }
+        filter = filter.rebuildOn(builder);
+        return whereClause == null ? filter : whereClause.and(filter);
+    }
+
+    private static Expression getTypeExpression(ClassDescriptor descriptor) {
+        InheritancePolicy policy = descriptor.getInheritancePolicy();
+        return policy.shouldReadSubclasses() ? policy.getWithAllSubclassesExpression() : policy.getOnlyInstancesExpression();
     }
 
     private static boolean isFromOneTable(List<DatabaseField> fields) {
@@ -1929,6 +1966,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     childQuery.setSession(getSession());
 
                     ExpressionQueryMechanism childMechanism = (ExpressionQueryMechanism)childQuery.getQueryMechanism();
+                    childMechanism.deletedDescriptor = getDeletedDescriptor();
                     // nested call
                     childMechanism.prepareDeleteAll(tablesToIgnoreForChildren, isWhereClauseRequired);
 
@@ -2074,7 +2112,15 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         }
         reportQuery.setSelectionCriteria(whereClause);
         reportQuery.setSession(getSession());
-        SQLSelectStatement selectStatement = ((ExpressionQueryMechanism) reportQuery.getQueryMechanism()).buildReportQuerySelectStatement(false);
+        ExpressionQueryMechanism mechanism = (ExpressionQueryMechanism) reportQuery.getQueryMechanism();
+        SQLSelectStatement selectStatement;
+        if (isSubclassOfDeletedClass(descriptor)) {
+            reportQuery.setSelectionCriteria(addFilterOfDelete(whereClause, builder));
+            builder.setWasAdditionJoinCriteriaUsed(true);
+            selectStatement = mechanism.buildReportQuerySelectStatement(false, true, getTypeExpression(descriptor), false);
+        } else {
+            selectStatement = mechanism.buildReportQuerySelectStatement(false);
+        }
         reportQuery.setSession(null);
         return selectStatement;
     }
@@ -2400,6 +2446,15 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         reportQuery.setShouldRetrieveFirstPrimaryKey(true);
         reportQuery.setSelectionCriteria(whereClause);
         reportQuery.setSession(getSession());
+
+        if (isSubclassOfDeletedClass(desc)) {
+            reportQuery.setSelectionCriteria(addFilterOfDelete(whereClause, builder));
+            // Otherwise the additional criteria of the subclass are added for the selected key.
+            builder.setWasAdditionJoinCriteriaUsed(true);
+            useCustomaryInheritanceExpression = true;
+            inheritanceExpression = getTypeExpression(desc);
+            shouldUseAdditionalJoinExpression = false;
+        }
 
         SQLSelectStatement selectStatement = ((ExpressionQueryMechanism)reportQuery.getQueryMechanism()).buildReportQuerySelectStatement(false, useCustomaryInheritanceExpression, inheritanceExpression, shouldUseAdditionalJoinExpression);
         reportQuery.setSession(null);
