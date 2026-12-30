@@ -626,10 +626,11 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
                 boolean result = false;
                 Iterator<K> objects = delegateSet.iterator();
                 while (objects.hasNext()) {
-                    Object object = objects.next();
+                    K object = objects.next();
                     if (!c.contains(object)) {
+                        V value = IndirectMap.this.getDelegate().get(object);
                         objects.remove();
-                        IndirectMap.this.raiseRemoveChangeEvent(object, IndirectMap.this.getDelegate().get(object));
+                        IndirectMap.this.raiseRemoveChangeEvent(object, value);
                         result = true;
                     }
                 }

@@ -46,6 +46,17 @@ class IndirectMapChangeEventTest {
         assertEquals(Map.of(), map);
     }
 
+    @Test
+    void retainedKeysReportTheRemovedValues() {
+        List<String> events = new ArrayList<>();
+        IndirectMap<String, String> map = track(new IndirectMap<>(Map.of("a", "1", "b", "2")), event -> events.add(text(event)));
+
+        map.keySet().retainAll(Set.of("b"));
+
+        assertEquals(List.of("remove a 1"), events);
+        assertEquals(Map.of("b", "2"), map);
+    }
+
     /** In an embeddable, the outer map can have no listener. */
     @Test
     void nestedMapReportsChangesIfOnlyItHasListener() {

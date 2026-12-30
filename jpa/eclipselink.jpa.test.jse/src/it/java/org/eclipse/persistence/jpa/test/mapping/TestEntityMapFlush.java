@@ -501,6 +501,12 @@ public class TestEntityMapFlush {
     }
 
     @Test
+    public void testRetainKeys() {
+        checkOneFlush(Map.of("a", 0, "b", 1), Map.of("b", 1), (owner, items) -> owner.items().keySet().retainAll(List.of("b")));
+        check(Map.of("a", 0, "b", 1), Map.of("c", 2), (owner, items) -> owner.items().keySet().retainAll(List.of()), put("c", 2));
+    }
+
+    @Test
     public void testReplaceMapAndPut() {
         check(Map.of("a", 0, "b", 1), Map.of("a", 3),
                 (owner, items) -> owner.replace(new HashMap<>(Map.of("a", items.get(2)))), put("a", 3));
