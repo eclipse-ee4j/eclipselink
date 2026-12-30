@@ -15,6 +15,7 @@ package org.eclipse.persistence.jpa.test.mapping;
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
 import jakarta.persistence.Basic;
+import jakarta.persistence.Cacheable;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -31,17 +32,20 @@ import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+import jakarta.persistence.TypedQuery;
 import jakarta.persistence.metamodel.ListAttribute;
 import jakarta.persistence.metamodel.Metamodel;
 
 import org.eclipse.persistence.annotations.ChangeTracking;
 import org.eclipse.persistence.annotations.ChangeTrackingType;
 import org.eclipse.persistence.annotations.Customizer;
+import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
 import org.eclipse.persistence.descriptors.InheritancePolicy;
 import org.eclipse.persistence.descriptors.changetracking.AttributeChangeTrackingPolicy;
+import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.dynamic.DynamicClassLoader;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -51,6 +55,7 @@ import org.eclipse.persistence.internal.descriptors.PersistenceObject;
 import org.eclipse.persistence.internal.descriptors.PersistenceObjectAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.VirtualAttributeAccessor;
 import org.eclipse.persistence.internal.dynamic.ValuesAccessor;
+import org.eclipse.persistence.jpa.JpaQuery;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.dynamic.JPADynamicHelper;
 import org.eclipse.persistence.jpa.dynamic.JPADynamicTypeBuilder;
@@ -58,11 +63,15 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.mappings.AttributeAccessor;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -482,6 +491,212 @@ public class TestCustomAttributeAccessor {
         private Detail detail = new Detail();
     }
 
+    /** Read directly from the result set if the query asks for it. */
+    @Entity(name = "AccessorOptimizedIsolated")
+    @Access(AccessType.FIELD)
+    @Cacheable(false)
+    @Customizer(TextFieldCustomizer.class)
+    @Table(name = "CUST_ACC_OPT_ISOLATED")
+    public static class OptimizedIsolated {
+        @Id
+        private long id;
+        private String text;
+        private String plain;
+
+        void setPlain(String plain) {
+            this.plain = plain;
+        }
+    }
+
+    /** Like {@link OptimizedIsolated}, but with a shared cache. */
+    @Entity(name = "AccessorOptimizedShared")
+    @Access(AccessType.FIELD)
+    @Customizer(TextFieldCustomizer.class)
+    @Table(name = "CUST_ACC_OPT_SHARED")
+    public static class OptimizedShared {
+        @Id
+        private long id;
+        private String text;
+        private String plain;
+
+        void setPlain(String plain) {
+            this.plain = plain;
+        }
+    }
+
+    /** No own accessor. The nested embeddables report their changes to object change listeners. */
+    @Entity(name = "AccessorNestedOwner")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.OBJECT)
+    @Table(name = "CUST_ACC_NESTED")
+    public static class NestedOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Outer outer = new Outer();
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Outer {
+        @Embedded
+        private Part inner = new Part();
+    }
+
+    /** Implements change tracking itself, so weaving doesn't add it. */
+    @Entity(name = "AccessorOwnTracker")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.ATTRIBUTE)
+    @Customizer(TextFieldCustomizer.class)
+    @Table(name = "CUST_ACC_TRACKER")
+    public static class OwnTracker implements ChangeTracker {
+        @Id
+        private long id = 1;
+        private String text;
+        @Transient
+        private PropertyChangeListener listener;
+
+        void change(String value) {
+            String old = this.text;
+            this.text = value;
+            if (listener != null) {
+                listener.propertyChange(new PropertyChangeEvent(this, "text", old, value));
+            }
+        }
+
+        @Override
+        public PropertyChangeListener _persistence_getPropertyChangeListener() {
+            return listener;
+        }
+
+        @Override
+        public void _persistence_setPropertyChangeListener(PropertyChangeListener listener) {
+            this.listener = listener;
+        }
+    }
+
+    /** The embeddable with the accessor is configured to be compared. */
+    @Entity(name = "AccessorComparedDetail")
+    @Access(AccessType.FIELD)
+    @Table(name = "CUST_ACC_COMPARED")
+    public static class ComparedDetailOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private ComparedDetail detail = new ComparedDetail();
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    @Customizer(ComparedDetailCustomizer.class)
+    public static class ComparedDetail {
+        private String compared;
+
+        void setCompared(String compared) {
+            this.compared = compared;
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    @Customizer(TextFieldCustomizer.class)
+    public static class DeferredDetail {
+        private String text;
+
+        void setText(String text) {
+            this.text = text;
+        }
+    }
+
+    @Entity(name = "AccessorAutoOwner")
+    @Access(AccessType.FIELD)
+    @Table(name = "CUST_ACC_AUTO_OWNER")
+    public static class AutoOwner implements Changeable {
+        @Id
+        private long id = 1;
+        @Embedded
+        private DeferredDetail detail = new DeferredDetail();
+
+        @Override
+        public void change(String value) {
+            detail.setText(value);
+        }
+    }
+
+    @Entity(name = "AccessorAttributeOwner")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.ATTRIBUTE)
+    @Table(name = "CUST_ACC_ATTRIBUTE_OWNER")
+    public static class AttributeOwner implements Changeable {
+        @Id
+        private long id = 1;
+        @Embedded
+        private DeferredDetail detail = new DeferredDetail();
+
+        @Override
+        public void change(String value) {
+            detail.setText(value);
+        }
+    }
+
+    @Entity(name = "AccessorObjectOwner")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.OBJECT)
+    @Table(name = "CUST_ACC_OBJECT_OWNER")
+    public static class ObjectOwner implements Changeable {
+        @Id
+        private long id = 1;
+        @Embedded
+        private DeferredDetail detail = new DeferredDetail();
+
+        @Override
+        public void change(String value) {
+            detail.setText(value);
+        }
+    }
+
+    /** Tracks its changes, but its child has an own accessor and is compared. */
+    @Entity(name = "AccessorWeakParent")
+    @Access(AccessType.FIELD)
+    @Table(name = "CUST_ACC_WEAK")
+    public static class WeakParent {
+        @Id
+        private long id = 1;
+        private String base;
+
+        void setBase(String base) {
+            this.base = base;
+        }
+    }
+
+    @Entity(name = "AccessorWeakChild")
+    @Access(AccessType.FIELD)
+    @Customizer(TextFieldCustomizer.class)
+    public static class WeakChild extends WeakParent {
+        private String text = "t";
+    }
+
+    public static class ComparedDetailCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            set(descriptor, "compared", new ComparedAccessor());
+        }
+    }
+
+    public static class ComparedAccessor extends AttributeAccessor {
+        @Override
+        public Object getAttributeValueFromObject(Object object) {
+            return add(((ComparedDetail) object).compared);
+        }
+
+        @Override
+        public void setAttributeValueInObject(Object object, Object value) {
+            ((ComparedDetail) object).compared = remove(value);
+        }
+    }
+
     public static class TextFieldCustomizer implements DescriptorCustomizer {
         @Override
         public void customize(ClassDescriptor descriptor) {
@@ -684,7 +899,10 @@ public class TestCustomAttributeAccessor {
                     AttributeTracked.class, AttributeTrackedDetail.class, ObjectTrackedDetail.class, CollectionDetail.class,
                     PlainParent.class, ChildWithAccessor.class, ObjectTrackedParent.class, ChildOfObjectTracked.class, ListOwner.class,
                     PropertyAccess.class, PlainPropertyAccess.class, WithOwnPolicy.class, Grandchild.class, ChildWithDetail.class,
-                    WithVirtualAttribute.class, EmbeddedSubclass.class, Base.class, Middle.class, SubDetail.class})
+                    WithVirtualAttribute.class, EmbeddedSubclass.class, Base.class, Middle.class, SubDetail.class,
+                    OptimizedIsolated.class, OptimizedShared.class, NestedOwner.class, Outer.class, Part.class,
+                    OwnTracker.class, ComparedDetailOwner.class, ComparedDetail.class, WeakParent.class, WeakChild.class,
+                    DeferredDetail.class, AutoOwner.class, AttributeOwner.class, ObjectOwner.class})
     private EntityManagerFactory emf;
 
     @Before
@@ -858,6 +1076,146 @@ public class TestCustomAttributeAccessor {
             }
         });
         assertTrue(failure.toString(), failure.toString().contains("EclipseLink-" + DescriptorException.PARENT_CLASS_IS_SELF));
+    }
+
+    /** A query that builds objects from the result set needs a copy to compare with. */
+    @Test
+    public void testResultSetOptimizedQueryOfIsolatedEntity() {
+        OptimizedIsolated created = new OptimizedIsolated();
+        created.id = 1;
+        created.text = "t";
+        created.plain = "p";
+        emf.runInTransaction(em -> em.persist(created));
+        try {
+            emf.runInTransaction(em -> {
+                OptimizedIsolated found = optimized(em, OptimizedIsolated.class, "AccessorOptimizedIsolated");
+                assertEquals("t", found.text);
+                assertEquals("p", found.plain);
+                found.setPlain("p2");
+            });
+            assertEquals("p2", single("select PLAIN from CUST_ACC_OPT_ISOLATED"));
+            assertEquals(PREFIX + "t", single("select TEXT from CUST_ACC_OPT_ISOLATED"));
+        } finally {
+            emf.runInTransaction(em -> em.createQuery("delete from AccessorOptimizedIsolated").executeUpdate());
+        }
+    }
+
+    @Test
+    public void testResultSetOptimizedQueryOfSharedEntity() {
+        OptimizedShared created = new OptimizedShared();
+        created.id = 1;
+        created.text = "t";
+        created.plain = "p";
+        emf.runInTransaction(em -> em.persist(created));
+        try {
+            forget();
+            // Reads from the database first and then from the shared cache.
+            for (String expected : List.of("p", "p2")) {
+                emf.runInTransaction(em -> {
+                    OptimizedShared found = optimized(em, OptimizedShared.class, "AccessorOptimizedShared");
+                    assertEquals("t", found.text);
+                    assertEquals(expected, found.plain);
+                    found.setPlain("p2");
+                });
+                assertEquals("p2", single("select PLAIN from CUST_ACC_OPT_SHARED"));
+                assertEquals(PREFIX + "t", single("select TEXT from CUST_ACC_OPT_SHARED"));
+            }
+        } finally {
+            emf.runInTransaction(em -> em.createQuery("delete from AccessorOptimizedShared").executeUpdate());
+        }
+    }
+
+    private static <T> T optimized(EntityManager em, Class<T> type, String name) {
+        TypedQuery<T> query = em.createQuery("select e from " + name + " e", type);
+        ((ReadAllQuery) ((JpaQuery<?>) query).getDatabaseQuery()).setIsResultSetOptimizedQuery(true);
+        return query.getResultList().get(0);
+    }
+
+    @Test
+    public void testNestedEmbeddableWithObjectChangeTracking() {
+        NestedOwner created = new NestedOwner();
+        created.outer.inner.setPartText("a");
+        emf.runInTransaction(em -> em.persist(created));
+        try {
+            String select = "select PARTTEXT from CUST_ACC_NESTED";
+            forget();
+            emf.runInTransaction(em -> em.find(NestedOwner.class, 1L).outer.inner.setPartText("b"));
+            assertEquals("cold cache", "b", single(select));
+            emf.runInTransaction(em -> em.find(NestedOwner.class, 1L).outer.inner.setPartText("c"));
+            assertEquals("warm cache", "c", single(select));
+        } finally {
+            emf.runInTransaction(em -> em.remove(em.find(NestedOwner.class, 1L)));
+        }
+    }
+
+    @Test
+    public void testOwnChangeTracker() {
+        OwnTracker created = new OwnTracker();
+        created.text = "t";
+        emf.runInTransaction(em -> em.persist(created));
+        try {
+            emf.runInTransaction(em -> em.find(OwnTracker.class, 1L).change("t2"));
+            assertEquals(PREFIX + "t2", single("select TEXT from CUST_ACC_TRACKER"));
+            forget();
+            assertEquals("t2", emf.callInTransaction(em -> em.find(OwnTracker.class, 1L).text));
+        } finally {
+            emf.runInTransaction(em -> em.remove(em.find(OwnTracker.class, 1L)));
+        }
+    }
+
+    @Test
+    public void testEmbeddableConfiguredToBeCompared() {
+        ComparedDetailOwner created = new ComparedDetailOwner();
+        created.detail.compared = "a";
+        emf.runInTransaction(em -> em.persist(created));
+        try {
+            emf.runInTransaction(em -> em.find(ComparedDetailOwner.class, 1L).detail.setCompared("b"));
+            assertEquals(PREFIX + "b", single("select COMPARED from CUST_ACC_COMPARED"));
+        } finally {
+            emf.runInTransaction(em -> em.remove(em.find(ComparedDetailOwner.class, 1L)));
+        }
+    }
+
+    @Test
+    public void testDeferredDetailAutoOwner() {
+        assertChange(new AutoOwner(), "CUST_ACC_AUTO_OWNER");
+    }
+
+    @Test
+    public void testDeferredDetailAttributeOwner() {
+        assertChange(new AttributeOwner(), "CUST_ACC_ATTRIBUTE_OWNER");
+    }
+
+    @Test
+    public void testDeferredDetailObjectOwner() {
+        assertChange(new ObjectOwner(), "CUST_ACC_OBJECT_OWNER");
+    }
+
+    /** A weak persistence context must not lose a compared child of a parent that tracks its changes. */
+    @Test
+    public void testWeakPersistenceContext() {
+        emf.runInTransaction(em -> em.persist(new WeakChild()));
+        try (EntityManager em = emf.createEntityManager(
+                Map.of(EntityManagerProperties.PERSISTENCE_CONTEXT_REFERENCE_MODE, "WEAK"))) {
+            // The second transaction uses the child which the context keeps from the first one.
+            for (String value : List.of("b", "c")) {
+                em.getTransaction().begin();
+                WeakReference<Object> reference = changedChild(em, value);
+                for (int i = 0; i < 10 && reference.get() != null; i++) {
+                    System.gc();
+                }
+                em.getTransaction().commit();
+                assertEquals(value, single("select BASE from CUST_ACC_WEAK"));
+            }
+        } finally {
+            emf.runInTransaction(em -> em.createQuery("delete from AccessorWeakParent").executeUpdate());
+        }
+    }
+
+    private static WeakReference<Object> changedChild(EntityManager em, String value) {
+        WeakChild child = em.find(WeakChild.class, 1L);
+        child.setBase(value);
+        return new WeakReference<>(child);
     }
 
     private void assertChange(Changeable entity, String table) {

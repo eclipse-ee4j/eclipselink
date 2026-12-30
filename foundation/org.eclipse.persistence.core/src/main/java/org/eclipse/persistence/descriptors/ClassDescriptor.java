@@ -100,6 +100,7 @@ import org.eclipse.persistence.internal.indirection.ProxyIndirectionPolicy;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.weaving.PersistenceWeaved;
 import org.eclipse.persistence.internal.weaving.PersistenceWeavedChangeTracking;
 import org.eclipse.persistence.internal.weaving.PersistenceWeavedLazy;
 import org.eclipse.persistence.logging.SessionLog;
@@ -5701,7 +5702,8 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
      * set by the application. The mappings must be initialized.
      */
     private boolean usesCustomAttributeAccessor() {
-        boolean isWoven = PersistenceWeavedChangeTracking.class.isAssignableFrom(getJavaClass());
+        // Not only classes with woven change tracking. A class can implement it itself or be configured to compare.
+        boolean isWoven = PersistenceWeaved.class.isAssignableFrom(getJavaClass());
         for (DatabaseMapping mapping : getMappings()) {
             if (isWoven && usesCustomAttributeAccessor(mapping)) {
                 return true;

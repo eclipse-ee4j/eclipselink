@@ -2930,13 +2930,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if ((unitOfWork != null) && isolated) {
                     ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
                     policy.setChangeListener(object, unitOfWork, descriptor);
+                    // A policy which compares needs a copy of the built object, not the object itself.
+                    unitOfWork.getCloneMapping().put(object, policy.buildBackupClone(object, this, unitOfWork));
                 }
             }
             if ((unitOfWork != null) && !isolated) {
                 // Need to clone the object in the unit of work.
-                // TODO: Doesn't work all the time
-                // With one setup (jpa2.performance tests) produces a shallow clone (which is good enough for isSimple==true case only),
-                // in other (jpa.advanced tests) - just a brand new empty object.
+                // The copy policy returns a shallow copy, which is enough for a simple object, or a new empty object.
                 Object clone = instantiateWorkingCopyClone(object, unitOfWork);
                 ((PersistenceEntity)clone)._persistence_setId(cacheKey.getKey());
                 unitOfWork.getCloneMapping().put(clone, clone);
@@ -2944,6 +2944,12 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 cacheKey.setObject(clone);
                 ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
                 policy.setChangeListener(clone, unitOfWork, descriptor);
+                if (descriptor.getCopyPolicy().buildsNewInstance()) {
+                    policy.dissableEventProcessing(clone);
+                    populateAttributesForClone(object, parentCacheKey, clone, null, unitOfWork);
+                    policy.enableEventProcessing(clone);
+                }
+                unitOfWork.getCloneMapping().put(clone, policy.buildBackupClone(clone, this, unitOfWork));
                 object = clone;
             }
         } finally {

@@ -356,6 +356,14 @@ public class IdentityMapManager implements Serializable, Cloneable {
             if (mode == ReferenceMode.FORCE_WEAK){
                 return new WeakUnitOfWorkIdentityMap(32, descriptor, this.session, true);
             } else if (mode == ReferenceMode.WEAK && descriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+                // The hierarchy shares one map. A child without attribute events cannot retain its edits through a listener.
+                if (descriptor.hasInheritance()) {
+                    for (ClassDescriptor child : descriptor.getInheritancePolicy().getAllChildDescriptors()) {
+                        if (!child.getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+                            return new UnitOfWorkIdentityMap(32, descriptor, this.session, true);
+                        }
+                    }
+                }
                 return new WeakUnitOfWorkIdentityMap(32, descriptor, this.session, true);
             } else {
                 return new UnitOfWorkIdentityMap(32, descriptor, this.session, true);
