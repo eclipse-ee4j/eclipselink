@@ -43,6 +43,7 @@ import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.ForUpdateOfClause;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -1571,7 +1572,8 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
     @Override
     public Object readFromRowIntoObject(AbstractRecord databaseRow, JoinedAttributeManager joinManager, Object targetObject, CacheKey parentCacheKey, ObjectBuildingQuery sourceQuery, AbstractSession executionSession, boolean isTargetProtected) throws DatabaseException {
         Boolean[] wasCacheUsed = new Boolean[]{Boolean.FALSE};
-        Object attributeValue = valueFromRow(databaseRow, joinManager, sourceQuery, parentCacheKey, executionSession, isTargetProtected, wasCacheUsed);
+        CacheKey sourceCacheKey = ObjectBuilder.getSourceCacheKey(this, targetObject, parentCacheKey, isTargetProtected);
+        Object attributeValue = valueFromRow(databaseRow, joinManager, sourceQuery, sourceCacheKey, executionSession, isTargetProtected, wasCacheUsed);
         if (wasCacheUsed[0]){
             //must clone here as certain mappings require the clone object to clone the attribute.
             Integer refreshCascade = null;
@@ -1596,7 +1598,8 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
                 || isExtendingPessimisticLockScope(sourceQuery) && extendPessimisticLockScope == ExtendPessimisticLockScope.TARGET_QUERY) {
             this.indirectionPolicy.instantiateObject(targetObject, attributeValue);
         }
-        if (parentCacheKey != null){
+        // The key of an aggregate that is built from the row has the aggregate, not the entity.
+        if (parentCacheKey != null && (sourceCacheKey != null || !this.descriptor.isDescriptorTypeAggregate())) {
             this.indirectionPolicy.setSourceObject(parentCacheKey.getObject(), attributeValue);
         }
         return attributeValue;

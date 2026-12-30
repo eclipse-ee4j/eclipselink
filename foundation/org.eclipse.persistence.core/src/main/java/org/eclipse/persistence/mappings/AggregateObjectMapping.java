@@ -570,7 +570,12 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
         } else {
             if (!this.getReferenceClass().isRecord()) {
-                descriptor.getObjectBuilder().buildAttributesIntoObject(aggregate, buildWrapperCacheKeyForAggregate(cacheKey, targetIsProtected), databaseRow, nestedQuery, joinManager, nestedQuery.getExecutionFetchGroup(descriptor), refreshing, executionSession);
+                CacheKey aggregateCacheKey = buildWrapperCacheKeyForAggregate(cacheKey, targetIsProtected);
+                if (aggregateCacheKey != cacheKey && cacheKey.getObject() == targetObject) {
+                    // The target is built from the row, so its aggregate is too. A new aggregate is not set in the target yet.
+                    aggregateCacheKey.setObject(aggregate);
+                }
+                descriptor.getObjectBuilder().buildAttributesIntoObject(aggregate, aggregateCacheKey, databaseRow, nestedQuery, joinManager, nestedQuery.getExecutionFetchGroup(descriptor), refreshing, executionSession);
             }
         }
         if ((targetFetchGroup != null) && descriptor.hasFetchGroupManager() && !refreshing) {

@@ -554,6 +554,23 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
     }
 
     /**
+     * INTERNAL:
+     * Return the cache key which the mapping can take the value for the target from, or {@code null} if the value has
+     * to be read from the row.
+     * <p>
+     * For a protected target, mappings copy the value from the object of the cache key, which normally is the cached
+     * one. If there is no cached object, for example in an entity agent, the key has the target itself. Its attributes
+     * are not set yet, or are old in a refresh.
+     */
+    public static CacheKey getSourceCacheKey(DatabaseMapping mapping, Object target, CacheKey cacheKey, boolean isTargetProtected) {
+        if (isTargetProtected && cacheKey != null && cacheKey.getObject() == target
+                && mapping.getDescriptor().getCachePolicy().isProtectedIsolation()) {
+            return null;
+        }
+        return cacheKey;
+    }
+
+    /**
      * Each mapping is recursed to assign values from the Record to the attributes in the domain object.
      */
     public void buildAttributesIntoObject(Object domainObject, CacheKey cacheKey, AbstractRecord databaseRow, ObjectBuildingQuery query, JoinedAttributeManager joinManager, FetchGroup executionFetchGroup, boolean forRefresh, AbstractSession targetSession) throws DatabaseException {

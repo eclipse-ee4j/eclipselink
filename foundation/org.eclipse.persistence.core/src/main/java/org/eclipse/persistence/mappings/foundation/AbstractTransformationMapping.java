@@ -31,6 +31,7 @@ import org.eclipse.persistence.internal.descriptors.FieldTransformation;
 import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodBasedFieldTransformation;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.TransformerBasedFieldTransformation;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.Helper;
@@ -1126,16 +1127,17 @@ public abstract class AbstractTransformationMapping extends DatabaseMapping {
         if (isWriteOnly()) {
             return null;
         }
+        CacheKey sourceCacheKey = ObjectBuilder.getSourceCacheKey(this, object, parentCacheKey, isTargetProtected);
         if (this.descriptor.getCachePolicy().isProtectedIsolation()) {
-            if (this.isCacheable && isTargetProtected && parentCacheKey != null) {
-                Object cached = parentCacheKey.getObject();
+            if (this.isCacheable && isTargetProtected && sourceCacheKey != null) {
+                Object cached = sourceCacheKey.getObject();
                 if (cached != null) {
                     Object attributeValue =  getAttributeValueFromObject(cached);
                     Integer refreshCascade = null;
                     if (query != null && query.shouldRefreshIdentityMapResult()){
                         refreshCascade = query.getCascadePolicy();
                     }
-                    return this.indirectionPolicy.cloneAttribute(attributeValue, cached, parentCacheKey, object, refreshCascade, executionSession, false);
+                    return this.indirectionPolicy.cloneAttribute(attributeValue, cached, sourceCacheKey, object, refreshCascade, executionSession, false);
                 }
                 return null;
             }
