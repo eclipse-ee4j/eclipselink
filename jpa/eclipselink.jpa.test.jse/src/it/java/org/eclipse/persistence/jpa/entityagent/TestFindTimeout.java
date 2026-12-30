@@ -68,6 +68,37 @@ import static org.junit.Assert.assertTrue;
  * these operations use the prepared read query of the descriptor, which all sessions share.
  */
 public class TestFindTimeout {
+    @Test
+    public void multipleUsesConfiguredReadQuery() {
+        ReadObjectQuery query = new ReadObjectQuery(Item.class);
+        query.setSQLString("SELECT ID, 'custom' AS NAME FROM FIND_TIMEOUT_ITEM WHERE ID = #ID");
+        session().getDescriptor(Item.class).getQueryManager().setReadObjectQuery(query);
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            assertEquals("custom", agent.findMultiple(Item.class, List.of(1, 2)).get(0).name);
+        }
+    }
+
+    @Test
+    public void multipleUsesQueryTimeoutUnit() {
+        session().setQueryTimeoutUnitDefault(TimeUnit.SECONDS);
+        assertAgentTimeouts(agent -> {
+            agent.setProperty(QueryHints.QUERY_TIMEOUT, 6);
+            agent.getMultiple(Item.class, List.of(1));
+        }, 6);
+        assertEquals(List.of(TimeUnit.SECONDS), units);
+    }
+
+    @Test
+    public void managerHonorsReadFilter() {
+        ReadObjectQuery query = new ReadObjectQuery(Item.class);
+        query.setSQLString("SELECT ID, NAME FROM FIND_TIMEOUT_ITEM WHERE ID = #ID AND ID <> 2");
+        session().getDescriptor(Item.class).getQueryManager().setReadObjectQuery(query);
+        try (EntityManager em = emf.createEntityManager()) {
+            org.junit.Assert.assertNull(em.find(Item.class, 2));
+            org.junit.Assert.assertNull(em.findMultiple(Item.class, List.of(1, 2)).get(1));
+        }
+    }
+
     private static final Timeout TIMEOUT = Timeout.milliseconds(3000);
 
     private final String databaseName = "find-timeout-" + UUID.randomUUID();

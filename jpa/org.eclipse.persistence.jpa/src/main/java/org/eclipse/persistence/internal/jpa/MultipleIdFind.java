@@ -15,8 +15,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
@@ -39,7 +42,9 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReadObjectQuery;
 
 /**
  * INTERNAL:
@@ -56,7 +61,31 @@ final class MultipleIdFind {
     /** A persistence-context deletion. It is not a database miss. */
     private static final Object DELETED = new Object();
 
+    /**
+     * Nested OR of composite predicates is left-deep. Platforms without an IN
+     * limit still need a bound so H2 and Derby do not overflow the parser stack.
+     */
+    private static final int COMPOSITE_OR_LIMIT = 100;
+
     private MultipleIdFind() {
+    }
+
+    /** Locks and custom descriptor SQL keep the existing single-id read. */
+    static boolean useExistingRead(LockModeType lockMode, ClassDescriptor descriptor) {
+        if (lockMode != null && lockMode != LockModeType.NONE) {
+            return true;
+        }
+        ReadObjectQuery query = descriptor.getQueryManager().getReadObjectQuery();
+        return query != null && query.isUserDefinedSQLCall();
+    }
+
+    static void validateIdentifiers(ClassDescriptor descriptor, AbstractSession session, List<?> ids) {
+        if (ids == null) {
+            throw new IllegalArgumentException("Identifiers must not be null");
+        }
+        for (Object id : ids) {
+            primaryKey(descriptor, session, id);
+        }
     }
 
     static <T> List<T> load(AbstractSession session, Class<T> type, ClassDescriptor descriptor, List<?> ids,
@@ -85,14 +114,14 @@ final class MultipleIdFind {
                 }
             }
         }
-        List<Object> misses = new ArrayList<>();
+        Set<Object> misses = new LinkedHashSet<>();
         for (Object key : keys) {
-            if (!loaded.containsKey(key) && !misses.contains(key)) {
+            if (!loaded.containsKey(key)) {
                 misses.add(key);
             }
         }
         if (!misses.isEmpty()) {
-            loaded.putAll(selectMisses(session, descriptor, misses, lockMode, properties, executor));
+            loaded.putAll(selectMisses(session, descriptor, new ArrayList<>(misses), lockMode, properties, executor));
         }
         List<T> results = new ArrayList<>(keys.size());
         for (Object key : keys) {
@@ -113,21 +142,41 @@ final class MultipleIdFind {
         if (id == null) {
             throw new IllegalArgumentException(ExceptionLocalization.buildMessage("null_pk"));
         }
-        if (id instanceof List<?> list) {
-            if (descriptor.getCacheKeyType() == CacheKeyType.ID_VALUE) {
-                return list.isEmpty() ? null : list.get(0);
+        if (id instanceof CacheId cacheId) {
+            Object[] parts = cacheId.getPrimaryKey();
+            if (parts == null || parts.length != descriptor.getPrimaryKeyFields().size()) {
+                throw invalidIdentifier(descriptor, id);
             }
-            return new CacheId(list.toArray());
-        }
-        if (id instanceof CacheId) {
-            return id;
+            return cacheId;
         }
         CMPPolicy policy = descriptor.getCMPPolicy();
         Class<?> pkClass = policy.getPKClass();
-        if (pkClass != null && pkClass != id.getClass() && !BasicTypeHelperImpl.getInstance().isStrictlyAssignableFrom(pkClass, id.getClass())) {
-            throw new IllegalArgumentException(ExceptionLocalization.buildMessage("invalid_pk_class", new Object[] {pkClass, id.getClass()}));
+        if (pkClass != null && pkClass != id.getClass()
+                && !BasicTypeHelperImpl.getInstance().isStrictlyAssignableFrom(pkClass, id.getClass())) {
+            throw invalidIdentifier(descriptor, id);
         }
-        return policy.createPrimaryKeyFromId(id, session);
+        Object key = policy.createPrimaryKeyFromId(id, session);
+        if (key == null) {
+            throw new IllegalArgumentException(ExceptionLocalization.buildMessage("null_pk"));
+        }
+        if (key instanceof CacheId cacheId) {
+            Object[] parts = cacheId.getPrimaryKey();
+            if (parts == null || parts.length != descriptor.getPrimaryKeyFields().size()) {
+                throw invalidIdentifier(descriptor, id);
+            }
+            for (Object part : parts) {
+                if (part == null) {
+                    throw new IllegalArgumentException(ExceptionLocalization.buildMessage("null_pk"));
+                }
+            }
+        }
+        return key;
+    }
+
+    private static IllegalArgumentException invalidIdentifier(ClassDescriptor descriptor, Object id) {
+        Class<?> pkClass = descriptor.getCMPPolicy() == null ? null : descriptor.getCMPPolicy().getPKClass();
+        return new IllegalArgumentException(ExceptionLocalization.buildMessage("invalid_pk_class",
+                new Object[] {pkClass != null ? pkClass : Object.class, id.getClass()}));
     }
 
     private static boolean mustReadDatabase(LockModeType lockMode, Map<String, Object> properties) {
@@ -168,6 +217,12 @@ final class MultipleIdFind {
         if (cached != null && session instanceof UnitOfWorkImpl unitOfWork && unitOfWork.isObjectDeleted(cached)) {
             return DELETED;
         }
+        // getReference of a missing row leaves only the identifier fetch group.
+        if (cached instanceof FetchGroupTracker && descriptor.hasFetchGroupManager()
+                && descriptor.getFetchGroupManager().getObjectFetchGroup(cached)
+                    == descriptor.getFetchGroupManager().getIdEntityFetchGroup()) {
+            return null;
+        }
         return cached;
     }
 
@@ -194,13 +249,14 @@ final class MultipleIdFind {
             }
         }
         Map<Object, Object> found = new LinkedHashMap<>();
-        int limit = session.getPlatform().getINClauseLimit();
+        int limit = batchChunk(session, descriptor);
         int from = 0;
         while (from < parameters.size()) {
             int to = limit > 0 ? Math.min(from + limit, parameters.size()) : parameters.size();
             ReadAllQuery query = new ReadAllQuery(descriptor.getJavaClass());
             query.setIsExecutionClone(true);
             query.setSession(session);
+            query.setQueryTimeoutUnit(OptionUtils.defaultQueryTimeoutUnit(session, descriptor.getJavaClass()));
             List<Object> chunk = new ArrayList<>(parameters.subList(from, to));
             if (descriptor.getPrimaryKeyFields().size() > 1) {
                 // Derby rejects a row-value IN list. One OR of field comparisons stays a single statement.
@@ -236,11 +292,63 @@ final class MultipleIdFind {
         }
         Map<Object, Object> byRequestedKey = new LinkedHashMap<>();
         for (Object key : misses) {
-            if (found.containsKey(key)) {
-                byRequestedKey.put(key, found.get(key));
+            Object value = valueFor(found, key);
+            if (value != null) {
+                byRequestedKey.put(key, value);
+            } else if (isRefresh(properties)) {
+                session.getParentIdentityMapSession(descriptor, true, true)
+                        .getIdentityMapAccessor().invalidateObject(key, descriptor.getJavaClass());
             }
         }
         return byRequestedKey;
+    }
+
+    private static int batchChunk(AbstractSession session, ClassDescriptor descriptor) {
+        int limit = session.getPlatform().getINClauseLimit();
+        if (descriptor.getPrimaryKeyFields().size() > 1) {
+            return limit > 0 && limit < COMPOSITE_OR_LIMIT ? limit : COMPOSITE_OR_LIMIT;
+        }
+        return limit;
+    }
+
+    private static Object valueFor(Map<Object, Object> found, Object key) {
+        Object value = found.get(key);
+        if (value != null || found.containsKey(key)) {
+            return value;
+        }
+        for (Map.Entry<Object, Object> entry : found.entrySet()) {
+            if (sameDatabaseKey(key, entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /** Database numeric types compare by value. BigDecimal.equals also compares scale. */
+    private static boolean sameDatabaseKey(Object left, Object right) {
+        if (left == right || Objects.equals(left, right)) {
+            return true;
+        }
+        if (left instanceof CacheId leftId && right instanceof CacheId rightId) {
+            return leftId.compareTo(rightId) == 0;
+        }
+        if (left instanceof Comparable<?> && right != null && left.getClass() == right.getClass()) {
+            @SuppressWarnings("unchecked")
+            int compared = ((Comparable<Object>) left).compareTo(right);
+            return compared == 0;
+        }
+        return false;
+    }
+
+    private static boolean isRefresh(Map<String, Object> properties) {
+        if (properties == null) {
+            return false;
+        }
+        if (isTrue(properties.get(QueryHints.REFRESH))) {
+            return true;
+        }
+        Object store = properties.get(QueryHints.CACHE_STORE_MODE);
+        return store == CacheStoreMode.REFRESH || "REFRESH".equals(String.valueOf(store));
     }
 
     private static Expression compositeRows(ClassDescriptor descriptor, List<Object> rows) {
@@ -272,9 +380,4 @@ final class MultipleIdFind {
         return new Object[] {row};
     }
 
-    static boolean isPessimistic(LockModeType lockMode) {
-        return lockMode != null && (lockMode == LockModeType.PESSIMISTIC_READ
-                || lockMode == LockModeType.PESSIMISTIC_WRITE
-                || lockMode == LockModeType.PESSIMISTIC_FORCE_INCREMENT);
-    }
 }

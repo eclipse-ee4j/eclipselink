@@ -836,17 +836,36 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private <T> List<T> loadMultiple(ClassDescriptor descriptor, Class<T> type, EntityGraph<T> graph, List<?> ids,
             FindOption[] options, boolean requirePresent) {
         FindOptionUtils.Options parsed = findOptions(options);
-        if (MultipleIdFind.isPessimistic(parsed.lockModeType())) {
-            return multiple(ids, id -> requirePresent
+        if (MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor)) {
+            MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+            return copyDuplicates(descriptor, type, multiple(ids, id -> requirePresent
                     ? (graph == null ? get(type, id, options) : get(graph, id, options))
-                    : (graph == null ? find(type, id, options) : find(graph, id, options)));
+                    : (graph == null ? find(type, id, options) : find(graph, id, options))));
         }
         Map<String, Object> hints = new HashMap<>(parsed.properties());
         if (graph != null) {
             hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
         }
-        return MultipleIdFind.load(session, type, descriptor, ids, parsed.lockModeType(), hints, requirePresent, false,
-                query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType()));
+        return copyDuplicates(descriptor, type, MultipleIdFind.load(session, type, descriptor, ids, parsed.lockModeType(),
+                hints, requirePresent, false,
+                query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType())));
+    }
+
+    private <T> List<T> copyDuplicates(ClassDescriptor descriptor, Class<T> type, List<T> results) {
+        IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
+        for (int index = 0; index < results.size(); index++) {
+            T value = results.get(index);
+            if (value != null && seen.put(value, Boolean.TRUE) != null) {
+                ClassDescriptor valueDescriptor = session.getDescriptor(value);
+                if (valueDescriptor == null) {
+                    valueDescriptor = descriptor;
+                }
+                Object copy = valueDescriptor.getObjectBuilder().buildNewInstance();
+                valueDescriptor.getObjectBuilder().copyInto(value, copy);
+                results.set(index, type.cast(copy));
+            }
+        }
+        return results;
     }
 
     @Override

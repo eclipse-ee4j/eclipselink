@@ -3672,18 +3672,6 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
         try {
             FindOptionUtils.Options parsed = FindOptionUtils.parse(getQueryHints(entityClass, OperationType.FIND), options);
-            if (MultipleIdFind.isPessimistic(parsed.lockModeType())) {
-                checkForTransaction(true);
-                List<T> results = new ArrayList<>(ids.size());
-                for (Object id : ids) {
-                    T value = graph == null ? find(entityClass, id, options) : find(graph, id, options);
-                    if (value == null && requirePresent) {
-                        throw new EntityNotFoundException("No entity exists for the requested identifier");
-                    }
-                    results.add(value);
-                }
-                return results;
-            }
             AbstractSession session = this.databaseSession;
             ClassDescriptor descriptor = session.getDescriptor(entityClass);
             if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
@@ -3697,6 +3685,21 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (descriptor.hasTablePerMultitenantPolicy()) {
                 descriptor = session.getDescriptor(entityClass);
             }
+            if (MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor)) {
+                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+                if (parsed.lockModeType() != null && parsed.lockModeType() != LockModeType.NONE) {
+                    checkForTransaction(true);
+                }
+                List<T> results = new ArrayList<>(ids.size());
+                for (Object id : ids) {
+                    T value = graph == null ? find(entityClass, id, options) : find(graph, id, options);
+                    if (value == null && requirePresent) {
+                        throw new EntityNotFoundException("No entity exists for the requested identifier");
+                    }
+                    results.add(value);
+                }
+                return results;
+            }
             Map<String, Object> properties = new HashMap<>();
             if (parsed.properties() != null) {
                 properties.putAll(parsed.properties());
@@ -3708,8 +3711,8 @@ public class EntityManagerImpl implements JpaEntityManager {
             AbstractSession entitySession = session;
             return MultipleIdFind.load(entitySession, entityClass, entityDescriptor, ids, parsed.lockModeType(), properties, requirePresent,
                     true, query -> entitySession.executeQuery(query));
-        } catch (EntityNotFoundException notFound) {
-            throw notFound;
+        } catch (LockTimeoutException | EntityNotFoundException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             setRollbackOnly();
             throw exception;
