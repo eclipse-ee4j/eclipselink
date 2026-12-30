@@ -742,6 +742,40 @@ public class ConcurrencyManager implements Serializable {
     }
 
     /**
+     * Release the deferred lock at the end of a block. If the block failed with
+     * {@code blockFailure}, a failure from the release is added to it as suppressed,
+     * so the block's failure stays the one reported. With no block failure this is
+     * the same as {@link #releaseDeferredLock()}.
+     */
+    public void releaseDeferredLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseDeferredLock();
+            return;
+        }
+        try {
+            releaseDeferredLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    /**
+     * Release the read lock at the end of a block, keeping the block's failure as the
+     * one reported. See {@link #releaseDeferredLockAfter(Throwable)}.
+     */
+    public void releaseReadLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseReadLock();
+            return;
+        }
+        try {
+            releaseReadLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    /**
      * Decrement the number of readers. Used to allow concurrent reads.
      */
     public void releaseReadLock() throws ConcurrencyException {

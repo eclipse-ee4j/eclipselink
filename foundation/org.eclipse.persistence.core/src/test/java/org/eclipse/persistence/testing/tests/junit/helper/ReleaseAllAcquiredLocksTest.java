@@ -140,6 +140,24 @@ public class ReleaseAllAcquiredLocksTest {
         assertNull(other.getActiveThread());
     }
 
+    @Test
+    public void copiedKeyListedAfterManagerRemoval_isNotReleasedTwice() {
+        MergeManager mergeManager = new MergeManager(null);
+        CacheKey first = acquiredKey(11L);
+        CacheKey second = acquiredKey(12L);
+        mergeManager.getAcquiredLocks().add(first);
+        mergeManager.getAcquiredLocks().add(second);
+        writeLockManager.transitionToDeferredLocks(mergeManager);
+        mergeManager.getAcquiredLocks().add(first);
+
+        writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+        assertFree(first);
+        assertFree(second);
+        assertEquals(0, first.getDepth());
+        assertEquals(0, second.getDepth());
+    }
+
     private static CacheKey acquiredKey(Object primaryKey) {
         CacheKey key = new CacheKey(primaryKey);
         key.acquire();
