@@ -219,6 +219,26 @@ public class TestMultipleIdSemantics {
     }
 
     @Test
+    public void decimalRefreshInvalidatesStaleScale() {
+        var item = new Scaled();
+        item.id = new BigDecimal("1.00");
+        emf.runInTransaction(em -> em.persist(item));
+        emf.runInTransaction(em -> {
+            try (var statement = em.unwrap(Connection.class).createStatement()) {
+                statement.executeUpdate("DELETE FROM REVIEW_SCALED WHERE ID = 1");
+            } catch (SQLException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        try (var em = emf.createEntityManager()) {
+            assertNull(em.findMultiple(Scaled.class, List.of(BigDecimal.ONE), CacheStoreMode.REFRESH).get(0));
+        }
+        try (var em = emf.createEntityManager()) {
+            assertNull(em.find(Scaled.class, new BigDecimal("1.00")));
+        }
+    }
+
+    @Test
     public void largeCompositeList() {
         var keys = IntStream.range(1, 2501)
                 .mapToObj(i -> new AgentCompositeKey(i, "large")).toList();
@@ -271,11 +291,13 @@ public class TestMultipleIdSemantics {
             var tx = agent.getTransaction();
             tx.begin();
             try {
-                agent.findMultiple(AgentCompositeRecord.class, List.of(List.of()),
-                        LockModeType.OPTIMISTIC_FORCE_INCREMENT);
-                tx.commit();
-            } catch (IllegalArgumentException expected) {
-                tx.rollback();
+                assertThrows(IllegalArgumentException.class,
+                        () -> agent.findMultiple(AgentCompositeRecord.class, List.of(List.of()),
+                                LockModeType.OPTIMISTIC_FORCE_INCREMENT));
+            } finally {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
             }
         }
         emf.getCache().evictAll();

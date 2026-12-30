@@ -3704,6 +3704,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (parsed.properties() != null) {
                 properties.putAll(parsed.properties());
             }
+            EntityManagerFactoryProvider.translateOldProperties(properties, this.databaseSession);
             if (graph != null) {
                 properties.put(QueryHints.JPA_LOAD_GRAPH, graph);
             }

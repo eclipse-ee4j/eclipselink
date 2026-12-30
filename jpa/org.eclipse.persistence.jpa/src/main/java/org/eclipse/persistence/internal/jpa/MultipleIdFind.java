@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.jpa;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,6 +38,8 @@ import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.identitymaps.IdentityMap;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -296,8 +299,7 @@ final class MultipleIdFind {
             if (value != null) {
                 byRequestedKey.put(key, value);
             } else if (isRefresh(properties)) {
-                session.getParentIdentityMapSession(descriptor, true, true)
-                        .getIdentityMapAccessor().invalidateObject(key, descriptor.getJavaClass());
+                invalidateRefreshMiss(session, descriptor, key);
             }
         }
         return byRequestedKey;
@@ -338,6 +340,24 @@ final class MultipleIdFind {
             return compared == 0;
         }
         return false;
+    }
+
+    private static void invalidateRefreshMiss(AbstractSession session, ClassDescriptor descriptor, Object key) {
+        AbstractSession parent = session.getParentIdentityMapSession(descriptor, true, true);
+        org.eclipse.persistence.internal.sessions.IdentityMapAccessor accessor = parent.getIdentityMapAccessorInstance();
+        Class<?> type = descriptor.getJavaClass();
+        accessor.invalidateObject(key, type);
+        IdentityMap map = accessor.getIdentityMap(descriptor, true);
+        if (map == null) {
+            return;
+        }
+        Enumeration<CacheKey> keys = map.cloneKeys();
+        while (keys.hasMoreElements()) {
+            CacheKey cacheKey = keys.nextElement();
+            if (cacheKey != null && sameDatabaseKey(key, cacheKey.getKey())) {
+                accessor.invalidateObject(cacheKey.getKey(), type);
+            }
+        }
     }
 
     private static boolean isRefresh(Map<String, Object> properties) {

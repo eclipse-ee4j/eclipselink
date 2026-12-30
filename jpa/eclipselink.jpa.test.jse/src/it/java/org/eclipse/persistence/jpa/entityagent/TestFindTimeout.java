@@ -60,6 +60,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -94,8 +95,10 @@ public class TestFindTimeout {
         query.setSQLString("SELECT ID, NAME FROM FIND_TIMEOUT_ITEM WHERE ID = #ID AND ID <> 2");
         session().getDescriptor(Item.class).getQueryManager().setReadObjectQuery(query);
         try (EntityManager em = emf.createEntityManager()) {
-            org.junit.Assert.assertNull(em.find(Item.class, 2));
-            org.junit.Assert.assertNull(em.findMultiple(Item.class, List.of(1, 2)).get(1));
+            assertNull(em.find(Item.class, 2));
+            List<Item> found = em.findMultiple(Item.class, List.of(1, 2));
+            assertEquals("one", found.get(0).name);
+            assertNull(found.get(1));
         }
     }
 
