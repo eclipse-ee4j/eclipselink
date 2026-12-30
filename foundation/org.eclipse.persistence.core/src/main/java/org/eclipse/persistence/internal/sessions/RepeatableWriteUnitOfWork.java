@@ -33,8 +33,10 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.IdentityMapAccessor;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -95,7 +97,9 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         this.shouldTerminateTransaction = true;
         this.shouldNewObjectsBeCached = true;
         this.isWithinFlush = false;
-        this.discoverUnregisteredNewObjectsWithoutPersist = false;
+        // A session-acquired repeatable write unit of work keeps an explicit delete.
+        // EntityManager replaces this with the Jakarta Persistence search after acquire.
+        this.discoverUnregisteredNewObjectsWithoutPersist = true;
     }
 
     /**
@@ -308,7 +312,19 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
     @Override
     public void discoverUnregisteredNewObjects(Map clones, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects) {
         if (this.discoverUnregisteredNewObjectsWithoutPersist){
-            super.discoverUnregisteredNewObjects(clones, newObjects, unregisteredExistingObjects, visitedObjects);
+            // resumeUnitOfWork drops a flushed delete from the clone map. A later
+            // flush still sees that instance, or its original, from the referencing
+            // object. Keep it registered for this walk so native discovery does not
+            // reject it or insert it again.
+            List<Object> parked = parkFlushedDeletes();
+            try {
+                super.discoverUnregisteredNewObjects(clones, newObjects, unregisteredExistingObjects, visitedObjects);
+            } finally {
+                Map cloneMapping = getCloneMapping();
+                for (Object parkedObject : parked) {
+                    cloneMapping.remove(parkedObject);
+                }
+            }
         }else{
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
@@ -321,6 +337,35 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             if (!cascadePersistErrors.isEmpty()) {
                 throw new IllegalStateException(ExceptionLocalization.buildMessage("new_object_found_during_commit", cascadePersistErrors.toArray()));
             }
+        }
+    }
+
+    /**
+     * A delete already written by {@link #writeChanges()} is no longer in the
+     * clone map, but registered objects can still reference it. Put those
+     * instances back for the duration of discovery only.
+     */
+    private List<Object> parkFlushedDeletes() {
+        List<Object> parked = new ArrayList<>();
+        if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal == null) {
+            return parked;
+        }
+        Map cloneMapping = getCloneMapping();
+        for (Map.Entry<Object, Object> entry : this.unregisteredDeletedObjectsCloneToBackupAndOriginal.entrySet()) {
+            parkIfUnregistered(cloneMapping, parked, entry.getKey());
+            Object[] backupAndOriginal = (Object[]) entry.getValue();
+            if (backupAndOriginal != null) {
+                parkIfUnregistered(cloneMapping, parked, backupAndOriginal[0]);
+                parkIfUnregistered(cloneMapping, parked, backupAndOriginal[1]);
+            }
+        }
+        return parked;
+    }
+
+    private static void parkIfUnregistered(Map cloneMapping, List<Object> parked, Object object) {
+        if (object != null && !cloneMapping.containsKey(object)) {
+            cloneMapping.put(object, object);
+            parked.add(object);
         }
     }
 
