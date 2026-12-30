@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2024 IBM Corporation. All rights reserved.
  * Copyright (c) 2012, 2024 SAP. All rights reserved.
@@ -152,8 +153,8 @@ public final class HANAPlatform extends DatabasePlatform {
                 new FieldDefinition.DatabaseType("DECIMAL", 34, 0, 34, -34, 34));
 
         fieldTypeMapping.put(Character.class, new FieldDefinition.DatabaseType("NCHAR", 1));
-        fieldTypeMapping.put(Character[].class, new FieldDefinition.DatabaseType("NVARCHAR", 255));
-        fieldTypeMapping.put(char[].class, new FieldDefinition.DatabaseType("NVARCHAR", 255));
+        fieldTypeMapping.put(Character[].class, new FieldDefinition.DatabaseType("NCLOB", false));
+        fieldTypeMapping.put(char[].class, new FieldDefinition.DatabaseType("NCLOB", false));
         fieldTypeMapping.put(String.class, new FieldDefinition.DatabaseType("NVARCHAR", 255));
 
         fieldTypeMapping.put(Byte.class, new FieldDefinition.DatabaseType("SMALLINT", false));
