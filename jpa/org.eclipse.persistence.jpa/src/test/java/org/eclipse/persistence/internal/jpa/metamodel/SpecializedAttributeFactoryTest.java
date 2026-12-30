@@ -67,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class SpecializedAttributeFactoryTest {
 
@@ -111,7 +112,11 @@ class SpecializedAttributeFactoryTest {
                 Arguments.of(ActualLowerWildcard.class, COMPARABLE),
                 Arguments.of(WrongActualLowerWildcard.class, SINGULAR),
                 Arguments.of(UnboundedActualWildcard.class, COMPARABLE),
-                Arguments.of(WrongUnboundedActualWildcard.class, SINGULAR));
+                Arguments.of(WrongUnboundedActualWildcard.class, SINGULAR),
+                Arguments.of(Recursive.class, SINGULAR), Arguments.of(RecursiveNumber.class, SINGULAR),
+                Arguments.of(RecursiveWildcardChild.class, SINGULAR),
+                Arguments.of(FirstRecursive.class, SINGULAR), Arguments.of(ExpandingChild.class, SINGULAR),
+                Arguments.of(Nested.class, COMPARABLE), Arguments.of(NestedEquivalent.class, COMPARABLE));
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
@@ -176,6 +181,14 @@ class SpecializedAttributeFactoryTest {
     void preservesDeclaredTypeArguments(String field, SpecializedAttributeFactory.Kind expected) throws Exception {
         Type type = TypeDeclarations.class.getDeclaredField(field).getGenericType();
         assertEquals(expected, SpecializedAttributeFactory.kind(type, TypeDeclarations.class));
+    }
+
+    /** The number of checks grows exponentially with the depth, if each level has several bounds to check. */
+    @Test
+    void limitsTheChecksOfSeveralBounds() throws Exception {
+        Type type = ManyBoundsMember.class.getDeclaredField("value").getGenericType();
+        assertEquals(SINGULAR, assertTimeoutPreemptively(Duration.ofSeconds(30),
+                () -> SpecializedAttributeFactory.kind(type, ManyBoundsMember.class)));
     }
 
     @Test
@@ -458,4 +471,31 @@ class SpecializedAttributeFactoryTest {
             implements Comparable<Box<? extends Collection<?>>> { }
     abstract static class WrongUnboundedActualWildcard extends Box<List<?>>
             implements Comparable<Box<? extends Collection<? super Integer>>> { }
+    // Whether these are comparable to themselves depends on the same question again.
+    abstract static class Recursive implements Comparable<Comparable<? super Recursive>> { }
+    abstract static class RecursiveNumber extends Number implements Comparable<Comparable<? super RecursiveNumber>> { }
+    abstract static class RecursiveWildcard<T> implements Comparable<Comparable<? super RecursiveWildcard<?>>> { }
+    abstract static class RecursiveWildcardChild extends RecursiveWildcard<String> { }
+    abstract static class FirstRecursive implements Comparable<Comparable<? super SecondRecursive>> { }
+    abstract static class SecondRecursive implements Comparable<Comparable<? super FirstRecursive>> { }
+    abstract static class Expanding<T> implements Comparable<Comparable<? super Expanding<Expanding<T>>>> { }
+    abstract static class ExpandingChild extends Expanding<String> { }
+    // Such a depth is no recursion.
+    abstract static class Nested extends Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<String>>>>>>>>>>>>
+            implements Comparable<Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<? extends Box<?>>>>>>>>>>>>> { }
+    abstract static class NumberCode<T extends Number> { }
+    // Each level doubles the number of checks.
+    abstract static class NestedEquivalent extends Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<NumberCode<?>>>>>>>>>>>
+            implements Comparable<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<NumberCode<? extends Number>>>>>>>>>>>> { }
+    interface Bound0<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound1<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound2<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound3<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound4<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound5<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound6<X> extends Comparable<Comparable<? super X>> { }
+    interface Bound7<X> extends Comparable<Comparable<? super X>> { }
+    abstract static class ManyBounds<T extends Bound0<T> & Bound1<T> & Bound2<T> & Bound3<T> & Bound4<T> & Bound5<T> & Bound6<T> & Bound7<T>>
+            implements Comparable<Comparable<? super T>> { }
+    static class ManyBoundsMember { ManyBounds<?> value; }
 }

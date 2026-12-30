@@ -477,6 +477,7 @@ public class MetadataAsmFactory extends MetadataFactory {
             this.field.setName(name);
             this.field.setAttributeName(name);
             this.field.setGenericType(processDescription(signature, true));
+            this.field.setLastTypeArgument(getLastTypeArgument(signature));
             this.field.setType(processDescription(desc, false).get(0));
         }
 
@@ -517,6 +518,7 @@ public class MetadataAsmFactory extends MetadataFactory {
             this.method.setGenericType(processDescription(desc, true));
             if (desc != null) {
                 this.method.setGenericReturnSignature(desc.substring(desc.indexOf(')') + 1));
+                this.method.setLastTypeArgument(getLastTypeArgument(this.method.getGenericReturnSignature()));
             }
 
             List<String> argumentNames = processDescription(signature, false);
@@ -691,6 +693,51 @@ public class MetadataAsmFactory extends MetadataFactory {
         }
         return arguments;
 
+    }
+
+    /**
+     * Return the class name of the last type argument of the signature of a type, i.e.
+     * "Ljava/util/Map{@literal <}Ljava/lang/String;Lorg/foo/Bar{@literal <*>;>};"={@literal >}org.foo.Bar
+     * It is only needed, and not null, if the signature has a wildcard.
+     */
+    private static String getLastTypeArgument(String signature) {
+        if (signature == null || signature.indexOf('*') < 0 || signature.indexOf('<') < 0 || signature.charAt(0) != 'L' || signature.contains(">.")) {
+            return null;
+        }
+        int start = 0;
+        int index = signature.indexOf('<') + 1;
+        while (signature.charAt(index) != '>') {
+            start = index;
+            index = getTypeEnd(signature, index);
+        }
+        if (signature.charAt(start) == '+' || signature.charAt(start) == '-') {
+            start++;
+        }
+        if (signature.charAt(start) != 'L') {
+            return null;
+        }
+        int end = start;
+        while (signature.charAt(end) != '<' && signature.charAt(end) != ';') {
+            end++;
+        }
+        return toClassName(signature.substring(start + 1, end));
+    }
+
+    /**
+     * Return the index after the type which starts at the given index of a signature.
+     */
+    private static int getTypeEnd(String signature, int start) {
+        int index = start;
+        while ("+-[".indexOf(signature.charAt(index)) >= 0) {
+            index++;
+        }
+        if (signature.charAt(index) == 'L' || signature.charAt(index) == 'T') {
+            int depth = 0;
+            for (char next = signature.charAt(index); next != ';' || depth > 0; next = signature.charAt(++index)) {
+                depth += next == '<' ? 1 : next == '>' ? -1 : 0;
+            }
+        }
+        return index + 1;
     }
 
     /**
