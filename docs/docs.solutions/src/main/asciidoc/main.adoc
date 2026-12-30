@@ -68,9 +68,6 @@ include::{rootdir}/websphere.adoc[]
 //Migrating from Native TopLink
 include::{rootdir}/migrnativetoplink.adoc[]
 
-//Using the Native Query and Unit of Work APIs
-include::{rootdir}/nativeapi.adoc[]
-
 //Migrating from Hibernate to EclipseLink
 include::{rootdir}/migrhib.adoc[]
 
@@ -115,5 +112,8 @@ include::{rootdir}/nonrelational_db.adoc[]
 
 //Using EclipseLink with the Oracle Database
 include::{rootdir}/oracledb.adoc[]
+
+//Using the Native Query and Unit of Work APIs
+include::{rootdir}/nativeapi.adoc[]
 
 include::copyright.adoc[]

@@ -41,9 +41,6 @@ WebSphere Application Server.
 * xref:{relativedir}/migrnativetoplink.adoc#MIGRATETOPLINK[Chapter 7, "Migrating from Native
 TopLink"] - How to how to migrate applications using native EclipseLink
 object-relational mapping (ORM) API to the current EclipseLink API.
-* xref:{relativedir}/nativeapi.adoc#NATIVEAPI["Using the Native Query and Unit of Work
-APIs"] - How to use native queries, query by example, redirectors,
-in-memory queries, cursors and the Unit of Work API, with or without JPA.
 * xref:{relativedir}/migrhib.adoc#MIGRATEHIBERNATE[Migrating from Hibernate to EclipseLink] -
 How to migrate applications from using Hibernate JPA to using
 EclipseLink JPA.
@@ -80,3 +77,6 @@ for caching with a shared database in JPA.
 * xref:{relativedir}/nonrelational_db.adoc#NOSQL[Chapter 21, "Using EclipseLink with
 NoSQL Databases"] - How to use EclipseLink to map objects to
 non-relational (that is, no SQL) data sources.
+* xref:{relativedir}/nativeapi.adoc#NATIVEAPI["Using the Native Query and Unit of Work
+APIs"] - How to use native queries, query by example, redirectors,
+in-memory queries, cursors and the Unit of Work API, with or without JPA.

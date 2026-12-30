@@ -97,8 +97,8 @@ on the session, and register only the objects that you change.
 existence checking, which by default looks only in the cache. An object
 that is not in the cache, such as a deserialized copy, is treated as new
 and inserted. For such objects, merge them (see
-link:#NATIVEAPI004D[Merging Detached Objects]) or use
-`registerExistingObject`. `registerNewObject` registers an object that
+link:#NATIVEAPI004D[Merging Detached Objects], which also covers objects
+that are no longer in the cache) or use `registerExistingObject`. `registerNewObject` registers an object that
 you know is new; it does not make a clone, but registers and returns the
 object you pass.
 
@@ -230,6 +230,32 @@ With optimistic locking, the version of the detached object is checked:
 if the row has changed since the object was read, the merge or the
 commit fails with `OptimisticLockException`.
 
+A merge, like `registerObject`, uses the descriptor's existence checking,
+which by default looks only in the cache. If the object's row exists but
+the object is no longer in the cache, for example because the cache was
+cleared or the object was evicted, the merge treats it as new. For a
+class with optimistic locking, the commit then fails with
+`OptimisticLockException` (5010) although the row has not changed. Read
+the object into the Unit of Work before merging:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+uow.readObject(Employee.class, new ExpressionBuilder().get("id").equal(detached.getId()));   // load the row first
+Employee managed = (Employee) uow.deepMergeClone(detached);
+uow.commit();
+----
+
+or make the descriptor check the database:
+
+[source,java]
+----
+session.getDescriptor(Employee.class).getQueryManager().checkDatabaseForDoesExist();
+----
+
+Checking the database adds a query for each object that is not in the
+cache.
+
 [[NATIVEAPI004E]]
 
 ==== Controlling the Transaction
@@ -256,15 +282,19 @@ uow.commitAndResume();             // commit, keep the clones registered
 sarah.setSalary(89000);
 uow.commit();
 ----
-* `commitAndResumeOnFailure()` commits and ends the Unit of Work if the
-commit succeeds. If it fails, the transaction is rolled back and the
-Unit of Work stays open, so that you can fix the problem and commit
+* `commitAndResumeOnFailure()` commits and keeps the Unit of Work open,
+whether the commit succeeds or fails. On success the clones stay
+registered, as with `commitAndResume()`, so call `release()` when you
+are done, or use `commit()` for the last set of changes. On failure the
+transaction is rolled back, so that you can fix the problem and commit
 again, or release it. Do not retry if the class keeps its optimistic
 locking version in the object: the failed attempt has already
 incremented the version in the clone, so the retry fails with
 `OptimisticLockException`. Acquire a new Unit of Work instead.
-* `revertObject(clone)` undoes the changes to one clone, and
-`revertAndResume()` undoes all changes:
+* `revertObject(clone)` undoes the changes to one clone and to its
+privately owned parts, such as its address. `shallowRevertObject(clone)`
+undoes the changes to the clone only, and `revertAndResume()` undoes all
+changes:
 +
 [source,java]
 ----

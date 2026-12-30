@@ -241,7 +241,8 @@ List<Employee> wellPaid = (List<Employee>) uow.executeQuery(query);
 uow.release();
 ----
 
-To conform every query on a class, set it on the descriptor:
+To conform every object query (`ReadObjectQuery` and `ReadAllQuery`) on
+a class, set it on the descriptor:
 
 [source,java]
 ----
@@ -251,7 +252,10 @@ session.getDescriptor(Employee.class).setShouldAlwaysConformResultsInUnitOfWork(
 Conforming evaluates the criteria in memory against the registered
 objects, so the limits listed in link:#NATIVEAPI003B1[Querying the
 Cache] apply, and it adds work to every query. Use it only for the
-queries that need it. JPA queries in a transaction see your changes in a
+queries that need it. Conforming applies to object queries only: a
+`ReportQuery`, such as a count, still sees only what is in the database,
+so in a Unit of Work with one new employee, a conforming read of all
+employees returns one more object than a report query counts. JPA queries in a transaction see your changes in a
 different way: with the default flush mode (`AUTO`), EclipseLink writes
 the pending changes to the database before the query runs. Conforming
 lets a query see the changes without writing them first.
@@ -321,9 +325,37 @@ returned. `dontMaintainCache()` keeps the objects out of the cache, which
 suits batch jobs that read many objects once. Without it, every object
 read stays in the cache as usual.
 
+The example above is read-only. Run in a Unit of Work, a cursor returns
+registered clones, so changes to them are written on commit, but only
+without `dontMaintainCache()`: a query that does not maintain the cache
+does not register its objects in the Unit of Work either, and changes
+made to them are silently lost at commit. To change the objects that a
+cursor returns, leave `dontMaintainCache()` out:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+ReadAllQuery all = new ReadAllQuery(Employee.class);
+all.addAscendingOrdering("id");
+all.useCursoredStream();           // no dontMaintainCache(): the objects are registered
+CursoredStream stream = (CursoredStream) uow.executeQuery(all);
+try {
+    while (!stream.atEnd()) {
+        Employee employee = (Employee) stream.read();
+        employee.setSalary(employee.getSalary() + 1000);
+    }
+} finally {
+    stream.close();
+}
+uow.commit();
+----
+
+Every object that such a cursor returns stays registered until the Unit
+of Work ends. For very large results, read with a cursor on the session
+instead, and register only the objects that you change.
+
 Cursors also work for `ReportQuery`, whose rows are then
-`ReportQueryResult` objects, and inside a Unit of Work, where they
-return registered clones.
+`ReportQueryResult` objects.
 
 From JPA, set the `eclipselink.cursor.scrollable` or `eclipselink.cursor`
 query hint and call `getSingleResult()` to get the cursor:

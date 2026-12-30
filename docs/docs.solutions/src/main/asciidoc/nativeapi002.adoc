@@ -186,9 +186,11 @@ Number payroll = (Number) session.executeQuery(total);
 * `setShouldReturnSingleAttribute(true)` returns a list of the values of
 the only attribute, instead of a list of rows. Combine it with
 `useDistinct()` to get distinct values.
-* `setShouldReturnWithoutReportQueryResult(true)` returns each row as an
-`Object[]`. Add the expression builder itself as an attribute to include
-the whole object in each row:
+* `setShouldReturnWithoutReportQueryResult(true)` returns the rows
+without `ReportQueryResult`: each row is the value itself when the query
+selects one item, and an `Object[]` when it selects several. Add the
+expression builder itself as an attribute to include the whole object in
+each row:
 +
 [source,java]
 ----
@@ -199,9 +201,21 @@ withObject.addAttribute("city", e.get("address").get("city"));
 withObject.setShouldReturnWithoutReportQueryResult(true);
 List<Object[]> pairs = (List<Object[]>) session.executeQuery(withObject);
 ----
-* `retrievePrimaryKeys()` returns only the primary key of each object.
-`ReportQueryResult.getId()` gives the key, and `readObject(Class, Session)`
-reads the object for it.
+* `retrievePrimaryKeys()` adds the primary key of each object to its
+row. `ReportQueryResult.getId()` gives the key, the selected attributes
+stay available by name, and `readObject(Class, Session)` reads the object
+for the key:
++
+[source,java]
+----
+ReportQuery keys = new ReportQuery(Employee.class, new ExpressionBuilder());
+keys.addAttribute("lastName", keys.getExpressionBuilder().get("lastName"));
+keys.retrievePrimaryKeys();
+for (ReportQueryResult row : (List<ReportQueryResult>) session.executeQuery(keys)) {
+    Object id = row.getId();                 // the primary key
+    Object lastName = row.get("lastName");   // the selected attribute
+}
+----
 
 A path such as `get("address").get("city")` is an inner join, so objects
 without an address are not part of the result. Use `getAllowingNull`

@@ -296,9 +296,13 @@ DatabaseSession session = project.createDatabaseSession();
 session.login();
 ----
 
-After that, the Unit of Work and the queries in this chapter work as
-they do for a relational class. A query can also run its own
-interaction:
+After that, the Unit of Work and the descriptor's interactions read and
+write the objects as for a relational class: reading by primary key,
+reading all objects, insert, update and delete. Unlike SQL, though, a
+query's selection criteria are not translated into an interaction: with
+the XML file adapter, `readAllObjects(Note.class, criteria)` fails with
+`QueryException` 6116 because no interaction is defined for it. To
+filter, give the query its own interaction:
 
 [source,java]
 ----
