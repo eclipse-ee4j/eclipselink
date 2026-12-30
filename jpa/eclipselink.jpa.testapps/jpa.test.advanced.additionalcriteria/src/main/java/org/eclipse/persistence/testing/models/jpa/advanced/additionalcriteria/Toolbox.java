@@ -13,6 +13,7 @@ package org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
@@ -30,8 +31,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static jakarta.persistence.ConstraintMode.NO_CONSTRAINT;
+
 /**
  * Has relationships to entities with different kinds of additional criteria.
+ * There are no foreign keys to the tables that AdvancedTableCreator replaces. They would keep the tests of other modules
+ * from dropping these tables if they use the same database.
  */
 @Entity
 @Table(name="JPA_AC_TOOLBOX")
@@ -48,21 +53,23 @@ public class Toolbox {
 
     /** The target is joined with a relation table. */
     @ManyToMany
-    @JoinTable(name="JPA_AC_TOOLBOX_USER")
+    @JoinTable(name="JPA_AC_TOOLBOX_USER", inverseForeignKey=@ForeignKey(NO_CONSTRAINT))
     public List<Student> users = new ArrayList<>();
 
     /** The key and the target are joined with a relation table. */
     @ManyToMany
-    @JoinTable(name="JPA_AC_TOOLBOX_BORROWER")
-    @MapKeyJoinColumn(name="NUT_ID")
+    @JoinTable(name="JPA_AC_TOOLBOX_BORROWER", inverseForeignKey=@ForeignKey(NO_CONSTRAINT))
+    @MapKeyJoinColumn(name="NUT_ID", foreignKey=@ForeignKey(NO_CONSTRAINT))
     public Map<Nut, Student> borrowers = new HashMap<>();
 
     /** The criteria of the target has a subquery. */
     @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))
     public Rabbit mascot;
 
     /** The criteria of the target uses a field of its second table. */
     @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))
     public Sandwich lunch;
 
     /** The criteria of the target have literals. */

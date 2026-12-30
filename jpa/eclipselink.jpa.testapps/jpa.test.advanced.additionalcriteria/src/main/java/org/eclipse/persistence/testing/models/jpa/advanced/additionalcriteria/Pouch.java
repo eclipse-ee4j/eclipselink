@@ -15,12 +15,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.Table;
 import org.eclipse.persistence.annotations.AdditionalCriteria;
+
+import static jakarta.persistence.ConstraintMode.NO_CONSTRAINT;
 
 /**
  * The additional criteria need a subquery.
@@ -34,6 +37,6 @@ public class Pouch {
     public Integer id;
 
     @ManyToMany
-    @JoinTable(name="JPA_AC_POUCH_NUT")
+    @JoinTable(name="JPA_AC_POUCH_NUT", inverseForeignKey=@ForeignKey(NO_CONSTRAINT))
     public List<Nut> contents = new ArrayList<>();
 }
