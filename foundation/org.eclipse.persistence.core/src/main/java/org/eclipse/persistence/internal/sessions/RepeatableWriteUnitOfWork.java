@@ -328,7 +328,8 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      * INTERNAL:
      * Traverse the object to find references to objects not registered in this unit of work.
      * Any unregistered new objects found will be persisted or an error will be thrown depending on the mapping's cascade persist.
-     * References to deleted objects will also currently cause them to be undeleted.
+     * References to deleted objects currently cause them to be undeleted
+     * when {@link #shouldKeepExplicitDelete()} is false.
      */
     @Override
     public void discoverUnregisteredNewObjects(Map clones, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects) {

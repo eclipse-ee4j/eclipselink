@@ -228,6 +228,22 @@ public class TestExplicitDelete {
     }
 
     @Test
+    public void entityManagerCascadePersistRestoresRemovedDirtyParent() {
+        storeList(28, 281);
+        emf.runInTransaction(em -> {
+            ListParent parent = em.find(ListParent.class, 28);
+            ListChild child = listChild(parent.children, 281);
+            em.remove(child);
+            parent.name = "edited";
+        });
+        assertPresent(ListChild.class, 281);
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("edited", em.find(ListParent.class, 28).name);
+        }
+    }
+
+    @Test
     public void entityManagerPersistAfterRemoveRestores() {
         storeList(14, 141);
         emf.runInTransaction(em -> {
@@ -250,6 +266,7 @@ public class TestExplicitDelete {
                 ListParent parent = em.find(ListParent.class, 15);
                 ListChild child = listChild(parent.children, 151);
                 em.remove(child);
+                parent.name = "edited";
                 em.getTransaction().commit();
             } finally {
                 if (em.getTransaction().isActive()) {
@@ -259,6 +276,10 @@ public class TestExplicitDelete {
         }
         assertAbsent(ListChild.class, 151);
         assertPresent(ListParent.class, 15);
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("edited", em.find(ListParent.class, 15).name);
+        }
     }
 
     @Test
@@ -1001,17 +1022,15 @@ public class TestExplicitDelete {
 
     @Test
     public void existingNonCascadedReferenceCold() {
-        existingReference(107, 1071, true);
+        existingReference(107, 1071);
     }
 
-    private void existingReference(int basketId, int childId, boolean evict) {
+    private void existingReference(int basketId, int childId) {
         storeBasket(basketId);
         Loose loose = new Loose();
         loose.id = childId;
         emf.runInTransaction(em -> em.persist(loose));
-        if (evict) {
-            emf.getCache().evictAll();
-        }
+        emf.getCache().evictAll();
         ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
         UnitOfWork uow = open(client, true, ReferenceMode.HARD);
         try {
