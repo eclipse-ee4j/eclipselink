@@ -1,0 +1,79 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI]]
+== Using the Native Query and Unit of Work APIs
+
+This chapter describes how to use the EclipseLink native query and Unit
+of Work APIs directly, either on their own or together with the Jakarta
+Persistence API (JPA). It covers the features that JPA does not offer,
+such as query by example, query redirectors, in-memory queries,
+conforming and database cursors, and the native descriptor settings that
+have no annotation.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/nativeapi001.adoc#NATIVEAPI001[Introduction to the Solution]
+* xref:{relativedir}/nativeapi002.adoc#NATIVEAPI002[Building and Running Native Queries]
+* xref:{relativedir}/nativeapi003.adoc#NATIVEAPI003[Redirect Queries, In-Memory Queries and Cursors]
+* xref:{relativedir}/nativeapi004.adoc#NATIVEAPI004[Using the Unit of Work API]
+* xref:{relativedir}/nativeapi005.adoc#NATIVEAPI005[Configuring Descriptors in Java]
+* xref:{relativedir}/nativeapi006.adoc#NATIVEAPI006[Additional Resources]
+
+*Use Case*
+
+A developer needs a query or a transaction feature that JPA does not
+provide, or maintains an application that uses the EclipseLink (or
+TopLink) native API instead of JPA.
+
+*Solution*
+
+Build `DatabaseQuery` objects, such as `ReadAllQuery`, `ReadObjectQuery`
+and `ReportQuery`, and run them on an EclipseLink `Session`. Make changes
+through a `UnitOfWork`. In a JPA application, get the session and the
+Unit of Work from the `EntityManager`.
+
+*Components*
+
+* EclipseLink 6.0 or later. The API described here is also available in
+earlier releases.
+* Any supported database. The object-relational data type descriptor
+requires Oracle Database, and EIS descriptors require a JCA resource
+adapter.
+
+//Introduction to the Solution
+include::{rootdir}/nativeapi001.adoc[]
+
+//Building and Running Native Queries
+include::{rootdir}/nativeapi002.adoc[]
+
+//Redirect Queries, In-Memory Queries and Cursors
+include::{rootdir}/nativeapi003.adoc[]
+
+//Using the Unit of Work API
+include::{rootdir}/nativeapi004.adoc[]
+
+//Configuring Descriptors in Java
+include::{rootdir}/nativeapi005.adoc[]
+
+//Additional Resources
+include::{rootdir}/nativeapi006.adoc[]

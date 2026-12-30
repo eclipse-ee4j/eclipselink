@@ -1,0 +1,332 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI002]]
+=== Building and Running Native Queries
+
+A native query is a `DatabaseQuery` object. You create it, configure it,
+and run it with `executeQuery` on a session or a Unit of Work. The query
+classes are in the `org.eclipse.persistence.queries` package, and the
+selection criteria are EclipseLink expressions, described in
+"Understanding EclipseLink Expressions" in _Understanding EclipseLink_.
+
+This section includes the following topics:
+
+* link:#NATIVEAPI002A[Reading Objects]
+* link:#NATIVEAPI002B[Report Queries]
+* link:#NATIVEAPI002C[Query by Example]
+* link:#NATIVEAPI002D[Expression Functions]
+
+[[NATIVEAPI002A]]
+
+==== Reading Objects
+
+Use `ReadAllQuery` to read a list of objects, and `ReadObjectQuery` to
+read one. Build the selection criteria from the query's
+`ExpressionBuilder`, which stands for the object being read. Use `get`
+for an attribute or a one-to-one relationship, and `anyOf` for a
+collection relationship.
+
+[source,java]
+----
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+ExpressionBuilder emp = query.getExpressionBuilder();
+query.setSelectionCriteria(
+        emp.get("salary").greaterThan(60000)
+           .and(emp.get("address").get("country").equal("Canada")));
+query.addAscendingOrdering("lastName");
+List<Employee> employees = (List<Employee>) session.executeQuery(query);
+----
+
+A query can take arguments. Declare each one with `addArgument`, use
+`getParameter` in the expression, and pass the values, in order, to
+`executeQuery`. A `ReadObjectQuery` returns the first match, or `null`
+if nothing matches.
+
+[source,java]
+----
+ReadObjectQuery byName = new ReadObjectQuery(Employee.class);
+ExpressionBuilder e = byName.getExpressionBuilder();
+byName.setSelectionCriteria(e.get("firstName").equal(e.getParameter("first"))
+        .and(e.get("lastName").equal(e.getParameter("last"))));
+byName.addArgument("first");
+byName.addArgument("last");
+Employee bob = (Employee) session.executeQuery(byName, List.of("Bob", "Smith"));
+----
+
+To read an object by its primary key, use `setSelectionId` with the key
+value. If the object is already in the cache, EclipseLink returns it
+without going to the database. For a composite primary key, use
+`setSelectionObject` with an object that holds the key values instead.
+
+[source,java]
+----
+ReadObjectQuery byId = new ReadObjectQuery(Employee.class);
+byId.setSelectionId(bob.getId());
+Employee same = (Employee) session.executeQuery(byId);
+----
+
+For simple reads, the session has shortcut methods that build the query
+for you:
+
+[source,java]
+----
+Expression inOttawa = new ExpressionBuilder().get("address").get("city").equal("Ottawa");
+Employee first = (Employee) session.readObject(Employee.class, inOttawa);
+List<Employee> all = session.readAllObjects(Employee.class, inOttawa);
+----
+
+Keep the following in mind when you build read queries:
+
+* Comparing an attribute with `null`, for example
+`emp.get("firstName").equal((Object) null)`, generates `IS NULL`. For a
+relationship, use `emp.get("manager").isNull()`.
+* `setFirstResult` skips rows, but `setMaxRows` is the number of the last
+row to return, counted from the start of the result, not the number of
+rows. For example, `setFirstResult(1)` with `setMaxRows(3)` returns
+rows 2 and 3. (JPA's `setMaxResults` counts rows; EclipseLink converts it
+for you.)
+* Queries on a session return the shared cached objects. Do not change
+them; read them through a Unit of Work instead (see
+link:#NATIVEAPI004[Using the Unit of Work API]).
+
+[[NATIVEAPI002A1]]
+
+===== Named Queries
+
+You can store a query under a name and run it later with only its
+arguments. A query added to a descriptor's query manager is run with the
+name and the class; a query added to the session with `addQuery` is run
+with the name only.
+
+[source,java]
+----
+ReadAllQuery byCountry = new ReadAllQuery(Employee.class);
+ExpressionBuilder emp = byCountry.getExpressionBuilder();
+byCountry.setSelectionCriteria(emp.get("address").get("country").equal(emp.getParameter("country")));
+byCountry.addArgument("country", String.class);
+byCountry.addAscendingOrdering("id");
+ClassDescriptor descriptor = session.getDescriptor(Employee.class);
+descriptor.getQueryManager().addQuery("findByCountry", byCountry);
+
+List<?> canadians = (List<?>) session.executeQuery("findByCountry", Employee.class, "Canada");
+----
+
+Add named queries while you set up the project or the session, for
+example in a `SessionCustomizer` or `DescriptorCustomizer`, before
+other threads use them. JPA named queries (`@NamedQuery`) are stored on the
+session, so you can also run them on the session of an entity manager
+with `executeQuery(name, arguments)`.
+
+[[NATIVEAPI002B]]
+
+==== Report Queries
+
+A `ReportQuery` returns data instead of whole objects: attributes,
+aggregate functions and, if you ask for them, objects. Each row is a
+`ReportQueryResult`, in which you get a value by the name you gave it or
+by its position. `ReportQuery` extends `ReadAllQuery`, so it also takes
+selection criteria, ordering and arguments.
+
+[source,java]
+----
+ExpressionBuilder emp = new ExpressionBuilder();
+ReportQuery report = new ReportQuery(Employee.class, emp);
+report.addAttribute("city", emp.get("address").get("city"));
+report.addCount("count", emp.get("id"));
+report.addAverage("averageSalary", emp.get("salary"), Double.class);
+report.addMaximum("maxSalary", emp.get("salary"));
+report.setSelectionCriteria(emp.get("address").get("country").equal("Canada"));
+report.addGrouping(emp.get("address").get("city"));
+report.addOrdering(emp.get("address").get("city").ascending());
+
+List<ReportQueryResult> rows = (List<ReportQueryResult>) session.executeQuery(report);
+for (ReportQueryResult row : rows) {
+    String city = (String) row.get("city");
+    Number count = (Number) row.get("count");
+    Double average = (Double) row.get("averageSalary");
+}
+----
+
+The type of an aggregate value depends on the database and its driver.
+Pass the result class, as in `addAverage("averageSalary", ..., Double.class)`
+above, when you need a specific type.
+
+Use these settings to change the shape of the result:
+
+* `setShouldReturnSingleValue(true)` returns the first value of the
+first row, for example a total:
++
+[source,java]
+----
+ReportQuery total = new ReportQuery(Employee.class, new ExpressionBuilder());
+total.addSum("total", total.getExpressionBuilder().get("salary"), Long.class);
+total.setShouldReturnSingleValue(true);
+Number payroll = (Number) session.executeQuery(total);
+----
+* `setShouldReturnSingleAttribute(true)` returns a list of the values of
+the only attribute, instead of a list of rows. Combine it with
+`useDistinct()` to get distinct values.
+* `setShouldReturnWithoutReportQueryResult(true)` returns the rows
+without `ReportQueryResult`: each row is the value itself when the query
+selects one item, and an `Object[]` when it selects several. Add the
+expression builder itself as an attribute to include the whole object in
+each row:
++
+[source,java]
+----
+ReportQuery withObject = new ReportQuery(Employee.class, new ExpressionBuilder());
+ExpressionBuilder e = withObject.getExpressionBuilder();
+withObject.addAttribute("employee", e);
+withObject.addAttribute("city", e.get("address").get("city"));
+withObject.setShouldReturnWithoutReportQueryResult(true);
+List<Object[]> pairs = (List<Object[]>) session.executeQuery(withObject);
+----
+* `retrievePrimaryKeys()` adds the primary key of each object to its
+row. `ReportQueryResult.getId()` gives the key, the selected attributes
+stay available by name, and `readObject(Class, Session)` reads the object
+for the key:
++
+[source,java]
+----
+ReportQuery keys = new ReportQuery(Employee.class, new ExpressionBuilder());
+keys.addAttribute("lastName", keys.getExpressionBuilder().get("lastName"));
+keys.retrievePrimaryKeys();
+for (ReportQueryResult row : (List<ReportQueryResult>) session.executeQuery(keys)) {
+    Object id = row.getId();                 // the primary key
+    Object lastName = row.get("lastName");   // the selected attribute
+}
+----
+
+A path such as `get("address").get("city")` is an inner join, so objects
+without an address are not part of the result. Use `getAllowingNull`
+instead of `get` for an outer join.
+
+[[NATIVEAPI002C]]
+
+==== Query by Example
+
+With query by example, you create an instance of the class, set only the
+attributes to search on, and pass it to the query with
+`setExampleObject`. EclipseLink builds the selection criteria from the
+attributes that are set.
+
+[source,java]
+----
+Employee example = new Employee();
+example.setFirstName("Bob");
+example.setLastName("Smith");
+ReadObjectQuery query = new ReadObjectQuery(Employee.class);
+query.setExampleObject(example);
+Employee bob = (Employee) session.executeQuery(query);
+----
+
+The example can include related objects. This example finds the
+employees whose address is in Ottawa:
+
+[source,java]
+----
+Employee byCity = new Employee();
+byCity.setAddress(new Address("Ottawa", null));
+ReadAllQuery inOttawa = new ReadAllQuery(Employee.class);
+inOttawa.setExampleObject(byCity);
+List<Employee> result = (List<Employee>) session.executeQuery(inOttawa);
+----
+
+By default, query by example compares with `=` and leaves out
+attributes that are `null`, zero, `false` or an empty string, so an
+`int` or `boolean` attribute that you did not set does not become part
+of the criteria. A `QueryByExamplePolicy` changes this:
+
+* `addSpecialOperation(Class, String)` uses another `Expression` method
+for values of a type, for example `like`, `greaterThan` or
+`containsAnyKeyWords`.
+* `alwaysIncludeAttribute(Class, String)` includes an attribute even
+when its value would be left out.
+* `excludeValue(Object)` leaves out another value. `includeAllValues()`
+leaves out nothing, so unset primitive attributes, including a primary
+key of 0, become part of the criteria.
+* An attribute that is `null` is left out, unless you include it with
+`alwaysIncludeAttribute`. Then it is compared with `IS NULL`, or with
+`IS NOT NULL` after `setShouldUseEqualityForNulls(false)`.
+
+The following example finds employees whose last name starts with `W`
+and whose salary is greater than zero. Zero is normally left out, so the
+policy includes the salary explicitly:
+
+[source,java]
+----
+Employee pattern = new Employee();
+pattern.setLastName("W%");
+pattern.setSalary(0);   // 0 is ignored by default ...
+QueryByExamplePolicy policy = new QueryByExamplePolicy();
+policy.addSpecialOperation(String.class, "like");
+policy.addSpecialOperation(Integer.class, "greaterThan");
+policy.alwaysIncludeAttribute(Employee.class, "salary");   // ... so include it explicitly
+ReadAllQuery likeQuery = new ReadAllQuery(Employee.class);
+likeQuery.setExampleObject(pattern);
+likeQuery.setQueryByExamplePolicy(policy);
+List<Employee> paidWays = (List<Employee>) session.executeQuery(likeQuery);
+----
+
+You can also combine an example with selection criteria. The two are
+joined with `AND`:
+
+[source,java]
+----
+Employee canadian = new Employee();
+canadian.setAddress(new Address(null, "Canada"));
+ReadAllQuery combined = new ReadAllQuery(Employee.class);
+combined.setExampleObject(canadian);
+combined.setSelectionCriteria(combined.getExpressionBuilder().get("salary").between(55000, 80000));
+List<Employee> midRange = (List<Employee>) session.executeQuery(combined);
+----
+
+Query by example also works in memory, with `checkCacheOnly()` (see
+link:#NATIVEAPI003B[In-Memory Queries and Conforming]), and from JPA
+through `JpaHelper.createQuery` (see link:#NATIVEAPI001C[Using the Native
+API from JPA]).
+
+[[NATIVEAPI002D]]
+
+==== Expression Functions
+
+The `Expression` class has methods for most SQL functions and
+operators, for example `toUpperCase`, `like`, `equalsIgnoreCase`, `in`,
+`between`, `substring`, `ifNull`, `caseStatement` and the date
+functions. `ExpressionMath` has the arithmetic functions, and
+`ExpressionOperator` defines the operators and lets you add your own.
+EclipseLink generates the right SQL for each database platform.
+
+[source,java]
+----
+ExpressionBuilder emp = new ExpressionBuilder();
+Expression criteria = emp.get("lastName").toUpperCase().like("W%")
+        .or(emp.get("firstName").equalsIgnoreCase("bob"))
+        .and(ExpressionMath.add(emp.get("salary"), 1000).greaterThan(10000));
+List<Employee> result = session.readAllObjects(Employee.class, criteria);
+----
+
+For a database function that has no method, use `getFunction`, for
+example `emp.get("firstName").getFunction("SOUNDEX")`. For the full list
+of functions, see `Expression`, `ExpressionMath` and `ExpressionOperator`
+in _Java API Reference for EclipseLink_.
