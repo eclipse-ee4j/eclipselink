@@ -34,17 +34,23 @@ import java.lang.reflect.Method;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.eclipse.persistence.descriptors.DescriptorEventListener;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 
+import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
@@ -99,22 +105,22 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     protected EntityListener m_listener;
     private int m_listenerType;
     private String m_className;
-    private String m_postCreate;
-    private String m_postDelete;
-    private String m_postInsert;
-    private String m_postUpsert;
-    private String m_preDelete;
-    private String m_preClose;
-    private String m_preInsert;
-    private String m_preMerge;
-    private String m_preUpsert;
-    private String m_postLoad;
-    private String m_postPersist;
-    private String m_postRemove;
-    private String m_postUpdate;
-    private String m_prePersist;
-    private String m_preRemove;
-    private String m_preUpdate;
+    private List<String> m_postCreate = new ArrayList<>();
+    private List<String> m_postDelete = new ArrayList<>();
+    private List<String> m_postInsert = new ArrayList<>();
+    private List<String> m_postUpsert = new ArrayList<>();
+    private List<String> m_preDelete = new ArrayList<>();
+    private List<String> m_preClose = new ArrayList<>();
+    private List<String> m_preInsert = new ArrayList<>();
+    private List<String> m_preMerge = new ArrayList<>();
+    private List<String> m_preUpsert = new ArrayList<>();
+    private List<String> m_postLoad = new ArrayList<>();
+    private List<String> m_postPersist = new ArrayList<>();
+    private List<String> m_postRemove = new ArrayList<>();
+    private List<String> m_postUpdate = new ArrayList<>();
+    private List<String> m_prePersist = new ArrayList<>();
+    private List<String> m_preRemove = new ArrayList<>();
+    private List<String> m_preUpdate = new ArrayList<>();
 
     /**
      * INTERNAL:
@@ -225,37 +231,54 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     public int hashCode() {
         int result = super.hashCode();
         result = 31 * result + (m_className != null ? m_className.hashCode() : 0);
-        result = 31 * result + (m_postCreate != null ? m_postCreate.hashCode() : 0);
-        result = 31 * result + (m_preClose != null ? m_preClose.hashCode() : 0);
-        result = 31 * result + (m_postDelete != null ? m_postDelete.hashCode() : 0);
-        result = 31 * result + (m_postInsert != null ? m_postInsert.hashCode() : 0);
-        result = 31 * result + (m_postUpsert != null ? m_postUpsert.hashCode() : 0);
-        result = 31 * result + (m_preDelete != null ? m_preDelete.hashCode() : 0);
-        result = 31 * result + (m_preInsert != null ? m_preInsert.hashCode() : 0);
-        result = 31 * result + (m_preMerge != null ? m_preMerge.hashCode() : 0);
-        result = 31 * result + (m_preUpsert != null ? m_preUpsert.hashCode() : 0);
-        result = 31 * result + (m_postLoad != null ? m_postLoad.hashCode() : 0);
-        result = 31 * result + (m_postPersist != null ? m_postPersist.hashCode() : 0);
-        result = 31 * result + (m_postRemove != null ? m_postRemove.hashCode() : 0);
-        result = 31 * result + (m_postUpdate != null ? m_postUpdate.hashCode() : 0);
-        result = 31 * result + (m_prePersist != null ? m_prePersist.hashCode() : 0);
-        result = 31 * result + (m_preRemove != null ? m_preRemove.hashCode() : 0);
-        result = 31 * result + (m_preUpdate != null ? m_preUpdate.hashCode() : 0);
+        result = 31 * result + m_postCreate.hashCode();
+        result = 31 * result + m_preClose.hashCode();
+        result = 31 * result + m_postDelete.hashCode();
+        result = 31 * result + m_postInsert.hashCode();
+        result = 31 * result + m_postUpsert.hashCode();
+        result = 31 * result + m_preDelete.hashCode();
+        result = 31 * result + m_preInsert.hashCode();
+        result = 31 * result + m_preMerge.hashCode();
+        result = 31 * result + m_preUpsert.hashCode();
+        result = 31 * result + m_postLoad.hashCode();
+        result = 31 * result + m_postPersist.hashCode();
+        result = 31 * result + m_postRemove.hashCode();
+        result = 31 * result + m_postUpdate.hashCode();
+        result = 31 * result + m_prePersist.hashCode();
+        result = 31 * result + m_preRemove.hashCode();
+        result = 31 * result + m_preUpdate.hashCode();
         return result;
     }
 
     /**
      * INTERNAL:
-     * Find the method in the list where method.getName() == methodName.
+     * Find the callback methods with the given name. On an entity listener the
+     * name stands for all overloads that take one parameter. An entity class
+     * has one callback method for an event.
      */
-    protected Method getCallbackMethod(String methodName, Method[] methods) {
+    protected Collection<Method> getCallbackMethods(String methodName, Method[] methods) {
         Method method = getMethod(methodName, methods);
 
         if (method == null) {
             throw ValidationException.invalidCallbackMethod(m_listener.getListenerClass(), methodName);
         }
 
-        return method;
+        if (m_listener instanceof EntityClassListener) {
+            return List.of(method);
+        }
+
+        // The candidates start with the most general superclass, a subclass
+        // replaces a method with the same parameter type.
+        Map<Class<?>, Method> overloads = new LinkedHashMap<>();
+        for (Method candidate : methods) {
+            if (candidate.getName().equals(methodName) && candidate.getParameterCount() == 1 && !candidate.isBridge()
+                    && !EntityListener.isMethodOverridden(candidate, m_listener.getListenerClass())) {
+                overloads.put(candidate.getParameterTypes()[0], candidate);
+            }
+        }
+
+        // Without a method that can be a callback, let the validation report the one found.
+        return overloads.isEmpty() ? List.of(method) : overloads.values();
     }
 
     /**
@@ -387,7 +410,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /** INTERNAL: Freeze the effective XML and annotation callback declarations. */
     public PersistenceUnitListener getPersistenceUnitListener(boolean annotations) {
         MetadataClass listenerClass = getMetadataClass(getListenerClassName(), false);
-        if (m_postCreate == null && m_preClose == null
+        if (m_postCreate.isEmpty() && m_preClose.isEmpty()
                 && (!annotations || !PersistenceUnitListener.hasCallbackAnnotations(listenerClass))) {
             return null;
         }
@@ -395,7 +418,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     }
 
     /** INTERNAL: Used for XML loading. */
-    public String getPostCreate() {
+    public List<String> getPostCreate() {
         return m_postCreate;
     }
 
@@ -403,7 +426,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPostLoad() {
+    public List<String> getPostLoad() {
         return m_postLoad;
     }
 
@@ -411,7 +434,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPostPersist() {
+    public List<String> getPostPersist() {
         return m_postPersist;
     }
 
@@ -419,7 +442,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPostRemove() {
+    public List<String> getPostRemove() {
         return m_postRemove;
     }
 
@@ -427,12 +450,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping
      */
-    public String getPostUpdate() {
+    public List<String> getPostUpdate() {
         return m_postUpdate;
     }
 
     /** INTERNAL: Used for XML loading. */
-    public String getPreClose() {
+    public List<String> getPreClose() {
         return m_preClose;
     }
 
@@ -440,7 +463,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPrePersist() {
+    public List<String> getPrePersist() {
         return m_prePersist;
     }
 
@@ -448,7 +471,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPreRemove() {
+    public List<String> getPreRemove() {
         return m_preRemove;
     }
 
@@ -456,7 +479,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public String getPreUpdate() {
+    public List<String> getPreUpdate() {
         return m_preUpdate;
     }
 
@@ -505,7 +528,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
 
     /**
      * INTERNAL:
-     * Validate annotation callbacks for every parameter type, registering only
+     * Validate callbacks for every parameter type, registering only
      * callbacks compatible with the entity currently being processed.
      */
     private void processCallbackMethod(String event, Method method,
@@ -543,66 +566,38 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * already defined in XML).
      */
     protected void processCallbackMethods(Method[] methods, ClassAccessor classAccessor) {
+        List<Callback> callbacks = List.of(
+                new Callback(JPA_PRE_UPSERT, m_preUpsert, this::setPreUpsert),
+                new Callback(JPA_PRE_MERGE, m_preMerge, this::setPreMerge),
+                new Callback(JPA_PRE_INSERT, m_preInsert, this::setPreInsert),
+                new Callback(JPA_PRE_DELETE, m_preDelete, this::setPreDelete),
+                new Callback(JPA_POST_UPSERT, m_postUpsert, this::setPostUpsert),
+                new Callback(JPA_POST_INSERT, m_postInsert, this::setPostInsert),
+                new Callback(JPA_POST_DELETE, m_postDelete, this::setPostDelete),
+                new Callback(JPA_POST_LOAD, m_postLoad, this::setPostLoad),
+                new Callback(JPA_POST_PERSIST, m_postPersist, this::setPostPersist),
+                new Callback(JPA_POST_REMOVE, m_postRemove, this::setPostRemove),
+                new Callback(JPA_POST_UPDATE, m_postUpdate, this::setPostUpdate),
+                new Callback(JPA_PRE_PERSIST, m_prePersist, this::setPrePersist),
+                new Callback(JPA_PRE_REMOVE, m_preRemove, this::setPreRemove),
+                new Callback(JPA_PRE_UPDATE, m_preUpdate, this::setPreUpdate));
+        Map<Class<?>, EntityListener<?>> otherEntityListeners = new HashMap<>();
+
         // 1 - Set the XML specified methods first.
-        if (m_preUpsert != null) {
-            setPreUpsert(getCallbackMethod(m_preUpsert, methods));
-        }
-
-        if (m_preMerge != null) {
-            setPreMerge(getCallbackMethod(m_preMerge, methods));
-        }
-
-        if (m_preInsert != null) {
-            setPreInsert(getCallbackMethod(m_preInsert, methods));
-        }
-
-        if (m_preDelete != null) {
-            setPreDelete(getCallbackMethod(m_preDelete, methods));
-        }
-
-        if (m_postUpsert != null) {
-            setPostUpsert(getCallbackMethod(m_postUpsert, methods));
-        }
-
-        if (m_postInsert != null) {
-            setPostInsert(getCallbackMethod(m_postInsert, methods));
-        }
-
-        if (m_postDelete != null) {
-            setPostDelete(getCallbackMethod(m_postDelete, methods));
-        }
-
-        if (m_postLoad != null) {
-            setPostLoad(getCallbackMethod(m_postLoad, methods));
-        }
-
-        if (m_postPersist != null) {
-            setPostPersist(getCallbackMethod(m_postPersist, methods));
-        }
-
-        if (m_postRemove != null) {
-            setPostRemove(getCallbackMethod(m_postRemove, methods));
-        }
-
-        if (m_postUpdate != null) {
-            setPostUpdate(getCallbackMethod(m_postUpdate, methods));
-        }
-
-        if (m_prePersist != null) {
-            setPrePersist(getCallbackMethod(m_prePersist, methods));
-        }
-
-        if (m_preRemove != null) {
-            setPreRemove(getCallbackMethod(m_preRemove, methods));
-        }
-
-        if (m_preUpdate != null) {
-            setPreUpdate(getCallbackMethod(m_preUpdate, methods));
+        Map<String, Set<Method>> xmlMethods = new HashMap<>();
+        for (Callback callback : callbacks) {
+            Set<Method> eventMethods = new LinkedHashSet<>();
+            for (String methodName : callback.methodNames()) {
+                eventMethods.addAll(getCallbackMethods(methodName, methods));
+            }
+            for (Method method : eventMethods) {
+                processCallbackMethod(callback.event(), method, otherEntityListeners, callback.register());
+            }
+            xmlMethods.put(callback.event(), eventMethods);
         }
 
         // 2 - Set any annotation defined methods second. We should only add
         // add them if they were not overridden in XML.
-        Map<Class<?>, EntityListener<?>> otherEntityListeners = new HashMap<>();
         for (Method method : methods) {
             if (EntityListener.isMethodOverridden(method, m_listener.getListenerClass())) {
                 continue;
@@ -612,60 +607,11 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
                 MetadataMethod metadataMethod = getMetadataClass(method.getDeclaringClass().getName(), false).getMethod(method.getName(), method.getParameterTypes());
                 // Metadata method can be null when dealing with jdk methods: equals, notify, toString, wait etc..
                 if (metadataMethod != null) {
-                    if (isCallback(metadataMethod, JPA_PRE_UPSERT, classAccessor) && m_preUpsert == null) {
-                        processCallbackMethod(JPA_PRE_UPSERT, method, otherEntityListeners, this::setPreUpsert);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_MERGE, classAccessor) && m_preMerge == null) {
-                        processCallbackMethod(JPA_PRE_MERGE, method, otherEntityListeners, this::setPreMerge);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_INSERT, classAccessor) && m_preInsert == null) {
-                        processCallbackMethod(JPA_PRE_INSERT, method, otherEntityListeners, this::setPreInsert);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_DELETE, classAccessor) && m_preDelete == null) {
-                        processCallbackMethod(JPA_PRE_DELETE, method, otherEntityListeners, this::setPreDelete);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_UPSERT, classAccessor) && m_postUpsert == null) {
-                        processCallbackMethod(JPA_POST_UPSERT, method, otherEntityListeners, this::setPostUpsert);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_INSERT, classAccessor) && m_postInsert == null) {
-                        processCallbackMethod(JPA_POST_INSERT, method, otherEntityListeners, this::setPostInsert);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_DELETE, classAccessor) && m_postDelete == null) {
-                        processCallbackMethod(JPA_POST_DELETE, method, otherEntityListeners, this::setPostDelete);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_LOAD, classAccessor) && m_postLoad == null) {
-                        processCallbackMethod(JPA_POST_LOAD, method, otherEntityListeners, this::setPostLoad);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_PERSIST, classAccessor) && m_postPersist == null) {
-                        processCallbackMethod(JPA_POST_PERSIST, method, otherEntityListeners, this::setPostPersist);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_REMOVE, classAccessor) && m_postRemove == null) {
-                        processCallbackMethod(JPA_POST_REMOVE, method, otherEntityListeners, this::setPostRemove);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_POST_UPDATE, classAccessor) && m_postUpdate == null) {
-                        processCallbackMethod(JPA_POST_UPDATE, method, otherEntityListeners, this::setPostUpdate);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_PERSIST, classAccessor) && m_prePersist == null) {
-                        processCallbackMethod(JPA_PRE_PERSIST, method, otherEntityListeners, this::setPrePersist);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_REMOVE, classAccessor) && m_preRemove == null) {
-                        processCallbackMethod(JPA_PRE_REMOVE, method, otherEntityListeners, this::setPreRemove);
-                    }
-
-                    if (isCallback(metadataMethod, JPA_PRE_UPDATE, classAccessor) && m_preUpdate == null) {
-                        processCallbackMethod(JPA_PRE_UPDATE, method, otherEntityListeners, this::setPreUpdate);
+                    for (Callback callback : callbacks) {
+                        if (isCallback(metadataMethod, callback.event(), classAccessor)
+                                && !isOverriddenInXML(callback.event(), method, xmlMethods.get(callback.event()))) {
+                            processCallbackMethod(callback.event(), method, otherEntityListeners, callback.register());
+                        }
                     }
                 }
             }
@@ -673,14 +619,51 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     }
 
     /**
+     * INTERNAL:
+     * An entity listener has one callback method for an event and a parameter
+     * type, so XML overrides only the annotated method with the same parameter
+     * type, and a warning is logged if they are different methods. An entity
+     * class has one callback method for an event.
+     */
+    private boolean isOverriddenInXML(String event, Method method, Set<Method> xmlMethods) {
+        if (m_listener instanceof EntityClassListener) {
+            return !xmlMethods.isEmpty();
+        }
+        for (Method xmlMethod : xmlMethods) {
+            if (Arrays.equals(xmlMethod.getParameterTypes(), method.getParameterTypes())) {
+                if (!xmlMethod.equals(method) && getProject().addIgnoredCallback(event, method)) {
+                    getLogger().logWarningMessage(MetadataLogger.IGNORE_ANNOTATED_CALLBACK, m_listener.getListenerClass().getName(),
+                            event, method.getName(), xmlMethod.getName(), method.getParameterTypes()[0].getName());
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> toList(String methodName) {
+        return methodName == null ? new ArrayList<>() : new ArrayList<>(List.of(methodName));
+    }
+
+    /**
+     * An entity lifecycle event, its callback methods named in XML and the way to register a method.
+     */
+    private record Callback(String event, List<String> methodNames, Consumer<Method> register) {
+    }
+
+    /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPostDelete() {
+    public List<String> getPostDelete() {
         return m_postDelete;
     }
 
+    public void setPostDelete(List<String> methodNames) {
+        m_postDelete = methodNames;
+    }
+
     public void setPostDelete(String methodName) {
-        m_postDelete = methodName;
+        m_postDelete = toList(methodName);
     }
 
     protected void setPostDelete(Method method) {
@@ -690,12 +673,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPostInsert() {
+    public List<String> getPostInsert() {
         return m_postInsert;
     }
 
+    public void setPostInsert(List<String> methodNames) {
+        m_postInsert = methodNames;
+    }
+
     public void setPostInsert(String methodName) {
-        m_postInsert = methodName;
+        m_postInsert = toList(methodName);
     }
 
     protected void setPostInsert(Method method) {
@@ -705,12 +692,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPostUpsert() {
+    public List<String> getPostUpsert() {
         return m_postUpsert;
     }
 
+    public void setPostUpsert(List<String> methodNames) {
+        m_postUpsert = methodNames;
+    }
+
     public void setPostUpsert(String methodName) {
-        m_postUpsert = methodName;
+        m_postUpsert = toList(methodName);
     }
 
     protected void setPostUpsert(Method method) {
@@ -720,12 +711,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPreDelete() {
+    public List<String> getPreDelete() {
         return m_preDelete;
     }
 
+    public void setPreDelete(List<String> methodNames) {
+        m_preDelete = methodNames;
+    }
+
     public void setPreDelete(String methodName) {
-        m_preDelete = methodName;
+        m_preDelete = toList(methodName);
     }
 
     protected void setPreDelete(Method method) {
@@ -735,12 +730,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPreInsert() {
+    public List<String> getPreInsert() {
         return m_preInsert;
     }
 
+    public void setPreInsert(List<String> methodNames) {
+        m_preInsert = methodNames;
+    }
+
     public void setPreInsert(String methodName) {
-        m_preInsert = methodName;
+        m_preInsert = toList(methodName);
     }
 
     protected void setPreInsert(Method method) {
@@ -750,12 +749,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPreMerge() {
+    public List<String> getPreMerge() {
         return m_preMerge;
     }
 
+    public void setPreMerge(List<String> methodNames) {
+        m_preMerge = methodNames;
+    }
+
     public void setPreMerge(String methodName) {
-        m_preMerge = methodName;
+        m_preMerge = toList(methodName);
     }
 
     protected void setPreMerge(Method method) {
@@ -765,12 +768,16 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     /**
      * INTERNAL: Used for XML loading.
      */
-    public String getPreUpsert() {
+    public List<String> getPreUpsert() {
         return m_preUpsert;
     }
 
+    public void setPreUpsert(List<String> methodNames) {
+        m_preUpsert = methodNames;
+    }
+
     public void setPreUpsert(String methodName) {
-        m_preUpsert = methodName;
+        m_preUpsert = toList(methodName);
     }
 
     protected void setPreUpsert(Method method) {
@@ -786,8 +793,8 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     }
 
     /** INTERNAL: Used for XML loading. */
-    public void setPostCreate(String methodName) {
-        m_postCreate = methodName;
+    public void setPostCreate(List<String> methodNames) {
+        m_postCreate = methodNames;
     }
 
     /**
@@ -805,8 +812,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPostLoad(String postLoad) {
-        m_postLoad = postLoad;
+    public void setPostLoad(List<String> methodNames) {
+        m_postLoad = methodNames;
+    }
+
+    public void setPostLoad(String methodName) {
+        m_postLoad = toList(methodName);
     }
 
     /**
@@ -821,8 +832,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPostPersist(String postPersist) {
-        m_postPersist = postPersist;
+    public void setPostPersist(List<String> methodNames) {
+        m_postPersist = methodNames;
+    }
+
+    public void setPostPersist(String methodName) {
+        m_postPersist = toList(methodName);
     }
 
     /**
@@ -837,8 +852,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPostRemove(String postRemove) {
-        m_postRemove = postRemove;
+    public void setPostRemove(List<String> methodNames) {
+        m_postRemove = methodNames;
+    }
+
+    public void setPostRemove(String methodName) {
+        m_postRemove = toList(methodName);
     }
 
     /**
@@ -853,13 +872,17 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPostUpdate(String postUpdate) {
-        m_postUpdate = postUpdate;
+    public void setPostUpdate(List<String> methodNames) {
+        m_postUpdate = methodNames;
+    }
+
+    public void setPostUpdate(String methodName) {
+        m_postUpdate = toList(methodName);
     }
 
     /** INTERNAL: Used for XML loading. */
-    public void setPreClose(String methodName) {
-        m_preClose = methodName;
+    public void setPreClose(List<String> methodNames) {
+        m_preClose = methodNames;
     }
 
     /**
@@ -874,8 +897,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping
      */
-    public void setPrePersist(String prePersist) {
-        m_prePersist = prePersist;
+    public void setPrePersist(List<String> methodNames) {
+        m_prePersist = methodNames;
+    }
+
+    public void setPrePersist(String methodName) {
+        m_prePersist = toList(methodName);
     }
 
     /**
@@ -890,8 +917,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPreRemove(String preRemove) {
-        m_preRemove = preRemove;
+    public void setPreRemove(List<String> methodNames) {
+        m_preRemove = methodNames;
+    }
+
+    public void setPreRemove(String methodName) {
+        m_preRemove = toList(methodName);
     }
 
     /**
@@ -906,7 +937,11 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
      * INTERNAL:
      * Used for OX mapping.
      */
-    public void setPreUpdate(String preUpdate) {
-        m_preUpdate = preUpdate;
+    public void setPreUpdate(List<String> methodNames) {
+        m_preUpdate = methodNames;
+    }
+
+    public void setPreUpdate(String methodName) {
+        m_preUpdate = toList(methodName);
     }
 }

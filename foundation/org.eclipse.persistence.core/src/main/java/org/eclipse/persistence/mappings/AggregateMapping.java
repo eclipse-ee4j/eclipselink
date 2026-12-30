@@ -34,6 +34,7 @@ import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.internal.descriptors.DescriptorHelper;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
@@ -1218,7 +1219,7 @@ public abstract class AggregateMapping extends DatabaseMapping {
             }
         } else if (changeRecord.isRecordReplaced()) {
             if (changeRecord.getChangedObject() instanceof ObjectChangeSet current && current.getUnitOfWorkClone() == sourceClone) {
-                updateVersionOfRecordOwner(objectChangeSet);
+                updateVersionOfRecordOwner(objectChangeSet, current);
             }
         } else {
             //a value was set on the aggregate but the aggregate was not changed.
@@ -1229,7 +1230,7 @@ public abstract class AggregateMapping extends DatabaseMapping {
                 if (sourceClone instanceof Record) {
                     // The collections of the record have reported their changes to this change set.
                     changeRecord.setChangedObject(((UnitOfWorkChangeSet)objectChangeSet.getUOWChangeSet()).getObjectChangeSetForClone(sourceClone));
-                    updateVersionOfRecordOwner(objectChangeSet);
+                    updateVersionOfRecordOwner(objectChangeSet, (ObjectChangeSet)changeRecord.getChangedObject());
                     return;
                 }
                 // not tracked at attribute level, lets force build a changeset then.
@@ -1238,11 +1239,16 @@ public abstract class AggregateMapping extends DatabaseMapping {
         }
     }
 
-    /** No field of the entity changes, but the version does, as it does for a collection of the entity. */
-    private void updateVersionOfRecordOwner(ObjectChangeSet changes) {
+    /**
+     * No field of the entity changes, but the version does, as it does for a collection of the entity,
+     * unless the record or what changed in it is excluded from versioning.
+     */
+    private void updateVersionOfRecordOwner(ObjectChangeSet changes, ObjectChangeSet recordChanges) {
         OptimisticLockingPolicy lockingPolicy = changes.getDescriptor().getOptimisticLockingPolicy();
         if (lockingPolicy != null && lockingPolicy.shouldUpdateVersionOnOwnedMappingChange()
-                && !Boolean.TRUE.equals(getProperty("jakarta.persistence.excluded-from-versioning"))) {
+                && !DescriptorHelper.isExcludedFromVersioning(this)
+                && (recordChanges == null || recordChanges.getChanges().isEmpty()
+                        || DescriptorHelper.hasVersionedChanges(recordChanges, getReferenceDescriptor()))) {
             changes.setShouldModifyVersionField(Boolean.TRUE);
         }
     }

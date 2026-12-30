@@ -51,6 +51,7 @@ public class PersistenceContentHandler implements ContentHandler {
     private static final String ELEMENT_CACHING = "shared-cache-mode";
     private static final String ELEMENT_VALIDATION_MODE = "validation-mode";
     private static final String ELEMENT_DEFAULT_TO_ONE_FETCH_TYPE = "default-to-one-fetch-type";
+    private static final String ELEMENT_ENTITY_LISTENER = "entity-listener";
     private static final String ELEMENT_PROPERTY = "property";
     private static final String ATTRIBUTE_NAME = "name";
     private static final String ATTRIBUTE_VALUE = "value";
@@ -187,6 +188,9 @@ public class PersistenceContentHandler implements ContentHandler {
                     } catch (IllegalArgumentException iae) {
                         throw new SAXParseException("Unsupported value '%s' in {%s}%s".formatted(content, namespaceURI, localName), null, iae);
                     }
+                    break;
+                case ELEMENT_ENTITY_LISTENER:
+                    persistenceUnitInfo.addEntityListenerClassName(content);
                     break;
                 case ELEMENT_PERSISTENCE_UNIT:
                     if (persistenceUnitInfo != null){

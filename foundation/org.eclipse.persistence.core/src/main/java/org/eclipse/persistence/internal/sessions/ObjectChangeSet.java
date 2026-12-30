@@ -23,6 +23,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.TimestampLockingPolicy;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
+import org.eclipse.persistence.internal.descriptors.DescriptorHelper;
 import org.eclipse.persistence.internal.descriptors.OptimisticLockingPolicy;
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -213,7 +214,7 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
         // now let's do some house keeping.
         DatabaseMapping mapping = changeRecord.getMapping();
         OptimisticLockingPolicy olp = getDescriptor().getOptimisticLockingPolicy();
-        if (olp != null){
+        if (olp != null && !DescriptorHelper.isExcludedFromVersioning(mapping)) {
             if ((olp.shouldUpdateVersionOnOwnedMappingChange() && mapping.isOwned()) || (olp.shouldUpdateVersionOnMappingChange())){
                 this.shouldModifyVersionField = true;  // must update version field when owned mapping changes
             }

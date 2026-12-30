@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 
 import javax.sql.DataSource;
 
@@ -70,6 +71,7 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
     protected List<String> managedClassNames;
     protected List<String> managedPackageDescriptors = new ArrayList<>();
     protected List<String> managedModuleDescriptors = new ArrayList<>();
+    private final Set<String> entityListenerClassNames = new LinkedHashSet<>();
     // persistence.xml root URL
     protected URL persistenceUnitRootUrl;
     // PersistenceConfiguration hash of programmatically defined PU, value is null for PU defined in persistence.xml
@@ -542,6 +544,17 @@ public class SEPersistenceUnitInfo implements jakarta.persistence.spi.Persistenc
         if (!managedPackageDescriptors.contains(packageName)) {
             managedPackageDescriptors.add(packageName);
         }
+    }
+
+    /**
+     * @return the names of the classes in the entity-listener elements of the persistence.xml file.
+     */
+    public Set<String> getEntityListenerClassNames() {
+        return Collections.unmodifiableSet(entityListenerClassNames);
+    }
+
+    public void addEntityListenerClassName(String className) {
+        entityListenerClassNames.add(className);
     }
 
     @Override

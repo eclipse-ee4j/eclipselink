@@ -34,6 +34,7 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.MappedSuperclassAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.BasicAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.listeners.EntityListenerMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.ConstructorResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
@@ -46,6 +47,7 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -160,8 +162,8 @@ public class EclipseLinkOrmSchemaTest {
         assertTrue(checked > 40, "expected the orm_4_0.xsd additions to be checked, found " + checked);
     }
 
-    // EclipseLink lifecycle callbacks keep their own per-event types (orm:pre-persist and so on), and
-    // EclipseLink allows several excluded-from-versioning elements, so compare names and kinds.
+    // EclipseLink lifecycle callbacks keep their own per-event types (orm:pre-persist and so on), so
+    // compare names and kinds.
     private static boolean sameItem(String six, String orm) {
         return six.split(" ", 3)[0].equals(orm.split(" ", 3)[0]) && six.split(" ", 3)[1].equals(orm.split(" ", 3)[1]);
     }
@@ -244,7 +246,7 @@ public class EclipseLinkOrmSchemaTest {
             + "    <pre-merge method-name=\"baseMerge\"/>\n"
             + "    <pre-upsert method-name=\"basePreUpsert\"/>\n"
             + "    <post-delete method-name=\"basePostDelete\"/>\n"
-            + "    <attributes><excluded-from-versioning name=\"lastSeen\"/></attributes>\n"
+            + "    <attributes><basic name=\"lastSeen\"><exclude-from-versioning/></basic></attributes>\n"
             + "  </mapped-superclass>\n"
             + "  <entity class=\"example.Employee\">\n"
             + "    <table name=\"EMPLOYEE\" schema=\"HR\" type=\"UNLOGGED\">\n"
@@ -271,6 +273,7 @@ public class EclipseLinkOrmSchemaTest {
             + "      <entity-listener class=\"example.Listener\">\n"
             + "        <pre-merge method-name=\"listenerMerge\"/>\n"
             + "        <pre-persist method-name=\"listenerPersist\"/>\n"
+            + "        <pre-persist method-name=\"listenerPersistOther\"/>\n"
             + "        <post-delete method-name=\"listenerPostDelete\"/>\n"
             + "        <post-load method-name=\"listenerLoad\"/>\n"
             + "        <post-create method-name=\"created\"/>\n"
@@ -297,6 +300,7 @@ public class EclipseLinkOrmSchemaTest {
             + "      </one-to-many>\n"
             + "      <many-to-many name=\"projects\">\n"
             + "        <map-key-join-column name=\"PK\"><comment>key</comment><check-constraint constraint=\"PK &gt; 0\"/></map-key-join-column>\n"
+            + "        <exclude-from-versioning/>\n"
             + "      </many-to-many>\n"
             + "      <element-collection name=\"nicknames\">\n"
             + "        <collection-table name=\"NICKNAMES\" type=\"TEMPORARY\">\n"
@@ -304,12 +308,24 @@ public class EclipseLinkOrmSchemaTest {
             + "          <join-column name=\"EMP_ID\"/>\n"
             + "          <check-constraint constraint=\"1 = 1\"/>\n"
             + "        </collection-table>\n"
+            + "        <exclude-from-versioning/>\n"
             + "      </element-collection>\n"
-            + "      <excluded-from-versioning name=\"nicknames\"/>\n"
-            + "      <excluded-from-versioning name=\"projects\"/>\n"
             + "      <transient name=\"cache\"/>\n"
             + "    </attributes>\n"
             + "  </entity>\n";
+
+    @Test
+    public void testExcludeFromVersioningIsPartOfTheMapping() {
+        String excluded = "<basic name=\"note\"><exclude-from-versioning/></basic>";
+        assertEquals(basic(excluded), basic(excluded));
+        assertFalse(basic(excluded).equals(basic("<basic name=\"note\"/>")), "exclude-from-versioning is not compared");
+    }
+
+    private static BasicAccessor basic(String element) {
+        XMLEntityMappings mappings = read(eclipseLinkFile("6.0", "  <entity class=\"example.Employee\"><attributes>"
+                + element + "</attributes></entity>\n"), VALIDATE);
+        return mappings.getEntities().get(0).getAttributes().getBasics().get(0);
+    }
 
     @Test
     public void testJakartaPersistenceFourZeroElementsValidate() throws Exception {
@@ -377,7 +393,7 @@ public class EclipseLinkOrmSchemaTest {
         assertEquals("baseMerge", base.getPreMerge());
         assertEquals("basePreUpsert", base.getPreUpsert());
         assertEquals("basePostDelete", base.getPostDelete());
-        assertEquals(List.of("lastSeen"), base.getAttributes().getExcludedFromVersioning());
+        assertTrue(base.getAttributes().getBasics().get(0).isExcludeFromVersioning());
 
         EntityAccessor employee = mappings.getEntities().get(0);
         NamedQueryMetadata locked = employee.getNamedQueries().get(0);
@@ -400,14 +416,16 @@ public class EclipseLinkOrmSchemaTest {
         assertEquals("postLoad", employee.getPostLoad());
 
         EntityListenerMetadata listener = employee.getEntityListeners().get(0);
-        assertEquals("listenerMerge", listener.getPreMerge());
-        assertEquals("listenerPersist", listener.getPrePersist());
-        assertEquals("listenerPostDelete", listener.getPostDelete());
-        assertEquals("listenerLoad", listener.getPostLoad());
-        assertEquals("created", listener.getPostCreate());
-        assertEquals("closing", listener.getPreClose());
+        assertEquals(List.of("listenerMerge"), listener.getPreMerge());
+        assertEquals(List.of("listenerPersist", "listenerPersistOther"), listener.getPrePersist());
+        assertEquals(List.of("listenerPostDelete"), listener.getPostDelete());
+        assertEquals(List.of("listenerLoad"), listener.getPostLoad());
+        assertEquals(List.of("created"), listener.getPostCreate());
+        assertEquals(List.of("closing"), listener.getPreClose());
 
-        assertEquals(List.of("nicknames", "projects"), employee.getAttributes().getExcludedFromVersioning());
+        assertTrue(employee.getAttributes().getElementCollections().get(0).isExcludeFromVersioning());
+        assertTrue(employee.getAttributes().getManyToManys().get(0).isExcludeFromVersioning());
+        assertFalse(employee.getAttributes().getOneToManys().get(0).isExcludeFromVersioning());
         assertEquals("HR", employee.getTable().getSchema());
         assertEquals("employees", employee.getTable().getComment());
     }
@@ -423,11 +441,11 @@ public class EclipseLinkOrmSchemaTest {
                 + "    <named-query name=\"q\"><query>SELECT e FROM Employee e</query></named-query>\n"
                 + "    <named-statement name=\"s\"><statement>DELETE FROM Employee e</statement></named-statement>\n"
                 + "    <entity-listeners><entity-listener class=\"example.Listener\">\n"
-                + "      <pre-merge method-name=\"m\"/><post-load method-name=\"l\"/><post-create method-name=\"c\"/>\n"
+                + "      <pre-merge method-name=\"m\"/><post-load method-name=\"l\"/><post-load method-name=\"l2\"/><post-create method-name=\"c\"/>\n"
                 + "    </entity-listener></entity-listeners>\n"
                 + "    <pre-merge method-name=\"m\"/><pre-persist method-name=\"p\"/><pre-upsert method-name=\"u\"/>"
                 + "<post-delete method-name=\"d\"/><post-load method-name=\"l\"/>\n"
-                + "    <attributes><id name=\"id\"/><basic name=\"name\"/><excluded-from-versioning name=\"name\"/></attributes>\n"
+                + "    <attributes><id name=\"id\"/><basic name=\"name\"><exclude-from-versioning/></basic></attributes>\n"
                 + "  </entity>\n"
                 + "</entity-mappings>\n";
         Schema orm40 = XMLEntityMappingsReader.loadLocalSchema(XMLEntityMappingsReader.ORM_4_0_XSD);

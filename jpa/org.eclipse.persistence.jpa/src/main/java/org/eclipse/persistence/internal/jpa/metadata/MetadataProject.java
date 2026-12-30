@@ -347,6 +347,10 @@ public class MetadataProject {
     // persistence unit (unless they exclude them).
     private Set<EntityListenerMetadata> m_defaultListeners;
 
+    // Annotated callback methods that were reported as ignored. A listener is
+    // processed once for each entity it applies to.
+    private final Set<Map.Entry<String, Method>> m_ignoredCallbacks = new HashSet<>();
+
     // The package accessors for this project
     private Map<String, PackageAccessor> m_packageAccessors;
 
@@ -1344,6 +1348,14 @@ public class MetadataProject {
      */
     public Map<String, ConverterAccessor> getConverterAccessors() {
         return m_converterAccessors;
+    }
+
+    /**
+     * INTERNAL:
+     * Return true the first time an annotated callback method is ignored.
+     */
+    public boolean addIgnoredCallback(String event, Method method) {
+        return m_ignoredCallbacks.add(Map.entry(event, method));
     }
 
     /**

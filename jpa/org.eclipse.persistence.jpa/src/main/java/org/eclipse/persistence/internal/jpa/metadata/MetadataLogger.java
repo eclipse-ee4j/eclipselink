@@ -229,6 +229,7 @@ public class MetadataLogger {
     public static final String WARNING_PARTIONED_NOT_SET = "metadata_warning_partitioned_not_set";
     public static final String REFERENCED_COLUMN_NOT_FOUND = "metadata_warning_reference_column_not_found";
     public static final String MULTIPLE_ID_FIELDS_WITHOUT_ID_CLASS = "metadata_warning_multiple_id_fields_without_id_class";
+    public static final String IGNORE_ANNOTATED_CALLBACK = "metadata_warning_ignore_annotated_callback";
     public static final String INVERSE_ACCESS_TYPE_MAPPING_OVERRIDE = "metadata_warning_inverse_access_type_mapping_override";
 
     /*************************************************************************/
@@ -383,6 +384,7 @@ public class MetadataLogger {
         addContextString(WARNING_PARTIONED_NOT_SET);
         addContextString(REFERENCED_COLUMN_NOT_FOUND);
         addContextString(MULTIPLE_ID_FIELDS_WITHOUT_ID_CLASS);
+        addContextString(IGNORE_ANNOTATED_CALLBACK);
         addContextString(INVERSE_ACCESS_TYPE_MAPPING_OVERRIDE);
     }
 

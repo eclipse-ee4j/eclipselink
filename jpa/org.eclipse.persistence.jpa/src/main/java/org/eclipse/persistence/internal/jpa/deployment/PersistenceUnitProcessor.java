@@ -167,6 +167,7 @@ public class PersistenceUnitProcessor {
      */
     public static Set<String> buildClassSet(PersistenceUnitInfo persistenceUnitInfo, Map properties){
         Set<String> set = new HashSet<>(persistenceUnitInfo.getManagedClassNames());
+        set.addAll(getEntityListenerClassNames(persistenceUnitInfo));
         ClassLoader loader = persistenceUnitInfo.getClassLoader();
         Iterator<URL> i = persistenceUnitInfo.getJarFileUrls().iterator();
         while (i.hasNext()) {
@@ -180,6 +181,14 @@ public class PersistenceUnitProcessor {
         }
         // No longer need to add classes from XML, as temp class loader is only used for sessions.xml.
         return set;
+    }
+
+    /**
+     * Return the entity listener classes declared in the persistence.xml file.
+     * PersistenceUnitInfo has no method for them, so a container cannot supply them.
+     */
+    public static Set<String> getEntityListenerClassNames(PersistenceUnitInfo persistenceUnitInfo) {
+        return persistenceUnitInfo instanceof SEPersistenceUnitInfo info ? info.getEntityListenerClassNames() : Set.of();
     }
 
     /**

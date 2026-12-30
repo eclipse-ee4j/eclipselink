@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -41,7 +42,7 @@ public final class PersistenceUnitListenerRegistry {
 
     public PersistenceUnitListenerRegistry(List<PersistenceUnitListener> definitions, AbstractSession session) {
         List<PersistenceUnitListener.Resolved> resolved = definitions.stream()
-                .map(definition -> definition.resolve(session.getLoader())).toList();
+                .map(definition -> definition.resolve(session)).toList();
         List<InjectionManager<Object>> managers = new ArrayList<>(resolved.size());
         List<Binding> collected = new ArrayList<>(resolved.size());
         try {

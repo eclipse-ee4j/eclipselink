@@ -262,7 +262,7 @@ public class MetadataProcessor {
             for (MetadataClass listenerClass : m_discoveredEntityListeners.values()) {
                 if (PersistenceUnitListener.hasCallbackAnnotations(listenerClass)) {
                     listeners.put(listenerClass.getName(),
-                            new PersistenceUnitListener(listenerClass.getName(), true, null, null));
+                            new PersistenceUnitListener(listenerClass.getName(), true, List.of(), List.of()));
                 }
             }
         }
@@ -338,9 +338,11 @@ public class MetadataProcessor {
             mergePersistenceUnitListenerClasses(mappings.getMappedSuperclasses(), mappings, mappedSuperclasses);
         }
         if (!m_project.isXMLMappingMetadataComplete()) {
+            Set<String> declaredListeners = PersistenceUnitProcessor.getEntityListenerClassNames(m_project.getPersistenceUnitInfo());
             for (String className : PersistenceUnitProcessor.buildClassSet(m_project.getPersistenceUnitInfo(), m_predeployProperties)) {
                 MetadataClass candidate = m_factory.getMetadataClass(className, true);
-                if (candidate != null && candidate.isAnnotationPresent("jakarta.persistence.EntityListener")) {
+                if (candidate != null && (declaredListeners.contains(className)
+                        || candidate.isAnnotationPresent("jakarta.persistence.EntityListener"))) {
                     m_discoveredEntityListeners.put(className, candidate);
                 }
             }
@@ -754,6 +756,10 @@ public class MetadataProcessor {
         // Add all the <class> specifications.
         List<String> classNames = new ArrayList<>(persistenceUnitInfo.getManagedClassNames());
 
+        // Add all the <entity-listener> specifications.
+        Set<String> declaredListeners = PersistenceUnitProcessor.getEntityListenerClassNames(persistenceUnitInfo);
+        classNames.addAll(declaredListeners);
+
         // Package descriptors form their own persistence-unit membership set.
         // An entity's package or an ORM XML package does not register one in 4.0.
         m_packageDescriptors.clear();
@@ -815,7 +821,8 @@ public class MetadataProcessor {
                         accessor.process();
                         m_project.addDeclaringAccessor(accessor);
                     }
-                    if (candidateClass.isAnnotationPresent("jakarta.persistence.EntityListener")) {
+                    if (declaredListeners.contains(className)
+                            || candidateClass.isAnnotationPresent("jakarta.persistence.EntityListener")) {
                         m_discoveredEntityListeners.put(className, candidateClass);
                     }
                     if (PersistenceUnitProcessor.isEntity(candidateClass) && ! m_project.hasEntity(candidateClass) && ! m_project.hasEmbeddable(candidateClass)) {
