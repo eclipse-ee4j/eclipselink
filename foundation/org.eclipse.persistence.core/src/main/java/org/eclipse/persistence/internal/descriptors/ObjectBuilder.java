@@ -704,9 +704,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * The clone sent as parameter is always a working copy from the unit of work.
      */
     public Object buildBackupClone(Object clone, UnitOfWorkImpl unitOfWork) {
-        // The copy policy builds clone    .
+        // A record policy can share non-mutable temporals. The default is still buildClone.
         ClassDescriptor descriptor = this.descriptor;
-        Object backup = descriptor.getCopyPolicy().buildClone(clone, unitOfWork);
+        Object backup = descriptor.getCopyPolicy().buildBackupClone(clone, unitOfWork);
         // A record is already complete: its components are final, so the mapping loop cannot write them.
         if (backup instanceof Record) {
             return backup;

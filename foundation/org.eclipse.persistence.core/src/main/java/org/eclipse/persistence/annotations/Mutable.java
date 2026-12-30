@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -35,6 +35,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * For serialized types, by default they are assumed to be mutable, if they are not mutable this annotation can be set to "{@code false}".
  * <p>
  * Mutable basic mappings affect the overhead of change tracking, attribute change tracking can only be woven with non-mutable mappings.
+ * Copies for thread isolation do not depend on this flag. The flag still controls change detection and weaving.
  */
 @Target({METHOD, FIELD})
 @Retention(RUNTIME)

@@ -553,7 +553,7 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
                 // Only refresh the fetched attributes into clones.
                 mapping.buildClone(cachedObject, null, workingClone, null, uow);
                 if (workingClone != backupClone) {
-                    mapping.buildClone(workingClone, null, backupClone, null, uow);
+                    copyToBackup(mapping, workingClone, backupClone, uow);
                 }
             } else if (mapping.isAggregateObjectMapping()){
                 Object attributeValue = mapping.getAttributeValueFromObject(cachedObject);
@@ -567,6 +567,21 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
                     mapping.getReferenceDescriptor().getFetchGroupManager().writePartialIntoClones(attributeValue, cloneAttrbute, backupAttribute, uow);
                 }
             }
+        }
+    }
+
+    /**
+     * Copy one fetched value onto the backup clone.
+     * Direct values, embedded values, and aggregate collections use the backup
+     * operation so a non-mutable Date or Calendar stays the working instance.
+     * An independent copy would make deferred change detection flush {@code setTime}.
+     */
+    private static void copyToBackup(DatabaseMapping mapping, Object workingClone, Object backupClone, UnitOfWorkImpl uow) {
+        if (mapping.isAbstractDirectMapping() || mapping.isAggregateObjectMapping()
+                || mapping.isAggregateCollectionMapping()) {
+            mapping.buildBackupClone(workingClone, backupClone, uow);
+        } else {
+            mapping.buildClone(workingClone, null, backupClone, null, uow);
         }
     }
 
@@ -587,7 +602,7 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
             if ((fetchedAttributesCached == null || fetchedAttributesCached.contains(attributeName)) && !fetchedAttributesClone.contains(attributeName)) {
                 mapping.buildClone(cachedObject, null, workingClone, null, uow);
                 if (workingClone != backupClone) {
-                    mapping.buildClone(workingClone, null, backupClone, null, uow);
+                    copyToBackup(mapping, workingClone, backupClone, uow);
                 }
             }else if (mapping.isAggregateObjectMapping()){
                 if (mapping.getReferenceDescriptor().hasFetchGroupManager()){

@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -37,6 +37,7 @@ import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateAttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.AttributeItem;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
@@ -51,6 +52,7 @@ import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.ObjectDescriptor;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.queries.DeleteObjectQuery;
 import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.FetchGroupTracker;
@@ -66,6 +68,7 @@ import java.io.Serial;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * <b>Purpose</b>: Two objects can be considered to be related by aggregation if there is a strict
@@ -163,7 +166,8 @@ public abstract class AggregateMapping extends DatabaseMapping {
         if (attributeValue == null) {
             return null;
         } else  if (attributeValue instanceof Record) {
-            return referenceDescriptor.getCopyPolicy().buildClone(attributeValue, unitOfWork);
+            // Merge stays on buildClone. Backup shares non-mutable Date and Calendar components.
+            return referenceDescriptor.getCopyPolicy().buildBackupClone(attributeValue, unitOfWork);
         }
         return getObjectBuilder(attributeValue, unitOfWork).buildBackupClone(attributeValue, unitOfWork);
     }
@@ -707,6 +711,42 @@ public abstract class AggregateMapping extends DatabaseMapping {
     }
 
     /**
+     * Reuse a working aggregate only to preserve an unchanged temporal backup.
+     * Relationships must still cascade, even if the referenced identifiers match.
+     */
+    static boolean canReuseTemporalAggregate(Object existing, Object source, ClassDescriptor descriptor) {
+        if (existing == null || existing.getClass() != source.getClass() || descriptor.getEventManager().hasAnyEventListeners()) {
+            return false;
+        }
+        boolean temporal = false;
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (!(mapping instanceof AbstractDirectMapping direct)) {
+                return false;
+            }
+            Object value = direct.getAttributeValueFromObject(source);
+            Object current = direct.getAttributeValueFromObject(existing);
+            if (value == null && current == null) {
+                continue;
+            }
+            if (value == null || current == null || value.getClass() != current.getClass()) {
+                return false;
+            }
+            // A copied sibling can be equal without sharing the working instance.
+            boolean date = TemporalValueCopy.isSharedMutableTemporal(value);
+            boolean array = value instanceof byte[] || value instanceof Byte[]
+                    || value instanceof char[] || value instanceof Character[];
+            if (direct.isMutable() && !date && !array) {
+                return false;
+            }
+            if (!(array ? Objects.deepEquals(current, value) : current.equals(value))) {
+                return false;
+            }
+            temporal |= date && !direct.isMutable();
+        }
+        return temporal;
+    }
+
+    /**
      * INTERNAL:
      * Merge changes from the source to the target object. This merge is only called when a changeSet for the target
      * does not exist or the target is uninitialized
@@ -722,7 +762,15 @@ public abstract class AggregateMapping extends DatabaseMapping {
         Object targetAttributeValue = null;
         boolean originalWasNull = false;
         if (sourceAttributeValue instanceof Record) {
-            targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
+            Object existing = isTargetUnInitialized ? null : getAttributeValueFromObject(target);
+            if (!mergeManager.isForRefresh()
+                    && (mergeManager.shouldMergeCloneIntoWorkingCopy() || mergeManager.shouldMergeCloneWithReferencesIntoWorkingCopy())
+                    && canReuseTemporalAggregate(existing, sourceAttributeValue, referenceDescriptor)) {
+                // Unchanged record: keep the working instance so its backup still shares it.
+                targetAttributeValue = existing;
+            } else {
+                targetAttributeValue = referenceDescriptor.getCopyPolicy().buildClone(sourceAttributeValue, targetSession);
+            }
         } else {
             targetAttributeValue = getAttributeValueFromObject(target);
             originalWasNull = targetAttributeValue == null;
