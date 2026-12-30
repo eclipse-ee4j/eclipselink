@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/30/2026 - Doug Clarke
+//       - #3577: add the 23017 and 23018 messages,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.transaction.i18n;
 
 import java.util.ListResourceBundle;
@@ -38,7 +41,9 @@ public final class TransactionExceptionResource extends ListResourceBundle {
                                            { "23013", "Transaction is currently active" },
                                            { "23014", "Cannot use an EntityTransaction while using JTA." },
                                            { "23015", "Cannot enlist multiple datasources in the transaction." },
-                                           { "23016", "Exception in Proxy execution." }
+                                           { "23016", "Exception in Proxy execution." },
+                                           { "23017", "No entity transaction is currently active." },
+                                           { "23018", "Error obtaining the Transaction Synchronization Registry" }
     };
 
     /**
