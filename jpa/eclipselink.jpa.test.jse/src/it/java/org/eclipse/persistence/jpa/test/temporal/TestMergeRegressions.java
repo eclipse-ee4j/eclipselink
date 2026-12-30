@@ -329,12 +329,12 @@ public class TestMergeRegressions {
     public static class MergeRegUpper implements AttributeConverter<String, String> {
         @Override
         public String convertToDatabaseColumn(String value) {
-            return value.toUpperCase(Locale.ROOT);
+            return "!" + value.toUpperCase(Locale.ROOT);
         }
 
         @Override
         public String convertToEntityAttribute(String value) {
-            return value;
+            return value == null ? null : value.substring(1);
         }
     }
 

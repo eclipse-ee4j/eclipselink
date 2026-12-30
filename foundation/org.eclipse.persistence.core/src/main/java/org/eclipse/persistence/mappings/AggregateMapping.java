@@ -720,15 +720,28 @@ public abstract class AggregateMapping extends DatabaseMapping {
         }
         boolean temporal = false;
         for (DatabaseMapping mapping : descriptor.getMappings()) {
-            if (!(mapping instanceof AbstractDirectMapping direct) || direct.isMutable()) {
+            if (!(mapping instanceof AbstractDirectMapping direct)) {
                 return false;
             }
             Object value = direct.getAttributeValueFromObject(source);
             Object current = direct.getAttributeValueFromObject(existing);
-            if (!Objects.equals(current, value) || (value != null && current.getClass() != value.getClass())) {
+            if (value == null && current == null) {
+                continue;
+            }
+            if (value == null || current == null || value.getClass() != current.getClass()) {
                 return false;
             }
-            temporal |= TemporalValueCopy.isSharedMutableTemporal(value);
+            // A copied sibling can be equal without sharing the working instance.
+            boolean date = TemporalValueCopy.isSharedMutableTemporal(value);
+            boolean array = value instanceof byte[] || value instanceof Byte[]
+                    || value instanceof char[] || value instanceof Character[];
+            if (direct.isMutable() && !date && !array) {
+                return false;
+            }
+            if (!(array ? Objects.deepEquals(current, value) : current.equals(value))) {
+                return false;
+            }
+            temporal |= date && !direct.isMutable();
         }
         return temporal;
     }
