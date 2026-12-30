@@ -1,0 +1,235 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the glossary, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+
+:description: EclipseLink
+:keywords: eclipselink, java, jpa, persistence, concepts, glossary
+
+[[GLOSSARY]]
+== Glossary
+
+This glossary defines terms that are used in the EclipseLink
+documentation.
+
+*aggregate*::
+The EclipseLink term for an embeddable: an object that has no identity
+of its own and is stored with the object that owns it: in the owner's
+table, or in a collection table when the owner has a collection of
+them. See also _embeddable_.
+
+*attribute*::
+A field or property of a persistent class. Each persistent attribute has
+one mapping.
+
+*batch reading*::
+A query optimization that reads a relationship for all the objects of a
+query result in one extra query, or with `IN` batch fetching in one
+query for each batch of keys, instead of one query for each object.
+See also _join fetching_.
+
+*branch class*::
+A class in an inheritance hierarchy that has both a persistent
+superclass and subclasses. By default, a query on a branch class returns
+instances of the class and of its subclasses. See also _leaf class_.
+
+*cache coordination*::
+Sending the changes committed in one session to the caches of other
+sessions, usually on other servers, so that their cached objects stay
+current. EclipseLink coordinates caches over RMI or JMS, or a custom
+transport.
+
+*class indicator field*::
+A column in the table of the root class of an inheritance hierarchy that
+says which subclass a row belongs to. In JPA, the discriminator column.
+
+*client session*::
+A session that a server session hands out to one client, for example
+for one entity manager. It shares the server session's cache and
+connection pools. Changes go through a unit of work acquired from it,
+but it can also work without one, as a Jakarta Persistence
+`EntityAgent` does.
+
+*composite persistence unit*::
+A persistence unit made of several persistence units, possibly on
+different databases, that the application uses as one.
+
+*connection pool*::
+A collection of reusable connections to a single data source.
+
+*custom SQL*::
+SQL that the application supplies instead of the SQL that EclipseLink
+generates, including stored procedure calls.
+
+*data definition language (DDL)*::
+The part of SQL that creates and changes database objects, such as
+tables, sequences and indexes. EclipseLink can generate DDL from the
+mappings.
+
+*database platform*::
+The EclipseLink class that holds the SQL dialect and the type handling of
+one database, such as `OraclePlatform` or `PostgreSQLPlatform`.
+
+*database session*::
+A session with a single database connection, for simple, single-user
+applications.
+
+*descriptor*::
+The EclipseLink object that describes how a class is persisted: its
+tables, primary key, mappings, inheritance, locking, caching and events.
+EclipseLink builds a descriptor for each entity, embeddable and mapped
+superclass from the annotations and XML mapping files.
+
+*direct mapping*::
+A mapping of an attribute that holds a simple value, such as a `String`,
+a number or a date, to a column, possibly with a converter.
+
+*embeddable*::
+A class whose instances are stored as part of the object that owns them,
+in the owner's table or, for an element collection, in a collection
+table. See also _aggregate_.
+
+*entity*::
+A persistent class with its own identity (primary key).
+
+*expression*::
+The EclipseLink object model for query criteria, built with the
+`Expression` and `ExpressionBuilder` classes. EclipseLink translates
+JPQL and Criteria queries to expressions.
+
+*fetch group*::
+A subset of the attributes of an object that a query loads. The other
+attributes are loaded when they are first accessed.
+
+*identity map*::
+The EclipseLink cache of objects by primary key. It keeps object
+identity and avoids reading the same rows again.
+
+*indirection*::
+The EclipseLink term for lazy loading: a relationship is read from the
+database only when the application first accesses it. See also _value
+holder indirection_, _transparent indirect container_ and _proxy
+indirection_.
+
+*in-memory query*::
+A query that EclipseLink runs against the objects in the cache instead
+of, or in addition to, the database.
+
+*inheritance*::
+How a class hierarchy is mapped to tables: one table for the whole
+hierarchy, a table for each class joined to its superclass table, or a
+table for each concrete class.
+
+*join fetching*::
+A query optimization that reads a relationship in the same SQL statement
+as the objects that refer to it, by joining the tables. See also _batch
+reading_.
+
+*leaf class*::
+A class in an inheritance hierarchy that has a persistent superclass but
+no subclasses. See also _branch class_.
+
+*mapped superclass*::
+A superclass that is not persistent itself, but whose mappings its
+entity subclasses inherit.
+
+*mapping*::
+The description of how one attribute of a class is stored in the data
+source.
+
+*named query*::
+A query that is defined once by name, in an annotation, an XML mapping
+file or a session, and executed by that name.
+
+*object identity*::
+The guarantee that, within a persistence context or cache, each database
+row is represented by exactly one object instance.
+
+*object-relational data type*::
+A database type with structure, such as an Oracle `OBJECT`, `VARRAY` or
+nested table type, that EclipseLink can map to Java objects and
+collections.
+
+*optimistic locking*::
+A locking policy that checks, when an object is written, that nobody has
+changed it since it was read, usually with a version column. See also
+_pessimistic locking_.
+
+*persistence context*::
+The set of managed objects of an entity manager, in which each entity
+has one instance. In EclipseLink it is backed by a unit of work.
+
+*persistence unit*::
+The named configuration of a set of entities and the data source they
+are stored in, defined in `persistence.xml` or in code.
+
+*pessimistic locking*::
+A locking policy that locks the database rows of an object when it is
+read, so that no other transaction can change them until the lock is
+released. See also _optimistic locking_.
+
+*private relationship*::
+A relationship in which the target object belongs to the source object
+and is deleted with it, such as an order and its order lines. In JPA,
+orphan removal or cascaded removal. Compare to an _independent
+relationship_, in which both objects exist on their own.
+
+*proxy indirection*::
+Indirection that uses a `java.lang.reflect.Proxy` for a relationship
+whose type is an interface.
+
+*query key*::
+A name that queries can use for a column or a relationship of a
+descriptor, even if no attribute maps it.
+
+*server session*::
+The session that holds the shared cache and connection pools of a
+persistence unit, and hands out client sessions.
+
+*session*::
+The main EclipseLink runtime object, which holds the descriptors, the
+login, the cache and the connections. An entity manager factory wraps a
+server session.
+
+*stale data*::
+An object in a cache that no longer matches the committed data in the
+database.
+
+*static metamodel*::
+Generated classes, such as `Employee_`, that describe the attributes of
+the managed classes for type-safe Criteria queries.
+
+*transparent indirect container*::
+Indirection for collection relationships: the collection itself loads
+its elements when the application first uses it.
+
+*unit of work*::
+The EclipseLink object that tracks the changes to objects in a
+transaction and writes them to the database when it commits.
+
+*value holder indirection*::
+Indirection for a single-valued relationship, in which the attribute is
+replaced by a value holder that reads the target object on first access.
+With weaving, EclipseLink adds value holders to entities automatically.
+
+*weaving*::
+Changing the bytecode of the persistent classes, when they are loaded or
+at build time, to add lazy loading, change tracking, fetch groups and
+other optimizations.

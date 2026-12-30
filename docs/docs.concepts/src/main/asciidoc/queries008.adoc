@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added CONNECT BY and ORDER SIBLINGS BY, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 [[QUERY008]]
@@ -52,9 +57,25 @@ rows based on hierarchical order. For example, you can design a query
 that reads the row of a given employee, followed by the rows of people
 the employee manages, followed by their managed employees, and so on.
 
-You specify a hierarchical query clause using the
-`setHierarchicalQueryClause` method which appears in the EclipseLink
-`DatabaseQuery` subclass `ReadAllQuery`.
+In JPQL, you specify the hierarchy with the `START WITH`, `CONNECT BY`
+and `ORDER SIBLINGS BY` clauses, for example:
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e
+START WITH e.id = 1
+CONNECT BY e.managedEmployees
+ORDER SIBLINGS BY e.name
+----
+
+`ORDER SIBLINGS BY` sorts the rows that have the same parent and keeps
+the hierarchical order, which a plain `ORDER BY` would lose. With the
+native API, you specify the same clauses with the
+`setHierarchicalQueryClause` method of `ReadAllQuery`.
+
+For more information, see "CONNECT BY" in _Jakarta Persistence API (JPA)
+Extensions Reference for EclipseLink_ and "Using Hierarchical Queries"
+in _Solutions Guide for EclipseLink_.
 
 [[CACCJIGE]][[OTLCG94066]]
 

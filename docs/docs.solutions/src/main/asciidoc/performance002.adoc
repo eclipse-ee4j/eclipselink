@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - corrected the profiler section and added the schema cases, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 [[PERFORMANCE002]]
@@ -70,105 +75,78 @@ Components].
 The EclipseLink performance profiler helps you identify performance
 problems by logging performance statistics for every executed query in a
 given session. Use the performance profiler to monitor a single query,
-or simple single-threaded use case.
-
-The EclipseLink performance profiler logs the following information to
-the log file.
-
-*_Table 18-1 Information Logged by the EclipseLink Performance
-Profiler_*
-
-|===
-|*Information Logged* |*Description*
-|Query Class |Query class name.
-
-|Domain Class |Domain class name.
-
-|Total Time |Total execution time of the query, including any nested
-queries (in milliseconds).
-
-|Local Time |Execution time of the query, excluding any nested queries
-(in milliseconds).
-
-|Number of Objects |The total number of objects affected.
-
-|Number of Objects Handled per Second |How many objects were handled per
-second of transaction time.
-
-|Logging |the amount of time spent printing logging messages (in
-milliseconds).
-
-|SQL Prepare |The amount of time spent preparing the SQL script (in
-milliseconds).
-
-|SQL Execute |The amount of time spent executing the SQL script (in
-milliseconds).
-
-|Row Fetch |The amount of time spent fetching rows from the database (in
-milliseconds)
-
-|Cache |The amount of time spent searching or updating the object cache
-(in milliseconds)
-
-|Object Build |The amount of time spent building the domain object (in
-milliseconds)
-
-|query Prepare |the amount of time spent to prepare the query prior to
-execution (in milliseconds)
-
-|SQL Generation |the amount of time spent to generate the SQL script
-before it is sent to the database (in milliseconds)
-|===
+or simple single-threaded use case. To monitor a server, many threads or
+a long running process, use the performance monitor instead (see
+link:#CIAFFAIF[Task 2: Measure EclipseLink Performance in the Server
+Environment]).
 
 [[CHDDAEHF]]
 
 ===== Enabling the EclipseLink Profiler
 
-The EclipseLink performance profiler is an instance of
+The EclipseLink performance profiler is an instance of the
 `org.eclipse.persistence.tools.profiler.PerformanceProfiler` class. To
-enable it, add the following line to the `persistence.xml` file:
+enable it, set the `eclipselink.profiler` persistence property to
+`PerformanceProfiler` in the `persistence.xml` file:
 
 [source,oac_no_warn]
 ----
-<property name="eclipselink.profiler" value="PerformanceProfiler.logProfiler"/>
+<property name="eclipselink.profiler" value="PerformanceProfiler"/>
 ----
 
-In addition to enabling the EclipseLink profiler, The
-`PerformanceProfiler` class public API also provides the functionality
-described in link:#CHDGBGGC[Table 18-2]:
+You can also pass the property in the property map of
+`Persistence.createEntityManagerFactory`, or set the profiler on the
+session in a session customizer with
+`session.setProfiler(new PerformanceProfiler())`.
+
+The profiler writes to the EclipseLink log writer of the session: the
+console by default, or the file named by the `eclipselink.logging.file`
+property. It doesn't depend on the log level.
+
+To work with the profiler at run time, get it from the session:
+
+[source,oac_no_warn]
+----
+Session session = em.unwrap(JpaEntityManager.class).getServerSession();
+PerformanceProfiler profiler = (PerformanceProfiler) session.getProfiler();
+----
+
+The `PerformanceProfiler` class public API provides the functionality
+described in the following table:
 
 [[CHDGBGGC]]
 
-*_Table 18-2 Additional PerformanceProfiler Functionality_*
+*_PerformanceProfiler Functionality_*
 
 |===
 |*To...* |*Use...*
-|Disable the profiler |`dontLogProfile`
+|Log a profile after each query (the default) |`logProfile`
 
-|Organize the profiler log into a summary of all the individual
-operation profiles including operation statistics like the shortest time
-of all the operations that were profiled, the total time of all the
-operations, the number of objects returned by profiled queries, and the
-total time that was spent in each kind of operation that was profiled
-|`logProfileSummary`
+|Stop logging a profile after each query. The profiler still records
+the profiles for the summaries. |`dontLogProfile`
 
-|Organize the profiler log into a summary of all the individual
-operation profiles by query |`logProfileSummaryByQuery`
+|Log a summary of all the profiles recorded so far, including the
+shortest and longest times, the total time, the number of objects and
+the total time spent in each kind of operation |`logProfileSummary`
 
-|Organize the profiler log into a summary of all the individual
-operation profiles by class. |`logProfileSummaryByClass`
+|Log a summary for each query class. It doesn't include the shortest
+and longest times. |`logProfileSummaryByQuery`
+
+|Log a summary for each entity class |`logProfileSummaryByClass`
+
+|Get the recorded profiles to analyze them in Java |`getProfiles`
 |===
+
+The summary methods don't flush the log writer, so call
+`session.getLog().flush()` after them if you need the output right
+away. For the details of each method, see the Javadoc of
+`org.eclipse.persistence.tools.profiler.PerformanceProfiler`.
 
 ===== Accessing and Interpreting Profiler Results
 
-You can see profiling results by opening the profile log in a text
-reader, such as Notepad.
-
-The profiler output file indicates the health of a EclipseLink-enabled
-application.
-
-link:#CHDBGFGG[Example 18-7] shows an sample of the EclipseLink profiler
-output.
+The profiler output shows where the time of each query goes.
+link:#CHDBGFGG[Example 18-7] shows the profile of a JPQL query that
+read 12 `Employee` entities.
 
 [[CHDBGFGG]]
 
@@ -176,27 +154,89 @@ output.
 
 [source,oac_no_warn]
 ----
-Begin Profile of{
-ReadAllQuery(com.demos.employee.domain.Employee)
-Profile(ReadAllQuery,# of obj=12, time=139923809,sql execute=21723809,
-prepare=49523809, row fetch=39023809, time/obj=11623809,obj/sec=8)
-} End Profile
+Begin profile of{ReadAllQuery(referenceClass=Employee sql="SELECT ID, NAME, STARTDATE, MANAGER_ID FROM EMPLOYEE")
+Profile(ReadAllQuery,
+	class=example.Employee,
+	number of objects=12,
+	total time=15276990,
+	local time=15276990,
+	profiling time=503773,
+	Timer:SqlPrepare=573669,
+	Timer:Caching=285140,
+	Timer:StatementExecute=660740,
+	Timer:Register=223916,
+	Timer:RowFetch=859262,
+	Timer:ObjectBuilding=7384442,
+	time/object=1273082,
+)
+}End profile
 ----
 
-link:#CHDBGFGG[Example 18-7] shows the following information about the
-query:
+All times are in nanoseconds. The profile contains the following
+information:
 
-* `ReadAllQuery(com.demos.employee.domain.Employee)`: specific query
-profiled, and its arguments.
-* `Profile(ReadAllQuery`: start of the profile and the type of query.
-* `# of obj=12`: number of objects involved in the query.
-* `time=139923809`: total execution time of the query (in milliseconds).
-* `sql execute=21723809`: total time spent executing the SQL statement.
-* `prepare=49523809`: total time spent preparing the SQL statement.
-* `row fetch=39023809`: total time spent fetching rows from the
-database.
-* `time/obj=116123809`: number of nanoseconds spent on each object.
-* `obj/sec=8`: number of objects handled per second.
+[[sthref-profile-fields]]
+
+*_Information Logged by the EclipseLink Performance
+Profiler_*
+
+|===
+|*Information Logged* |*Description*
+|`Begin profile of{...}` |The query that was profiled, with its SQL.
+
+|`Profile(ReadAllQuery` |The type of query.
+
+|`class` |The entity class that the query reads or writes.
+
+|`number of objects` |The size of the result when the query returns a
+collection; otherwise 1, even when the query found nothing or a bulk
+update changed several rows. The line is left out when the number is 0
+(an empty collection).
+
+|`total time` |The execution time of the query, including any nested
+queries, such as the queries that load relationships.
+
+|`local time` |The execution time of the query, excluding nested
+queries.
+
+|`profiling time` |The time spent in the profiler itself. It is not
+included in the other times.
+
+|`Timer:QueryPreparation` |Preparing the query before execution.
+
+|`Timer:SqlGeneration` |Generating the SQL.
+
+|`Timer:SqlPrepare` |Preparing the JDBC statement.
+
+|`Timer:StatementExecute` |Executing the statement on the database.
+
+|`Timer:RowFetch` |Fetching the rows from the result set.
+
+|`Timer:ObjectBuilding` |Building objects from the rows.
+
+|`Timer:Caching` |Searching and updating the object cache.
+
+|`Timer:Register` |Registering the objects in the persistence context
+(unit of work).
+
+|`Timer:Logging` |Writing log messages, such as the SQL log.
+
+|`time/object` |The total time divided by the number of objects.
+|===
+
+Other timers, such as `Timer:Merge`, `Timer:Sequencing`,
+`Timer:ConnectionManagement` and `Timer:Transactions`, appear for the
+operations that use them. The profiler also logs a short `Profile(...)`
+entry, without a query, for operations that run outside a query, such
+as preparing a query or registering an object.
+
+Use these times to decide what to tune. For example, a large
+`Timer:StatementExecute` points to the SQL or the database (missing
+indexes, too many rows), a large `Timer:RowFetch` to the amount of data
+read or the JDBC fetch size, and a large `Timer:ObjectBuilding` or many
+nested profiles to the mappings, for example relationships that could be
+batch read or join fetched. A profile with a large `number of objects`
+and a small `time/object` is usually cheaper than many small queries.
 
 [[CIAFFAIF]]
 
@@ -312,11 +352,6 @@ _Jakarta Persistence API (JPA) Extensions Reference for EclipseLink_.
 * Session cache size – See "maintain-cache" in _Jakarta Persistence API
 (JPA) Extensions Reference for EclipseLink_.
 
-*Use the Workbench rather than manual coding.* These tools are not only
-easy to use: the default configuration they export to deployment XML
-(and the code it generates, if required) represents best practices
-optimized for most applications.
-
 ===== Schema
 
 Optimization is an important consideration when you design your database
@@ -329,12 +364,106 @@ To optimize performance, design the object model and database schema
 together. However, allow each model to be designed optimally: do not
 require a direct one-to-one correlation between the two.
 
-Possible ways to optimize the schema include:
+Possible ways to optimize the schema include the following cases.
 
-* Aggregating two tables into one
-* Splitting one table into many
-* Using a collapsed hierarchy
-* Choosing one out of many
+*Aggregating two tables into one*
+
+If the application always reads and writes two objects together, such
+as a member and its address, store them in one table. Map the dependent
+object as an embeddable instead of an entity with its own table. Reading
+a member then needs one statement without a join, and writing it needs
+one statement instead of two:
+
+[source,oac_no_warn]
+----
+@Entity
+public class Member {
+    @Id private long id;
+    private String name;
+    @Embedded private Address address;   // columns in the MEMBER table
+}
+
+@Embeddable
+public class Address {
+    private String street;
+    private String city;
+}
+----
+
+*Splitting one table into many*
+
+If a table has many columns, but the most common operations use only a
+few of them, move the rarely used data to other tables, and map it with
+lazy relationships. For example, if an `EMPLOYEE` table holds the
+address, phone, email and job classification of each employee, but most
+operations read only the employee and its projects, keep only the
+employee data in `EMPLOYEE`:
+
+[source,oac_no_warn]
+----
+@Entity
+public class Employee {
+    @Id private long id;
+    private String name;
+    @OneToOne(fetch = FetchType.LAZY) private Address address;
+    @OneToOne(fetch = FetchType.LAZY) private JobClassification job;
+    @ManyToMany private List<Project> projects;
+}
+----
+
+Reading many employees then transfers much less data. Lazy one-to-one
+relationships need weaving (see xref:{relativedir}/performance001.adoc#CHDIJAAH[Weaving]).
+If you can't change the schema, a fetch group or lazy basic attributes
+can have a similar effect.
+
+*Using a collapsed hierarchy*
+
+An inheritance hierarchy with a table for each class needs joins to
+read any subclass, and the joins grow with the depth of the hierarchy.
+If the subclasses add few attributes, store the hierarchy, or part of
+it, in one table:
+
+[source,oac_no_warn]
+----
+@Entity
+@Inheritance(strategy = InheritanceType.SINGLE_TABLE)
+@DiscriminatorColumn(name = "EMP_TYPE")
+public class Employee { ... }
+
+@Entity
+@DiscriminatorValue("REP")
+public class SalesRep extends Employee { ... }
+
+@Entity
+@DiscriminatorValue("STAFF")
+public class Staff extends Employee { ... }
+----
+
+Queries on `Employee`, `SalesRep` or `Staff` then read one table without
+joins. A common abstract superclass that has no table of its own, such
+as `Person` for employees and clients, can be a `@MappedSuperclass`.
+
+*Choosing one out of many*
+
+If an object has a large collection, but the application usually needs
+only one element of it, add a relationship to that element. For
+example, a package that records every location it passes through is
+mostly asked for its current location. Add a foreign key for the current
+location, and map it as a separate relationship:
+
+[source,oac_no_warn]
+----
+@Entity
+public class Package {
+    @Id private long id;
+    @OneToMany(mappedBy = "pack") private List<Location> locations;
+    @OneToOne(fetch = FetchType.LAZY) private Location currentLocation;
+}
+----
+
+The application then reads the current location without reading the
+whole collection. It must update `currentLocation` whenever it adds a
+location.
 
 See "Data Storage Schema" in _EclipseLink Concepts_ for additional
 information.

@@ -1,0 +1,209 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the static metamodel chapter, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[METAMODEL001]]
+=== Introduction to the Solution
+
+A static metamodel class describes the persistent attributes of a
+managed class. For an `Employee` entity, the processor generates:
+
+[source,oac_no_warn]
+----
+@StaticMetamodel(Employee.class)
+public class Employee_ {
+    public static volatile EntityType<Employee> class_;
+
+    public static final String NAME = "name";
+    public static final String MANAGER = "manager";
+    ...
+    public static volatile TextAttribute<Employee> name;
+    public static volatile SingularAttribute<Employee, Employee> manager;
+    public static volatile ListAttribute<Employee, Employee> managedEmployees;
+}
+----
+
+When the persistence unit is deployed, EclipseLink sets these fields,
+so that Criteria queries can use them, for example
+`cb.equal(employee.get(Employee_.name), "Smith")`.
+
+The processor, `org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProcessor`,
+processes the persistence unit the same way as at deployment: it reads
+the `persistence.xml` file, the mapping files it lists, `orm.xml` and
+`eclipselink-orm.xml`, and the annotations, including the EclipseLink
+annotations. So the metamodel matches the mappings that the application
+uses at run time. It also generates the names of named queries, entity
+graphs and result set mappings.
+
+The processor jar registers the processor as a service, so `javac`
+finds it on the processor path without the `-processor` option.
+
+[[METAMODEL002]]
+=== Generating the Metamodel with Maven
+
+Add the processor to the annotation processor path of the Maven
+compiler plugin:
+
+[source,oac_no_warn]
+----
+<plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-compiler-plugin</artifactId>
+    <configuration>
+        <annotationProcessorPaths>
+            <path>
+                <groupId>org.eclipse.persistence</groupId>
+                <artifactId>org.eclipse.persistence.jpa.modelgen.processor</artifactId>
+                <version>${eclipselink.version}</version>
+            </path>
+        </annotationProcessorPaths>
+    </configuration>
+</plugin>
+----
+
+Keep `persistence.xml` in `src/main/resources/META-INF`. Maven copies
+it to `target/classes` before it compiles, and the processor reads it
+from there. The generated classes go to
+`target/generated-sources/annotations` and are compiled with the rest of
+the code.
+
+To pass processor options, add them as compiler arguments:
+
+[source,oac_no_warn]
+----
+<compilerArgs>
+    <arg>-Aeclipselink.persistencexml=META-INF/my-persistence.xml</arg>
+</compilerArgs>
+----
+
+[[METAMODEL003]]
+=== Generating the Metamodel with javac
+
+Put the processor jar and its dependencies (EclipseLink and the Jakarta
+Persistence API) on the processor path. The processor reads
+`META-INF/persistence.xml` and the mapping files it uses (such as
+`META-INF/orm.xml`) from the class output directory, so copy the
+resources there before you compile:
+
+[source,oac_no_warn]
+----
+mkdir -p target/classes
+cp -R src/main/resources/. target/classes/
+javac -cp "$CLASSPATH" \
+      --processor-path "$CLASSPATH:org.eclipse.persistence.jpa.modelgen.processor.jar" \
+      -d target/classes -s target/generated-sources \
+      src/main/java/example/*.java
+----
+
+If the persistence unit has no XML mapping files, you can instead name
+the location of `persistence.xml` with the `eclipselink.persistencexml`
+option and skip the copy:
+
+[source,oac_no_warn]
+----
+javac ... -Aeclipselink.persistencexml=src/main/resources/META-INF/persistence.xml ...
+----
+
+The processor first looks for the `eclipselink.persistencexml` value as a
+resource in the class output directory, and then as a file path relative
+to the current directory. A file path only locates `persistence.xml`:
+mapping files are still looked up in the class output directory, so
+without the copy their settings, such as an attribute marked transient
+in `orm.xml`, are silently ignored.
+
+In an IDE, enable annotation processing for the project and add the
+same jars to its processor path. The IDE then generates the metamodel
+classes as you edit the entities.
+
+[[METAMODEL004]]
+=== Processor Options
+
+Pass options to the processor with `-A<name>=<value>`:
+
+|===
+|*Option* |*Description*
+|`eclipselink.persistencexml` |The location of the `persistence.xml`
+file. The default is `META-INF/persistence.xml`.
+
+|`eclipselink.persistenceunits` |A comma-separated list of the
+persistence units to generate the metamodel for. By default the
+processor uses all of them. The processor uses this option, although
+`javac` warns that no processor recognized it.
+
+|`eclipselink.canonicalmodel.load_xml` |Leave this at the default,
+`true`, also when every mapping uses annotations. With `false` the
+processor doesn't read the persistence units at all, so it generates no
+metamodel classes.
+
+|`eclipselink.canonicalmodel.use_static_factory` |Set to `false` so
+that the processor doesn't keep the metadata of earlier compile rounds,
+for example if an IDE's incremental build gives wrong results. The
+default is `true`, which is faster.
+
+|`eclipselink.canonicalmodel.use_generated` |Set to `false` to leave
+out the `@Generated` annotation. The two options below are then
+ignored. The default is `true`.
+
+|`eclipselink.canonicalmodel.generate_timestamp` |Set to `false` to
+leave out the date of the `@Generated` annotation, for example for
+reproducible builds. The default is `true`.
+
+|`eclipselink.canonicalmodel.generate_comments` |Set to `false` to
+leave out the comments of the `@Generated` annotation. The default is
+`true`.
+
+|`eclipselink.logging.level.processor` |The log level of the processor,
+for example `FINER` to see what it processes. Messages go to the
+compiler output.
+|===
+
+The names of the generated classes are set by
+`eclipselink.canonicalmodel.prefix`, `eclipselink.canonicalmodel.suffix`
+(default `_`) and `eclipselink.canonicalmodel.subpackage`. EclipseLink
+also needs these names at run time to find the classes and set their
+fields, so set them as properties of the persistence unit in
+`persistence.xml`, which both the processor and the runtime read. If
+you set them only as `-A` options, the classes are generated with the
+new names, but their fields stay `null` at run time.
+
+For details of each property, see "Canonical model" in _Jakarta
+Persistence API (JPA) Extensions Reference for EclipseLink_.
+
+[[METAMODEL005]]
+=== Troubleshooting
+
+If no classes are generated, check the compiler output:
+
+* `The persistence xml file [META-INF/persistence.xml] was not found.
+NO GENERATION will occur!!` means that the processor didn't find
+`persistence.xml`. Copy it to the class output directory, or set
+`eclipselink.persistencexml`.
+* The processor only reads mapping files that the persistence unit
+lists, apart from `META-INF/orm.xml` and `META-INF/eclipselink-orm.xml`.
+List any other mapping file in `persistence.xml` with a
+`<mapping-file>` element.
+* A class that isn't part of any processed persistence unit, for
+example because the unit sets `<exclude-unlisted-classes>` and doesn't
+list it, gets no metamodel class.
+
+If the metamodel fields are `null` at run time, check that the
+persistence unit has been deployed, for example by creating an entity
+manager or calling `getMetamodel()`, and that the class name settings
+are the same at build time and at run time.
