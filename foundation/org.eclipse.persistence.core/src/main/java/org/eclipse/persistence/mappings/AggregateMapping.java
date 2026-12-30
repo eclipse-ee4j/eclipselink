@@ -815,10 +815,9 @@ public abstract class AggregateMapping extends DatabaseMapping {
             return;
         }
         boolean isTracked = getDescriptor().getObjectChangePolicy().isObjectChangeTrackingPolicy();
-        boolean isInClass = getDescriptor().isDescriptorTypeAggregate();
         Runnable repeat = () -> replaceAttributeValueInObject(target, replaced,
-                RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, null, isTracked, isInClass), mergeManager);
-        Object merged = RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, repeat, isTracked, isInClass);
+                RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, null, isTracked), mergeManager);
+        Object merged = RecordMerger.merge(sourceRecord, replaced, getReferenceDescriptor(), source, mergeManager, targetSession, repeat, isTracked);
         if (mergeManager.isMergeRepeated(repeat)) {
             // Something is missing in this one, so only the last one is a change.
             setAttributeValueInObject(target, merged);

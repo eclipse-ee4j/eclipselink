@@ -764,7 +764,7 @@ public class TestMergeRecordInstances {
         });
     }
 
-    /** The merge ignores the new entity in the class embeddable if the entity tracks its changes, the flush would not find it. */
+    /** New entities in a record and in its class embeddable can be persisted after the merge. */
     @Test
     public void testNewTargetPersistedAfterMerge() throws Exception {
         forAll(unit -> {
@@ -777,7 +777,7 @@ public class TestMergeRecordInstances {
                 em.merge(detached);
                 List.of(lazy, reference, element).forEach(em::persist);
             });
-            unit.checkStored("a,f,[1],tnull" + (unit.type == DeferredTracking.class ? "51" : "1") + ",52,[53],{A=4},[6] v2");
+            unit.checkStored("a,f,[1],tnull51,52,[53],{A=4},[6] v2");
         });
     }
 }

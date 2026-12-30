@@ -816,11 +816,17 @@ public class TestMergeEmbeddable {
         Related detached = createRelated(500);
         Details details = new Details();
         details.setText("u");
-        details.setLazy(edited(506));
+        Target lazy = edited(506);
+        details.setLazy(lazy);
         detached.setRelations(new Relations("b", details, edited(507), List.of(edited(503))));
-        emf.runInTransaction(em -> em.merge(detached));
+        // Nothing cascades to the new target in the class embeddable.
+        assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(detached)));
         emf.runInTransaction(em -> assertNull(em.find(Target.class, 506L)));
-        checkStored(Related.class, 500L, "b,u,501n,507edited,[503n] v2");
+        emf.runInTransaction(em -> {
+            em.merge(detached);
+            em.persist(lazy);
+        });
+        checkStored(Related.class, 500L, "b,u,506edited,507edited,[503n] v2");
     }
 
     /** Without a cascade, the flush fails if a new entity is not persisted (Jakarta Persistence 4.0, 3.6.6). */
@@ -905,15 +911,20 @@ public class TestMergeEmbeddable {
         checkStored(GeneratedOwner.class, 901L, "target,[element],a,null v2");
     }
 
-    /** The flush does not check a class embeddable for new entities, so the merge ignores one in its record. */
+    /** The flush finds a new entity in the record of a class embeddable. */
     @Test
     public void testNewTargetInRecordOfClass() {
         createGeneratedOwner(910);
         GeneratedOwner detached = emf.callInTransaction(em -> em.find(GeneratedOwner.class, 910L));
-        detached.holder.setLink(new Link("b", new Target(911)));
-        emf.runInTransaction(em -> em.merge(detached));
+        Target target = new Target(911);
+        detached.holder.setLink(new Link("b", target));
+        assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(detached)));
         assertNull(emf.callInTransaction(em -> em.find(Target.class, 911L)));
-        checkStored(GeneratedOwner.class, 910L, "null,[],b,null v2");
+        emf.runInTransaction(em -> {
+            em.merge(detached);
+            em.persist(target);
+        });
+        checkStored(GeneratedOwner.class, 910L, "null,[],b,911null v2");
     }
 
     private void createGeneratedOwner(long id) {

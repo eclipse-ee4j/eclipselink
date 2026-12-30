@@ -42,8 +42,7 @@ import org.eclipse.persistence.mappings.foundation.MapKeyMapping;
  * A relationship without a cascade can refer to a new entity. Another relationship that is merged later can still cascade
  * to it, so the first merge ignores the entity, and the record is merged again after the whole graph. Then the record
  * refers to the managed entity, or to the new one. The application can still persist it, otherwise the flush fails, as it
- * does if the application sets the record itself. The flush does not look into a class embeddable for new entities. If the
- * entity tracks its changes, the merge ignores a new entity there, instead of leaving it in the shared cache.
+ * does if the application sets the record itself.
  */
 final class RecordMerger {
     private final Object source;
@@ -56,14 +55,14 @@ final class RecordMerger {
     private final Map<DatabaseMapping, Object> managedComponents = new IdentityHashMap<>();
 
     private RecordMerger(Object source, MergeManager mergeManager, AbstractSession targetSession, Runnable repeat,
-            boolean isTracked, boolean isInClass) {
+            boolean isTracked) {
         this.source = source;
         this.mergeManager = mergeManager;
         this.targetSession = targetSession;
         this.repeat = repeat;
         this.isTracked = isTracked;
         // The repeated merge keeps new entities, there is no other relationship left that could cascade to them.
-        this.keepsNewEntities = repeat == null && !(isTracked && isInClass);
+        this.keepsNewEntities = repeat == null;
     }
 
     /**
@@ -71,16 +70,15 @@ final class RecordMerger {
      * @param managed the record that is replaced, or null
      * @param repeat merges the record again after the whole graph, or null if this is the repeated merge
      * @param isTracked whether the entity tracks its changes
-     * @param isInClass whether a class embeddable contains the record
      */
     static Object merge(Record record, Object managed, ClassDescriptor descriptor, Object source, MergeManager mergeManager,
-            AbstractSession targetSession, Runnable repeat, boolean isTracked, boolean isInClass) {
+            AbstractSession targetSession, Runnable repeat, boolean isTracked) {
         CopyPolicy copyPolicy = descriptor.getCopyPolicy();
         // A subclass can copy records in its own way.
         if (copyPolicy.getClass() != RecordCopyPolicy.class || ((RecordCopyPolicy) copyPolicy).isImmutable()) {
             return copyPolicy.buildClone(record, targetSession);
         }
-        RecordMerger merger = new RecordMerger(source, mergeManager, targetSession, repeat, isTracked, isInClass);
+        RecordMerger merger = new RecordMerger(source, mergeManager, targetSession, repeat, isTracked);
         if (managed instanceof Record) {
             merger.collectComponents(managed, descriptor);
         }
@@ -215,7 +213,7 @@ final class RecordMerger {
     private Object mergeComponent(DatabaseMapping mapping, Object value) {
         Object managed = this.managedComponents.get(mapping);
         if (mapping instanceof AggregateMapping aggregateMapping) {
-            return new RecordMerger(this.source, this.mergeManager, this.targetSession, this.repeat, this.isTracked, true)
+            return new RecordMerger(this.source, this.mergeManager, this.targetSession, this.repeat, this.isTracked)
                     .mergeEmbeddable(aggregateMapping, value, managed);
         }
         ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
@@ -223,10 +221,18 @@ final class RecordMerger {
             // The backup copy has the same element collection, so the working copy needs its own.
             return managed == null || this.isTracked || !reference.isElementCollectionMapping() ? managed : reference.getContainerPolicy().cloneFor(managed);
         }
+        if (reference.isDirectCollectionMapping()) {
+            // Keep edits to the detached container after merge out of the managed copy.
+            return reference.getContainerPolicy().cloneFor(value);
+        }
         if (!isMergedRelationship(reference)) {
             return null;
         }
         if (keepsManaged(reference, value)) {
+            if (this.repeat != null && reference.shouldMergeCascadeReference(this.mergeManager)) {
+                // Keep the constructor arguments consistent until the second pass resolves the reference.
+                return value;
+            }
             return managed == null ? RecordCopyPolicy.NULL_COMPONENT : managed;
         }
         Object merged = mergeRelationship(reference, value);
@@ -269,7 +275,7 @@ final class RecordMerger {
     }
 
     private Object mergeEntity(ForeignReferenceMapping mapping, Object entity) {
-        if (this.keepsNewEntities && isNewWithoutCascade(mapping, entity)) {
+        if (isNewWithPersistOnly(mapping, entity) || this.keepsNewEntities && isNewWithoutCascade(mapping, entity)) {
             return entity;
         }
         mergeCascaded(mapping, entity);
@@ -292,13 +298,14 @@ final class RecordMerger {
             if (entity == null) {
                 continue;
             }
-            boolean isNew = isNewWithoutCascade(mapping, entity);
+            boolean isPersistOnly = isNewWithPersistOnly(mapping, entity);
+            boolean isNew = isPersistOnly || isNewWithoutCascade(mapping, entity);
             if (!isNew) {
                 mergeCascaded(mapping, entity);
             }
             // The cascade is for the values of a map, not for its keys.
             boolean hasNewKey = hasNewKey(containerPolicy, element);
-            if ((isNew || hasNewKey) && !this.keepsNewEntities) {
+            if ((isNew && !isPersistOnly || hasNewKey) && !this.keepsNewEntities) {
                 repeatLater();
             } else if (hasNewKey) {
                 containerPolicy.addInto(((Map.Entry<?, ?>) element).getKey(), isNew ? entity : getManaged(mapping, entity), container, session);
@@ -330,6 +337,18 @@ final class RecordMerger {
             this.mergeManager.mergeChanges(this.mergeManager.getObjectToMerge(entity, mapping.getReferenceDescriptor(), this.targetSession),
                     changes, this.targetSession);
         }
+    }
+
+    /**
+     * Return whether an entity is new and only PERSIST cascades to it. The merge must not register a copy, the record refers
+     * to the entity itself until the flush. Another relationship that is merged later can still cascade MERGE to it.
+     */
+    private boolean isNewWithPersistOnly(ForeignReferenceMapping mapping, Object entity) {
+        if (!mapping.isCascadePersist() || mapping.shouldMergeCascadeParts(this.mergeManager) || !isNew(entity)) {
+            return false;
+        }
+        repeatLater();
+        return true;
     }
 
     private boolean isNewWithoutCascade(ForeignReferenceMapping mapping, Object entity) {
@@ -377,7 +396,7 @@ final class RecordMerger {
                 Object attribute = mapping.getAttributeValueFromObject(value);
                 if (attribute instanceof Record nestedRecord) {
                     attribute = merge(nestedRecord, managedAttribute, nested.getReferenceDescriptor(), value,
-                            this.mergeManager, this.targetSession, this.repeat, this.isTracked, true);
+                            this.mergeManager, this.targetSession, this.repeat, this.isTracked);
                 } else if (attribute != null) {
                     attribute = mergeEmbeddable(nested, attribute, managedAttribute);
                 }

@@ -333,4 +333,44 @@ public class TestMergeRecordCollections {
     private static String sorted(List<?> values) {
         return values.stream().map(String::valueOf).sorted().toList().toString();
     }
+
+    @Test
+    public void testDetachedListAdditionAfterMerge() {
+        Base detached = create(defaultTracking, new DefaultTracking());
+        detached.setValues(detached.getValues().withNote("b"));
+        defaultTracking.getCache().evictAll();
+        defaultTracking.runInTransaction(em -> {
+            em.merge(detached);
+            detached.getValues().tags().add("x");
+        });
+        assertEquals(START, stored(defaultTracking, detached));
+    }
+
+    @Test
+    public void testDetachedOrderedRemovalAfterMerge() {
+        Base detached = create(defaultTracking, new DefaultTracking());
+        detached.setValues(detached.getValues().withNote("b"));
+        defaultTracking.getCache().evictAll();
+        defaultTracking.runInTransaction(em -> {
+            em.merge(detached);
+            detached.getValues().ordered().remove(0);
+        });
+        assertEquals(START, stored(defaultTracking, detached));
+    }
+
+    @Test
+    public void testFinalRecordHasFreshList() {
+        Base detached = create(defaultTracking, new DefaultTracking());
+        defaultTracking.getCache().evictAll();
+        defaultTracking.runInTransaction(em -> {
+            Base owner = em.find(DefaultTracking.class, detached.getId());
+            Values original = owner.getValues();
+            owner.setValues(new Values("b", original.targets(), original.owned(),
+                    new ArrayList<>(List.of("a", "b")), original.ordered(), original.nested()));
+            original.tags().add("x");
+            owner.setValues(new Values("c", original.targets(), original.owned(),
+                    new ArrayList<>(original.tags()), original.ordered(), original.nested()));
+        });
+        assertEquals("[1, 2] [3, 4] [a, b, x] [a, b] [a, b] [1, 2]", stored(defaultTracking, detached));
+    }
 }

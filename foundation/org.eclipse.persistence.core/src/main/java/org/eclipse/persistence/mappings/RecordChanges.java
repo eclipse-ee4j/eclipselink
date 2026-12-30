@@ -20,6 +20,8 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
+import org.eclipse.persistence.indirection.IndirectContainer;
+import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.DeferrableChangeRecord;
@@ -94,6 +96,11 @@ final class RecordChanges {
         }
         if (mapping instanceof AbstractDirectMapping directMapping) {
             return RecordCopyPolicy.cloneDirectValue(component, directMapping, uow);
+        }
+        // A change loads the original container itself, so the copy has to load its own.
+        if (mapping instanceof ForeignReferenceMapping reference && mapping.isDirectCollectionMapping()
+                && component instanceof IndirectContainer<?> container && !container.isInstantiated()) {
+            return reference.getIndirectionPolicy().buildIndirectObject((ValueHolderInterface<?>) container.getValueHolder().clone());
         }
         if (!mapping.isCollectionMapping() || !((ForeignReferenceMapping) mapping).getIndirectionPolicy().objectIsInstantiated(component)) {
             return component;

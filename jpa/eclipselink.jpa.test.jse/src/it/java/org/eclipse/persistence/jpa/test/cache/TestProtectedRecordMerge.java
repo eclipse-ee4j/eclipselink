@@ -135,7 +135,7 @@ public class TestProtectedRecordMerge {
             owner = em.find(Owner.class, 1);
         }
         owner.payload.details().child = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
         try (EntityManager em = emf.createEntityManager()) {
             Assert.assertEquals("alpha", em.find(Owner.class, 1).payload.details().tag.code());
@@ -146,7 +146,7 @@ public class TestProtectedRecordMerge {
     public void mergingOwnerDoesNotInsertNewManyToOneTarget() {
         Owner owner = detachedOwner(false);
         owner.payload.details().child = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
         try (EntityManager em = emf.createEntityManager()) {
             Assert.assertNull(em.find(Owner.class, 1).payload.details().child);
@@ -157,16 +157,20 @@ public class TestProtectedRecordMerge {
     public void mergingOwnerDoesNotInsertNewOneToOneTarget() {
         Owner owner = detachedOwner(false);
         owner.payload.details().singleChild = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
+    }
+
+    /** The flush finds the new child (Jakarta Persistence 4.0, 3.6.6). */
+    private void assertThrows(Owner owner) {
+        Assert.assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(owner)));
     }
 
     @Test
     public void mergingOwnerDoesNotInsertDirectRecordTarget() {
         Owner owner = detachedOwner(false);
         owner.payload = new Payload(owner.payload.details(), newChild("direct"));
-        // The flush finds the new child (Jakarta Persistence 4.0, 3.6.6).
-        Assert.assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(owner)));
+        assertThrows(owner);
         assertNoChildren();
     }
 
