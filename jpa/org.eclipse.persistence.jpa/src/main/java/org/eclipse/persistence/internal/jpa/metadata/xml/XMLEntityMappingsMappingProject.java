@@ -998,6 +998,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPrimaryKeyJoinColumnMapping());
         descriptor.addMapping(getUniqueConstraintMapping());
         descriptor.addMapping(getIndexesMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1015,6 +1016,9 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
     protected ClassDescriptor buildColumnDescriptor() {
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(ColumnMetadata.class);
+
+        // Element mappings.
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -2068,6 +2072,9 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(JoinColumnMetadata.class);
 
+        // Element mappings.
+        descriptor.addMapping(getCheckConstraintMapping());
+
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
         descriptor.addMapping(getReferencedColumnNameMapping());
@@ -2117,6 +2124,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getInverseForeignKeyMapping());
         descriptor.addMapping(getUniqueConstraintMapping());
         descriptor.addMapping(getIndexesMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -3109,6 +3117,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(PrimaryKeyJoinColumnMetadata.class);
         descriptor.addMapping(getForeignKeyMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -3278,6 +3287,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPrimaryKeyForeignKeyMapping());
         descriptor.addMapping(getUniqueConstraintMapping());
         descriptor.addMapping(getIndexesMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -3462,6 +3472,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         // Element mappings - must remain in order of definition in XML.
         descriptor.addMapping(getUniqueConstraintMapping());
         descriptor.addMapping(getIndexesMapping());
+        descriptor.addMapping(getCheckConstraintMapping());
 
         // Attribute mappings.
         XMLDirectMapping nameMapping = new XMLDirectMapping();

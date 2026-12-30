@@ -258,7 +258,7 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
      */
     @Override
     public void addFieldTranslation(DatabaseField sourceField, String aggregateField) {
-        aggregateToSourceFields.put(aggregateField, sourceField);
+        addCheckConstraints(sourceField, aggregateToSourceFields.put(aggregateField, sourceField));
     }
 
     /**
@@ -272,9 +272,18 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
             if (delimitedAggregateToSourceFields == null) {
                 delimitedAggregateToSourceFields = new HashMap<>(5);
             }
-            delimitedAggregateToSourceFields.put(aggregateField.getName(), sourceField);
+            addCheckConstraints(sourceField, delimitedAggregateToSourceFields.put(aggregateField.getName(), sourceField));
         } else {
             addFieldTranslation(sourceField, aggregateField.getName());
+        }
+    }
+
+    /**
+     * Another attribute of the aggregate, or the join column, can declare check constraints for the same column.
+     */
+    private static void addCheckConstraints(DatabaseField field, DatabaseField other) {
+        if (other != null && other != field && !other.getCheckConstraints().isEmpty() && other.getName().equals(field.getName())) {
+            field.addCheckConstraints(other.getCheckConstraints());
         }
     }
 
@@ -2198,8 +2207,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
 
         for (int index = 0;  index < getTargetForeignKeyFields().size(); index++) {
             DatabaseField foreignKeyfield = getTargetForeignKeyFields().get(index);
-            foreignKeyfield = getReferenceDescriptor().buildField(foreignKeyfield);
-            getTargetForeignKeyFields().set(index, foreignKeyfield);
+            DatabaseField builtField = getReferenceDescriptor().buildField(foreignKeyfield);
+            addCheckConstraints(builtField, foreignKeyfield);
+            getTargetForeignKeyFields().set(index, builtField);
         }
 
         for (int index = 0;  index < getSourceKeyFields().size(); index++) {
@@ -2241,8 +2251,9 @@ public class AggregateCollectionMapping extends CollectionMapping implements Rel
         setSourceKeyFields(new ArrayList<>(sourceKeys));
         for (int index = 0; index < getTargetForeignKeyFields().size(); index++) {
             DatabaseField foreignKeyfield = getTargetForeignKeyFields().get(index);
-            foreignKeyfield = getReferenceDescriptor().buildField(foreignKeyfield);
-            getTargetForeignKeyFields().set(index, foreignKeyfield);
+            DatabaseField builtField = getReferenceDescriptor().buildField(foreignKeyfield);
+            addCheckConstraints(builtField, foreignKeyfield);
+            getTargetForeignKeyFields().set(index, builtField);
         }
 
         if (getTargetForeignKeyFields().size() != sourceKeys.size()) {

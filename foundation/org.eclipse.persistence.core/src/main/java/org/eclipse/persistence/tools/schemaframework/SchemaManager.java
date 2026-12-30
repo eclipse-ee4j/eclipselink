@@ -718,6 +718,7 @@ public class SchemaManager {
             definition.setSequenceNameFieldName(ts.getNameFieldName());
             definition.setSequenceCounterFieldName(ts.getCounterFieldName());
             definition.setSequenceTableIndexes(ts.getTableIndexes());
+            definition.setSequenceTableCheckConstraints(getNamedCheckConstraints(ts.getTable()));
             return definition;
         } else if (sequence.isUnaryTable() || (defaultSequence != null && defaultSequence.isUnaryTable())) {
             UnaryTableSequenceDefinition definition = initSequenceDefinition(new UnaryTableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
@@ -2018,6 +2019,20 @@ public class SchemaManager {
             this.session.getDatabaseEventListener().remove(this.session);
             this.session.getDatabaseEventListener().register(this.session);
         }
+    }
+
+    /**
+     * Return copies of the check constraints of a sequence table, with their names. They are named together with the
+     * constraints of all other tables of the project, so that a generated name is used only once.
+     */
+    private List<CheckConstraint> getNamedCheckConstraints(DatabaseTable table) {
+        if (!table.hasCheckConstraints()) {
+            return List.of();
+        }
+        DefaultTableGenerator generator = new DefaultTableGenerator(getSession().getProject());
+        generator.addSequenceTable(table);
+        generator.generateDefaultTableCreator();
+        return generator.getSequenceCheckConstraints(table);
     }
 
     private Sequence getDefaultSequenceOrNull(Sequence s) {

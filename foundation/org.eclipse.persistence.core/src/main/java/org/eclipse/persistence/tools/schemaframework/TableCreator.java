@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -44,6 +45,7 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.platform.database.DatabasePlatform;
+import org.eclipse.persistence.queries.SQLCall;
 import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseSession;
@@ -691,6 +693,7 @@ public class TableCreator {
                                 //field does not exist so add it to the table
                                 try {
                                     table.addFieldOnDatabase(abstractSession, fieldDef);
+                                    addCheckConstraints(abstractSession, table, fieldDef);
                                 } catch (final DatabaseException addFieldEx) {
                                     session.getSessionLog().log(SessionLog.FINEST,  SessionLog.DDL, "cannot_add_field_to_table", dbField.getName(), table.getFullName(), addFieldEx.getMessage());
                                     if (!shouldIgnoreDatabaseException()) {
@@ -711,6 +714,24 @@ public class TableCreator {
         createConstraints(session, schemaManager, false);
 
         schemaManager.createSequences();
+    }
+
+    // Adds the check constraints of a field that was added to an existing table.
+    private void addCheckConstraints(AbstractSession session, TableDefinition table, FieldDefinition field) {
+        if (!session.getPlatform().supportsCheckConstraints()) {
+            return;
+        }
+        for (CheckConstraint constraint : field.getCheckConstraints()) {
+            try {
+                session.priviledgedExecuteNonSelectingCall(new SQLCall(table.buildAddCheckConstraint(session, constraint)));
+            } catch (DatabaseException exception) {
+                session.getSessionLog().log(SessionLog.FINEST, SessionLog.DDL, "cannot_add_check_constraint_to_table",
+                        constraint.getName(), table.getFullName(), exception.getMessage());
+                if (!shouldIgnoreDatabaseException()) {
+                    throw exception;
+                }
+            }
+        }
     }
 
     // The table's schema as database metadata reports it: TableDefinition.getQualifier() may be delimited.

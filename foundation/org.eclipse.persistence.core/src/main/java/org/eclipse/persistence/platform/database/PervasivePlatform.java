@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All Rights Reserved.
  * Copyright (c) 2012, 2024 Pervasive Software Inc. All Rights Reserved.
  *
@@ -70,6 +71,9 @@ import java.util.Map;
 *
 **/
 public class PervasivePlatform extends DatabasePlatform {
+
+    // The value computed before the check constraints were added.
+    private static final long serialVersionUID = -4245824837322158043L;
 
     public static final int DEFAULT_CHAR_SIZE = 80;
 
@@ -498,7 +502,8 @@ public class PervasivePlatform extends DatabasePlatform {
         return false;
     }
 
-
-
-
+    @Override
+    public boolean supportsCheckConstraints() {
+        return false;
+    }
 }

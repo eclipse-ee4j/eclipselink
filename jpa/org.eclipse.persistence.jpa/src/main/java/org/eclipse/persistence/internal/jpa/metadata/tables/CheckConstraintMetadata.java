@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,7 +13,11 @@
 
 package org.eclipse.persistence.internal.jpa.metadata.tables;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
@@ -33,11 +38,9 @@ import org.eclipse.persistence.tools.schemaframework.CheckConstraint;
  */
 public class CheckConstraintMetadata extends ORMetadata {
 
-    /** Name prefix. */
-    private static final String CHK = "CHK_";
-
-    /** Name parts separator. */
-    private static final char FIELD_SEP = '_';
+    // Comments, escapes and quoted identifiers, where a line break or an apostrophe can have another meaning.
+    private static final Pattern LINE_BREAKS_TO_KEEP = Pattern.compile("--|#|/\\*|\\\\|\"");
+    private static final Pattern LITERAL_OR_LINE_BREAK = Pattern.compile("('[^']*')|\\s*\\R\\s*");
 
     private String m_name;
     private String m_constraint;
@@ -125,23 +128,35 @@ public class CheckConstraintMetadata extends ORMetadata {
         return m_name != null && !m_name.isEmpty();
     }
 
-    public void process(DatabaseTable table) {
-        CheckConstraint checkConstraint = new CheckConstraint();
-        checkConstraint.setName(processName(table));
-        checkConstraint.setConstraint(getConstraint());
-        checkConstraint.setOptions(getOptions());
-        table.addCheckConstraint(checkConstraint);
+    /**
+     * INTERNAL:
+     * Build the constraint for schema generation, which also gives a name to an unnamed one.
+     */
+    public CheckConstraint buildCheckConstraint() {
+        CheckConstraint checkConstraint = new CheckConstraint(hasName() ? getDelimitedName() : "", toSingleLine(m_constraint));
+        checkConstraint.setOptions(toSingleLine(m_options));
+        return checkConstraint;
+    }
+
+    private String getDelimitedName() {
+        String start = Helper.getDefaultStartDatabaseDelimiter();
+        return getProject().useDelimitedIdentifier() && !m_name.startsWith(start)
+                ? start + m_name + Helper.getDefaultEndDatabaseDelimiter()
+                : m_name;
     }
 
     /**
-     * INTERNAL:
-     * Process the name. If specified it, use it, otherwise create a default.
-     * e.g. CHK_tablename_idx
+     * A schema script has one statement in each line, so line breaks outside of string literals become spaces. SQL with
+     * comments, escapes or quoted identifiers stays as it is.
      */
-    private String processName(DatabaseTable table) {
-        return hasName()
-                ? m_name
-                : CHK + table.getName() + FIELD_SEP + (table.getCheckConstraints().size() + 1);
+    private static String toSingleLine(String sql) {
+        return sql == null || LINE_BREAKS_TO_KEEP.matcher(sql).find()
+                ? sql
+                : LITERAL_OR_LINE_BREAK.matcher(sql).replaceAll(match -> match.group(1) == null ? " " : Matcher.quoteReplacement(match.group(1)));
+    }
+
+    public void process(DatabaseTable table) {
+        table.addCheckConstraint(buildCheckConstraint());
     }
 
     /**

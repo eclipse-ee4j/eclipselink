@@ -545,6 +545,8 @@ Total number of cacheKeys to describe: {0}\s
 
         { "default_tables_created", "The table ({0}) is created."},
         { "cannot_create_table", "The table ({0}) could not be created due to exception: {1}" },
+        { "check_constraint_name_not_used", "The name [{0}] is declared for several equal check constraints, so each of them gets a generated name."},
+        { "cannot_add_check_constraint_to_table", "The check constraint ({0}) could not be added to the table ({1}) due to exception: {2}" },
         { "cannot_add_field_to_table", "The field ({0}) could not be added to the table ({1}) due to exception: {2}" },
         { "identity_map_does_not_exist",  "Identity Map [{0}] does not exist" },
         { "identity_map_is_empty",  "Identity Map [{0}] is empty" },

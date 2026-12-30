@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -583,6 +584,15 @@ public interface DDLPlatform {
      */
     default boolean shouldPrintStoredProcedureVariablesAfterBeginString() {
         return false;
+    }
+
+    /**
+     * Indicates whether the platform supports check constraints. If not, they are left out of the generated DDL.
+     *
+     * @return true if check constraints are supported; false otherwise
+     */
+    default boolean supportsCheckConstraints() {
+        return true;
     }
 
     default boolean supportsDeleteOnCascade() {

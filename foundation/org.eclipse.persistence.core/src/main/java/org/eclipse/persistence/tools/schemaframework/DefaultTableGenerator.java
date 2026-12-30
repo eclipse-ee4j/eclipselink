@@ -42,18 +42,23 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
+import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.descriptors.FieldTransformation;
 import org.eclipse.persistence.internal.descriptors.MethodBasedFieldTransformation;
 import org.eclipse.persistence.internal.descriptors.TransformerBasedFieldTransformation;
@@ -85,6 +90,7 @@ import org.eclipse.persistence.platform.database.DatabasePlatform;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
 import org.eclipse.persistence.sequencing.Sequence;
+import org.eclipse.persistence.sequencing.TableSequence;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.Session;
@@ -152,6 +158,18 @@ public class DefaultTableGenerator {
     /** Foreign keys of mappings without declaration. They are added once all declared ones are known. */
     private final Map<TableDefinition, List<ForeignKeyConstraint>> inferredForeignKeys = new LinkedHashMap<>();
 
+    /** Unique constraints declared without name, with their table. Their generated name gives way to a declared one. */
+    private final Map<UniqueKeyConstraint, TableDefinition> unnamedUniqueKeys = new LinkedHashMap<>();
+
+    /** The declared names of check constraints, with the qualifiers of the tables that declare them. */
+    private final Map<String, Set<String>> checkNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+    /**
+     * The check constraints of the tables of table sequences, by table name. {@link SchemaManager} creates these tables, but
+     * their constraints are named together with those of the other tables.
+     */
+    private final Map<String, TableDefinition> sequenceTables = new TreeMap<>();
+
     /** When this flag is 'false' EclipseLink will not attempt to create fk constraints. */
     protected boolean generateFKConstraints;
 
@@ -190,6 +208,7 @@ public class DefaultTableGenerator {
             if ((descriptor.isXMLDescriptor()) || (descriptor.isEISDescriptor()) || (descriptor.isObjectRelationalDataTypeDescriptor())) {
                 //default table generator does not support ox, eis and object-relational descriptor
                 AbstractSessionLog.getLog().log(SessionLog.WARNING, SessionLog.DDL, "relational_descriptor_support_only", null, true);
+                nameConstraints();
 
                 return tblCreator;
             }
@@ -219,7 +238,7 @@ public class DefaultTableGenerator {
             }
         }
 
-        addDeferredForeignKeys();
+        nameConstraints();
         tblCreator.addTableDefinitions(tableMap.values());
 
         return tblCreator;
@@ -859,6 +878,13 @@ public class DefaultTableGenerator {
                 tableDefinition.setComment(databaseTable.getComment());
             }
 
+            // The descriptor outlives this generator, so a generated name goes on a copy.
+            if (databaseTable.hasCheckConstraints()) {
+                for (CheckConstraint constraint : databaseTable.getCheckConstraints().values()) {
+                    tableDefinition.addCheckConstraint((CheckConstraint) constraint.clone());
+                }
+            }
+
             // Add the foreign key constraints that were set on the table.
             if (databaseTable.hasForeignKeyConstraints()) {
                 addForeignKeyDeclarations(tableDefinition, databaseTable);
@@ -902,6 +928,8 @@ public class DefaultTableGenerator {
         resolvedDatabaseField.setUseDelimiters(childField.shouldUseDelimiters());
         resolvedDatabaseField.useUpperCaseForComparisons(childField.getUseUpperCaseForComparisons());
         resolvedDatabaseField.setNameForComparisons(childField.getNameForComparisons());
+
+        resolvedDatabaseField.setCheckConstraints(childField.getCheckConstraints());
 
         String columnDef = childField.getColumnDefinition();
         if(columnDef == null || columnDef.trim().isEmpty()) {
@@ -977,6 +1005,13 @@ public class DefaultTableGenerator {
             }
             this.fieldMap.put(dbField, fieldDef);
             this.databaseFields.put(dbField, dbField);
+        }
+
+        // Several mappings can share the column, and each of them can declare constraints.
+        for (CheckConstraint constraint : dbField.getCheckConstraints()) {
+            if (fieldDef.getCheckConstraints().stream().noneMatch(constraint::hasSameDeclaration)) {
+                fieldDef.addCheckConstraint((CheckConstraint) constraint.clone());
+            }
         }
 
         return fieldDef;
@@ -1246,7 +1281,13 @@ public class DefaultTableGenerator {
      */
     private void addDeferredForeignKeys() {
         Set<String> reservedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        tableMap.values().forEach(tableDefinition -> reserveForeignKeyNames(tableDefinition, reservedNames));
+        tableMap.values().forEach(tableDefinition -> {
+            reserveForeignKeyNames(tableDefinition, reservedNames);
+            // Some platforms shorten both kinds of names to the same one, which matters once a declared name moves a key.
+            if (!checkNames.isEmpty()) {
+                tableDefinition.getUniqueKeys().forEach(uniqueKey -> reservedNames.add(removeDelimiters(uniqueKey.getName())));
+            }
+        });
         inferredForeignKeys.forEach((tableDefinition, constraints) -> addInferredForeignKeys(tableDefinition, constraints, reservedNames));
         inferredForeignKeys.keySet().forEach(tableDefinition -> reserveForeignKeyNames(tableDefinition, reservedNames));
         unnamedForeignKeys.forEach((tableDefinition, constraints) -> addUnnamedForeignKeys(tableDefinition, constraints, reservedNames));
@@ -1266,7 +1307,8 @@ public class DefaultTableGenerator {
                 continue;
             }
             ForeignKeyConstraint namesake = declared.get(constraint.getName());
-            if (namesake != null && !isSameForeignKey(namesake, constraint)) {
+            if ((namesake != null && !isSameForeignKey(namesake, constraint)) || isCheckName(constraint.getName(), tableDefinition)) {
+                // The other side of a bidirectional relationship may have added it under another name already.
                 if (findSameForeignKey(tableDefinition.getForeignKeyMap().values(), constraint) != null) {
                     continue;
                 }
@@ -1377,7 +1419,7 @@ public class DefaultTableGenerator {
     }
 
     private String removeDelimiters(String name) {
-        return name.replace(databasePlatform.getStartDelimiter(), "").replace(databasePlatform.getEndDelimiter(), "");
+        return FrameworkHelper.removeDelimiters(databasePlatform, name);
     }
 
     private static boolean isUnnamed(ForeignKeyConstraint constraint) {
@@ -1405,7 +1447,7 @@ public class DefaultTableGenerator {
         int serialNumber = 0;
         String name = buildForeignKeyName(tableDefinition, sourceFields.isEmpty() ? String.valueOf(serialNumber++) : sourceFields.get(0));
 
-        while (!reservedNames.add(removeDelimiters(name))) {
+        while (isCheckName(name, tableDefinition) || !reservedNames.add(removeDelimiters(name))) {
             name = buildForeignKeyName(tableDefinition, String.valueOf(serialNumber++));
         }
 
@@ -1415,6 +1457,193 @@ public class DefaultTableGenerator {
     private String buildForeignKeyName(TableDefinition tableDefinition, String suffix) {
         return FrameworkHelper.buildConstraintName(tableDefinition.getName(), suffix, "FK_",
                 databasePlatform.getStartDelimiter(), databasePlatform.getEndDelimiter(), databasePlatform.getMaxForeignKeyNameSize());
+    }
+
+    /**
+     * Add the foreign keys and generate the constraint names that depend on the other names of the schema. The declared names of
+     * check constraints come first, so that no generated name is one of them.
+     */
+    private void nameConstraints() {
+        addSequenceTables();
+        for (TableDefinition tableDefinition : tablesWithCheckConstraints()) {
+            for (CheckConstraint constraint : allCheckConstraints(tableDefinition)) {
+                if (!isEmpty(constraint.getName())) {
+                    String name = removeDelimiters(FrameworkHelper.useDelimitersOf(databasePlatform, constraint.getName()));
+                    checkNames.computeIfAbsent(name, key -> new HashSet<>()).add(tableDefinition.getQualifier());
+                }
+            }
+        }
+        renameUniqueKeys();
+        addDeferredForeignKeys();
+        nameCheckConstraints();
+    }
+
+    // Constraints of different schemas can have the same name. A table without qualifier can be in any of them.
+    private boolean mayBeInSameSchema(String qualifier, String otherQualifier) {
+        if (isEmpty(qualifier) || isEmpty(otherQualifier)) {
+            return true;
+        }
+        // "catalog.schema" and "schema" can be the same schema.
+        String name = "." + removeQualifierDelimiters(qualifier);
+        String otherName = "." + removeQualifierDelimiters(otherQualifier);
+        return name.endsWith(otherName) || otherName.endsWith(name);
+    }
+
+    private String removeQualifierDelimiters(String qualifier) {
+        String name = qualifier.toUpperCase(Locale.ROOT);
+        for (String delimiter : new String[] {databasePlatform.getStartDelimiter(), databasePlatform.getEndDelimiter(), "\""}) {
+            if (!delimiter.isEmpty()) {
+                name = name.replace(delimiter, "");
+            }
+        }
+        return name;
+    }
+
+    // Whether a check constraint that can be in the schema of the table declares the name.
+    private boolean isCheckName(String name, TableDefinition tableDefinition) {
+        return checkNames.getOrDefault(removeDelimiters(name), Set.of()).stream()
+                .anyMatch(qualifier -> mayBeInSameSchema(qualifier, tableDefinition.getQualifier()));
+    }
+
+    private List<TableDefinition> tablesWithCheckConstraints() {
+        List<TableDefinition> tables = new ArrayList<>(tableMap.values());
+        tables.addAll(sequenceTables.values());
+        return tables;
+    }
+
+    private void renameUniqueKeys() {
+        Set<String> reservedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        tableMap.values().forEach(tableDefinition -> tableDefinition.getUniqueKeys()
+                .forEach(uniqueKey -> reservedNames.add(removeDelimiters(uniqueKey.getName()))));
+        tableMap.values().forEach(tableDefinition -> reserveForeignKeyNames(tableDefinition, reservedNames));
+        inferredForeignKeys.values().forEach(constraints -> constraints
+                .forEach(constraint -> reservedNames.add(removeDelimiters(constraint.getName()))));
+        unnamedUniqueKeys.forEach((uniqueKey, tableDefinition) -> {
+            if (isCheckName(uniqueKey.getName(), tableDefinition)) {
+                int serialNumber = 0;
+                String name;
+                do {
+                    name = FrameworkHelper.buildConstraintName(tableDefinition.getName(), String.valueOf(serialNumber++), "UNQ_",
+                            databasePlatform.getStartDelimiter(), databasePlatform.getEndDelimiter(),
+                            databasePlatform.getMaxUniqueKeyNameSize());
+                } while (isCheckName(name, tableDefinition) || !reservedNames.add(removeDelimiters(name)));
+                uniqueKey.setName(name);
+            }
+        });
+        unnamedUniqueKeys.clear();
+    }
+
+    /**
+     * Return the named check constraints of the table of a table sequence.
+     */
+    List<CheckConstraint> getSequenceCheckConstraints(DatabaseTable table) {
+        TableDefinition tableDefinition = sequenceTables.get(table.getQualifiedName());
+        return tableDefinition == null ? List.of() : tableDefinition.getCheckConstraints();
+    }
+
+    /**
+     * Add the table of a table sequence that is created, whether or not a descriptor of the project uses it.
+     */
+    void addSequenceTable(DatabaseTable table) {
+        if (table.hasCheckConstraints()) {
+            sequenceTables.computeIfAbsent(table.getQualifiedName(), name -> {
+                TableDefinition tableDefinition = new TableDefinition();
+                tableDefinition.setName(table.getName());
+                tableDefinition.setQualifier(table.getTableQualifier());
+                table.getCheckConstraints().values()
+                        .forEach(constraint -> tableDefinition.addCheckConstraint((CheckConstraint) constraint.clone()));
+                return tableDefinition;
+            });
+        }
+    }
+
+    private void addSequenceTables() {
+        DatasourcePlatform platform = (DatasourcePlatform) project.getDatasourceLogin().getDatasourcePlatform();
+        for (ClassDescriptor descriptor : project.getOrderedDescriptors()) {
+            if (descriptor.usesSequenceNumbers()) {
+                String name = descriptor.getSequenceNumberName();
+                Sequence sequence = name == null ? platform.getDefaultSequence() : platform.getSequence(name);
+                if (sequence instanceof DefaultSequence defaultSequence) {
+                    sequence = defaultSequence.getDefaultSequence();
+                }
+                if (sequence instanceof NativeSequence nativeSequence && nativeSequence.hasDelegateSequence()) {
+                    sequence = nativeSequence.getDelegateSequence();
+                }
+                if (sequence instanceof TableSequence tableSequence) {
+                    addSequenceTable(tableSequence.getTable());
+                }
+            }
+        }
+    }
+
+    /**
+     * Name the check constraints declared without name. Some databases require names that are unique among all tables, so a
+     * constraint that several tables get from one declaration, such as a column of a mapped superclass, has a generated name in
+     * each of them. The names then do not depend on the order of the tables or on tables that are added later.
+     */
+    private void nameCheckConstraints() {
+        Set<String> reservedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, Map<CheckConstraint, String>> declared = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (TableDefinition tableDefinition : tablesWithCheckConstraints()) {
+            reserveForeignKeyNames(tableDefinition, reservedNames);
+            tableDefinition.getUniqueKeys().forEach(uniqueKey -> reservedNames.add(removeDelimiters(uniqueKey.getName())));
+            for (CheckConstraint constraint : allCheckConstraints(tableDefinition)) {
+                if (!isEmpty(constraint.getName())) {
+                    constraint.setName(FrameworkHelper.useDelimitersOf(databasePlatform, constraint.getName()));
+                    declared.computeIfAbsent(removeDelimiters(constraint.getName()), name -> new IdentityHashMap<>())
+                            .put(constraint, tableDefinition.getQualifier());
+                }
+            }
+        }
+        declared.values().forEach(this::clearRepeatedNames);
+        reservedNames.addAll(declared.keySet());
+        for (TableDefinition tableDefinition : tablesWithCheckConstraints()) {
+            tableDefinition.getCheckConstraints().forEach(constraint ->
+                    nameCheckConstraint(constraint, tableDefinition, "1", reservedNames));
+            tableDefinition.getFields().forEach(field -> field.getCheckConstraints().forEach(constraint ->
+                    nameCheckConstraint(constraint, tableDefinition, field.getName(), reservedNames)));
+        }
+    }
+
+    private static List<CheckConstraint> allCheckConstraints(TableDefinition tableDefinition) {
+        List<CheckConstraint> constraints = new ArrayList<>(tableDefinition.getCheckConstraints());
+        tableDefinition.getFields().forEach(field -> constraints.addAll(field.getCheckConstraints()));
+        return constraints;
+    }
+
+    // Different constraints with the same name keep it, so that the database can refuse them.
+    private void clearRepeatedNames(Map<CheckConstraint, String> constraints) {
+        List<CheckConstraint> repeated = constraints.keySet().stream()
+                .filter(constraint -> constraints.entrySet().stream().anyMatch(other -> other.getKey() != constraint
+                        && mayBeInSameSchema(constraints.get(constraint), other.getValue())
+                        && isSameDeclaration(constraint, other.getKey())))
+                .toList();
+        if (!repeated.isEmpty()) {
+            AbstractSessionLog.getLog().log(SessionLog.FINE, SessionLog.DDL, "check_constraint_name_not_used", repeated.get(0).getName());
+            repeated.forEach(constraint -> constraint.setName(""));
+        }
+    }
+
+    // The database does not distinguish the case of names that are not delimited.
+    private boolean isSameDeclaration(CheckConstraint constraint, CheckConstraint other) {
+        String start = databasePlatform.getStartDelimiter();
+        boolean delimited = !start.isEmpty() && (constraint.getName().startsWith(start) || other.getName().startsWith(start));
+        boolean sameName = delimited ? constraint.getName().equals(other.getName())
+                : constraint.getName().equalsIgnoreCase(other.getName());
+        return sameName && Objects.equals(constraint.getConstraint(), other.getConstraint())
+                && Objects.equals(constraint.getOptions(), other.getOptions());
+    }
+
+    private void nameCheckConstraint(CheckConstraint constraint, TableDefinition tableDefinition, String suffix, Set<String> reservedNames) {
+        if (!isEmpty(constraint.getName())) {
+            return;
+        }
+        int serialNumber = 1;
+        String name = FrameworkHelper.buildCheckConstraintName(tableDefinition.getName(), suffix, databasePlatform);
+        while (!reservedNames.add(removeDelimiters(name))) {
+            name = FrameworkHelper.buildCheckConstraintName(tableDefinition.getName(), String.valueOf(serialNumber++), databasePlatform);
+        }
+        constraint.setName(name);
     }
 
     protected void addUniqueKeyConstraints(TableDefinition sourceTableDef, Map<String, List<List<String>>> uniqueConstraintsMap) {
@@ -1431,7 +1660,12 @@ public class DefaultTableGenerator {
                         serialNumber++;
                     }
 
-                    sourceTableDef.addUniqueKeyConstraint(sourceTableDef.buildUniqueKeyConstraint(name, uniqueConstraint, serialNumber, databasePlatform));
+                    UniqueKeyConstraint uniqueKey =
+                            sourceTableDef.buildUniqueKeyConstraint(name, uniqueConstraint, serialNumber, databasePlatform);
+                    if (name == null || name.isEmpty()) {
+                        unnamedUniqueKeys.put(uniqueKey, sourceTableDef);
+                    }
+                    sourceTableDef.addUniqueKeyConstraint(uniqueKey);
                 }
             }
         }

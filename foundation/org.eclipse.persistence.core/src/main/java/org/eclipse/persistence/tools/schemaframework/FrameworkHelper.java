@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -10,6 +11,8 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 package org.eclipse.persistence.tools.schemaframework;
+
+import org.eclipse.persistence.internal.helper.Helper;
 
 final class FrameworkHelper {
 
@@ -81,6 +84,36 @@ final class FrameworkHelper {
             }
         }
         return constraintName;
+    }
+
+    /**
+     * Return the name of a check constraint that was declared without one.
+     */
+    static String buildCheckConstraintName(String tableName, String suffix, DDLPlatform platform) {
+        return buildConstraintName(tableName, suffix, "CHK_",
+                platform.getStartDelimiter(), platform.getEndDelimiter(), platform.getMaxUniqueKeyNameSize());
+    }
+
+    /**
+     * Return the declared name, with the delimiters of the platform if it is delimited.
+     */
+    static String useDelimitersOf(DDLPlatform platform, String name) {
+        String start = Helper.getDefaultStartDatabaseDelimiter();
+        String end = Helper.getDefaultEndDatabaseDelimiter();
+        if (name.length() <= start.length() + end.length() || !name.startsWith(start) || !name.endsWith(end)) {
+            return name;
+        }
+        String identifier = name.substring(start.length(), name.length() - end.length());
+        String platformEnd = platform.getEndDelimiter();
+        if (!platformEnd.isEmpty()) {
+            // The name is literal, so a delimiter inside it is escaped. One that is escaped already stays as it is.
+            identifier = identifier.replace(platformEnd + platformEnd, platformEnd).replace(platformEnd, platformEnd + platformEnd);
+        }
+        return platform.getStartDelimiter() + identifier + platformEnd;
+    }
+
+    static String removeDelimiters(DDLPlatform platform, String name) {
+        return name.replace(platform.getStartDelimiter(), "").replace(platform.getEndDelimiter(), "");
     }
 
     /**

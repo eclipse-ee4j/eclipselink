@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -36,6 +37,9 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * @since TOPLink/Java 1.0
  */
 public class DBasePlatform extends DatabasePlatform {
+
+    // The value computed before the check constraints were added.
+    private static final long serialVersionUID = -5113232701441694072L;
 
     /**
      * Default constructor.
@@ -190,6 +194,11 @@ public class DBasePlatform extends DatabasePlatform {
      */
     @Override
     public boolean shouldUseJDBCOuterJoinSyntax() {
+        return false;
+    }
+
+    @Override
+    public boolean supportsCheckConstraints() {
         return false;
     }
 
